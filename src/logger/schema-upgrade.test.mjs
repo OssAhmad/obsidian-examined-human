@@ -17,6 +17,8 @@ const mutableBudgetSql = await readFile(new URL('../../migrations/004_make_budge
 const optionalSessionTypeSql = await readFile(new URL('../../migrations/005_make_session_type_optional_schema_v1.sql', import.meta.url), 'utf8');
 const medicalSql = await readFile(new URL('../../migrations/006_add_medical_forms_schema_v1.sql', import.meta.url), 'utf8');
 const singleOwnerSql = await readFile(new URL('../../migrations/007_remove_people.sql', import.meta.url), 'utf8');
+const appointmentsSql = await readFile(new URL('../../migrations/008_add_engagement_appointments.sql', import.meta.url), 'utf8');
+const checksSql = await readFile(new URL('../../migrations/009_add_commitment_checks.sql', import.meta.url), 'utf8');
 const SQL = await initSqlJs({ wasmBinary });
 
 function legacyV5Database() {
@@ -95,11 +97,11 @@ test('one-time v5 upgrade preserves legacy meal rows and resets official schema 
     assert.deepEqual(preview, {
       currentSchemaVersion: 5, targetSchemaVersion: 1, migrationEntryCount: 5,
       needsFoodDictionary: true, needsFinanceFoundation: true, needsValuationHistory: true, needsMutableBudgets: true,
-      needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needed: true,
+      needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needsAppointments: true, needsChecks: true, needed: true,
     });
     db.run('PRAGMA foreign_keys = OFF');
     db.run('BEGIN IMMEDIATE');
-    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql);
+    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql, appointmentsSql, checksSql);
     assert.equal(db.exec('PRAGMA foreign_key_check').length, 0);
     db.run('COMMIT');
     db.run('PRAGMA foreign_keys = ON');
@@ -108,7 +110,7 @@ test('one-time v5 upgrade preserves legacy meal rows and resets official schema 
     assertValuationHistorySchema(db);
     assertOptionalSessionTypeSchema(db);
     assert.equal(db.exec('PRAGMA user_version')[0].values[0][0], 1);
-    assert.deepEqual(db.exec('SELECT version, name FROM schema_migrations')[0].values, [[1, 'official schema v1: food, finance, valuation, mutable budgets, and optional session types'], [6, 'medical forms with typed observations and report-scoped replacement'], [7, 'single-owner medical records']]);
+    assert.deepEqual(db.exec('SELECT version, name FROM schema_migrations')[0].values, [[1, 'official schema v1: food, finance, valuation, mutable budgets, and optional session types'], [6, 'medical forms with typed observations and report-scoped replacement'], [7, 'single-owner medical records'], [8, 'engagement appointments'], [9, 'commitments and recurring checks']]);
     assert.deepEqual(db.exec('SELECT food, food_id, amount_g FROM daily_meals')[0].values, [['Legacy eggs', null, null]]);
     assert.deepEqual(db.exec('SELECT id, session_type_id FROM sessions')[0].values, [[7, 1]]);
     assert.deepEqual(db.exec('SELECT session_id FROM session_exercises')[0].values, [[7]]);
@@ -129,11 +131,11 @@ test('current Schema v1 can upgrade only the optional session-type foundation', 
     assert.deepEqual(previewSchemaV1Upgrade(db), {
       currentSchemaVersion: 1, targetSchemaVersion: 1, migrationEntryCount: 1,
       needsFoodDictionary: false, needsFinanceFoundation: false, needsValuationHistory: false,
-      needsMutableBudgets: false, needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needed: true,
+      needsMutableBudgets: false, needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needsAppointments: true, needsChecks: true, needed: true,
     });
     db.run('PRAGMA foreign_keys = OFF');
     db.run('BEGIN IMMEDIATE');
-    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql);
+    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql, appointmentsSql, checksSql);
     assert.equal(db.exec('PRAGMA foreign_key_check').length, 0);
     db.run('COMMIT');
     db.run('PRAGMA foreign_keys = ON');

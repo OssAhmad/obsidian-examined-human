@@ -7,6 +7,7 @@ function command(...argumentCounts: number[]): AdminCommandDefinition {
 }
 
 export const ADMIN_COMMANDS = {
+  APPOINTMENT_CREATE: command(2, 4),
   MEASUREMENT_CREATE: command(3, 4),
   MEASUREMENT_UPDATE: command(5),
   PROCEDURE_CREATE: command(1, 2),

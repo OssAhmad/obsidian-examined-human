@@ -72,6 +72,7 @@ export const DASHBOARD_COLORS: Record<string, string> = {
   calendar: '#60a5fa',
   daily: '#eab308',
   weekly: '#818cf8',
+  commitments: '#5eead4',
   engagements: '#c084fc',
   finance: '#4ade80',
   nutrition: '#2dd4bf',
@@ -113,6 +114,7 @@ export interface CalendarDayState {
   source: 'planned';
   lifecycleState: string;
   overdue: boolean;
+  pendingReview?: boolean;
   message: string | null;
 }
 
@@ -129,7 +131,8 @@ export interface CalendarEvent {
   durationMinutes: number;
   notes: string | null;
   sourceKind?: 'actual' | 'planned';
-  planningSource?: 'daily-note' | 'weekly-plan';
+  planningSource?: 'daily-note' | 'weekly-plan' | 'appointment';
+  pendingReview?: boolean;
   timeEstimated?: boolean;
   planningWarnings?: string[];
   exerciseDetails?: SessionExerciseDetails[];
@@ -211,7 +214,7 @@ export function sessionFooterText(event: CalendarEvent): string {
   return parts.join(', ');
 }
 
-export function colorForSession(event: CalendarEvent, colors: Record<string, string>): string {
+export function colorForSession(event: Pick<CalendarEvent, 'sessionType' | 'engagementType'>, colors: Record<string, string>): string {
   const sessionType = event.sessionType.trim().toLowerCase();
   if (sessionType === 'chor') return UNKNOWN_TYPE_COLOR;
   const engagementType = event.engagementType.trim().toLowerCase();

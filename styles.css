@@ -211,6 +211,21 @@
   box-shadow: inset 0 -3px 0 color-mix(in srgb, var(--color-red) 70%, transparent);
 }
 
+.examined-human-day-pending {
+  color: var(--text-error);
+  font-size: var(--font-ui-smallest);
+}
+
+.examined-human-pending-review {
+  margin-block: 8px;
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+}
+
+.examined-human-event.examined-human-event--pending-review {
+  border-top: 1px dashed var(--text-error);
+}
+
 .examined-human-day-weekday {
   font-size: 11px;
   font-weight: 600;
@@ -3119,4 +3134,506 @@
   .examined-human-health-command-modal .setting-item-control { width: 100%; }
   .examined-human-health-command-modal input,
   .examined-human-health-command-modal select { width: 100%; min-width: 0; }
+}
+.examined-human-commitments-view {
+  overflow: auto;
+}
+
+.eh-commitment-controls,
+.eh-commitment-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.eh-commitment-dashboard {
+  display: grid;
+  gap: 12px;
+  max-width: 960px;
+  padding: 12px;
+}
+
+.eh-commitment-card,
+.eh-commitment-agenda {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.eh-commitment-card-title h3,
+.eh-commitment-card > h3,
+.eh-commitment-agenda > h3 {
+  margin: 0;
+}
+
+.eh-commitment-agenda {
+  padding: 9px;
+  font-size: var(--font-ui-small);
+}
+
+.eh-commitment-agenda > h3 {
+  font-size: var(--font-ui-small);
+  color: var(--text-accent);
+}
+
+.eh-commitment-muted,
+.eh-commitment-status {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.eh-commitment-list {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.eh-commitment-list > li {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.eh-commitment-name {
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.eh-commitment-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.eh-commitment-period[data-progress="done"] .eh-commitment-status {
+  color: var(--text-success);
+}
+
+.eh-commitment-period[data-progress="draft"] .eh-commitment-status {
+  color: var(--text-warning);
+}
+
+.eh-commitment-heatmap {
+  display: grid;
+  grid-template-rows: repeat(7, auto);
+  grid-auto-columns: minmax(0, 24px);
+  grid-auto-flow: column;
+  gap: 3px;
+  margin-block: 6px;
+}
+
+.eh-commitment-heatmap.is-weekly {
+  grid-template-rows: auto;
+}
+
+.eh-commitment-heatmap .eh-commitment-cell {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  aspect-ratio: 1;
+  border-radius: 3px;
+  box-shadow: none;
+  background: var(--background-modifier-border);
+}
+
+.eh-commitment-heatmap span.eh-commitment-cell {
+  opacity: .35;
+}
+
+.eh-commitment-heatmap .eh-commitment-cell[data-progress="open"],
+.eh-commitment-heatmap .eh-commitment-cell[data-progress="past"] {
+  background: color-mix(in srgb, var(--color-green) var(--eh-recorded-share, 0%), var(--background-modifier-border));
+}
+
+.eh-commitment-heatmap .eh-commitment-cell[data-progress="done"] {
+  background: var(--color-green);
+}
+
+.eh-commitment-heatmap .eh-commitment-cell[data-progress="draft"] {
+  background: var(--color-yellow);
+}
+
+.eh-commitment-heatmap .eh-commitment-cell[data-progress="upcoming"] {
+  background: transparent;
+  outline: 1px dashed var(--background-modifier-border);
+  outline-offset: -1px;
+}
+
+.eh-commitment-heatmap .eh-commitment-cell:focus-visible {
+  outline: 2px solid var(--text-accent);
+}
+
+.eh-commitment-weekly-summary {
+  margin-block: 8px;
+}
+
+.eh-commitment-form,
+.eh-commitment-form > label {
+  display: grid;
+  gap: 8px;
+}
+
+.eh-commitment-form fieldset {
+  border: 1px solid var(--background-modifier-border);
+}
+
+.eh-commitment-form fieldset label {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 8px;
+}
+
+.eh-commitment-form [hidden] {
+  display: none;
+}
+
+.eh-commitment-form-error {
+  color: var(--text-error);
+  overflow-wrap: anywhere;
+}
+
+.eh-engagement-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex-wrap: wrap;
+  overflow: visible;
+  background: var(--background-primary);
+}
+
+.eh-engagement-range,
+.eh-engagement-session-controls,
+.eh-engagement-total,
+.eh-heatmap-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.eh-engagement-range input[type="number"] {
+  width: 7ch;
+}
+
+.eh-engagement-range [hidden] {
+  display: none;
+}
+
+.eh-engagement-content,
+.eh-engagement-content > .examined-human-engagement-report {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.eh-engagement-content {
+  padding: 12px;
+}
+
+.eh-engagement-chooser {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 360px;
+}
+
+.eh-engagement-chooser input {
+  width: 100%;
+}
+
+.eh-engagement-options {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  top: calc(100% + 5px);
+  max-height: min(360px, 45vh);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  box-shadow: var(--shadow-s);
+}
+
+.eh-engagement-options button {
+  height: auto;
+  min-height: 32px;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+  background: transparent;
+  box-shadow: none;
+}
+
+.eh-engagement-options button:hover,
+.eh-engagement-options button:focus-visible {
+  background: var(--background-modifier-hover);
+}
+
+.eh-engagement-heatmap-scroll,
+.eh-milestone-scroll {
+  overflow-x: auto;
+  padding: 6px 3px 10px;
+}
+
+.eh-engagement-heatmap {
+  display: grid;
+  width: max-content;
+  grid-template-rows: repeat(7, 13px);
+  grid-auto-columns: 13px;
+  grid-auto-flow: column;
+  gap: 4px;
+}
+
+.eh-engagement-heatmap.is-weekly {
+  grid-template-rows: 17px;
+  grid-auto-columns: 17px;
+}
+
+.eh-engagement-heatmap .eh-engagement-heatmap-cell {
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border-radius: 3px;
+  box-shadow: none;
+  background: var(--background-modifier-border);
+  background: color-mix(in srgb, var(--eh-engagement-color) var(--eh-heatmap-intensity), var(--background-modifier-border));
+}
+
+.eh-engagement-heatmap-cell:hover,
+.eh-engagement-heatmap-cell:focus-visible {
+  outline: 1px solid var(--text-normal);
+  outline-offset: 1px;
+}
+
+.eh-milestone-track {
+  display: flex;
+  align-items: flex-start;
+  position: relative;
+  isolation: isolate;
+  min-width: 100%;
+  width: max-content;
+  padding-top: 28px;
+  gap: 6px;
+}
+
+.eh-milestone-track::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  inset-inline: 4px;
+  height: 3px;
+  background: linear-gradient(90deg, var(--interactive-accent), var(--background-modifier-border));
+}
+
+.eh-milestone-gap {
+  flex-basis: 0;
+}
+
+.eh-milestone-node {
+  flex: 0 0 116px;
+  position: relative;
+  display: grid;
+  gap: 5px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--interactive-accent);
+}
+
+.eh-milestone-node::before {
+  content: "";
+  position: absolute;
+  width: 1px;
+  height: 15px;
+  inset-inline-start: -1px;
+  top: -15px;
+  background: var(--interactive-accent);
+}
+
+.eh-milestone-node::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  inset-inline-start: -5px;
+  top: -18px;
+  border: 2px solid var(--interactive-accent);
+  border-radius: 50%;
+  background: var(--background-secondary);
+  pointer-events: none;
+}
+
+.eh-milestone-node .eh-milestone-connector {
+  position: absolute;
+  inset-inline-start: -12px;
+  top: -24px;
+  height: 26px;
+  width: 24px;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.eh-milestone-connector:hover,
+.eh-milestone-connector:focus-visible {
+  outline: 1px solid var(--interactive-accent);
+}
+
+.eh-milestone-endpoint,
+.eh-milestone-date {
+  white-space: nowrap;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.eh-milestone-tag {
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.eh-milestone-undated {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eh-engagement-scroll-table {
+  max-height: 370px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.eh-engagement-scroll-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--background-secondary);
+}
+
+.eh-session-group th,
+.eh-engagement-total,
+.eh-engagement-net {
+  background: var(--background-primary);
+  border-radius: var(--radius-s);
+}
+
+.eh-engagement-total,
+.eh-engagement-net {
+  padding: 8px 12px;
+}
+
+.eh-engagement-net h4 {
+  margin: 0 0 4px;
+}
+
+.eh-engagement-appointments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.eh-engagement-appointments li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.eh-appointment-status[data-status="Passed"] { color: var(--text-error); }
+.eh-appointment-status[data-status="Due soon"] { color: var(--text-warning); }
+.eh-appointment-status[data-status="Planned"] { color: var(--text-success); }
+
+.examined-human-event--appointment {
+  border-style: dashed;
+}
+
+.eh-check-agenda,
+.eh-check-group,
+.eh-check-history {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.eh-check-heading,
+.eh-check-dates {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.eh-check-heading h3,
+.eh-check-history h4 {
+  margin: 0;
+}
+
+.eh-check-dates[hidden] {
+  display: none;
+}
+
+.eh-check-item {
+  margin-block: 5px;
+  padding: 8px 10px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-inline-start: 2px solid var(--eh-check-color);
+  border-radius: var(--radius-m);
+}
+
+.eh-check-item strong {
+  overflow-wrap: anywhere;
+}
+
+.eh-check-marker[data-state="passed"] { color: var(--text-success); }
+.eh-check-marker[data-state="failed"] { color: var(--text-error); }
+
+.eh-check-progress {
+  height: 4px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--color-red);
+}
+
+.eh-check-progress > div { height: 100%; background: var(--color-blue); }
+
+.eh-dashboard-fold > summary {
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+}
+
+.eh-dashboard-fold .eh-navigation-summary { margin-top: 12px; }
+
+.eh-check-heatmap .eh-engagement-heatmap-cell[data-state="passed"] { background: var(--eh-check-color); }
+.eh-check-heatmap .eh-engagement-heatmap-cell[data-state="failed"] {
+  background: color-mix(in srgb, var(--text-error) 40%, var(--background-modifier-border));
+}
+.eh-check-heatmap .eh-engagement-heatmap-cell[data-draft="true"] { opacity: .48; }
+
+.eh-inline-assessment {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
 }

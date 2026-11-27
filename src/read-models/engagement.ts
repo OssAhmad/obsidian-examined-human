@@ -1,3 +1,5 @@
+import type { EngagementAppointment } from './appointments.ts';
+
 export interface EngagementDashboardSummaryRecord {
   id: number;
   name: string;
@@ -44,6 +46,7 @@ export interface EngagementMilestoneRecord {
   ownerSessionDate: string | null;
   ownerStartTime: string | null;
   ownerEndTime: string | null;
+  ownerNotes?: string | null;
   measurements: EngagementMilestoneMeasurementRecord[];
 }
 
@@ -85,6 +88,10 @@ export interface EngagementDashboardQueryResult {
   transactionTotals: EngagementTransactionTotalRecord[];
   transactions: EngagementTransactionRecord[];
   recentSessions: EngagementRecentSessionRecord[];
+  sessions: EngagementRecentSessionRecord[];
+  appointments: EngagementAppointment[];
+  appointmentsAvailable: boolean;
+  netFlow: { value: number; unit: string; missingCount: number };
   unassignedTransactionCount: number;
 }
 

@@ -34,6 +34,7 @@ export class DailyAssessmentView extends ReadingView {
   private selectedItem: DailyNoteListItem | null = null;
   private assessment: DailyAssessmentQueryResult | null = null;
   private inspection: DailyInspection | null = null;
+  private pendingReview: DailyInspection | null = null;
   private mealInspection: MealInspection | null = null;
   private standaloneMealInspection: MealInspection | null = null;
   private loggerOutput: string | null = null;
@@ -87,7 +88,7 @@ export class DailyAssessmentView extends ReadingView {
     try {
       const today = moment().format('YYYY-MM-DD');
       const index = await this.plugin.database.dailyNoteIndex(this.plugin.settings.databasePath);
-      const items = await buildDailyNoteList(this.app, index, today, this.plugin.knownForms());
+      const items = await buildDailyNoteList(this.app, index, today, this.plugin.knownForms(), true);
       if (generation !== this.renderGeneration) return;
       this.items = items;
       if (!this.selectedDate || (!this.readOnly && !items.some((item) => item.date === this.selectedDate))) {
@@ -122,6 +123,7 @@ export class DailyAssessmentView extends ReadingView {
         this.selectedItem = { ...this.selectedItem, status: 'imported', temporalState: 'imported' };
       }
       this.inspection = null;
+      this.pendingReview = null;
       this.mealInspection = null;
       this.standaloneMealInspection = null;
       if (this.selectedItem && this.selectedItem.status !== 'imported') {
@@ -133,25 +135,22 @@ export class DailyAssessmentView extends ReadingView {
             dailyCalorieLimitKcal: this.plugin.settings.dailyCalorieLimitKcal,
             minimumProteinG: this.plugin.settings.minimumProteinG,
           };
-          this.standaloneMealInspection = await this.plugin.logger.inspectMeals({
+          const request = {
             databasePath: this.plugin.settings.databasePath,
+            noteDate: this.selectedItem.date,
+            todayDate: today,
+            fileName: this.selectedItem.fileName,
+            filePath: this.selectedItem.filePath,
             sourceText,
+            replaceExisting: true,
             nutritionThresholds: thresholds,
-          });
+            valuationLabel: this.plugin.settings.valuationUnitLabel,
+            valuationReferenceUnit: this.plugin.settings.valuationReferenceUnit,
+            sleepDayBoundaryHour: this.plugin.settings.sleepDayBoundaryHour,
+          };
           try {
-            this.inspection = await this.plugin.logger.inspectDaily({
-              databasePath: this.plugin.settings.databasePath,
-              noteDate: this.selectedItem.date,
-              todayDate: today,
-              fileName: this.selectedItem.fileName,
-              filePath: this.selectedItem.filePath,
-              sourceText,
-              replaceExisting: true,
-              nutritionThresholds: thresholds,
-              valuationLabel: this.plugin.settings.valuationUnitLabel,
-              valuationReferenceUnit: this.plugin.settings.valuationReferenceUnit,
-              sleepDayBoundaryHour: this.plugin.settings.sleepDayBoundaryHour,
-            });
+            this.standaloneMealInspection = await this.plugin.logger.inspectMeals(request);
+            this.inspection = await this.plugin.logger.inspectDaily(request);
             // The full Daily inspection stages Admin Events in its disposable
             // database before resolving foods and engagements. Its Meals result
             // is therefore authoritative for the Daily assessment preview.
@@ -160,6 +159,7 @@ export class DailyAssessmentView extends ReadingView {
             this.mealInspection = this.standaloneMealInspection;
             this.loggerOutput = error instanceof Error ? error.message : String(error);
           }
+          if (!this.inspection?.ready) this.pendingReview = await this.plugin.database.reviewDaily(request);
         }
       }
       if (generation !== this.renderGeneration) return;
@@ -183,11 +183,20 @@ export class DailyAssessmentView extends ReadingView {
     this.renderSidebar(body);
     const main = body.createEl('main', { cls: 'examined-human-daily-main' });
     if (!this.readOnly) this.renderValidation(main);
-    if (!this.readOnly && this.inspection?.errors.length) return;
-    const report = this.inspection
-      ? reportFromInspection(this.inspection)
+    const preview = this.inspection?.ready ? this.inspection : this.pendingReview;
+    const report = preview
+      ? reportFromInspection(preview)
       : reportFromAssessment(this.selectedItem.date, this.assessment);
-    if (this.inspection) report.warnings = [];
+    if (preview) {
+      report.errors = [];
+      report.warnings = [];
+      if (preview === this.pendingReview) {
+        for (const event of report.events) event.pendingReview = true;
+      }
+      main.createDiv({ cls: 'examined-human-pending-review', text: preview === this.pendingReview
+        ? 'Partial review of an unimported Daily Form. Totals use the valid rows shown below.'
+        : 'Preview of an unimported Daily Form.' });
+    }
     renderDailyAssessmentReport(this.app, main, report, {
       timeGrouping: this.timeGrouping,
       onTimeGroupingChange: (grouping) => { this.timeGrouping = grouping; },

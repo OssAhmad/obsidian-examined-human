@@ -38,7 +38,7 @@ export type DashboardServices = Pick<
   'database' | 'logger' | 'refreshViews' | 'saveSettings' | 'settings' | 'watchSourceUpdates'
 >;
 
-export type DashboardNavigationServices = DashboardServices & {
+export type DashboardNavigationServices = DashboardServices & Pick<ExaminedHumanPluginServices, 'knownForms'> & {
   openDashboard(type: DashboardViewType, newTab?: boolean): Promise<void>;
 };
 

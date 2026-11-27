@@ -1,6 +1,10 @@
 import { queryMedicalDashboardPage, queryDailyHealth, queryHealthCatalog, queryRecordsPage, queryMedicalReport, medicalImportPaths, type HealthCatalogKind } from './read-models/medical.ts';
 import { App } from 'obsidian';
 import type { Database } from 'sql.js';
+import { reviewDailyNote } from './logger/daily-note.ts';
+import type { DailyRequest } from './logger/service.ts';
+import type { PendingDailySources } from './pending-daily-sources.ts';
+import { queryWeeklyReview, type WeeklyReviewInput } from './read-models/weekly-review.ts';
 import { normalizeVaultDatabasePath } from './database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from './database-source.ts';
 import type {
@@ -10,6 +14,9 @@ import type {
 import { queryCommandCatalog, queryFoodLibrary } from './read-models/command-catalog.ts';
 import type { SessionQueryResult } from './read-models/calendar.ts';
 import { querySessions } from './read-models/calendar.ts';
+import { queryCalendarAppointments } from './read-models/appointments.ts';
+import { queryChecks } from './checks/model.ts';
+import type { CheckClock } from './checks/rules.ts';
 import type { DailyAssessmentQueryResult, DailyNoteIndexQueryResult } from './read-models/daily.ts';
 import { queryDailyAssessment, queryDailyNoteIndex } from './read-models/daily.ts';
 import type { DatabaseInspection } from './read-models/database-inspection.ts';
@@ -23,6 +30,7 @@ import { queryFinancialDashboard } from './read-models/finance.ts';
 import type { NutritionDashboardQueryResult } from './read-models/nutrition.ts';
 import { queryNutritionDashboard } from './read-models/nutrition.ts';
 import type { WeeklyAssessmentQueryResult, WeeklyPlanIndexQueryResult } from './read-models/weekly.ts';
+import { queryCommitmentEvidence, type CommitmentEvidenceInput } from './read-models/commitments.ts';
 import {
   queryWeeklyAssessment,
   queryWeeklyPlanIndex,
@@ -70,15 +78,32 @@ export class ExaminedHumanDatabase {
     endDate: string,
     todayDate: string,
     includePlanning = true,
+    pendingSources?: PendingDailySources,
   ): Promise<SessionQueryResult> {
     return this.withDatabase(
       databasePath,
-      (db) => querySessions(db, startDate, endDate, todayDate, includePlanning),
+      (db) => {
+        const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pendingSources);
+        if (includePlanning) result.events.push(...queryCalendarAppointments(db, startDate > todayDate ? startDate : todayDate, endDate));
+        return result;
+      },
     );
   }
 
   async weeklyAssessment(databasePath: string, requestedDate: string): Promise<WeeklyAssessmentQueryResult | null> {
     return this.withDatabase(databasePath, (db) => queryWeeklyAssessment(db, requestedDate));
+  }
+
+  weeklyReview(databasePath: string, input: WeeklyReviewInput) {
+    return this.withDatabase(databasePath, db => queryWeeklyReview(db, input));
+  }
+
+  checks(databasePath: string, clock: CheckClock, start: string | null, end: string, pending: PendingDailySources) {
+    return this.withDatabase(databasePath, db => queryChecks(db, clock, start, end, pending));
+  }
+
+  commitmentEvidence(databasePath: string, input: CommitmentEvidenceInput) {
+    return this.withDatabase(databasePath, db => queryCommitmentEvidence(db, input));
   }
 
   async weeklyPlanIndex(databasePath: string): Promise<WeeklyPlanIndexQueryResult> {
@@ -87,6 +112,10 @@ export class ExaminedHumanDatabase {
 
   async dailyNoteIndex(databasePath: string): Promise<DailyNoteIndexQueryResult> {
     return this.withDatabase(databasePath, queryDailyNoteIndex);
+  }
+
+  reviewDaily(request: DailyRequest) {
+    return this.withDatabase(request.databasePath, db => reviewDailyNote(db, request));
   }
 
   async dailyAssessment(
@@ -107,10 +136,11 @@ export class ExaminedHumanDatabase {
     engagementId: number | null,
     startDate: string | null,
     endDate: string,
+    options: { referenceUnit?: string; allTime?: boolean } = {},
   ): Promise<EngagementDashboardQueryResult> {
     return this.withDatabase(
       databasePath,
-      (db) => queryEngagementDashboard(db, engagementId, startDate, endDate),
+      (db) => queryEngagementDashboard(db, engagementId, startDate, endDate, options),
     );
   }
 

@@ -341,7 +341,7 @@ test('canonical-only range queries retain sessions after the supplied calendar d
   }
 });
 
-test('imported weekly sessions fill current and future calendar dates without Daily Notes', () => {
+test('stored legacy weekly sessions stay out of Calendar after grid retirement', () => {
   const db = fixture();
   try {
     addPlanningSchema(db);
@@ -362,18 +362,8 @@ test('imported weekly sessions fill current and future calendar dates without Da
     `);
 
     const result = querySessions(db, '2026-07-24', '2026-07-26', '2026-07-25');
-    assert.deepEqual(result.events.map((event) => event.id), ['weekly:41', 'weekly:42']);
-    assert.equal(result.events[0].title, 'MIT Differential Equations');
-    assert.equal(result.events[0].sourceKind, 'planned');
-    assert.equal(result.events[0].planningSource, 'weekly-plan');
-    assert.equal(result.events[0].startMinutes, 480);
-    assert.equal(result.events[0].durationMinutes, 120);
-    assert.deepEqual(result.dayStates['2026-07-25'], {
-      source: 'planned',
-      lifecycleState: 'weekly-plan',
-      overdue: false,
-      message: 'Imported Weekly Form 2026-W30.md supplies this date directly; no Daily Note is required.',
-    });
+    assert.deepEqual(result.events, []);
+    assert.equal(result.dayStates['2026-07-25'], undefined);
     assert.equal(result.dayStates['2026-07-24'], undefined);
     assert.deepEqual(
       querySessions(db, '2026-07-25', '2026-07-26', '2026-07-25', false).events,
@@ -384,7 +374,7 @@ test('imported weekly sessions fill current and future calendar dates without Da
   }
 });
 
-test('today merges non-conflicting Daily and Weekly sessions while future uses Weekly only', () => {
+test('today renders the Daily projection without legacy Weekly slots', () => {
   const db = fixture();
   try {
     addPlanningSchema(db);
@@ -413,12 +403,10 @@ test('today merges non-conflicting Daily and Weekly sessions while future uses W
     `);
 
     const result = querySessions(db, '2026-07-22', '2026-07-23', '2026-07-22');
-    assert.deepEqual(result.events.map((event) => event.id), ['weekly:41', 'planned:30', 'weekly:42']);
-    assert.equal(result.events[0].planningSource, 'weekly-plan');
-    assert.equal(result.events[1].planningSource, 'daily-note');
-    assert.equal(result.events[2].planningSource, 'weekly-plan');
+    assert.deepEqual(result.events.map((event) => event.id), ['planned:30']);
+    assert.equal(result.events[0].planningSource, 'daily-note');
     assert.equal(result.dayStates['2026-07-22'].lifecycleState, 'planned');
-    assert.equal(result.dayStates['2026-07-23'].lifecycleState, 'weekly-plan');
+    assert.equal(result.dayStates['2026-07-23'], undefined);
   } finally {
     db.close();
   }

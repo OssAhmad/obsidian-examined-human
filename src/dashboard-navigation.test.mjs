@@ -1,13 +1,14 @@
 import '../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-const { Platform } = await import('obsidian');
+const { Modal, Platform, TFile } = await import('obsidian');
 const { DASHBOARDS, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, navigateToDashboard, opensDashboardInNewTab } = await import('./dashboard-navigation.ts');
 const { DashboardSidebarView } = await import('./DashboardSidebarView.ts');
 const { default: ExaminedHumanPlugin } = await import('./main.ts');
 const { TimelineView } = await import('./TimelineView.ts');
 const { DailyAssessmentView } = await import('./DailyAssessmentView.ts');
 const { WeeklyAssessmentView } = await import('./WeeklyAssessmentView.ts');
+const { CommitmentsView } = await import('./CommitmentsView.ts');
 const { EngagementDashboardView } = await import('./EngagementDashboardView.ts');
 const { FinancialDashboardView } = await import('./FinancialDashboardView.ts');
 const { NutritionDashboardView } = await import('./NutritionDashboardView.ts');
@@ -38,11 +39,16 @@ function fixture(type = 'examined-human') {
     async revealLeaf(leaf) { recent = leaf; events.get('active-leaf-change')?.(); },
     rightSplit: { collapse() { this.collapsed = true; } },
   };
-  return { workspace, leaves, events, current: () => recent };
+  const app = {
+    workspace,
+    vault: { getMarkdownFiles: () => [] },
+    metadataCache: { on: () => ({}), getFileCache: () => null },
+  };
+  return { app, workspace, leaves, events, current: () => recent };
 }
 
 test('sidebar dashboard IDs match every registered dashboard, including Medical', () => {
-  const types = [TimelineView, DailyAssessmentView, WeeklyAssessmentView, EngagementDashboardView,
+  const types = [TimelineView, DailyAssessmentView, WeeklyAssessmentView, CommitmentsView, EngagementDashboardView,
     FinancialDashboardView, NutritionDashboardView, ExerciseDashboardView, MedicalDashboardView, CommandCenterView];
   assert.deepEqual(DASHBOARDS.map(d => d.viewType), types.map(Type => new Type({ app: {} }, {}).getViewType()));
   assert.equal(new Set(DASHBOARDS.map(d => d.viewType)).size, types.length);
@@ -91,6 +97,7 @@ test('existing command entry points open fresh tabs and mobile navigation closes
   const { workspace, leaves } = fixture();
   const plugin = new ExaminedHumanPlugin({ workspace });
   const methods = ['activateView', 'activateDailyAssessmentView', 'activateWeeklyAssessmentView',
+    'activateCommitmentsView',
     'activateEngagementDashboardView', 'activateFinancialDashboardView', 'activateNutritionDashboardView',
     'activateExerciseDashboardView', 'activateMedicalDashboardView', 'activateCommandCenterView'];
   for (const [index, method] of methods.entries()) {
@@ -145,16 +152,17 @@ test('overlapping sidebar creation and rapid dashboard selections do not create 
 
 test('sidebar keeps navigation usable on a missing database and offers a separate-tab action on every row', async () => {
   globalThis.window = { requestAnimationFrame: callback => callback() };
-  const { workspace } = fixture();
+  const { app } = fixture();
   const opened = [];
   const services = {
     settings: { databasePath: 'missing.db' },
     database: { async dashboardOverview() { throw new Error('missing'); } },
     watchSourceUpdates() { return () => {}; },
     async refreshViews() {},
+    knownForms: () => [],
     async openDashboard(...args) { opened.push(args); },
   };
-  const view = new DashboardSidebarView({ app: { workspace } }, services);
+  const view = new DashboardSidebarView({ app }, services);
   view.registerEvent = () => {};
   await view.onOpen();
   assert.match(view.contentEl.text(), /Activity summary unavailable/);
@@ -174,15 +182,15 @@ test('sidebar keeps navigation usable on a missing database and offers a separat
 
 test('sidebar summary uses recorded data, formatted as hh:mm, and background updates retain its content', async () => {
   globalThis.window = { requestAnimationFrame: callback => callback() };
-  const { workspace } = fixture();
+  const { app } = fixture();
   let updated;
   const services = {
     settings: { databasePath: 'EH.db' },
     database: { async dashboardOverview() { return { totalMinutes: 150, sessionCount: 3, engagementCount: 2, recordedDays: 1 }; } },
     watchSourceUpdates(callback) { updated = callback; return () => { updated = null; }; },
-    async refreshViews() {}, async openDashboard() {},
+    async refreshViews() {}, async openDashboard() {}, knownForms: () => [],
   };
-  const view = new DashboardSidebarView({ app: { workspace } }, services);
+  const view = new DashboardSidebarView({ app }, services);
   view.registerEvent = () => {};
   await view.onOpen();
   assert.match(view.contentEl.text(), /02:30/);
@@ -193,4 +201,37 @@ test('sidebar summary uses recorded data, formatted as hh:mm, and background upd
   assert.match(view.containerEl.text(), /Updated data available/);
   await view.onClose();
   assert.equal(updated, null);
+});
+
+test('check cards render above the folded dashboard links and inside Commitments', async () => {
+  globalThis.window = { requestAnimationFrame: callback => callback(), setInterval: () => 1, clearInterval() {} };
+  const { app } = fixture();
+  const card = {
+    id: 1, commitmentId: 1, commitment: 'Morning routine', name: 'Daily walk', path: 'Walk.md',
+    engagementNames: ['Walk'], type: 'exercise', start: '2026-08-22', cadence: 'daily', end: null, rule: { kind: 'manual' },
+    periods: [{ start: '2026-08-22', end: '2026-08-22', state: 'passed', observed: 1, draft: false, recorded: true }],
+  };
+  const services = {
+    settings: { databasePath: 'EH.db', sessionColors: {} },
+    database: {
+      async dashboardOverview() { return { totalMinutes: 0, sessionCount: 0, engagementCount: 0, recordedDays: 0 }; },
+      async checks() { return { available: true, cards: [card] }; },
+    },
+    watchSourceUpdates() { return () => {}; },
+    knownForms: () => [],
+  };
+  for (const Type of [DashboardSidebarView, CommitmentsView]) {
+    const view = new Type({ app }, services);
+    view.registerEvent = () => {};
+    await view.onOpen();
+    assert.match(view.contentEl.text(), /Daily walk/);
+    if (Type === DashboardSidebarView) {
+      assert.match(view.contentEl.text(), /Checks[\s\S]*Daily walk[\s\S]*Dashboards/);
+      assert.equal(view.contentEl.all().find(el => el.tag === 'details').open, false);
+    } else {
+      assert.match(view.contentEl.text(), /Current streak 1 day/);
+      assert(view.contentEl.all().some(el => el.attributes['data-state'] === 'passed'));
+    }
+    await view.onClose();
+  }
 });

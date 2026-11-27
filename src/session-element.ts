@@ -23,6 +23,8 @@ export function createSessionElement(
   element.className = [
     'examined-human-event',
     event.dataWarning ? 'examined-human-event--warning' : '',
+    event.pendingReview ? 'examined-human-event--pending-review' : '',
+    event.planningSource === 'appointment' ? 'examined-human-event--appointment' : '',
     vertical.stacked ? 'examined-human-event--stacked' : '',
   ].filter(Boolean).join(' ');
   element.type = 'button';
@@ -31,7 +33,8 @@ export function createSessionElement(
   element.style.left = `calc(${overlapColumn * 100 / overlapCount}% + 2px)`;
   element.style.width = `calc(${100 / overlapCount}% - 4px)`;
   element.style.setProperty('--examined-human-event-color', colorForSession(event, sessionColors));
-  const plannedSourceLabel = event.planningSource === 'weekly-plan'
+  const plannedSourceLabel = event.planningSource === 'appointment' ? 'appointment'
+    : event.pendingReview ? 'unimported Daily Form session' : event.planningSource === 'weekly-plan'
     ? 'imported weekly plan session'
     : 'planned journal session';
   const sourceLabel = event.sourceKind === 'planned' ? `, ${plannedSourceLabel}` : '';
@@ -51,9 +54,9 @@ export function createSessionElement(
     `${formatTimeOfDay(event.startMinutes)}–${formatTimeOfDay(event.endMinutes)} · ${formatMinutesAsClock(event.durationMinutes)}`,
   ];
   if (event.sourceKind === 'planned') {
-    tooltipLines.push(event.planningSource === 'weekly-plan'
-      ? 'Source: imported Weekly Form'
-      : 'Source: planned journal note');
+    tooltipLines.push(event.planningSource === 'appointment' ? 'Source: engagement appointment'
+      : event.pendingReview ? 'Source: unimported Daily Form'
+      : event.planningSource === 'weekly-plan' ? 'Source: imported Weekly Form' : 'Source: planned journal note');
   }
   if (event.timeEstimated) tooltipLines.push('Time is an estimated display slot.');
   if (event.dataWarning) tooltipLines.push(event.dataWarning);

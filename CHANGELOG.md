@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Planned scope for 0.9.9 is tracked in the [roadmap](docs/ROADMAP.md).
+
 ## [0.9.8] - 2026-10-29
 
 ### Added

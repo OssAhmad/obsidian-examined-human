@@ -1,6 +1,7 @@
 import type { Database, SqlValue } from 'sql.js';
 import { assertValuationHistorySchema, lastInsertId, queryRows } from './database-utils.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
+import { rowError, type RowLocation } from '../forms/row-diagnostics.ts';
 
 export { normalizeValuationUnit } from '../domain/valuation.ts';
 
@@ -18,21 +19,22 @@ export interface ValuationRateSource {
   sourceChecksum: string;
 }
 
-export function parseValuationRateEntries(lines: string[], errors: string[]): ParsedValuationRate[] {
+export function parseValuationRateEntries(lines: string[], errors: string[], locations: RowLocation[] = []): ParsedValuationRate[] {
   const units = new Set<string>();
   return lines.map((line, index) => {
     const ordinal = index + 1;
+    const reject = (message: string) => errors.push(rowError(locations[index], message));
     const parts = line.split('|').map((part) => part.trim());
     if (parts.length !== 2) {
-      errors.push(`Invalid Valuation Rate #${ordinal} '${line}'; expected unit | positive value.`);
+      reject(`Invalid Valuation Rate #${ordinal} '${line}'; expected unit | positive value.`);
     }
     const unitLabel = parts[0] ?? '';
     const unitKey = normalizeValuationUnit(unitLabel);
-    if (!unitKey || /[|\r\n]/.test(unitLabel)) errors.push(`Valuation Rate #${ordinal} unit is empty or invalid.`);
-    if (units.has(unitKey)) errors.push(`Valuation Rates duplicate unit '${unitLabel}'. Use only one normalized unit per date.`);
+    if (!unitKey || /[|\r\n]/.test(unitLabel)) reject(`Valuation Rate #${ordinal} unit is empty or invalid.`);
+    if (units.has(unitKey)) reject(`Valuation Rates duplicate unit '${unitLabel}'. Use only one normalized unit per date.`);
     units.add(unitKey);
     const value = Number(parts[1]);
-    if (!Number.isFinite(value) || value <= 0) errors.push(`Valuation Rate #${ordinal} value must be a positive number.`);
+    if (!Number.isFinite(value) || value <= 0) reject(`Valuation Rate #${ordinal} value must be a positive number.`);
     return { ordinal, unitKey, unitLabel: unitLabel.trim().replace(/\s+/g, ' '), value };
   });
 }

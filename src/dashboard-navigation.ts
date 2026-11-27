@@ -1,6 +1,7 @@
 import type { Workspace, WorkspaceLeaf } from 'obsidian';
 
 export const DASHBOARD_SIDEBAR_VIEW_TYPE = 'examined-human-dashboard-sidebar';
+export const COMMITMENTS_VIEW_TYPE = 'examined-human-commitments';
 export const STOA_ICON = 'examined-human-stoa';
 export const STOA_ICON_SVG = '<path d="M12 32 50 12 88 32H12ZM17 39h66M12 88h76M17 79h66M24 43v30m17-30v30m18-30v30m17-30v30" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>';
 
@@ -8,6 +9,7 @@ export const DASHBOARDS = [
   { viewType: 'examined-human', label: 'Calendar', icon: 'calendar-clock', color: 'calendar' },
   { viewType: 'examined-human-daily-assessment', label: 'Daily Assessment', icon: 'sun', color: 'daily' },
   { viewType: 'examined-human-weekly-assessment', label: 'Weekly Assessment', icon: 'calendar-range', color: 'weekly' },
+  { viewType: COMMITMENTS_VIEW_TYPE, label: 'Commitments', icon: 'list-checks', color: 'commitments' },
   { viewType: 'examined-human-engagement-dashboard', label: 'Engagements', icon: 'target', color: 'engagements' },
   { viewType: 'examined-human-financial-dashboard', label: 'Finance', icon: 'wallet', color: 'finance' },
   { viewType: 'examined-human-nutrition-dashboard', label: 'Nutrition', icon: 'utensils', color: 'nutrition' },

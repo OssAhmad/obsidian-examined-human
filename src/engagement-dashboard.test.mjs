@@ -137,9 +137,27 @@ test('engagement dashboard keeps period metrics and lifetime milestones distinct
     ]);
     assert.equal(result.unassignedTransactionCount, 1);
     assert.deepEqual(result.recentSessions.map((session) => session.id), [3, 2]);
+    assert.deepEqual(result.sessions.map((session) => session.id), [2, 3]);
+    assert.deepEqual(result.netFlow, { value: 80, unit: 'USD', missingCount: 1 });
+    assert.equal(result.appointmentsAvailable, false, 'older databases retain engagement reports');
   } finally {
     db.close();
   }
+});
+
+test('net flow converts at the most recent rate on or before each transaction', () => {
+  const db = fixture();
+  try {
+    db.run(`
+      CREATE TABLE valuation_rate_sets (id INTEGER PRIMARY KEY, rate_date TEXT);
+      CREATE TABLE valuation_rates (id INTEGER PRIMARY KEY, rate_set_id INTEGER, unit_key TEXT, value REAL);
+      INSERT INTO valuation_rate_sets VALUES (1, '2026-07-01'), (2, '2026-07-05');
+      INSERT INTO valuation_rates VALUES (1, 1, 'EUR', 1.2), (2, 2, 'EUR', 1.6);
+    `);
+    const result = queryEngagementDashboard(db, 1, '2026-07-01', '2026-07-31');
+    assert.deepEqual(result.netFlow, { value: 68, unit: 'USD', missingCount: 0 });
+    assert.deepEqual(result.transactionTotals.map(record => record.net), [-10, 80]);
+  } finally { db.close(); }
 });
 
 test('engagement dashboard falls back to the highest-priority engagement', () => {

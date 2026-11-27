@@ -7,13 +7,15 @@ export interface StageCommandsOptions {
   plugin: NoteStagingServices;
   commands: string[];
   preferredTarget?: DailyNoteListItem | null;
+  latestTargetDate?: string;
 }
 
 export async function chooseUnimportedDailyNote(
   plugin: NoteStagingServices,
   preferredTarget: DailyNoteListItem | null | undefined,
+  latestDate?: string,
 ): Promise<DailyNoteListItem | null> {
-  if (preferredTarget && preferredTarget.status !== 'imported') return preferredTarget;
+  if (preferredTarget && preferredTarget.status !== 'imported' && (!latestDate || preferredTarget.date <= latestDate)) return preferredTarget;
   const today = moment().format('YYYY-MM-DD');
   const index = await plugin.database.dailyNoteIndex(plugin.settings.databasePath);
   const candidates = (await buildDailyNoteList(
@@ -21,9 +23,10 @@ export async function chooseUnimportedDailyNote(
     index,
     today,
     plugin.knownForms(),
-  )).filter((item) => item.status !== 'imported');
+  )).filter((item) => item.status !== 'imported' && (!latestDate || item.date <= latestDate));
   if (candidates.length === 0) {
-    new Notice('There are no unimported EH Daily Notes available to receive this command.');
+    new Notice(latestDate ? `Use an unimported EH Daily Form dated ${latestDate} or earlier.`
+      : 'There are no unimported EH Daily Notes available to receive this command.');
     return null;
   }
   if (candidates.length === 1) return candidates[0];
@@ -33,7 +36,7 @@ export async function chooseUnimportedDailyNote(
 export async function stageAdminCommands(options: StageCommandsOptions): Promise<DailyNoteListItem | null> {
   const commands = options.commands.map((command) => command.trim()).filter(Boolean);
   if (commands.length === 0) throw new Error('No Admin Event commands were supplied.');
-  const target = await chooseUnimportedDailyNote(options.plugin, options.preferredTarget);
+  const target = await chooseUnimportedDailyNote(options.plugin, options.preferredTarget, options.latestTargetDate);
   if (!target) return null;
   const file = options.plugin.app.vault.getAbstractFileByPath(target.filePath);
   if (!(file instanceof TFile)) throw new Error(`Daily Note not found: ${target.filePath}`);

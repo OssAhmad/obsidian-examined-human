@@ -2,28 +2,57 @@ import type { Database } from 'sql.js';
 import { dailyFormSections } from '../forms/form-document.ts';
 import { assertMedicalSchema, hasMedicalSchema } from '../read-models/medical.ts';
 import { healthSection, healthFields, resolveHealth } from './medical.ts';
+import { rowError, type RowDiagnostics, type RowLocation } from '../forms/row-diagnostics.ts';
 
-export function inspectDailyHealth(db: Database, body: string) {
-  const sections = dailyFormSections(body);
-  if (sections.has('medication') || sections.has('symptoms')) assertMedicalSchema(db);
-  const medication = healthSection(sections.get('medication')?.content);
-  const symptoms = healthSection(sections.get('symptoms')?.content);
+export function inspectDailyHealth(db: Database, body: string, reviewErrors?: string[], diagnostics?: RowDiagnostics) {
+  const sections = dailyFormSections(body, diagnostics ? [] : reviewErrors);
+  const tryRead = <T>(read: () => T, location?: RowLocation): T | undefined => {
+    try {
+      return read();
+    } catch (error) {
+      if (!reviewErrors) throw error;
+      reviewErrors.push(rowError(location, error instanceof Error ? error.message : String(error)));
+      return undefined;
+    }
+  };
+  const hasSections = sections.has('medication') || sections.has('symptoms');
+  const schemaReady = !hasSections || tryRead(() => {
+    assertMedicalSchema(db);
+    return true;
+  });
+  const readSection = (name: string) => {
+    const section = sections.get(name);
+    if (!schemaReady) return undefined;
+    const rows = diagnostics?.entries(section);
+    const result = tryRead(() => healthSection(section?.content), section && diagnostics?.line(section.name, section.headingStart));
+    if (result || !rows) return result;
+    // When 'none' conflicts with entries, still validate the independent rows.
+    return { state: 'recorded' as const, lines: rows.map(row => row.text.trim()) };
+  };
+  const medication = readSection('medication');
+  const symptoms = readSection('symptoms');
+  const medicationRows = diagnostics?.entries(sections.get('medication'));
+  const symptomRows = diagnostics?.entries(sections.get('symptoms'));
   function time(value: string): string {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new Error(`Health time must be HH:mm: ${value}`);
     return value;
   }
-  const intakes = medication.lines.map(line => {
+  const intakes = (medication?.lines ?? []).map((line, index) => tryRead(() => {
     const [rawTime, name, rawAmount, notes] = healthFields(line, 4);
     const medication = resolveHealth(db, 'medication', name);
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(rawAmount) || !Number.isFinite(Number(rawAmount)) || Number(rawAmount) <= 0) throw new Error('Medication amount must be a positive number in its canonical dose unit.');
     return { time: time(rawTime), medicationId: medication.id, name: medication.name, amount: Number(rawAmount), unit: medication.unit, notes };
-  });
-  const occurrences = symptoms.lines.map(line => {
+  }, medicationRows?.[index])).filter(row => row !== undefined);
+  const occurrences = (symptoms?.lines ?? []).map((line, index) => tryRead(() => {
     const [rawTime, name, notes] = healthFields(line, 3);
     const symptom = resolveHealth(db, 'symptom', name);
     return { time: time(rawTime), symptomId: symptom.id, name: symptom.name, notes };
-  });
-  return { medicationState: medication.state, symptomsState: symptoms.state, intakes, occurrences };
+  }, symptomRows?.[index])).filter(row => row !== undefined);
+  return {
+    medicationState: intakes.length ? 'recorded' as const : medication?.state === 'none' ? 'none' as const : 'unrecorded' as const,
+    symptomsState: occurrences.length ? 'recorded' as const : symptoms?.state === 'none' ? 'none' as const : 'unrecorded' as const,
+    intakes, occurrences,
+  };
 }
 export type DailyHealth = ReturnType<typeof inspectDailyHealth>;
 export function writeDailyHealth(db: Database, date: string, health: DailyHealth): void {

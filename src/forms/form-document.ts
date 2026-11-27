@@ -109,22 +109,46 @@ export function formSections(body: string, level = 5): Map<string, FormSection> 
 
 /** Resolve current grouped Daily sections and older flat forms to the same
  * leaf names, keeping absolute offsets for safe note staging. */
-export function dailyFormSections(body: string): Map<string, FormSection> {
+export function dailyFormSections(body: string, reviewErrors?: string[]): Map<string, FormSection> {
   const roots = formSections(body);
+  const reject = (message: string): void => {
+    if (!reviewErrors) throw new Error(message);
+    reviewErrors.push(message);
+  };
   const headings = [...body.matchAll(/^#####(?!#)[ \t]+(.+?)[ \t]*$/gm)].map(h => h[1].trim().toLowerCase());
-  if (new Set(headings).size !== headings.length) throw new Error('Daily Form has duplicate sections. Keep each section once.');
+  const repeated = (names: string[]): Set<string> => {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const name of names) {
+      if (seen.has(name)) duplicates.add(name);
+      seen.add(name);
+    }
+    return duplicates;
+  };
+  const duplicateRoots = repeated(headings);
+  if (duplicateRoots.size > 0) reject('Daily Form has duplicate sections. Keep each section once.');
+  for (const name of duplicateRoots) roots.delete(name);
   const result = new Map(roots);
   const groups = { medical: ['medication', 'symptoms'], financial: ['transactions', 'valuation rates'] };
   for (const [name, allowed] of Object.entries(groups)) {
     const parent = roots.get(name);
     if (!parent) continue;
     const childHeadings = [...parent.content.matchAll(/^######(?!#)[ \t]+(.+?)[ \t]*$/gm)].map(h => h[1].trim().toLowerCase());
-    if (new Set(childHeadings).size !== childHeadings.length) throw new Error(`${parent.name} has duplicate subsections.`);
+    const duplicateChildren = repeated(childHeadings);
+    if (duplicateChildren.size > 0) reject(`${parent.name} has duplicate subsections.`);
     const preface = parent.content.split(/^######(?!#)[ \t]+/m)[0];
-    if (findEntriesMarker(preface)) throw new Error(`${parent.name} entries belong under its named subsections, not the parent heading.`);
+    if (findEntriesMarker(preface)) reject(`${parent.name} entries belong under its named subsections, not the parent heading.`);
     for (const [key, child] of formSections(parent.content, 6)) {
-      if (!allowed.includes(key)) throw new Error(`Unknown ${parent.name} subsection '${child.name}'.`);
-      if (result.has(key)) throw new Error(`Duplicate Daily section '${child.name}': use either the grouped subsection or its older flat heading.`);
+      if (!allowed.includes(key)) {
+        reject(`Unknown ${parent.name} subsection '${child.name}'.`);
+        continue;
+      }
+      if (result.has(key)) {
+        reject(`Duplicate Daily section '${child.name}': use either the grouped subsection or its older flat heading.`);
+        result.delete(key);
+        continue;
+      }
+      if (duplicateRoots.has(key) || duplicateChildren.has(key)) continue;
       result.set(key, { ...child, headingStart: child.headingStart + parent.contentStart,
         contentStart: child.contentStart + parent.contentStart, contentEnd: child.contentEnd + parent.contentStart });
     }

@@ -256,13 +256,9 @@ If automatic cleanup removed the source form, restore it from your note history 
 
 ### Weekly Forms
 
-A Weekly Form covers exactly seven days. It holds a direction, commitments, and a planning grid. Import it with **Examined Human: Import Weekly Form from Active File** or from **Weekly Assessment**.
+A Weekly Form covers exactly seven days. It records direction and **Expected time per engagement**. Use `hours | engagement | goal` rows. Import it through **Import Weekly Form from Active File** or **Weekly Assessment**. Importing the same starting date updates its expected-time entries. Historical forms with a **Commitments** heading remain readable.
 
-Importing records the weekly plan, and its current or future sessions appear directly in the Calendar dashboard even when no Daily Notes have been created yet. The latest imported version of that week is the one the calendar uses.
-
-**Sync week** is a separate, optional action that can copy current and future planned sessions into empty Daily Form Sessions sections. Use it only when you want those rows materialized in the notes; existing occupied sections are not silently overwritten.
-
-Importing the same starting date again updates that week. Planned sessions remain intentions; completed time comes from historical Daily Forms.
+Use **Commitments** to plan recurring checks. Schedule specific events as [appointments](#appointments).
 
 ### Budget Forms
 
@@ -481,13 +477,13 @@ Each dashboard has a simple Lucide line icon and a colored selection accent. Sel
 
 To open an additional tab, **Ctrl-click** on Windows/Linux or **Cmd-click** on macOS, middle-click, or use the **↗ button** beside the dashboard name. The same ↗ button is always available on mobile. The mobile sidebar closes after a selection so you can see the dashboard.
 
-The small summary above the list shows recorded time as `hh:mm`, the number of sessions and participating engagements, and recorded days across all history through today. It counts canonical session records; planned sessions are excluded. Background changes show an update notice until you refresh. The refresh button rereads the selected database and refreshes all open EH views.
+Open **Dashboards** below the checks to see the navigation list and the all-time summary of recorded time, sessions, engagements, and days. Background changes show an update notice. The refresh button rereads the selected database and refreshes all open EH views.
 
 Dashboard commands remain available in the Obsidian command palette, prefixed with `Examined Human:`. Each dashboard-opening command opens a separate tab, even when that dashboard is already open.
 
 ### Calendar dashboard
 
-The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. Past days use canonical imported sessions. Future days use only sessions stored from the latest imported Weekly Form, so future Daily Notes cannot accidentally change the plan. Today combines the eligible Daily Form (or today's canonical import) with the Weekly Form: Daily intervals win conflicts, while non-overlapping Weekly sessions remain visible. Click a session for its exact time, duration, type, notes, exercise details, milestones, and any data-quality warning.
+The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. Today and past dates can show valid sessions from a discovered, unimported Daily Form. These dates are marked in red as **Unimported**. Dates with stored sessions or an import receipt use the stored day. Future dates show timed engagement appointments. Today can show appointments as well as Daily Form sessions. Click a session for its exact time, duration, type, notes, and available details.
 
 Use it to answer: **When did I spend time, and what did I spend it on?**
 
@@ -499,7 +495,7 @@ On wider desktop panes, the day timeline uses the Calendar's configured desktop 
 
 The time chart can switch between **Time by engagement** and **Time by session type**, both here and in the active-file import preview. Session-type grouping uses the explicit session type, falling back to the engagement type when blank. Related types are combined: academic/course/certification/exam time becomes Study; career/startup time becomes Work; authorship/article/book/speech time becomes Writing; fitness becomes Exercise; relationship becomes Social; and Chore joins Maintenance. Reading, Research, Thinking, Practice, Meditation, and Leisure stay separate. An engagement named exactly Sleep always has its own Sleep category. This changes only the chart, not stored records or the inferred daily activity flags; totals use `hh:mm`.
 
-Daily Assessment lists discovered forms and imported days, newest first. It previews and validates Daily Forms, imports past dates or today, offers explicit full-day reimport for imported dates, refuses future dates, and displays the same report used by the active-file import command. That report includes manual and inferred metrics, the session calendar, foods with nutrient totals, transactions with unit totals and valued net flow, exercise sets, and notes. Hard validation errors hide the report and expose the available resolution actions first.
+Daily Assessment lists discovered forms and imported days, newest first. It previews and validates Daily Forms, imports past dates or today, and offers explicit full-day reimport for imported dates. A form that fails validation can still show a partial assessment of valid rows and metrics. The import error log lists blockers and offers any available resolution actions. Import and reimport confirmations still require the complete strict validation.
 
 When a form refers to an unknown engagement, food, exercise, or account, Daily Assessment can help stage the missing canonical record or alias into that unimported note. Revalidate after staging.
 
@@ -507,13 +503,60 @@ Use it to answer: **Is this day ready to import, and what exactly happened that 
 
 ### Weekly Assessment
 
-Weekly Assessment shows the week's direction, commitments, planned sessions, actual time by engagement, and planned-versus-actual differences. For current and future weeks, it can preview and sync the planning grid into empty Daily Form Sessions sections.
+Weekly Assessment compares expected and actual time per engagement. It also shows the week’s direction and finance briefing. It includes valid rows from unimported Daily Forms through today and labels that time separately. An imported day takes precedence over its draft. Select a week by date to review activity even before adding a Weekly Form.
 
-Use it to answer: **What did I intend to do this week, and where did the week actually go?**
+### Commitments and checks
+
+A **commitment** links one Markdown note to one or more engagements. A **check** is a recurring rule in the note. Each scheduled period has a **result**. The first linked engagement supplies the type and color. Enable the tables in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**.
+
+Create a Markdown note with an `#### EH Checks` heading and write one rule on each line. The next heading of level four or higher ends the section. Use **Commitments → Link commitment note** to register the note by its vault-relative path, then enter the linked engagement names or aliases. After editing the note, use **Update rules** on its commitment to review and activate the new definitions. The earlier Markdown prototype can be linked this way after adding an EH Checks section.
+
+```md
+#### EH Checks
+Study | daily | 2026-11-21 | | minutes >= 60 @ 12:00-20:00
+Read more | weekly | 2026-11-21 | | sessions >= 3
+Retreat | daily | 2026-11-23 | 2026-11-29 | minutes >= 420
+Snack budget | daily | 2026-11-21 | | spend TOMAN < 500
+Medication log | daily | 2026-11-21 | | medication Example tablet >= 1 @ 06:00-10:00 + 18:00-22:00
+Reflect | monthly | 2026-11-21 | | manual
+#### END
+```
+
+Each row contains a name, cadence, start date, optional end date, and rule. Cadences are `daily`, `weekly` (Saturday–Friday), `monthly`, `seasonal` (calendar quarters), and `yearly` (calendar years). Dates are inclusive. A time window applies each day in a period and closes on the last day. `>=` means at least and `>` means strictly more. Spending uses gross outflows linked to the commitment's engagements in the stated account currency. Medication rules count logged intake rows for the named catalog entry. A rule with multiple medication windows requires its target in each window.
+
+The sidebar shows **Checks** by date with progress bars and manual checkoffs. Open **Dashboards** beneath the cards to see the dashboard links. **Commitments** shows a heatmap and streaks for open-ended checks, or pass/fail and totals for bounded runs. Draft facts contribute to the visible progress and carry a draft label. Imported days take precedence, including an imported day with zero relevant records.
+
+Confirmed Daily imports reconcile affected automatic results. Manual checkoffs save directly when clicked. Use **Record results** to review and save eligible outcomes from existing imports, including checks whose windows closed after the latest import. An updated rule or engagement list has a separate result history.
+
+### Inline assessment reports
+
+Use a fenced `eh-report` block in any note. Daily reports accept a date. Weekly reports accept a date within the week or an ISO week number. The ISO week form uses the Saturday in that week to select the EH reporting week.
+
+```eh-report
+daily 2026-11-24
+```
+
+```eh-report
+weekly 2026-W36
+```
+
+These blocks render the Daily or Weekly Assessment with the same source precedence as the dashboards. Each block has a **Refresh** control.
 
 ### Engagement Dashboard
 
-The Engagement Dashboard brings everything about one engagement together. Search by its canonical name or an alias, choose a date range, and review its status, dates, session time, activity trend, session types, recent sessions, lifetime milestones, linked financial totals, and transaction ledger.
+Search for a canonical engagement name or alias in the toolbar. Choose **Past days**, **All time**, or **Custom dates**. The activity heatmap uses the engagement type color from Settings and scales it to the selected engagement's activity. Hover or select a square for the logged time, and switch between **Day** and **Week** at the top of the card. All-time heatmaps use the latest 385 days when the engagement has over two years of logs.
+
+The milestone timeline follows the selected range. Open a milestone for its notes, measurements, and owner session. The **Sessions** list starts in chronological order and supports grouping by session type and sorting by duration.
+
+The **Transactions** ledger shows every linked transaction in the selected period and totals by native currency. **Net Flow** converts each amount into the configured reference currency using the latest rate on or before its transaction date. The card reports transactions with missing conversion rates.
+
+#### Appointments
+
+For an existing database, open **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** and confirm **Back up and update** to enable appointments. In **Command Center → Engagements**, select the engagement and choose **Stage appointment**. Enter a date and optionally both times, choose an unimported Daily Form dated on or before the appointment, then import that Daily Form.
+
+To write the Admin Event directly, use `APPOINTMENT_CREATE | Linear Algebra | 2026-12-12 | 09:00 | 10:30` or `APPOINTMENT_CREATE | Linear Algebra | 2026-12-12` for an appointment with no time. The Engagement Dashboard lists appointments in its selected range, and **All time** includes future appointments. **Due soon** covers today and the following seven days. Calendar shows imported timed appointments at their specified hours from today onward. Use the **Sessions** list to see what actually happened.
+
+Appointment commands are durable Admin Events. The existing full-day reimport requires an empty Admin Events section and retains previously created appointments.
 
 Use it to answer: **What is the complete story of this project, relationship, practice, course, or goal?**
 
@@ -594,7 +637,7 @@ A full Daily Form may create the missing record or alias under Admin Events and 
 
 ### A typeless session is rejected or missing from the Calendar
 
-Use three fields for an ordinary session: `interval | engagement | notes`. Use four fields only when you need an explicit session type: `interval | type | engagement | notes`. Typeless sessions inherit the engagement type for calendar color. The older blank-type form, `interval | | engagement | notes`, is also accepted. Weekly planning-grid cells use semicolons and still reserve their first position for an optional type: `; engagement ; notes`.
+Use three fields for an ordinary session: `interval | engagement | notes`. Use four fields only when you need an explicit session type: `interval | type | engagement | notes`. Typeless sessions inherit the engagement type for calendar color. The older blank-type form, `interval | | engagement | notes`, is also accepted.
 
 ### A future Daily Form will not import
 

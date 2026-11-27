@@ -1,4 +1,5 @@
 import { findEntriesMarker, findFormSection } from '../forms/form-document.ts';
+import { rowError, type RowDiagnostics } from '../forms/row-diagnostics.ts';
 
 export const MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snacks'] as const;
 export const COUNTED_MEAL_TYPES = ['breakfast', 'lunch', 'dinner'] as const;
@@ -109,7 +110,7 @@ function parseAmountG(raw: string): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
-function parseMealItems(db: Database, segment: string, type: MealType, errors: string[]): ParsedMealItem[] {
+function parseMealItems(db: Database, segment: string, type: MealType, errors: string[], diagnostics?: RowDiagnostics, offset = 0): ParsedMealItem[] {
   const marker = findEntriesMarker(segment);
   if (!marker) {
     errors.push(`${type} is missing its ENTRIES: marker.`);
@@ -117,27 +118,32 @@ function parseMealItems(db: Database, segment: string, type: MealType, errors: s
   }
 
   const items: ParsedMealItem[] = [];
-  for (const originalLine of segment.slice(marker.end).split(/\r?\n/)) {
+  const firstLine = diagnostics?.line(type, offset + marker.end).line;
+  for (const [index, originalLine] of segment.slice(marker.end).split(/\r?\n/).entries()) {
     const line = originalLine.trim().replace(/^[-*]\s+/, '');
     if (!line) continue;
+    const reject = (message: string) => errors.push(rowError(
+      firstLine == null ? undefined : { line: firstLine + index, section: type, text: originalLine },
+      message,
+    ));
     const fields = line.split('|').map((field) => field.trim());
     if (fields.length !== 2) {
-      errors.push(`${type} row "${line}" must use food | amount_g.`);
+      reject(`${type} row "${line}" must use food | amount_g.`);
       continue;
     }
     const [foodRaw, amountRaw] = fields;
     if (!foodRaw) {
-      errors.push(`${type} contains a food row with an empty food name.`);
+      reject(`${type} contains a food row with an empty food name.`);
       continue;
     }
     const amountG = parseAmountG(amountRaw);
     if (amountG == null) {
-      errors.push(`${type} food "${foodRaw}" has invalid gram amount: ${amountRaw || '(blank)'}.`);
+      reject(`${type} food "${foodRaw}" has invalid gram amount: ${amountRaw || '(blank)'}.`);
       continue;
     }
     const food = resolveFood(db, foodRaw);
     if (!food) {
-      errors.push(`${type} food "${foodRaw}" is not in the Food Library. Add a canonical food or food alias before importing.`);
+      reject(`${type} food "${foodRaw}" is not in the Food Library. Add a canonical food or food alias before importing.`);
       continue;
     }
     const multiplier = amountG / 100;
@@ -158,7 +164,7 @@ function parseMealItems(db: Database, segment: string, type: MealType, errors: s
   return items;
 }
 
-function parseMealSections(db: Database, body: string, errors: string[], warnings: string[]): ParsedMealSection[] {
+function parseMealSections(db: Database, body: string, errors: string[], warnings: string[], diagnostics?: RowDiagnostics, offset = 0): ParsedMealSection[] {
   const heading = /^######\s+(Breakfast|Lunch|Dinner|Snacks)\s*$/gim;
   const matches = [...body.matchAll(heading)];
   const parsed = new Map<MealType, ParsedMealSection>();
@@ -167,14 +173,23 @@ function parseMealSections(db: Database, body: string, errors: string[], warning
     const match = matches[index];
     const type = match[1].toLowerCase() as MealType;
     if (parsed.has(type)) {
-      errors.push(`Meals contains more than one ${type} heading.`);
+      errors.push(rowError(diagnostics?.line(type, offset + (match.index ?? 0)), `Meals contains more than one ${type} heading.`));
+      if (diagnostics) {
+        // Check the duplicate's rows too, without adding those rows to the preview.
+        const start = (match.index ?? 0) + match[0].length;
+        const end = matches[index + 1]?.index ?? body.length;
+        parseMealItems(db, body.slice(start, end), type, errors, diagnostics, offset + start);
+      }
       continue;
     }
     const start = (match.index ?? 0) + match[0].length;
     const end = index + 1 < matches.length ? matches[index + 1].index ?? body.length : body.length;
     const segment = body.slice(start, end);
-    const rawFlag = /^is_leisure:[ \t]*(.*?)[ \t]*$/im.exec(segment)?.[1] ?? null;
-    const parsedFlag = parseOptionalFlag(rawFlag, `${type} is_leisure`, errors);
+    const flag = /^is_leisure:[ \t]*(.*?)[ \t]*$/im.exec(segment);
+    const flagErrors: string[] = [];
+    const parsedFlag = parseOptionalFlag(flag?.[1] ?? null, `${type} is_leisure`, flagErrors);
+    const flagLocation = flag ? diagnostics?.line(type, offset + start + flag.index) : undefined;
+    for (const error of flagErrors) errors.push(rowError(flagLocation, error));
     if (type === 'snacks' && parsedFlag === 1) {
       warnings.push('Snacks never count as an individual leisure meal; its is_leisure value was ignored.');
     }
@@ -182,7 +197,7 @@ function parseMealSections(db: Database, body: string, errors: string[], warning
       type,
       presentInNote: true,
       recordedIsLeisure: type === 'snacks' ? 0 : parsedFlag ?? 0,
-      items: parseMealItems(db, segment, type, errors),
+      items: parseMealItems(db, segment, type, errors, diagnostics, offset + start),
     });
   }
 
@@ -244,21 +259,21 @@ function evaluateDieted(
   return caloriesPass && proteinPass ? 1 : 0;
 }
 
-export function inspectMeals(db: Database, content: string, thresholds: NutritionThresholds): MealInspection {
+export function inspectMeals(db: Database, content: string, thresholds: NutritionThresholds, reviewSections?: ReadonlyMap<string, string>, diagnostics?: RowDiagnostics): MealInspection {
   const errors: string[] = [];
   const warnings: string[] = [];
   for (const [label, value] of Object.entries(thresholds)) {
     if (!Number.isFinite(value) || value < 0) errors.push(`${label} must be a non-negative number.`);
   }
 
-  const mealsBody = sectionBody(content, 'Meals');
-  const dailyMetricsBody = sectionBody(content, 'Daily Metrics');
+  const mealsBody = reviewSections ? reviewSections.get('meals') ?? null : sectionBody(content, 'Meals');
+  const dailyMetricsBody = reviewSections ? reviewSections.get('daily metrics') ?? null : sectionBody(content, 'Daily Metrics');
   if (mealsBody == null) errors.push('The Daily Note does not contain a ##### Meals section.');
   if (dailyMetricsBody == null) errors.push('The Daily Note does not contain a ##### Daily Metrics section.');
 
   const parsedSections = mealsBody == null
     ? MEAL_TYPES.map((type) => ({ type, presentInNote: false, recordedIsLeisure: 0 as const, items: [] }))
-    : parseMealSections(db, mealsBody, errors, warnings);
+    : parseMealSections(db, mealsBody, errors, warnings, diagnostics, findFormSection(content, 'Meals')?.contentStart);
   const dailyMetricsCaloriesKcal = parseOptionalNumber(
     metricValue(dailyMetricsBody, 'calories'),
     'Daily Metrics calories',

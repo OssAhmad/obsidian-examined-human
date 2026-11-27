@@ -1,6 +1,7 @@
-import { App, Modal, TFile, moment } from 'obsidian';
+import { App, Modal, moment } from 'obsidian';
 import type { FormWorkflowServices } from './plugin-services.ts';
-import { renderDailyAssessmentReport, reportFromAssessment, reportFromInspection } from './DailyAssessmentReport.ts';
+import { renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
+import { loadDailyReport } from './assessment-loaders.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
 import { captureScrollState, restoreScrollState } from './refresh/scroll-state.ts';
 
@@ -46,27 +47,8 @@ export class DailyLogModal extends Modal {
     try {
       const today = moment().format('YYYY-MM-DD');
       const settings = this.plugin.settings;
-      const assessment = await this.plugin.database.dailyAssessment(settings.databasePath, this.date, today,
-        { label: settings.valuationUnitLabel, referenceUnit: settings.valuationReferenceUnit }, settings.sleepDayBoundaryHour);
-      if (this.closed || generation !== this.generation) return;
-      const sources = this.plugin.knownForms().filter(form => form.kind === 'daily' && form.date === this.date);
-      let report = reportFromAssessment(this.date, assessment);
-      this.sourcePath = sources.length === 1 ? sources[0].filePath : null;
-      if (!assessment.imported) {
-        if (sources.length > 1) throw new Error(`Two EH Daily Forms declare ${this.date}.`);
-        const file = this.sourcePath ? this.app.vault.getAbstractFileByPath(this.sourcePath) : null;
-        if (file instanceof TFile) {
-          const inspection = await this.plugin.logger.inspectDaily({
-            databasePath: settings.databasePath, noteDate: this.date, todayDate: today,
-            fileName: file.name, filePath: file.path, sourceText: await this.app.vault.read(file),
-            nutritionThresholds: { mealCalorieLimitKcal: settings.mealCalorieLimitKcal,
-              dailyCalorieLimitKcal: settings.dailyCalorieLimitKcal, minimumProteinG: settings.minimumProteinG },
-            valuationLabel: settings.valuationUnitLabel, valuationReferenceUnit: settings.valuationReferenceUnit,
-            sleepDayBoundaryHour: settings.sleepDayBoundaryHour,
-          });
-          report = reportFromInspection(inspection);
-        }
-      }
+      const { report, sourcePath } = await loadDailyReport(this.app, this.plugin, this.date, today);
+      this.sourcePath = sourcePath;
       if (this.closed || generation !== this.generation) return;
       this.renderHeader();
       renderDailyAssessmentReport(this.app, this.contentEl, report, {

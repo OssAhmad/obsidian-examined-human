@@ -12,6 +12,8 @@ import {
 import { assertMealImportSchema } from './meal-import.ts';
 import { assertMedicalSchema, hasMedicalFoundation, hasMedicalSchema } from '../read-models/medical.ts';
 import { hasTableColumns } from '../read-models/sql.ts';
+import { hasAppointmentSchema } from '../read-models/appointments.ts';
+import { hasChecksSchema } from '../checks/model.ts';
 
 export interface SchemaV1UpgradePreview {
   currentSchemaVersion: number;
@@ -24,6 +26,8 @@ export interface SchemaV1UpgradePreview {
   needsOptionalSessionTypes: boolean;
   needsMedicalFoundation: boolean;
   needsSingleOwnerMedical: boolean;
+  needsAppointments: boolean;
+  needsChecks: boolean;
   needed: boolean;
 }
 
@@ -46,6 +50,8 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
     needsMedicalFoundation: !hasMedicalFoundation(db),
     needsSingleOwnerMedical: hasTableColumns(db, 'reports', ['person_id']),
   };
+  const needsAppointments = !hasAppointmentSchema(db);
+  const needsChecks = !hasChecksSchema(db);
   if (currentSchemaVersion === 5) {
     return {
       currentSchemaVersion,
@@ -57,6 +63,8 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       needsMutableBudgets: true,
       needsOptionalSessionTypes: true,
       ...medical,
+      needsAppointments,
+      needsChecks,
       needed: true,
     };
   }
@@ -71,8 +79,10 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       needsMutableBudgets: !hasFinanceFoundationSchema(db),
       needsOptionalSessionTypes: !hasOptionalSessionTypeSchema(db),
       ...medical,
+      needsAppointments,
+      needsChecks,
       needed: !hasFinanceFoundationSchema(db) || !hasValuationHistorySchema(db)
-        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db),
+        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db) || needsAppointments || needsChecks,
     };
   }
   {
@@ -91,6 +101,8 @@ export function applyV5ToOfficialSchemaV1(
   optionalSessionTypeUpgradeSql: string,
   medicalUpgradeSql: string,
   singleOwnerSql: string,
+  appointmentsSql: string,
+  checksSql: string,
 ): SchemaV1UpgradePreview {
   const preview = previewSchemaV1Upgrade(db);
   if (preview.needsFoodDictionary) db.run(foodUpgradeSql);
@@ -110,11 +122,15 @@ export function applyV5ToOfficialSchemaV1(
     for (const object of objects) db.run(String(object.sql));
     db.run("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='reports'", [sequence]);
   }
+  if (preview.needsAppointments) db.run(appointmentsSql);
+  if (preview.needsChecks) db.run(checksSql);
   assertSchemaV1(db);
   assertMealImportSchema(db);
   assertFinanceFoundationSchema(db);
   assertValuationHistorySchema(db);
   assertOptionalSessionTypeSchema(db);
   assertMedicalSchema(db);
+  if (!hasAppointmentSchema(db)) throw new Error('Appointment schema verification failed.');
+  if (!hasChecksSchema(db)) throw new Error('Commitment checks schema verification failed.');
   return preview;
 }

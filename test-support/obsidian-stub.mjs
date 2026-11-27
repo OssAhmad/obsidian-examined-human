@@ -2,18 +2,24 @@ import { TestElement } from './obsidian-dom.mjs';
 
 export class App {}
 export class TFile {
-  constructor(path) { this.path = path; this.name = path.split('/').at(-1); }
+  constructor(path) {
+    this.path = path;
+    this.name = path.split('/').at(-1);
+    this.basename = this.name.replace(/\.[^.]+$/, '');
+  }
 }
 export class TFolder {
   constructor(path) { this.path = path; }
 }
 export function normalizePath(path) { return path.replace(/\\/g, '/'); }
+export function stringifyYaml(value) { return JSON.stringify(value); }
 
 export class Modal {
   static opened = null;
   constructor(app) { this.app = app; this.contentEl = new TestElement(); this.modalEl = new TestElement(); }
   open() { Modal.opened = this; this.onOpen(); }
   close() { this.onClose(); }
+  setTitle(title) { this.title = title; }
 }
 export class Notice {
   static messages = [];
@@ -21,6 +27,10 @@ export class Notice {
 }
 export class Plugin {
   constructor(app) { this.app = app; }
+  registerMarkdownCodeBlockProcessor() {}
+}
+export class MarkdownRenderChild {
+  constructor(containerEl) { this.containerEl = containerEl; }
 }
 export class ItemView extends Plugin {
   constructor(leaf) { super(leaf.app); this.containerEl = new TestElement(); this.contentEl = this.containerEl.createDiv(); }
@@ -46,4 +56,5 @@ export function moment(value) {
   return result;
 }
 export function setIcon() {}
+export function setTooltip() {}
 export function addIcon() {}

@@ -26,6 +26,7 @@ function fixture(pending = false, blocked = false) {
     knownForms: () => pending ? [{ kind: 'daily', date: '2001-10-24', filePath: file.path, fileName: '2001-10-24.md' }] : [],
     watchSourceUpdates: listener => { listeners.add(listener); return () => listeners.delete(listener); }, async refreshViews() {},
     database: {
+      async reviewDaily() { return inspection; },
       async dailyNoteIndex() { return { importedNotes: [], noteSources: [] }; },
       async dailyAssessment(_path, date) {
         requested.push(date);
@@ -65,10 +66,12 @@ test('calendar Daily Log keeps the requested old date and shared report, includi
   }
 });
 
-test('blocked pending calendar logs show validation and guidance without correction or import actions', async () => {
+test('blocked pending calendar logs show a partial review and keep row errors in Daily Assessment', async () => {
   const { view } = fixture(true, true);
   await view.setState({ date: '2001-10-24' });
-  assert.match(view.contentEl.text(), /Unknown symptom: Example/);
+  assert.match(view.contentEl.text(), /Partial review.*unimported Daily Form/);
+  assert.match(view.contentEl.text(), /Pending daily note/);
+  assert.doesNotMatch(view.contentEl.text(), /Unknown symptom: Example/);
   assert.match(view.contentEl.text(), /For imports, please visit/);
   assert.ok(!view.contentEl.all().some(el => el.tag === 'button' && /import|resolve/i.test(el.textContent)));
 });
@@ -108,7 +111,9 @@ test('Daily Log pop-ups use pending previews and guidance without import or corr
     const { app, services, listeners } = fixture(true, blocked);
     const modal = new DailyLogModal(app, services, '2001-10-24');
     modal.open(); await modal.refresh();
-    assert.match(modal.contentEl.text(), blocked ? /Unknown symptom: Example/ : /Pending daily note/);
+    assert.match(modal.contentEl.text(), /Pending daily note/);
+    if (blocked) assert.match(modal.contentEl.text(), /Partial review.*unimported Daily Form/);
+    assert.doesNotMatch(modal.contentEl.text(), /Unknown symptom: Example/);
     assert.match(modal.contentEl.text(), /For imports, please visit the Daily Assessment dashboard/);
     assert.ok(!modal.contentEl.all().some(el => el.tag === 'button' && /import|replace|resolve|discover/i.test(el.textContent)));
     assert.equal(listeners.size, 1);

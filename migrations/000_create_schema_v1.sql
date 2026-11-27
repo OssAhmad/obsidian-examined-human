@@ -725,5 +725,48 @@ CREATE INDEX idx_symptom_entries_date ON symptom_entries(date);
 INSERT INTO schema_migrations (version, name) VALUES (6, 'medical forms with typed observations and report-scoped replacement');
 INSERT INTO schema_migrations (version, name) VALUES (7, 'single-owner medical records');
 
+CREATE TABLE engagement_appointments (
+    id INTEGER PRIMARY KEY,
+    engagement_id INTEGER NOT NULL REFERENCES engagements(id),
+    date TEXT NOT NULL,
+    start_time TEXT,
+    end_time TEXT,
+    CHECK ((start_time IS NULL AND end_time IS NULL) OR
+           (start_time IS NOT NULL AND end_time IS NOT NULL AND start_time < end_time))
+);
+CREATE UNIQUE INDEX idx_appointments_slot ON engagement_appointments
+    (engagement_id, date, COALESCE(start_time, ''), COALESCE(end_time, ''));
+CREATE INDEX idx_appointments_date ON engagement_appointments(date);
+INSERT INTO schema_migrations (version, name) VALUES (8, 'engagement appointments');
+
+CREATE TABLE commitments (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    source_path TEXT NOT NULL UNIQUE,
+    type_id INTEGER NOT NULL REFERENCES engagement_types(id)
+);
+CREATE TABLE commitment_engagements (
+    commitment_id INTEGER NOT NULL REFERENCES commitments(id),
+    engagement_id INTEGER NOT NULL REFERENCES engagements(id),
+    PRIMARY KEY (commitment_id, engagement_id)
+);
+CREATE TABLE commitment_checks (
+    id INTEGER PRIMARY KEY,
+    commitment_id INTEGER NOT NULL REFERENCES commitments(id),
+    definition TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    UNIQUE (commitment_id, definition)
+);
+CREATE TABLE commitment_check_results (
+    check_id INTEGER NOT NULL REFERENCES commitment_checks(id),
+    period_start TEXT NOT NULL,
+    passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    observed REAL NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (check_id, period_start)
+);
+INSERT INTO schema_migrations (version, name) VALUES (9, 'commitments and recurring checks');
+CREATE INDEX idx_commitment_result_period ON commitment_check_results(period_start);
+
 COMMIT;
 PRAGMA foreign_keys = ON;

@@ -1,4 +1,6 @@
 import type { Database, SqlValue } from 'sql.js';
+import { reviewDailySessions } from './logger/daily-note.ts';
+import type { PendingDailySources } from './pending-daily-sources.ts';
 import type {
   CalendarDayState,
   CalendarEvent,
@@ -10,11 +12,12 @@ import type {
 } from './events.ts';
 import { parseDatabaseTime, titleForEngagement } from './events.ts';
 import { normalizeValuationUnit } from './domain/valuation.ts';
+import { hasAppointmentSchema, queryEngagementAppointments } from './read-models/appointments.ts';
+import { engagementNetFlow } from './read-models/engagement-net-flow.ts';
 import {
   eventSignal,
   inferDailyActivity,
   inferSleepHours,
-  mergeTodayWithWeekly,
   type DailySessionSignal,
 } from './daily-inference.ts';
 import {
@@ -30,7 +33,6 @@ export { queryCommandCatalog, queryFoodLibrary } from './read-models/command-cat
 export { queryExerciseDashboard } from './read-models/exercise.ts';
 export { queryNutritionDashboard } from './read-models/nutrition.ts';
 export { queryWeeklyAssessment, queryWeeklyPlan, queryWeeklyPlanIndex } from './read-models/weekly.ts';
-import { hasWeeklyPlanningSchema } from './read-models/weekly.ts';
 export type {
   CommandAccountRecord,
   CommandCatalog,
@@ -154,7 +156,7 @@ function validateDashboardSchema(db: Database, dashboard: string, contract: Reco
   });
 }
 
-function importedNoteDates(db: Database, startDate: string, endDate: string): Set<string> {
+export function importedNoteDates(db: Database, startDate: string, endDate: string): Set<string> {
   if (!hasColumns(db, 'imported_notes', ['note_date'])) return new Set();
   return new Set(rows(db, `
     SELECT DISTINCT note_date
@@ -265,82 +267,6 @@ function queryPlannedEvents(
   return events;
 }
 
-function queryWeeklyPlannedEvents(
-  db: Database,
-  startDate: string,
-  endDate: string,
-  todayDate: string,
-  primaryTodayEvents: CalendarEvent[],
-  issues: DataIssue[],
-): { events: CalendarEvent[]; dayStates: Record<string, CalendarDayState> } {
-  const events: CalendarEvent[] = [];
-  const dayStates: Record<string, CalendarDayState> = {};
-  if (!hasWeeklyPlanningSchema(db)) return { events, dayStates };
-
-  const weeklyRows = rows(db, `
-    SELECT wps.id,
-           wps.date,
-           wps.start_time,
-           wps.end_time,
-           wps.duration_minutes,
-           wps.notes,
-           wp.source_file_name,
-           st.code AS session_type,
-           e.name AS engagement_name,
-           et.code AS engagement_type
-    FROM weekly_plan_sessions AS wps
-    JOIN weekly_plans AS wp ON wp.id = wps.weekly_plan_id
-    LEFT JOIN session_types AS st ON st.id = wps.session_type_id
-    LEFT JOIN engagements AS e ON e.id = wps.engagement_id
-    LEFT JOIN engagement_types AS et ON et.id = e.type_id
-    WHERE wps.date >= ? AND wps.date <= ?
-      AND wps.date >= ?
-    ORDER BY wps.date, wps.start_time, wps.id
-  `, [startDate, endDate, todayDate]);
-
-  for (const row of weeklyRows) {
-    const date = String(row.date);
-    const id = `weekly:${String(row.id)}`;
-    const start = parseDatabaseTime(String(row.start_time ?? ''));
-    const end = parseDatabaseTime(String(row.end_time ?? ''));
-    if (start == null || end == null || end <= start) {
-      issues.push({ sessionId: id, message: `Weekly planned session ${id} has an invalid display time.` });
-      continue;
-    }
-
-    const engagementName = nullableText(row.engagement_name) ?? 'Untitled session';
-    const sourceFileName = nullableText(row.source_file_name) ?? 'Weekly Form';
-    events.push({
-      id,
-      date,
-      sessionType: nullableText(row.session_type) ?? '',
-      engagementName,
-      engagementType: nullableText(row.engagement_type) ?? '',
-      title: titleForEngagement(engagementName),
-      kind: 'timed',
-      startMinutes: start,
-      endMinutes: end,
-      durationMinutes: nullableNumber(row.duration_minutes) ?? end - start,
-      notes: nullableText(row.notes),
-      sourceKind: 'planned',
-      planningSource: 'weekly-plan',
-      timeEstimated: false,
-      planningWarnings: [],
-    });
-    dayStates[date] ??= {
-      source: 'planned',
-      lifecycleState: 'weekly-plan',
-      overdue: false,
-      message: `Imported Weekly Form ${sourceFileName} supplies this date directly; no Daily Note is required.`,
-    };
-  }
-
-  const todayWeekly = events.filter((event) => event.date === todayDate);
-  const futureWeekly = events.filter((event) => event.date > todayDate);
-  const mergedToday = mergeTodayWithWeekly(primaryTodayEvents, todayWeekly)
-    .filter((event) => event.planningSource === 'weekly-plan');
-  return { events: [...mergedToday, ...futureWeekly], dayStates };
-}
 
 function nullableNumber(value: SqlValue | undefined): number | null {
   if (value == null) return null;
@@ -724,6 +650,7 @@ export function queryEngagementDashboard(
   requestedEngagementId: number | null,
   startDate: string | null,
   endDate: string,
+  options: { referenceUnit?: string; allTime?: boolean } = {},
 ): EngagementDashboardQueryResult {
   validateSchema(db);
   validateEngagementDashboardSchema(db);
@@ -814,6 +741,7 @@ export function queryEngagementDashboard(
       AND transaction_row.date <= ?
   `, [startDate, startDate, endDate])[0];
   const unassignedTransactionCount = Number(unresolvedRow?.unresolved_count ?? 0);
+  const appointmentsAvailable = hasAppointmentSchema(db);
 
   if (!selectedEngagement) {
     return {
@@ -827,6 +755,10 @@ export function queryEngagementDashboard(
       transactionTotals: [],
       transactions: [],
       recentSessions: [],
+      sessions: [],
+      appointments: [],
+      appointmentsAvailable,
+      netFlow: engagementNetFlow(db, [], options.referenceUnit ?? 'USD'),
       unassignedTransactionCount,
     };
   }
@@ -880,6 +812,7 @@ export function queryEngagementDashboard(
            owner.date AS owner_session_date,
            owner.start_time AS owner_start_time,
            owner.end_time AS owner_end_time,
+           owner.notes AS owner_notes,
            measurement.id AS measurement_id,
            measurement.metric_name,
            measurement.metric_value,
@@ -905,6 +838,7 @@ export function queryEngagementDashboard(
         ownerSessionDate: nullableText(row.owner_session_date),
         ownerStartTime: nullableText(row.owner_start_time),
         ownerEndTime: nullableText(row.owner_end_time),
+        ownerNotes: nullableText(row.owner_notes),
         measurements: [],
       };
       milestoneMap.set(milestoneId, milestone);
@@ -964,7 +898,7 @@ export function queryEngagementDashboard(
     description: nullableText(row.description),
   }));
 
-  const recentSessions = rows(db, `
+  const sessions = rows(db, `
     SELECT s.id,
            s.date,
            s.start_time,
@@ -977,8 +911,7 @@ export function queryEngagementDashboard(
     WHERE s.engagement_id = ?
       AND (? IS NULL OR s.date >= ?)
       AND s.date <= ?
-    ORDER BY s.date DESC, s.start_time DESC, s.id DESC
-    LIMIT 12
+    ORDER BY s.date, s.start_time, s.id
   `, [engagementId, startDate, startDate, endDate]).map((row): EngagementRecentSessionRecord => ({
     id: Number(row.id),
     date: String(row.date),
@@ -999,7 +932,11 @@ export function queryEngagementDashboard(
     milestones: [...milestoneMap.values()],
     transactionTotals,
     transactions,
-    recentSessions,
+    recentSessions: sessions.slice(-12).reverse(),
+    sessions,
+    appointmentsAvailable,
+    appointments: appointmentsAvailable ? queryEngagementAppointments(db, engagementId, startDate, options.allTime ? null : endDate) : [],
+    netFlow: engagementNetFlow(db, transactions, options.referenceUnit ?? 'USD'),
     unassignedTransactionCount,
   };
 }
@@ -1428,6 +1365,7 @@ export function querySessions(
   endDate: string,
   todayDate = startDate,
   includePlanning = true,
+  pendingSources?: PendingDailySources,
 ): SessionQueryResult {
   validateSchema(db);
   const importedDates = includePlanning ? importedNoteDates(db, startDate, endDate) : new Set<string>();
@@ -1456,7 +1394,7 @@ export function querySessions(
   for (const row of sourceRows) {
     const date = String(row.date);
     if (includePlanning && date > todayDate) continue;
-    if (unfinalizedDates.has(date)) continue;
+    if (unfinalizedDates.has(date) && !pendingSources?.has(date)) continue;
     const id = String(row.id);
     const start = parseDatabaseTime(String(row.start_time ?? ''));
     const end = parseDatabaseTime(String(row.end_time ?? ''));
@@ -1496,20 +1434,23 @@ export function querySessions(
   attachExerciseDetails(db, startDate, endDate, events);
   attachMilestoneDetails(db, startDate, endDate, events);
   if (includePlanning) {
-    events.push(...queryPlannedEvents(db, startDate, endDate, importedDates, todayDate, issues));
-    const primaryTodayEvents = events.filter((event) => event.date === todayDate);
-    const weeklyPlanning = queryWeeklyPlannedEvents(
-      db,
-      startDate,
-      endDate,
-      todayDate,
-      primaryTodayEvents,
-      issues,
-    );
-    events.push(...weeklyPlanning.events);
-    for (const [date, state] of Object.entries(weeklyPlanning.dayStates)) dayStates[date] ??= state;
+    const storedDates = new Set(sourceRows.map(row => String(row.date)));
+    for (const [date, text] of pendingSources ?? []) {
+      if (date < startDate || date > endDate || date > todayDate || importedDates.has(date)) continue;
+      if (!storedDates.has(date) && text != null) events.push(...reviewDailySessions(db, date, text));
+      if (!storedDates.has(date)) dayStates[date] = {
+        source: 'planned', lifecycleState: 'pending-review', overdue: date < todayDate,
+        pendingReview: true, message: 'Unimported Daily Form. Open Daily Assessment to review import readiness.',
+      };
+      else delete dayStates[date];
+    }
+    if (!pendingSources?.has(todayDate)) {
+      events.push(...queryPlannedEvents(db, startDate, endDate, importedDates, todayDate, issues));
+    }
+
   }
   for (const [date, state] of Object.entries(dayStates)) {
+    if (state.pendingReview) continue;
     if (state.overdue) {
       issues.push({
         message: `${date} is awaiting finalization. Open its journal note for EH Logger feedback.`,

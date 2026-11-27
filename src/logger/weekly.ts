@@ -1,6 +1,7 @@
 import type { Database } from 'sql.js';
 import { findEntriesMarker, findFormSection, lineEndingFor, requireEhForm } from '../forms/form-document.ts';
 import { labeledValue as findLabeledValue } from '../forms/fields.ts';
+import { orderRowErrors, rowError } from '../forms/row-diagnostics.ts';
 import {
   addIsoDays,
   assertSchemaV1,
@@ -8,7 +9,6 @@ import {
   queryRows,
   requireIsoDate,
   resolveEntity,
-  resolveTaxonomy,
 } from './database-utils.ts';
 
 export interface WeeklyNoteInput {
@@ -89,158 +89,81 @@ export interface WeeklyNoteWritePreview {
   notes: PreparedDailyNoteWrite[];
 }
 
-const DAY_OFFSETS: Record<string, number> = {
-  saturday: 0,
-  sunday: 1,
-  monday: 2,
-  tuesday: 3,
-  wednesday: 4,
-  thursday: 5,
-  friday: 6,
-};
-
-function weeklyFormBody(text: string): { body: string; weekStart: string } {
-  const body = requireEhForm(
+function weeklyFormBody(text: string): { body: string; weekStart: string; firstLine: number } {
+  const { body, bodyStart } = requireEhForm(
     text,
     'weekly',
     'Weekly note has no #### EH Weekly Form heading.',
     'EH Weekly Form has no matching #### END marker.',
-  ).body;
+  );
   const start = /^start date:\s*(.*?)\s*$/im.exec(body)?.[1]?.trim() ?? '';
   const finish = /^end date:\s*(.*?)\s*$/im.exec(body)?.[1]?.trim() ?? '';
   requireIsoDate(start, 'Weekly plan start date');
   requireIsoDate(finish, 'Weekly plan end date');
   if (addIsoDays(start, 6) !== finish) throw new Error('Weekly plan end date must equal start date + 6 days.');
-  return { body, weekStart: start };
+  return { body, weekStart: start, firstLine: text.slice(0, bodyStart).split('\n').length };
 }
 
 function labeledValue(text: string, label: string): string | null {
   return findLabeledValue(text, label, true);
 }
 
-function parseCommitments(db: Database, text: string): WeeklyCommitment[] {
-  const heading = /^#{4,5}\s+(?:Fixed\s+)?Commitments\s*$/im.exec(text);
-  if (!heading) throw new Error('Weekly note has no Commitments section.');
-  const tail = text.slice((heading.index ?? 0) + heading[0].length);
+function parseCommitments(db: Database, text: string, review = false, diagnostics?: string[], firstLine = 1): WeeklyCommitment[] {
+  const heading = /^#{4,5}\s+(?:Expected time per engagement|(?:Fixed\s+)?Commitments)\s*$/im.exec(text);
+  if (!heading) {
+    if (diagnostics) diagnostics.push('Weekly note has no Expected time per engagement section.');
+    if (review || diagnostics) return [];
+    throw new Error('Weekly note has no Commitments section.');
+  }
+  const offset = heading.index + heading[0].length;
+  const tail = text.slice(offset);
+  const lineBase = firstLine + text.slice(0, offset).split('\n').length - 1;
   const end = /^(?:#{1,6}\s+|Total:\s*|\|\s*Day\s*\|)/im.exec(tail);
   const block = end ? tail.slice(0, end.index) : tail;
   const commitments: WeeklyCommitment[] = [];
-  for (const rawLine of block.split(/\r?\n/)) {
+  for (const [index, rawLine] of block.split(/\r?\n/).entries()) {
     const line = rawLine.trim();
     if (!line || line === '-') continue;
     const entry = line.startsWith('-') ? line.slice(1).trim() : line;
-    const parts = entry.split('|').map((part) => part.trim());
-    if (parts.length !== 3) throw new Error(`Invalid weekly commitment '${line}'; use hours | engagement | commitment.`);
-    const hours = Number(parts[0]);
-    if (!Number.isFinite(hours)) throw new Error(`Invalid commitment hours: '${parts[0]}'.`);
-    const targetMinutes = Math.floor(hours * 60 + 0.5);
-    if (targetMinutes <= 0) throw new Error('Weekly commitment hours must be greater than zero.');
-    const engagement = resolveEntity(db, parts[1], 'engagements');
-    if (!engagement) throw new Error(`Unknown engagement in weekly commitment: '${parts[1]}'.`);
-    if (!parts[2]) throw new Error('Weekly commitment description cannot be empty.');
-    commitments.push({
-      ordinal: commitments.length + 1,
-      targetMinutes,
-      engagementId: engagement.id,
-      engagementRaw: parts[1],
-      commitmentText: parts[2],
-    });
+    try {
+      commitments.push(parseCommitment(db, entry, line, commitments.length + 1));
+    } catch (error) {
+      if (diagnostics) diagnostics.push(rowError({ line: lineBase + index, section: 'Expected time per engagement', text: rawLine },
+        error instanceof Error ? error.message : String(error)));
+      else if (!review) throw error;
+    }
   }
   return commitments;
 }
 
-function markdownCells(line: string): string[] {
-  let stripped = line.trim();
-  if (stripped.startsWith('|')) stripped = stripped.slice(1);
-  if (stripped.endsWith('|')) stripped = stripped.slice(0, -1);
-  return stripped.split('|').map((cell) => cell.trim());
+function parseCommitment(db: Database, entry: string, line: string, ordinal: number): WeeklyCommitment {
+  const parts = entry.split('|').map((part) => part.trim());
+  if (parts.length !== 3) throw new Error(`Invalid weekly expected-time entry '${line}'; use hours | engagement | goal.`);
+  const hours = Number(parts[0]);
+  if (!Number.isFinite(hours)) throw new Error(`Invalid commitment hours: '${parts[0]}'.`);
+  const targetMinutes = Math.floor(hours * 60 + 0.5);
+  if (targetMinutes <= 0) throw new Error('Weekly commitment hours must be greater than zero.');
+  const engagement = resolveEntity(db, parts[1], 'engagements');
+  if (!engagement) throw new Error(`Unknown engagement in weekly commitment: '${parts[1]}'.`);
+  if (!parts[2]) throw new Error('Weekly commitment description cannot be empty.');
+  return { ordinal, targetMinutes, engagementId: engagement.id, engagementRaw: parts[1], commitmentText: parts[2] };
 }
 
-function parseHeaderInterval(value: string): { startTime: string; endTime: string; duration: number } {
-  const normalized = value.replace(/â€“|–|—/g, '-').trim();
-  const match = /^(\d{1,2})(?::(\d{2}))?\s*-\s*(\d{1,2})(?::(\d{2}))?$/.exec(normalized);
-  if (!match) throw new Error(`Invalid weekly grid interval header: '${value}'.`);
-  const startTotal = Number(match[1]) * 60 + Number(match[2] ?? 0);
-  const endTotal = Number(match[3]) * 60 + Number(match[4] ?? 0);
-  if (startTotal < 0 || startTotal >= 1440 || endTotal < 0 || endTotal > 1440) {
-    throw new Error(`Invalid weekly grid interval header: '${value}'.`);
+export function reviewWeeklyPlan(db: Database, sourceText: string, weekStartDate: string) {
+  if ([...sourceText.matchAll(/^####[ \t]+EH[ \t]+Weekly[ \t]+Form[ \t]*$/gmi)].length !== 1) return null;
+  let form: ReturnType<typeof weeklyFormBody>;
+  try {
+    form = weeklyFormBody(sourceText);
+  } catch {
+    return null;
   }
-  const duration = (endTotal - startTotal + 1440) % 1440;
-  if (duration === 0) throw new Error(`Weekly grid interval has zero duration: '${value}'.`);
-  const time = (minutes: number): string => `${String(Math.floor((minutes % 1440) / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-  return { startTime: time(startTotal), endTime: time(endTotal), duration };
-}
-
-function parseSessionCell(value: string): { type: string; engagement: string; notes: string | null } {
-  const parts = value.split(';').map((part) => part.trim());
-  if ((parts.length !== 2 && parts.length !== 3) || !parts[1]) {
-    throw new Error(`Invalid weekly grid cell '${value}'; use optional type ; engagement ; optional notes.`);
-  }
-  return { type: parts[0], engagement: parts[1], notes: parts.length === 3 ? parts[2] || null : null };
-}
-
-function canCollapse(previous: WeeklySession, current: WeeklySession): boolean {
-  return previous.date === current.date
-    && previous.endTime === current.startTime
-    && previous.sessionTypeId === current.sessionTypeId
-    && previous.engagementId === current.engagementId
-    && previous.notes === current.notes
-    && previous.originalCellText.trim().toLowerCase() === current.originalCellText.trim().toLowerCase();
-}
-
-function parseGrid(db: Database, text: string, weekStart: string): WeeklySession[] {
-  const lines = text.split(/\r?\n/);
-  const headerIndex = lines.findIndex((line) => /^\s*\|\s*Day\s*\|/i.test(line));
-  if (headerIndex < 0) throw new Error('Weekly note has no Day planning grid.');
-  const headerCells = markdownCells(lines[headerIndex]);
-  const intervals = headerCells.slice(1).map(parseHeaderInterval);
-  const sessions: WeeklySession[] = [];
-  let sourceRow = 0;
-  for (const rawLine of lines.slice(headerIndex + 2)) {
-    if (!rawLine.trimStart().startsWith('|')) break;
-    const cells = markdownCells(rawLine);
-    if (cells.length === 0) continue;
-    const dayName = cells[0].trim().toLowerCase();
-    if (DAY_OFFSETS[dayName] == null) break;
-    sourceRow += 1;
-    if (cells.length - 1 !== intervals.length) {
-      throw new Error(`${cells[0].trim()} has ${cells.length - 1} cells; expected ${intervals.length}.`);
-    }
-    const date = addIsoDays(weekStart, DAY_OFFSETS[dayName]);
-    const rowSessions: WeeklySession[] = [];
-    cells.slice(1).forEach((rawCell, index) => {
-      const cell = rawCell.trim();
-      if (!cell) return;
-      const parsed = parseSessionCell(cell);
-      const sessionType = parsed.type ? resolveTaxonomy(db, 'session_types', parsed.type) : null;
-      if (parsed.type && !sessionType) throw new Error(`Unknown session type in weekly grid: '${parsed.type}'.`);
-      const engagement = resolveEntity(db, parsed.engagement, 'engagements');
-      if (!engagement) throw new Error(`Unknown engagement in weekly grid: '${parsed.engagement}'.`);
-      const interval = intervals[index];
-      const candidate: WeeklySession = {
-        date,
-        startTime: interval.startTime,
-        endTime: interval.endTime,
-        durationMinutes: interval.duration,
-        sessionTypeId: sessionType?.id ?? null,
-        engagementId: engagement.id,
-        originalCellText: cell,
-        notes: parsed.notes,
-        sourceRow,
-        sourceColumnStart: index + 1,
-        sourceColumnEnd: index + 1,
-      };
-      const previous = rowSessions[rowSessions.length - 1];
-      if (previous && canCollapse(previous, candidate)) {
-        previous.endTime = candidate.endTime;
-        previous.durationMinutes += candidate.durationMinutes;
-        previous.sourceColumnEnd = candidate.sourceColumnEnd;
-      } else rowSessions.push(candidate);
-    });
-    sessions.push(...rowSessions);
-  }
-  if (sourceRow !== 7) throw new Error(`Weekly grid must contain seven day rows; found ${sourceRow}.`);
-  return sessions;
+  if (form.weekStart !== weekStartDate || /^####[ \t]+EH[ \t]+/mi.test(form.body)) return null;
+  return {
+    mainOutcome: labeledValue(form.body, 'Main outcome'),
+    importantDeadline: labeledValue(form.body, 'Important deadline'),
+    constraintOrRisk: labeledValue(form.body, 'Constraint or risk'),
+    commitments: parseCommitments(db, form.body, true),
+  };
 }
 
 export function parseWeeklyPlan(db: Database, input: WeeklyNoteInput): ParsedWeeklyPlan {
@@ -256,12 +179,23 @@ export function parseWeeklyPlan(db: Database, input: WeeklyNoteInput): ParsedWee
     importantDeadline: labeledValue(form.body, 'Important deadline'),
     constraintOrRisk: labeledValue(form.body, 'Constraint or risk'),
     commitments: parseCommitments(db, form.body),
-    sessions: parseGrid(db, form.body, weekStart),
+    sessions: [],
   };
 }
 
 export function inspectWeeklyPlan(db: Database, input: WeeklyNoteInput): WeeklyImportResult {
-  const plan = parseWeeklyPlan(db, input);
+  let plan: ParsedWeeklyPlan;
+  try {
+    plan = parseWeeklyPlan(db, input);
+  } catch (error) {
+    assertSchemaV1(db);
+    const { body, weekStart, firstLine } = weeklyFormBody(input.sourceText);
+    if (weekStart !== input.weekStartDate) throw error;
+    const diagnostics: string[] = [];
+    parseCommitments(db, body, false, diagnostics, firstLine);
+    if (diagnostics.length === 0) throw error;
+    throw new Error(orderRowErrors(diagnostics).join('\n\n'));
+  }
   const overlap = queryRows(db, `SELECT week_start_date, source_file_name FROM weekly_plans
     WHERE week_start_date <> ?
       AND NOT (date(week_start_date, '+6 days') < ? OR week_start_date > ?)
@@ -273,7 +207,7 @@ export function inspectWeeklyPlan(db: Database, input: WeeklyNoteInput): WeeklyI
     weekStart: plan.weekStart,
     commitmentCount: plan.commitments.length,
     sessionCount: plan.sessions.length,
-    plannedMinutes: plan.sessions.reduce((total, session) => total + session.durationMinutes, 0),
+    plannedMinutes: plan.commitments.reduce((total, item) => total + item.targetMinutes, 0),
   };
 }
 
@@ -284,7 +218,6 @@ export function writeWeeklyPlan(db: Database, input: WeeklyNoteInput): WeeklyImp
   let planId: number;
   if (existing) {
     planId = Number(existing.id);
-    db.run('DELETE FROM weekly_plan_sessions WHERE weekly_plan_id = ?', [planId]);
     db.run('DELETE FROM weekly_commitments WHERE weekly_plan_id = ?', [planId]);
     db.run(`UPDATE weekly_plans SET
       source_file_name = ?, source_file_path = ?, source_checksum = ?,
@@ -310,17 +243,7 @@ export function writeWeeklyPlan(db: Database, input: WeeklyNoteInput): WeeklyImp
       planId, item.ordinal, item.targetMinutes, item.engagementId, item.engagementRaw, item.commitmentText,
     ]);
   }
-  for (const item of plan.sessions) {
-    db.run(`INSERT INTO weekly_plan_sessions (
-      weekly_plan_id, date, start_time, end_time, duration_minutes,
-      session_type_id, engagement_id, original_cell_text, notes,
-      source_row, source_column_start, source_column_end
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-      planId, item.date, item.startTime, item.endTime, item.durationMinutes,
-      item.sessionTypeId, item.engagementId, item.originalCellText, item.notes,
-      item.sourceRow, item.sourceColumnStart, item.sourceColumnEnd,
-    ]);
-  }
+
   return result;
 }
 

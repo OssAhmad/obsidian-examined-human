@@ -9,6 +9,7 @@ export class TestElement {
     this.textContent = options.text ?? '';
     this.attributes = { ...options.attr };
     this.type = options.type;
+    this.value = options.value ?? '';
     this.style = { setProperty() {} };
     this.checked = false;
     this.disabled = false;
@@ -27,6 +28,7 @@ export class TestElement {
   addClass(value) { this.className += ` ${value}`; }
   removeClass(value) { this.className = this.className.replace(value, ''); }
   setText(value) { this.textContent = value; }
+  focus() {}
   appendText(value) { this.textContent += value; }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }

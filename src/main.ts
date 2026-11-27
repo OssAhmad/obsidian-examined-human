@@ -37,7 +37,9 @@ import { openReferenceRepair } from './CommandForms.ts';
 import type { DailyNoteListItem } from './daily-note-index.ts';
 import { SourceMonitor } from './refresh/source-monitor.ts';
 import { DashboardSidebarView } from './DashboardSidebarView.ts';
-import { DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './dashboard-navigation.ts';
+import { CommitmentsView } from './CommitmentsView.ts';
+import { InlineAssessment } from './inline-assessment.ts';
+import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './dashboard-navigation.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
 const DATABASE_FINGERPRINT_INTERVAL_MS = 10_000;
@@ -74,7 +76,7 @@ export default class ExaminedHumanPlugin extends Plugin {
   private lastTodayPlanningSyncError: string | null = null;
   private sourceMonitor: SourceMonitor | null = null;
   private sourceCheckTimer: number | null = null;
-  private sourceListeners = new Set<{ listener: (message: string) => void; notePath: () => string | null }>();
+  private sourceListeners = new Set<{ listener: (message: string) => void; notePath: () => string | readonly string[] | null }>();
   private dashboardNavigation: Promise<void> = Promise.resolve();
   private sidebarCreation: Promise<WorkspaceLeaf | null> | null = null;
 
@@ -87,6 +89,9 @@ export default class ExaminedHumanPlugin extends Plugin {
       this.manifest.version,
       () => this.settings.backupRetentionLimit,
     );
+    this.registerMarkdownCodeBlockProcessor('eh-report', (source, element, context) => {
+      context.addChild(new InlineAssessment(element, this, source));
+    });
 
     this.registerView(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE, (leaf) => new TimelineView(leaf, this));
     this.registerView(EXAMINED_HUMAN_WEEKLY_ASSESSMENT_VIEW_TYPE, (leaf) => new WeeklyAssessmentView(leaf, this));
@@ -100,6 +105,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     this.registerView(EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE, (leaf) => new ExerciseDashboardView(leaf, this));
     this.registerView(MEDICAL_DASHBOARD_VIEW_TYPE, leaf => new MedicalDashboardView(leaf, this));
     this.registerView(DASHBOARD_SIDEBAR_VIEW_TYPE, leaf => new DashboardSidebarView(leaf, this));
+    this.registerView(COMMITMENTS_VIEW_TYPE, leaf => new CommitmentsView(leaf, this));
     this.addCommand({ id: 'import-medical-form-from-active-file', name: 'Import or reimport Medical Form from Active File', callback: () => { void importMedicalActiveFile(this); } });
     this.addCommand({ id: 'manage-health-catalogs', name: 'Health catalogs', callback: () => { void this.activateHealthCatalogs(); } });
     this.addCommand({ id: 'open-medical-dashboard', name: 'Medical Dashboard', callback: () => { void this.activateMedicalDashboardView(); } });
@@ -137,6 +143,11 @@ export default class ExaminedHumanPlugin extends Plugin {
       id: 'open-weekly-assessment',
       name: 'Weekly Assessment',
       callback: () => { void this.activateWeeklyAssessmentView(); },
+    });
+    this.addCommand({
+      id: 'open-commitments',
+      name: 'Commitments',
+      callback: () => { void this.activateCommitmentsView(); },
     });
     this.addCommand({
       id: 'open-engagement-dashboard',
@@ -218,7 +229,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     });
   }
 
-  watchSourceUpdates(listener: (message: string) => void, notePath: () => string | null): () => void {
+  watchSourceUpdates(listener: (message: string) => void, notePath: () => string | readonly string[] | null): () => void {
     const subscription = { listener, notePath };
     this.sourceListeners.add(subscription);
     return () => { this.sourceListeners.delete(subscription); };
@@ -226,7 +237,12 @@ export default class ExaminedHumanPlugin extends Plugin {
 
   private notifySourceUpdates(message: string, path?: string): void {
     for (const subscription of this.sourceListeners) {
-      if (path == null || subscription.notePath() === path) subscription.listener(message);
+      if (path == null) {
+        subscription.listener(message);
+        continue;
+      }
+      const paths = subscription.notePath();
+      if (typeof paths === 'string' ? paths === path : paths?.includes(path)) subscription.listener(message);
     }
   }
 
@@ -455,12 +471,12 @@ export default class ExaminedHumanPlugin extends Plugin {
         });
         const confirmed = await confirmWeeklyAction(this.app, {
           title: `Import Weekly Form starting ${preview.weekStart}`,
-          explanation: 'This records the weekly direction, schedule, and commitments. Reimporting the same start date updates that weekly plan.',
+          explanation: 'Save the weekly direction and expected time per engagement. Importing the same start date updates those entries.',
           confirmLabel: 'Import week',
-          dryRunOutput: `Source: ${file.path}\nWeek: ${preview.weekStart}\nCommitments: ${preview.commitmentCount}\nPlanned sessions: ${preview.sessionCount}\nPlanned time: ${preview.plannedMinutes} minutes`,
+          dryRunOutput: `Source: ${file.path}\nWeek: ${preview.weekStart}\nExpected-time entries: ${preview.commitmentCount}\nExpected time: ${preview.plannedMinutes} minutes`,
           warning: this.settings.removeFormAfterWeeklyImport
-            ? 'After confirmation, the exact imported Weekly Form will be removed from this note. This does not write daily-note sessions; use Sync week in Weekly Assessment when ready.'
-            : 'Nothing has changed yet. This does not write daily-note sessions; use Sync week in Weekly Assessment when you are ready.',
+            ? 'After confirmation, the exact imported Weekly Form will be removed from this note.'
+            : '',
         });
         if (!confirmed) return;
         await this.logger.importWeekly({ databasePath: this.settings.databasePath, weekStartDate: form.startDate!, fileName: file.name, filePath: file.path, sourceText });
@@ -556,6 +572,10 @@ export default class ExaminedHumanPlugin extends Plugin {
 
   async activateWeeklyAssessmentView(): Promise<void> {
     await this.openDashboard(EXAMINED_HUMAN_WEEKLY_ASSESSMENT_VIEW_TYPE, true);
+  }
+
+  async activateCommitmentsView(): Promise<void> {
+    await this.openDashboard(COMMITMENTS_VIEW_TYPE, true);
   }
 
   async activateDailyAssessmentView(): Promise<void> {
@@ -693,9 +713,13 @@ export default class ExaminedHumanPlugin extends Plugin {
     const navigationRefreshes = this.app.workspace.getLeavesOfType(DASHBOARD_SIDEBAR_VIEW_TYPE).map(async leaf => {
       if (leaf.view instanceof DashboardSidebarView) await leaf.view.refresh();
     });
+    const commitmentRefreshes = this.app.workspace.getLeavesOfType(COMMITMENTS_VIEW_TYPE).map(async leaf => {
+      if (leaf.view instanceof CommitmentsView) await leaf.view.refresh();
+    });
     await Promise.all([
       this.dailyLogModal?.refresh(),
       ...navigationRefreshes,
+      ...commitmentRefreshes,
       ...recordsRefreshes,
       ...calendarRefreshes,
       ...weeklyRefreshes,

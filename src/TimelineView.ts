@@ -4,6 +4,7 @@ import { renderDismissibleWarning } from './dismissible-warning.ts';
 import type { TimelineServices } from './plugin-services.ts';
 import type { CalendarDayState, CalendarEvent } from './events.ts';
 import type { SessionQueryResult } from './read-models/calendar.ts';
+import { readPendingDailySources } from './pending-daily-sources.ts';
 import { layoutOverlappingEvents } from './overlap.ts';
 import { createSessionElement } from './session-element.ts';
 import { layoutVisualStack } from './visual-stack.ts';
@@ -57,8 +58,12 @@ export class TimelineView extends ReadingView {
     return 'calendar-clock';
   }
 
-  protected sourceNotePath(): string | null {
-    return this.plugin.knownForms().find((form) => form.kind === 'daily' && form.date === moment().format('YYYY-MM-DD'))?.filePath ?? null;
+  protected sourceNotePath(): string[] {
+    const start = this.rangeStart.format('YYYY-MM-DD');
+    const end = this.rangeEnd.format('YYYY-MM-DD');
+    const today = moment().format('YYYY-MM-DD');
+    return this.plugin.knownForms().filter(form => form.kind === 'daily' && form.date
+      && form.date >= start && form.date <= end && form.date <= today).map(form => form.filePath);
   }
 
   protected scrollContext(): string { return `${this.getViewType()}:${this.rangeStart.format('YYYY-MM-DD')}`; }
@@ -117,11 +122,13 @@ export class TimelineView extends ReadingView {
     const loading = this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Examined Human sessions…' });
     let result: SessionQueryResult;
     try {
+      const start = this.rangeStart.format('YYYY-MM-DD');
+      const end = this.rangeEnd.format('YYYY-MM-DD');
+      const today = moment().format('YYYY-MM-DD');
+      const pending = await readPendingDailySources(this.app, this.plugin.knownForms(), start, end < today ? end : today);
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
-        this.rangeStart.format('YYYY-MM-DD'),
-        this.rangeEnd.format('YYYY-MM-DD'),
-        moment().format('YYYY-MM-DD'),
+        start, end, today, true, pending,
       );
     } catch (error) {
       if (generation !== this.renderGeneration) return;
@@ -145,7 +152,9 @@ export class TimelineView extends ReadingView {
       const dayCount = this.rangeEnd.diff(this.rangeStart, 'days') + 1;
       const overdueCount = Object.values(result.dayStates).filter((state) => state.overdue).length;
       const overdueLabel = overdueCount > 0 ? ` · ${overdueCount} awaiting finalization` : '';
-      this.statusEl.setText(`${result.events.length} sessions · ${dayCount} days loaded${overdueLabel}`);
+      const appointments = result.events.filter(event => event.planningSource === 'appointment').length;
+      const appointmentLabel = appointments ? ` · ${appointments} appointment${appointments === 1 ? '' : 's'}` : '';
+      this.statusEl.setText(`${result.events.length - appointments} sessions${appointmentLabel} · ${dayCount} days loaded${overdueLabel}`);
     }
 
     window.requestAnimationFrame(() => {
@@ -231,7 +240,7 @@ export class TimelineView extends ReadingView {
         cls: [
           'examined-human-day-header',
           `examined-human-day-header--${relation}`,
-          dayState?.overdue ? 'examined-human-day-header--awaiting' : '',
+          dayState?.overdue || dayState?.pendingReview ? 'examined-human-day-header--awaiting' : '',
         ].filter(Boolean).join(' '),
       });
       dayHeader.style.setProperty('--examined-human-grid-column', String(index + 2));
@@ -249,6 +258,7 @@ export class TimelineView extends ReadingView {
       }
       dayHeader.createSpan({ cls: 'examined-human-day-weekday', text: day.format('ddd') });
       dayHeader.createSpan({ cls: 'examined-human-day-date', text: day.format('MMM D') });
+      if (dayState?.pendingReview) dayHeader.createSpan({ cls: 'examined-human-day-pending', text: 'Unimported' });
     }
 
     const hourGutter = grid.createDiv({ cls: 'examined-human-hour-gutter' });
@@ -265,7 +275,7 @@ export class TimelineView extends ReadingView {
         cls: [
           'examined-human-day-column',
           `examined-human-day-column--${relation}`,
-          dayStates[date]?.overdue ? 'examined-human-day-column--awaiting' : '',
+          dayStates[date]?.overdue || dayStates[date]?.pendingReview ? 'examined-human-day-column--awaiting' : '',
         ].filter(Boolean).join(' '),
       });
       column.style.setProperty('--examined-human-grid-column', String(index + 2));
@@ -273,9 +283,10 @@ export class TimelineView extends ReadingView {
       column.style.backgroundSize = `100% ${60 * this.pxPerMinute}px, 100% ${30 * this.pxPerMinute}px`;
 
       const events = eventsByDate.get(date) ?? [];
-      const visualPositions = layoutVisualStack(events, this.pxPerMinute);
+      const visualPositions = events.some(event => event.planningSource === 'appointment')
+        ? null : layoutVisualStack(events, this.pxPerMinute);
       for (const positioned of layoutOverlappingEvents(events)) {
-        const vertical = visualPositions.get(positioned.event.id) ?? {
+        const vertical = visualPositions?.get(positioned.event.id) ?? {
           startMinutes: positioned.event.startMinutes,
           durationMinutes: positioned.event.endMinutes - positioned.event.startMinutes,
           stacked: false,

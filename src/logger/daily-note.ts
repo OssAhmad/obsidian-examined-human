@@ -2,10 +2,11 @@ import { inspectDailyHealth, writeDailyHealth, type DailyHealth } from './daily-
 import type { Database, SqlValue } from 'sql.js';
 import { inferDailyActivity, inferSleepHours, type DailySessionSignal } from '../daily-inference.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
-import { parseDatabaseTime } from '../events.ts';
+import { parseDatabaseTime, type CalendarEvent } from '../events.ts';
 import { entryLines, findEntriesMarker, dailyFormSections, requireEhForm } from '../forms/form-document.ts';
 import { splitDelimitedFields } from '../forms/fields.ts';
 import { parseSessionRowFields, SESSION_ROW_FORMAT } from '../forms/session-row.ts';
+import { checkRow, orderRowErrors, RowDiagnostics, rowError, type RowLocation } from '../forms/row-diagnostics.ts';
 import { applyAdminEvents, type AdminEvent } from './admin/command-handlers.ts';
 import { deleteDailyRecords, previewDailyReplacement, type DailyReplacementPreview } from './daily-replacement.ts';
 import { inspectMeals, type MealInspection, type NutritionThresholds } from './meals.ts';
@@ -22,6 +23,7 @@ import {
   taxonomyCodes,
   type ResolvedEntity,
   type ResolvedTaxonomy,
+  type AliasEntityTable,
 } from './database-utils.ts';
 import {
   parseValuationRateEntries,
@@ -157,6 +159,7 @@ interface ParsedInterval {
 }
 
 interface ParsedSession {
+  location?: RowLocation;
   ordinal: number;
   interval: string;
   type: string;
@@ -169,6 +172,7 @@ interface ParsedSession {
 }
 
 interface ParsedTransaction {
+  location?: RowLocation;
   ordinal: number;
   amountRaw: string;
   amount: number | null;
@@ -189,6 +193,7 @@ export interface ParsedExerciseSet {
 }
 
 interface ParsedExercise {
+  location?: RowLocation;
   ordinal: number;
   exercise: string;
   setsRaw: string;
@@ -198,6 +203,7 @@ interface ParsedExercise {
 }
 
 interface ParsedMilestone {
+  location?: RowLocation;
   engagement: string;
   milestone: string;
   metric: string;
@@ -209,6 +215,7 @@ interface ParsedMilestone {
 
 interface ParsedDailyNote {
   health?: DailyHealth;
+  metricLocations?: Map<string, RowLocation>;
   metrics: Record<string, string | number | null>;
   sessions: ParsedSession[];
   transactions: ParsedTransaction[];
@@ -234,27 +241,25 @@ function splitFields(line: string, expected?: number): string[] {
   return splitDelimitedFields(line, expected);
 }
 
-function dailyFormBody(sourceText: string, expectedDate: string): string {
-  const text = sourceText.replace(FEEDBACK_PATTERN, '\n');
-  const body = requireEhForm(
+function dailyFormBlock(sourceText: string, expectedDate: string) {
+  const text = sourceText.replace(FEEDBACK_PATTERN, block => block.replace(/[^\r\n]/g, ' '));
+  const form = requireEhForm(
     text,
     'daily',
     'The note does not contain an EH Daily Form heading.',
     'The note does not contain a #### END marker.',
-  ).body;
+  );
+  const { body } = form;
   const declared = /^date:\s*(.*?)\s*$/im.exec(body)?.[1]?.trim() ?? '';
   requireIsoDate(declared, 'EH Daily Form date');
   if (declared !== expectedDate) {
     throw new Error(`EH Daily Form declares ${declared}, but this import targets ${expectedDate}.`);
   }
-  return body;
+  return form;
 }
 
-function sectionsFromForm(sourceText: string, expectedDate: string): Map<string, string> {
-  const body = dailyFormBody(sourceText, expectedDate);
-  const result = new Map<string, string>();
-  for (const [name, section] of dailyFormSections(body)) result.set(name, section.content.trim());
-  return result;
+function dailyFormBody(sourceText: string, expectedDate: string): string {
+  return dailyFormBlock(sourceText, expectedDate).body;
 }
 
 function entries(section: string | undefined): string[] {
@@ -404,7 +409,7 @@ export function parseExerciseSets(rawSets: string): ParsedExerciseSet[] {
   return result;
 }
 
-function metricMap(section: string | undefined, errors: string[]): Record<string, string | number | null> {
+function metricMap(section: string | undefined, errors: string[], locations?: Map<string, RowLocation>): Record<string, string | number | null> {
   const raw: Record<string, string> = {};
   for (const line of (section ?? '').split(/\r?\n/)) {
     const separator = line.indexOf(':');
@@ -413,33 +418,55 @@ function metricMap(section: string | undefined, errors: string[]): Record<string
   }
   const metrics: Record<string, string | number | null> = { ...raw };
   for (const field of ['mood', 'energy', 'stress', 'weight_kg', 'sleep_hours', 'calories', 'protein_g']) {
-    metrics[field] = optionalNumber(raw[field], field, errors);
+    checkRow(errors, locations?.get(field), () => { metrics[field] = optionalNumber(raw[field], field, errors); });
   }
   for (const field of ['fasted', 'dieted', 'studied', 'worked', 'exercised']) {
-    metrics[field] = optionalFlag(raw[field], field, errors);
+    checkRow(errors, locations?.get(field), () => { metrics[field] = optionalFlag(raw[field], field, errors); });
   }
   return metrics;
 }
 
-function parseDaily(db: Database, sourceText: string, noteDate: string, thresholds: NutritionThresholds, errors: string[]): ParsedDailyNote {
-  const formBody = dailyFormBody(sourceText, noteDate);
-  const sections = sectionsFromForm(sourceText, noteDate);
-  const metrics = metricMap(sections.get('daily metrics'), errors);
-  const sessions: ParsedSession[] = entries(sections.get('sessions')).map((line, index) => {
+function parseDaily(db: Database, sourceText: string, noteDate: string, thresholds: NutritionThresholds, errors: string[], review = false, collect = false): ParsedDailyNote {
+  const form = dailyFormBlock(sourceText, noteDate);
+  const formBody = form.body;
+  const formSections = dailyFormSections(formBody, review || collect ? errors : undefined);
+  const sections = new Map([...formSections].map(([name, section]) => [name, section.content.trim()]));
+  const diagnostics = collect ? new RowDiagnostics(formBody, sourceText.slice(0, form.bodyStart).split('\n').length) : undefined;
+  const rowLocations = (name: string): RowLocation[] => diagnostics?.entries(formSections.get(name)) ?? [];
+  const sessionLocations = rowLocations('sessions');
+  const transactionLocations = rowLocations('transactions');
+  const exerciseLocations = rowLocations('exercise details');
+  const milestoneLocations = rowLocations('milestones');
+  const adminLocations = rowLocations('admin events');
+  const metricsSection = formSections.get('daily metrics');
+  const metricLocations = new Map<string, RowLocation>();
+  if (diagnostics && metricsSection) {
+    const firstLine = diagnostics.line(metricsSection.name, metricsSection.contentStart).line;
+    for (const [index, text] of metricsSection.content.split(/\r?\n/).entries()) {
+      const field = /^\s*([^:]+):/.exec(text)?.[1]?.trim().toLowerCase();
+      if (field) metricLocations.set(field, { line: firstLine + index, section: metricsSection.name, text });
+    }
+  }
+  const metrics = metricMap(sections.get('daily metrics'), errors, metricLocations);
+  const sessions: ParsedSession[] = entries(sections.get('sessions')).flatMap((line, index) => {
     const fields = parseSessionRowFields(line);
-    if (!fields) errors.push(`Invalid session row '${line}'; expected ${SESSION_ROW_FORMAT}.`);
+    const location = sessionLocations[index];
+    if (!fields) errors.push(rowError(location, `Invalid session row '${line}'; expected ${SESSION_ROW_FORMAT}.`));
+    if (!fields && (review || collect)) return [];
     const { interval = '', type = '', engagement = '', notes = '' } = fields ?? {};
-    return {
-      ordinal: index + 1, interval, type, engagement, notes,
+    return [{
+      ordinal: index + 1, interval, type, engagement, notes, location,
       parsedInterval: null, sessionType: null, resolvedEngagement: null, engagementType: '',
-    };
+    }];
   });
-  const transactions: ParsedTransaction[] = entries(sections.get('transactions')).map((line, index) => {
+  const transactions: ParsedTransaction[] = entries(sections.get('transactions')).flatMap((line, index) => {
     const parts = splitFields(line, 4);
-    if (parts.length !== 4) errors.push(`Invalid transaction row '${line}'; expected amount | account | engagement | description.`);
+    const location = transactionLocations[index];
+    if (parts.length !== 4) errors.push(rowError(location, `Invalid transaction row '${line}'; expected amount | account | engagement | description.`));
+    if ((review || collect) && parts.length !== 4) return [];
     const [amountRaw = '', account = '', engagement = '', description = ''] = parts;
-    return {
-      ordinal: index + 1,
+    return [{
+      ordinal: index + 1, location,
       amountRaw,
       amount: null,
       account,
@@ -447,41 +474,46 @@ function parseDaily(db: Database, sourceText: string, noteDate: string, threshol
       description,
       resolvedAccount: null,
       resolvedEngagement: null,
-    };
+    }];
   });
-  const valuationRates = parseValuationRateEntries(entries(sections.get('valuation rates')), errors);
-  const exercises: ParsedExercise[] = entries(sections.get('exercise details')).map((line, index) => {
+  const valuationRates = parseValuationRateEntries(entries(sections.get('valuation rates')), errors, rowLocations('valuation rates'));
+  const exercises: ParsedExercise[] = entries(sections.get('exercise details')).flatMap((line, index) => {
     const parts = splitFields(line, 3);
-    if (parts.length !== 3) errors.push(`Invalid exercise row '${line}'; expected exercise | [sets] | notes.`);
+    const location = exerciseLocations[index];
+    if (parts.length !== 3) errors.push(rowError(location, `Invalid exercise row '${line}'; expected exercise | [sets] | notes.`));
     const [exercise = '', setsRaw = '', notes = ''] = parts;
-    return { ordinal: index + 1, exercise, setsRaw, notes, sets: [], resolvedExercise: null };
+    if ((review || collect) && parts.length !== 3) return [];
+    return [{ ordinal: index + 1, location, exercise, setsRaw, notes, sets: [], resolvedExercise: null }];
   });
-  const milestones: ParsedMilestone[] = entries(sections.get('milestones')).map((line) => {
+  const milestones: ParsedMilestone[] = entries(sections.get('milestones')).flatMap((line, index) => {
+    const location = milestoneLocations[index];
     const parts = splitFields(line, 5);
     if (parts.length !== 5) {
-      errors.push(`Invalid milestone row '${line}'; expected engagement | milestone | metric | value | owner session interval.`);
+      errors.push(rowError(location, `Invalid milestone row '${line}'; expected engagement | milestone | metric | value | owner session interval.`));
+      if (collect) return [];
     }
-    return {
+    return [{
+      location,
       engagement: parts[0] ?? '', milestone: parts[1] ?? '', metric: parts[2] ?? '',
       value: parts[3] ?? '', sessionInterval: parts[4] ?? '',
       resolvedEngagement: null, sessionIndex: null,
-    };
+    }];
   });
   const stoicismLines = sections.get('stoicism') ?? '';
   const score = /^score:[ \t]*(.*?)\s*$/im.exec(stoicismLines)?.[1]?.trim() || null;
   const notes = /^notes:[ \t]*(.*?)\s*$/im.exec(stoicismLines)?.[1]?.trim() || null;
-  const adminEvents: AdminEvent[] = entries(sections.get('admin events')).map((line) => {
+  const adminEvents = entries(sections.get('admin events')).map((line, index) => {
     const parts = splitFields(line);
-    return { command: parts[0] ?? '', args: parts.slice(1), raw: line };
+    return { command: parts[0] ?? '', args: parts.slice(1), raw: line, location: adminLocations[index] };
   });
   return {
-    metrics, sessions, transactions, exercises, milestones, valuationRates,
+    metrics, metricLocations, sessions, transactions, exercises, milestones, valuationRates,
     stoicism: { score, notes }, adminEvents,
-    mealInspection: inspectMeals(db, formBody, thresholds),
+    mealInspection: inspectMeals(db, formBody, thresholds, review ? sections : undefined),
   };
 }
 
-function validateFacts(db: Database, parsed: ParsedDailyNote, errors: string[], warnings: string[]): void {
+function validateFacts(db: Database, parsed: ParsedDailyNote, errors: string[], warnings: string[], review = false): void {
   if (parsed.valuationRates.length > 0) {
     try {
       assertValuationHistorySchema(db);
@@ -492,32 +524,23 @@ function validateFacts(db: Database, parsed: ParsedDailyNote, errors: string[], 
   for (const metric of ['mood', 'energy', 'stress']) {
     const value = parsed.metrics[metric];
     if (value != null && (typeof value !== 'number' || value < -2 || value > 2)) {
-      errors.push(`${metric} must be between -2 and 2.`);
+      errors.push(rowError(parsed.metricLocations?.get(metric), `${metric} must be between -2 and 2.`));
+      if (review) parsed.metrics[metric] = null;
     }
   }
   for (const metric of ['weight_kg', 'sleep_hours', 'calories', 'protein_g']) {
     const value = parsed.metrics[metric];
-    if (value != null && (typeof value !== 'number' || value < 0)) errors.push(`${metric} cannot be negative.`);
+    if (value != null && (typeof value !== 'number' || value < 0)) {
+      errors.push(rowError(parsed.metricLocations?.get(metric), `${metric} cannot be negative.`));
+      if (review) parsed.metrics[metric] = null;
+    }
   }
   const intervals: Array<{ start: string; end: string; ordinal: number }> = [];
   for (const session of parsed.sessions) {
-    session.parsedInterval = parseSessionInterval(session.interval);
-    if (!session.parsedInterval) errors.push(`Session #${session.ordinal} has an invalid interval '${session.interval}'.`);
-    else intervals.push({ start: session.parsedInterval.start, end: session.parsedInterval.end, ordinal: session.ordinal });
-    session.sessionType = session.type ? resolveTaxonomy(db, 'session_types', session.type) : null;
-    if (session.type && !session.sessionType) errors.push(`Unknown session type '${session.type}'. Supported: ${taxonomyCodes(db, 'session_types').join(', ')}.`);
-    session.resolvedEngagement = resolveEntity(db, session.engagement, 'engagements');
-    if (!session.engagement) errors.push(`Session #${session.ordinal} has an empty engagement.`);
-    else if (!session.resolvedEngagement) errors.push(`Unknown engagement in session #${session.ordinal}: '${session.engagement}'.`);
-    else {
-      const row = queryRows(db, `
-        SELECT engagement_type.code
-        FROM engagements AS engagement
-        JOIN engagement_types AS engagement_type ON engagement_type.id = engagement.type_id
-        WHERE engagement.id = ?
-      `, [session.resolvedEngagement.id])[0];
-      session.engagementType = String(row?.code ?? '');
-    }
+    checkRow(errors, session.location, () => {
+      resolveSession(db, session, errors, review);
+      if (session.parsedInterval) intervals.push({ start: session.parsedInterval.start, end: session.parsedInterval.end, ordinal: session.ordinal });
+    });
   }
   intervals.sort((left, right) => left.start.localeCompare(right.start));
   for (let index = 1; index < intervals.length; index += 1) {
@@ -526,16 +549,23 @@ function validateFacts(db: Database, parsed: ParsedDailyNote, errors: string[], 
     }
   }
   for (const transaction of parsed.transactions) {
-    transaction.amount = optionalNumber(transaction.amountRaw, `Transaction #${transaction.ordinal} amount`, errors);
-    transaction.resolvedAccount = resolveEntity(db, transaction.account, 'accounts');
-    if (!transaction.account) errors.push(`Transaction #${transaction.ordinal} account is empty.`);
-    else if (!transaction.resolvedAccount) errors.push(`Unknown account in transaction #${transaction.ordinal}: '${transaction.account}'.`);
-    transaction.resolvedEngagement = resolveEntity(db, transaction.engagement, 'engagements');
-    if (!transaction.engagement) {
-      errors.push(`Transaction #${transaction.ordinal} engagement is empty; provide an engagement name or alias.`);
-    } else if (!transaction.resolvedEngagement) {
-      errors.push(`Unknown engagement in transaction #${transaction.ordinal}: '${transaction.engagement}'.`);
-    }
+    checkRow(errors, transaction.location, () => {
+      transaction.amount = optionalNumber(transaction.amountRaw, `Transaction #${transaction.ordinal} amount`, errors);
+      if (!transaction.amountRaw) errors.push(`Transaction #${transaction.ordinal} amount is empty.`);
+      transaction.resolvedAccount = resolveDailyEntity(db, transaction.account, 'accounts', review);
+      if (!transaction.account) errors.push(`Transaction #${transaction.ordinal} account is empty.`);
+      else if (!transaction.resolvedAccount) errors.push(`Unknown account in transaction #${transaction.ordinal}: '${transaction.account}'.`);
+      transaction.resolvedEngagement = resolveDailyEntity(db, transaction.engagement, 'engagements', review);
+      if (!transaction.engagement) {
+        errors.push(`Transaction #${transaction.ordinal} engagement is empty; provide an engagement name or alias.`);
+      } else if (!transaction.resolvedEngagement) {
+        errors.push(`Unknown engagement in transaction #${transaction.ordinal}: '${transaction.engagement}'.`);
+      }
+    });
+  }
+  if (review) {
+    parsed.sessions = parsed.sessions.filter(validReviewSession);
+    parsed.transactions = parsed.transactions.filter(row => row.amount != null && row.resolvedAccount && row.resolvedEngagement);
   }
   const exerciseSessions = parsed.sessions.filter((session) => session.sessionType?.code === 'exercise');
   if (parsed.exercises.length > 0 && exerciseSessions.length === 0) {
@@ -544,40 +574,118 @@ function validateFacts(db: Database, parsed: ParsedDailyNote, errors: string[], 
     errors.push(`Exercise Details require exactly one owning session, but ${exerciseSessions.length} sessions use type 'exercise'. Leave 'exercise' on only one session.`);
   }
   for (const exercise of parsed.exercises) {
-    exercise.resolvedExercise = resolveEntity(db, exercise.exercise, 'exercises');
-    if (!exercise.resolvedExercise) errors.push(`Unknown exercise: '${exercise.exercise}'.`);
-    try {
-      exercise.sets = parseExerciseSets(exercise.setsRaw);
-    } catch (error) {
-      errors.push(`Exercise '${exercise.exercise}': ${error instanceof Error ? error.message : String(error)}`);
-    }
+    checkRow(errors, exercise.location, () => {
+      exercise.resolvedExercise = resolveDailyEntity(db, exercise.exercise, 'exercises', review);
+      if (!exercise.resolvedExercise) errors.push(`Unknown exercise: '${exercise.exercise}'.`);
+      try {
+        exercise.sets = parseExerciseSets(exercise.setsRaw);
+      } catch (error) {
+        errors.push(`Exercise '${exercise.exercise}': ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
   }
-  for (const milestone of parsed.milestones) {
-    milestone.resolvedEngagement = resolveEntity(db, milestone.engagement, 'engagements');
-    if (!milestone.resolvedEngagement) {
-      errors.push(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);
-      continue;
-    }
-    if (!milestone.sessionInterval) {
-      errors.push(`Milestone '${milestone.milestone}' requires an owner session interval.`);
-      continue;
-    }
-    const target = parseSessionInterval(milestone.sessionInterval);
-    if (!target) {
-      errors.push(`Milestone '${milestone.milestone}' has invalid session interval '${milestone.sessionInterval}'.`);
-      continue;
-    }
-    const matches = parsed.sessions.map((session, index) => ({ session, index })).filter(({ session }) => (
-      session.resolvedEngagement?.id === milestone.resolvedEngagement?.id
-      && session.parsedInterval?.start === target.start
-      && session.parsedInterval?.end === target.end
-    ));
-    if (matches.length !== 1) {
-      errors.push(`Milestone '${milestone.milestone}' must reference exactly one same-engagement session at '${milestone.sessionInterval}'; found ${matches.length}.`);
-    } else milestone.sessionIndex = matches[0].index;
+  if (review) {
+    parsed.exercises = exerciseSessions.length === 1
+      ? parsed.exercises.filter(row => row.resolvedExercise && row.sets.length > 0)
+      : [];
+  }
+  for (const milestone of review ? [] : parsed.milestones) {
+    checkRow(errors, milestone.location, () => {
+      milestone.resolvedEngagement = resolveEntity(db, milestone.engagement, 'engagements');
+      if (!milestone.resolvedEngagement) {
+        errors.push(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);
+        return;
+      }
+      if (!milestone.sessionInterval) {
+        errors.push(`Milestone '${milestone.milestone}' requires an owner session interval.`);
+        return;
+      }
+      const target = parseSessionInterval(milestone.sessionInterval);
+      if (!target) {
+        errors.push(`Milestone '${milestone.milestone}' has invalid session interval '${milestone.sessionInterval}'.`);
+        return;
+      }
+      const matches = parsed.sessions.map((session, index) => ({ session, index })).filter(({ session }) => (
+        session.resolvedEngagement?.id === milestone.resolvedEngagement?.id
+        && session.parsedInterval?.start === target.start
+        && session.parsedInterval?.end === target.end
+      ));
+      if (matches.length !== 1) {
+        errors.push(`Milestone '${milestone.milestone}' must reference exactly one same-engagement session at '${milestone.sessionInterval}'; found ${matches.length}.`);
+      } else milestone.sessionIndex = matches[0].index;
+    });
   }
   errors.push(...parsed.mealInspection.errors);
   warnings.push(...parsed.mealInspection.warnings);
+}
+
+function resolveDailyEntity(db: Database, name: string, table: AliasEntityTable, review: boolean): ResolvedEntity | null {
+  try {
+    return resolveEntity(db, name, table);
+  } catch (error) {
+    if (review && error instanceof Error && error.message.startsWith('Ambiguous ')) return null;
+    throw error;
+  }
+}
+
+function resolveSession(db: Database, session: ParsedSession, errors?: string[], review = false): void {
+  session.parsedInterval = parseSessionInterval(session.interval);
+  if (!session.parsedInterval) errors?.push(`Session #${session.ordinal} has an invalid interval '${session.interval}'.`);
+  session.sessionType = session.type ? resolveTaxonomy(db, 'session_types', session.type) : null;
+  if (session.type && !session.sessionType) errors?.push(`Unknown session type '${session.type}'. Supported: ${taxonomyCodes(db, 'session_types').join(', ')}.`);
+  session.resolvedEngagement = resolveDailyEntity(db, session.engagement, 'engagements', review);
+  if (!session.engagement) errors?.push(`Session #${session.ordinal} has an empty engagement.`);
+  else if (!session.resolvedEngagement) errors?.push(`Unknown engagement in session #${session.ordinal}: '${session.engagement}'.`);
+  else {
+    const row = queryRows(db, `
+      SELECT engagement_type.code
+      FROM engagements AS engagement
+      JOIN engagement_types AS engagement_type ON engagement_type.id = engagement.type_id
+      WHERE engagement.id = ?
+    `, [session.resolvedEngagement.id])[0];
+    session.engagementType = String(row?.code ?? '');
+  }
+}
+
+function validReviewSession(session: ParsedSession): boolean {
+  return session.parsedInterval != null && session.resolvedEngagement != null && (!session.type || session.sessionType != null);
+}
+
+function reviewDailyBody(sourceText: string, date: string): string | null {
+  if ([...sourceText.matchAll(/^####[ \t]+EH[ \t]+Daily[ \t]+Form[ \t]*$/gmi)].length !== 1) return null;
+  try {
+    const body = dailyFormBody(sourceText, date);
+    return /^####[ \t]+EH[ \t]+/mi.test(body) ? null : body;
+  } catch {
+    return null;
+  }
+}
+
+export function reviewDailySessions(db: Database, date: string, sourceText: string): CalendarEvent[] {
+  const body = reviewDailyBody(sourceText, date);
+  if (body == null) return [];
+  const sessions = dailyFormSections(body, []).get('sessions');
+  return entries(sessions?.content).flatMap((line, index) => {
+    const fields = parseSessionRowFields(line);
+    if (!fields) return [];
+    const session: ParsedSession = {
+      ...fields, ordinal: index + 1, parsedInterval: null, sessionType: null,
+      resolvedEngagement: null, engagementType: '',
+    };
+    resolveSession(db, session, undefined, true);
+    if (!validReviewSession(session)) return [];
+    const interval = session.parsedInterval!;
+    const name = session.resolvedEngagement!.name;
+    return [{
+      id: `pending:${date}:${session.ordinal}`,
+      date, title: name, engagementName: name, engagementType: session.engagementType,
+      sessionType: session.sessionType?.code ?? '', notes: session.notes || null,
+      kind: 'timed', sourceKind: 'planned', planningSource: 'daily-note', pendingReview: true,
+      startMinutes: parseDatabaseTime(interval.start)!,
+      endMinutes: parseDatabaseTime(interval.end)!,
+      durationMinutes: interval.durationMinutes,
+    }];
+  });
 }
 
 function canonicalPreviousSleepSignals(db: Database, assessmentDate: string): DailySessionSignal[] {
@@ -762,7 +870,7 @@ function inspectionFor(
   };
 }
 
-function prepareDaily(db: Database, input: DailyNoteInput): PreparedDailyNote {
+function prepareDaily(db: Database, input: DailyNoteInput, collect = false): PreparedDailyNote {
   assertOptionalSessionTypeSchema(db);
   requireIsoDate(input.noteDate, 'Note date');
   requireIsoDate(input.todayDate, 'Today date');
@@ -773,9 +881,18 @@ function prepareDaily(db: Database, input: DailyNoteInput): PreparedDailyNote {
     ? previewDailyReplacement(db, input.noteDate)
     : null;
   let parsed: ParsedDailyNote;
+  let reviewBody: ReturnType<typeof dailyFormBlock> | undefined;
   try {
-    if (replacement) validateReplacementForm(input.sourceText, input.noteDate);
-    parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors);
+    if (replacement) {
+      try {
+        validateReplacementForm(input.sourceText, input.noteDate);
+      } catch (error) {
+        if (!collect) throw error;
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors, false, collect);
+    if (collect) reviewBody = dailyFormBlock(input.sourceText, input.noteDate);
   } catch (error) {
     let mealInspection: MealInspection;
     try {
@@ -800,20 +917,30 @@ function prepareDaily(db: Database, input: DailyNoteInput): PreparedDailyNote {
       errors.push(error instanceof Error ? error.message : String(error));
     }
   }
-  if (errors.length === 0) applyAdminEvents(db, parsed.adminEvents, input.noteDate, errors);
-  if (errors.length === 0) {
+  if (reviewBody) {
+    const diagnostics = new RowDiagnostics(reviewBody.body, input.sourceText.slice(0, reviewBody.bodyStart).split('\n').length);
+    inspectAdminRows(db, parsed.adminEvents, input.noteDate, replacement != null, errors);
+    parsed.health = inspectDailyHealth(db, reviewBody.body, errors, diagnostics);
+    const sections = dailyFormSections(reviewBody.body, []);
+    const selectedSections = new Map([...sections].map(([name, section]) => [name, section.content]));
+    parsed.mealInspection = inspectMeals(db, reviewBody.body, input.nutritionThresholds, selectedSections, diagnostics);
+    validateFacts(db, parsed, errors, warnings);
+  } else if (errors.length === 0) {
+    applyAdminEvents(db, parsed.adminEvents, input.noteDate, errors);
+  }
+  if (!reviewBody && errors.length === 0) {
     try {
       parsed.health = inspectDailyHealth(db, dailyFormBody(input.sourceText, input.noteDate));
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }
   }
-  if (errors.length === 0) {
+  if (!reviewBody && errors.length === 0) {
     parsed.mealInspection = inspectMeals(db, dailyFormBody(input.sourceText, input.noteDate), input.nutritionThresholds);
     errors.push(...parsed.mealInspection.errors);
     warnings.push(...parsed.mealInspection.warnings);
   }
-  if (errors.length === 0) validateFacts(db, parsed, errors, warnings);
+  if (!reviewBody && errors.length === 0) validateFacts(db, parsed, errors, warnings);
   if (errors.length === 0) {
     const existingMeals = queryMealComponentState(db, input.noteDate);
     if (existingMeals?.lifecycleState === 'finalized'
@@ -822,7 +949,30 @@ function prepareDaily(db: Database, input: DailyNoteInput): PreparedDailyNote {
     }
   }
   if (errors.length === 0) applyInferredMetrics(db, parsed, input, warnings);
-  return { parsed, inspection: { ...inspectionFor(db, input, parsed, imported, errors, warnings), replacement } };
+  return { parsed, inspection: { ...inspectionFor(db, input, parsed, imported, orderRowErrors(errors), warnings), replacement } };
+}
+
+function inspectAdminRows(
+  db: Database,
+  events: Array<AdminEvent & { location?: RowLocation }>,
+  date: string,
+  replacing: boolean,
+  errors: string[],
+): void {
+  for (const event of events) {
+    if (replacing) {
+      errors.push(rowError(event.location, 'Remove this Admin Event before reimporting.'));
+      continue;
+    }
+    const start = errors.length;
+    db.run('SAVEPOINT admin_row_inspection');
+    try {
+      checkRow(errors, event.location, () => applyAdminEvents(db, [event], date, errors));
+    } finally {
+      if (errors.length > start) db.run('ROLLBACK TO admin_row_inspection');
+      db.run('RELEASE admin_row_inspection');
+    }
+  }
 }
 
 function validateReplacementForm(sourceText: string, date: string): void {
@@ -849,11 +999,29 @@ function validateReplacementForm(sourceText: string, date: string): void {
 export function inspectDailyNote(db: Database, input: DailyNoteInput): DailyInspection {
   db.run('SAVEPOINT daily_inspection');
   try {
-    return prepareDaily(db, input).inspection;
+    return prepareDaily(db, input, true).inspection;
   } finally {
     db.run('ROLLBACK TO daily_inspection');
     db.run('RELEASE daily_inspection');
   }
+}
+
+/** Review only. Resolve against the stored catalog and never run Admin Events. */
+export function reviewDailyNote(db: Database, input: Omit<DailyNoteInput, 'sourceChecksum' | 'pluginVersion'>): DailyInspection | null {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const body = reviewDailyBody(input.sourceText, input.noteDate);
+  if (body == null) return null;
+  const draft = { ...input, sourceChecksum: '', pluginVersion: '' };
+  const parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors, true);
+  validateFacts(db, parsed, errors, warnings, true);
+  parsed.health = inspectDailyHealth(db, body, errors);
+  applyInferredMetrics(db, parsed, draft, warnings);
+  if (parsed.mealInspection.errors.length) {
+    // A partial food total cannot establish whether the day's diet goal was met.
+    parsed.metrics.dieted = null;
+  }
+  return { ...inspectionFor(db, draft, parsed, false, errors, warnings), ready: false };
 }
 
 function insertComponent(

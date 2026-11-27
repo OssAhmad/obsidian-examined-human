@@ -49,7 +49,9 @@ export class SessionDetailsModal extends Modal {
     this.addDetail(details, 'Engagement type', this.event.engagementType || '—');
     let source = 'Imported Examined Human data';
     if (this.event.sourceKind === 'planned') {
-      source = this.event.planningSource === 'weekly-plan' ? 'Imported Weekly Form' : 'Planned journal note';
+      source = this.event.planningSource === 'appointment' ? 'Engagement appointment'
+        : this.event.pendingReview ? 'Unimported Daily Form'
+        : this.event.planningSource === 'weekly-plan' ? 'Imported Weekly Form' : 'Planned journal note';
     }
     this.addDetail(details, 'Source', source);
 

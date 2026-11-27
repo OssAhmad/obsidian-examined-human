@@ -714,7 +714,7 @@ ENTRIES:
   };
 }
 
-test('weekly plans import, collapse adjacent cells, and prepare guarded Daily Note writes', () => {
+test('weekly forms import expected time without scheduling new Daily Note writes', () => {
   const db = database();
   const input = {
     weekStartDate: '2026-08-22',
@@ -725,8 +725,8 @@ test('weekly plans import, collapse adjacent cells, and prepare guarded Daily No
   };
   const preview = inspectWeeklyPlan(db, input);
   assert.equal(preview.commitmentCount, 1);
-  assert.equal(preview.sessionCount, 1);
-  assert.equal(preview.plannedMinutes, 120);
+  assert.equal(preview.sessionCount, 0);
+  assert.equal(preview.plannedMinutes, 600);
   writeWeeklyPlan(db, input);
   assert.equal(inspectWeeklyPlan(db, input).weekStart, '2026-08-22');
 
@@ -735,8 +735,7 @@ test('weekly plans import, collapse adjacent cells, and prepare guarded Daily No
     return emptyDaily(date);
   });
   const writePreview = prepareWeeklyDailyNoteWrites(db, '2026-08-22', '2026-08-22', notes);
-  assert.equal(writePreview.writableNoteCount, 1);
-  assert.equal(writePreview.writtenSessionCount, 1);
-  assert.match(writePreview.notes[0].updatedText, /07:00-09:00 \|\s*\| Project Alpha \|/);
+  assert.equal(writePreview.writableNoteCount, 0);
+  assert.equal(writePreview.writtenSessionCount, 0);
   db.close();
 });

@@ -53,6 +53,7 @@ export interface WeeklyPlanQueryResult {
 
 export interface WeeklyCommitmentAssessmentRecord extends WeeklyCommitmentRecord {
   actualMinutes: number;
+  pendingMinutes?: number;
 }
 
 export interface WeeklyAssessmentQueryResult {

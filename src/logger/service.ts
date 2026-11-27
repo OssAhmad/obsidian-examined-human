@@ -1,3 +1,6 @@
+import { canonicalCheckResults, prepareChecks, recordImportedCheckResults, saveCanonicalCheckResults, storeChecks, writeManualResult, type CommitmentSource } from '../checks/model.ts';
+import { addIsoDays } from '../domain/date.ts';
+import type { CheckClock } from '../checks/rules.ts';
 import { inspectMedicalForm, writeMedicalForm, writeHealthCatalog, type MedicalInput, type CatalogInput } from './medical.ts';
 import { App, normalizePath, TFile, TFolder } from 'obsidian';
 import type { Database } from 'sql.js';
@@ -409,6 +412,36 @@ export class LoggerService {
     }));
   }
 
+  checkRulePreview(databasePath: string, source: CommitmentSource) {
+    return this.inspectDatabase(databasePath, (db, checksum) => ({ checksum, checks: prepareChecks(db, source).rules }));
+  }
+
+  saveCheckRules(databasePath: string, source: CommitmentSource, checksum: string): Promise<unknown> {
+    return this.enqueue(async () => {
+      const file = this.requireFile(source.path, 'Commitment source');
+      const verifyNote = async () => {
+        if (await this.app.vault.read(file) !== source.text) throw new Error('The source note changed. Review its checks again.');
+      };
+      await verifyNote();
+      return this.mutateDatabase(databasePath, 'commitment-rules', db => storeChecks(db, source),
+        'durable', true, checksum, verifyNote);
+    });
+  }
+
+  saveManualCheck(databasePath: string, id: number, period: string, passed: boolean, clock: CheckClock): Promise<unknown> {
+    return this.enqueue(() => this.mutateDatabase(databasePath, 'manual-check',
+      db => writeManualResult(db, id, period, passed, clock)));
+  }
+
+  previewCheckResults(databasePath: string, clock: CheckClock) {
+    return this.inspectDatabase(databasePath, (db, checksum) => ({ checksum, count: canonicalCheckResults(db, clock).length }));
+  }
+
+  saveCheckResults(databasePath: string, clock: CheckClock, checksum: string): Promise<unknown> {
+    return this.enqueue(() => this.mutateDatabase(databasePath, 'commitment-results',
+      db => saveCanonicalCheckResults(db, clock), 'durable', true, checksum));
+  }
+
   importHistoricalDaily(request: DailyRequest): Promise<DailyWriteResult> {
     return this.enqueue(async () => {
       if (request.replaceExisting && !request.expectedDatabaseChecksum) {
@@ -422,7 +455,15 @@ export class LoggerService {
       const mutation = await this.mutateDatabase(
         request.databasePath,
         'daily-import',
-        (db) => writeHistoricalDailyNote(db, input),
+        (db) => {
+          const result = writeHistoricalDailyNote(db, input);
+          const now = new Date();
+          const clock = { date: input.todayDate, minute: now.getHours() * 60 + now.getMinutes() };
+          recordImportedCheckResults(db, input.noteDate, clock);
+          const yesterday = addIsoDays(clock.date, -1);
+          if (yesterday !== input.noteDate) recordImportedCheckResults(db, yesterday, clock);
+          return result;
+        },
         'durable',
         true,
         request.expectedDatabaseChecksum,

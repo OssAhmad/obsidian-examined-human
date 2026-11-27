@@ -14,6 +14,7 @@ import {
 } from '../database-utils.ts';
 import { validateAdminCommandArguments } from './command-registry.ts';
 import { applyHealthAdminCommand } from './health-commands.ts';
+import { createAppointment } from '../appointments.ts';
 
 export interface AdminEvent {
   command: string;
@@ -99,6 +100,8 @@ export function applyAdminEvents(db: Database, events: AdminEvent[], noteDate: s
       const args = event.args;
       if (applyHealthAdminCommand(db, event.command, args)) {
         continue;
+      } else if (event.command === 'APPOINTMENT_CREATE') {
+        createAppointment(db, args, noteDate);
       } else if (event.command === 'SESSION_TYPE_ADD') {
         addType(db, 'session_types', args, event.command);
       } else if (event.command === 'SESSION_TYPE_REMOVE') {

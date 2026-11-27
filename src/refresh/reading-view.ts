@@ -3,7 +3,7 @@ import { captureScrollState, restoreScrollState } from './scroll-state.ts';
 
 export interface ReadingServices {
   refreshViews(): Promise<void>;
-  watchSourceUpdates(listener: (message: string) => void, notePath: () => string | null): () => void;
+  watchSourceUpdates(listener: (message: string) => void, notePath: () => string | readonly string[] | null): () => void;
 }
 
 /** Background checks never replace a reader's DOM; redraws are explicit. */
@@ -23,7 +23,7 @@ export abstract class ReadingView extends ItemView {
 
   protected abstract refreshContent(): Promise<void>;
   protected scrollContext(): string { return this.getViewType(); }
-  protected sourceNotePath(): string | null { return null; }
+  protected sourceNotePath(): string | readonly string[] | null { return null; }
 
   protected startReadingUpdates(): void {
     this.readingClosed = false;

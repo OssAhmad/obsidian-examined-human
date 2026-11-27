@@ -123,15 +123,11 @@ test('Persian records and notes import unchanged through Daily, Weekly, Budget a
 
       let weekly = render(await translated(file('weekly')), 'weekly');
       weekly = weekly.replace('- Main outcome:', '- Main outcome: نتیجهٔ اصلی فارسی')
-        .replace('##### Commitments\n', '##### Commitments\n2 | پژوهش فارسی | تکمیل بخش اول\n');
-      weekly = weekly.split('\n').map(line => {
-        if (!line.startsWith('| Saturday |')) return line;
-        const cells = line.split('|'); cells[2] = ' study ; پژوهش فارسی ; برنامهٔ فارسی '; return cells.join('|');
-      }).join('\n');
+        .replace('##### Expected time per engagement\n', '##### Expected time per engagement\n2 | پژوهش فارسی | تکمیل بخش اول\n');
       const plan = parseWeeklyPlan(db, { ...input(weekly), weekStartDate: date });
       assert.equal(plan.mainOutcome, 'نتیجهٔ اصلی فارسی');
       assert.equal(plan.commitments[0].commitmentText, 'تکمیل بخش اول');
-      assert.equal(plan.sessions[0].notes, 'برنامهٔ فارسی');
+      assert.deepEqual(plan.sessions, []);
       writeWeeklyPlan(db, { ...input(weekly), weekStartDate: date });
 
       let budget = render(await translated(file('budget', 'budget form with explanantions')), 'budget');

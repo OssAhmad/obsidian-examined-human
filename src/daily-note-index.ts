@@ -20,6 +20,7 @@ export async function buildDailyNoteList(
   index: DailyNoteIndexQueryResult,
   todayDate: string,
   discoveredForms: Array<Omit<DiscoveredEhForm, 'formText'>> = [],
+  includeOlderPending = false,
 ): Promise<DailyNoteListItem[]> {
   const importedByDate = new Map(index.importedNotes.map((note) => [note.date, note]));
   const sourceByDate = new Map(index.noteSources.map((source) => [source.date, source]));
@@ -31,7 +32,7 @@ export async function buildDailyNoteList(
       form.kind === 'daily'
       && form.date != null
       && !importedByDate.has(form.date)
-      && (earliestImported == null || form.date >= earliestImported)
+      && (includeOlderPending || earliestImported == null || form.date >= earliestImported)
     ));
   const unimported = unimportedCandidates.map((form) => ({
     date: form.date,

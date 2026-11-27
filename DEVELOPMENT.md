@@ -38,6 +38,7 @@ npm install
 - `EH Forms/` contains explained and minimal user-facing Markdown templates.
 - `scripts/` contains release and privacy-preserving validation tools.
 - `docs/ARCHITECTURE.md` is the durable design record.
+- `docs/ROADMAP.md` tracks planned releases and open design decisions.
 - `docs/RELEASING.md` is the release checklist.
 
 ## Architecture and non-negotiable invariants
@@ -208,13 +209,13 @@ Rehearse one historical Daily Form against an in-memory clone without writing th
 npm run validate:historical-import -- C:\path\to\EH.db C:\path\to\YYYY-MM-DD.md 0 1850 0
 ```
 
-Validate native notes with the dedicated notes script where appropriate:
+Validate one or more Daily or Weekly notes against a read-only database snapshot.
 
 ```bash
-npm run validate:notes -- <arguments>
+npm run validate:notes -- C:\path\to\EH.db C:\path\to\Daily.md C:\path\to\Weekly.md
 ```
 
-Do not print note bodies, private session names, database rows, secrets, or `.env` values in routine validation output.
+The JSON report includes the note path, form date, blocker messages, and `invalidRows` grouped by one-based line number with the original rejected text. A failed form produces a nonzero exit status after the batch is reported. The report can contain private text from invalid rows. Keep it local or redact it before sharing.
 
 ## Build output and local deployment
 
