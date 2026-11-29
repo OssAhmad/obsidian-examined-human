@@ -2,6 +2,7 @@ import type { Database } from 'sql.js';
 import { requireEhForm, formSections, findEntriesMarker, entryLines } from '../forms/form-document.ts';
 import { labeledValue } from '../forms/fields.ts';
 import { isIsoDate } from '../domain/date.ts';
+import { normalizeInputTime } from '../domain/time.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { assertMedicalSchema, queryHealthCatalog, HEALTH_CATALOGS, type HealthCatalogKind } from '../read-models/medical.ts';
 import { queryRows, lastInsertId, assertSchemaV1 } from './database-utils.ts';
@@ -75,11 +76,12 @@ export function healthSection(content: string | undefined): { state: CollectionS
 }
 function timestamp(raw: string, range = false): string | null {
   if (!raw.trim()) return null;
-  const parts = raw.trim().split(' to ');
-  if (parts.length > (range ? 2 : 1) || parts.some(p => {
-    const m = /^(\d{4}-\d{2}-\d{2})(?: ([01]\d|2[0-3]):([0-5]\d))?$/.exec(p);
-    return !m || !isIsoDate(m[1]);
-  }) || (parts.length === 2 && parts[0] > parts[1])) throw new Error(`Invalid medical date or range: ${raw}`);
+  const parts = raw.trim().split(' to ').map(p => {
+    const m = /^(\d{4}-\d{2}-\d{2})(?: (\d{1,2}:?\d{2}))?$/.exec(p);
+    if(!m||!isIsoDate(m[1])||(m[2]&&!normalizeInputTime(m[2])))throw new Error(`Invalid medical date or range: ${raw}`);
+    return m[2]?`${m[1]} ${normalizeInputTime(m[2])}`:m[1];
+  });
+  if (parts.length > (range ? 2 : 1) || (parts.length === 2 && parts[0] > parts[1])) throw new Error(`Invalid medical date or range: ${raw}`);
   return raw.trim();
 }
 export function numericObservation(raw: string): { number: number; comparator: string | null } {

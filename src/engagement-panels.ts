@@ -23,7 +23,7 @@ function signedAmount(amount: number, currency: string): string {
 }
 
 export function renderActivityHeatmap(
-  parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, colors: Record<string, string>,
+  parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, colors: Record<string, string>, firstDayOfWeek=1,
 ): void {
   const { section, heading } = panel(parent, 'Activity heatmap');
   const mode = heading.createEl('select', { attr: { 'aria-label': 'Heatmap time grouping' } });
@@ -52,11 +52,11 @@ export function renderActivityHeatmap(
     const weekly = mode.value === 'week';
     const grid = scroller.createDiv({ cls: `eh-engagement-heatmap${weekly ? ' is-weekly' : ''}` });
     grid.style.setProperty('--eh-engagement-color', colorForSession({ sessionType: '', engagementType: engagement.type }, colors));
-    const cells = buildEngagementHeatmap(report.dailyActivity, start, end, weekly);
+    const cells = buildEngagementHeatmap(report.dailyActivity, start, end, weekly,firstDayOfWeek);
     const active = cells.map(cell => cell.minutes).filter(minutes => minutes > 0).sort((a, b) => a - b);
     const scale = active[Math.ceil(active.length * 0.95) - 1] ?? 1;
     if (!weekly) {
-      const padding = (new Date(`${start}T00:00:00Z`).getUTCDay() + 1) % 7;
+      const padding = (new Date(`${start}T00:00:00Z`).getUTCDay() - firstDayOfWeek + 7) % 7;
       for (let i = 0; i < padding; i++) grid.createSpan();
     }
     for (const cell of cells) {
@@ -246,7 +246,7 @@ export function renderSessions(parent: HTMLElement, sessions: EngagementRecentSe
 export function renderAppointments(parent: HTMLElement, report: EngagementDashboardQueryResult, today: string): void {
   const { section } = panel(parent, 'Appointments');
   if (!report.appointmentsAvailable) {
-    section.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'Enable appointments in Examined Human settings with Update to schema v1.' });
+    section.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'Appointments are now one-off commitments; their dashboard presentation will follow.' });
     return;
   }
   if (!report.appointments.length) {

@@ -203,20 +203,12 @@ test('sidebar summary uses recorded data, formatted as hh:mm, and background upd
   assert.equal(updated, null);
 });
 
-test('check cards render above the folded dashboard links and inside Commitments', async () => {
-  globalThis.window = { requestAnimationFrame: callback => callback(), setInterval: () => 1, clearInterval() {} };
+test('obsolete Check actions no longer render; restored commitment leaves are safe', async () => {
+  globalThis.window = { requestAnimationFrame: callback => callback() };
   const { app } = fixture();
-  const card = {
-    id: 1, commitmentId: 1, commitment: 'Morning routine', name: 'Daily walk', path: 'Walk.md',
-    engagementNames: ['Walk'], type: 'exercise', start: '2026-08-22', cadence: 'daily', end: null, rule: { kind: 'manual' },
-    periods: [{ start: '2026-08-22', end: '2026-08-22', state: 'passed', observed: 1, draft: false, recorded: true }],
-  };
   const services = {
     settings: { databasePath: 'EH.db', sessionColors: {} },
-    database: {
-      async dashboardOverview() { return { totalMinutes: 0, sessionCount: 0, engagementCount: 0, recordedDays: 0 }; },
-      async checks() { return { available: true, cards: [card] }; },
-    },
+    database: { async dashboardOverview() { return { totalMinutes: 0, sessionCount: 0, engagementCount: 0, recordedDays: 0 }; } },
     watchSourceUpdates() { return () => {}; },
     knownForms: () => [],
   };
@@ -224,14 +216,8 @@ test('check cards render above the folded dashboard links and inside Commitments
     const view = new Type({ app }, services);
     view.registerEvent = () => {};
     await view.onOpen();
-    assert.match(view.contentEl.text(), /Daily walk/);
-    if (Type === DashboardSidebarView) {
-      assert.match(view.contentEl.text(), /Checks[\s\S]*Daily walk[\s\S]*Dashboards/);
-      assert.equal(view.contentEl.all().find(el => el.tag === 'details').open, false);
-    } else {
-      assert.match(view.contentEl.text(), /Current streak 1 day/);
-      assert(view.contentEl.all().some(el => el.attributes['data-state'] === 'passed'));
-    }
+    assert.doesNotMatch(view.contentEl.text(), /Link commitment note|Record results|Update rules/);
+    if (Type === CommitmentsView) assert.match(view.contentEl.text(), /Daily Form Admin Events/);
     await view.onClose();
   }
 });

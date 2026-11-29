@@ -119,6 +119,9 @@ score:
 notes:
 
 
+##### Commitments
+ENTRIES:
+
 ##### Admin Events
 
 قالب:

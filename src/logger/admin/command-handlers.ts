@@ -14,7 +14,9 @@ import {
 } from '../database-utils.ts';
 import { validateAdminCommandArguments } from './command-registry.ts';
 import { applyHealthAdminCommand } from './health-commands.ts';
-import { createAppointment } from '../appointments.ts';
+import { createCommitment, discontinueCommitment, supersedeCommitments } from '../../commitments/domain.ts';
+import { applyNamedUpdate, isNamedUpdate, parseNamedFields, type AdminFieldChange } from './named-fields.ts';
+import { decodeSelector } from '../../forms/command-fields.ts';
 
 export interface AdminEvent {
   command: string;
@@ -89,19 +91,40 @@ function assertFoodAliasDoesNotShadowCanonicalName(db: Database, alias: string):
   if (canonical) throw new Error(`Food alias '${alias.trim()}' conflicts with canonical food '${String(canonical.name)}'.`);
 }
 
-export function applyAdminEvents(db: Database, events: AdminEvent[], noteDate: string, errors: string[]): void {
+export function applyAdminEvents(db: Database, events: AdminEvent[], noteDate: string, errors: string[], weekStart = 1, todayDate = noteDate, changes?:AdminFieldChange[]): void {
   for (const event of events) {
-    const argumentError = validateAdminCommandArguments(event.command, event.args.length);
+    const named = isNamedUpdate(event.command, event.args);
+    const namedCreate = event.command==='ENGAGEMENT_CREATE' && event.args.length>1 && /^[a-z_][a-z0-9_]*\s*=/i.test(event.args[1]);
+    const argumentError = named || namedCreate ? null : validateAdminCommandArguments(event.command, event.args.length);
     if (argumentError) {
       errors.push(argumentError);
       continue;
     }
+    db.run('SAVEPOINT admin_event');
     try {
       const args = event.args;
-      if (applyHealthAdminCommand(db, event.command, args)) {
+      if(named){
+        const diff=applyNamedUpdate(db,event.command,args,todayDate);
+        changes?.push(...diff);
+      } else if(namedCreate){
+        const fields=parseNamedFields(args.slice(1)),type=fields.get('type'),status=fields.get('status')??'active';
+        const name=decodeSelector(args[0]);
+        if(!type)throw new Error('ENGAGEMENT_CREATE requires type.');
+        if(!name||resolveEntity(db,name,'engagements'))throw new Error('Engagement name is empty or already exists.');
+        const t=resolveTaxonomy(db,'engagement_types',type),s=resolveTaxonomy(db,'engagement_statuses',status);
+        if(!t||!s)throw new Error('Unknown engagement type or status.');
+        db.run('INSERT INTO engagements(name,type_id,status_id,start_date) VALUES(?,?,?,?)',[name,t.id,s.id,noteDate]);
+        applyNamedUpdate(db,'ENGAGEMENT_UPDATE',args,noteDate);
+      } else if (applyHealthAdminCommand(db, event.command, args)) {
         continue;
-      } else if (event.command === 'APPOINTMENT_CREATE') {
-        createAppointment(db, args, noteDate);
+      } else if(event.command==='COMMITMENT_CREATE'){
+        createCommitment(db,args,weekStart);
+      } else if(event.command==='COMMITMENT_DISCONTINUE'){
+        discontinueCommitment(db,args[0],args[1]||noteDate);
+      } else if(event.command==='COMMITMENT_SUPERSEDE'){
+        supersedeCommitments(db,args,weekStart);
+      } else if(['COMMITMENT_UPDATE','SESSION_TYPE_UPDATE','ENGAGEMENT_TYPE_UPDATE','ENGAGEMENT_STATUS_UPDATE'].includes(event.command)){
+        throw new Error('Use named field=value arguments for this command.');
       } else if (event.command === 'SESSION_TYPE_ADD') {
         addType(db, 'session_types', args, event.command);
       } else if (event.command === 'SESSION_TYPE_REMOVE') {
@@ -335,7 +358,10 @@ export function applyAdminEvents(db: Database, events: AdminEvent[], noteDate: s
         for (const alias of parseAliases(args[0])) moveAlias(db, 'foods', alias, destination);
       }
     } catch (error) {
+      db.run('ROLLBACK TO admin_event');
       errors.push(`${event.command}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      db.run('RELEASE admin_event');
     }
   }
 }

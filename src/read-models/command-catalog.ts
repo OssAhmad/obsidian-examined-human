@@ -2,6 +2,7 @@ import type { Database } from 'sql.js';
 import { queryRows, validateSchemaContract } from './sql.ts';
 import { nullableNumber, nullableText } from './values.ts';
 import { hasMedicalSchema, queryHealthCatalog, type HealthCatalogEntry, type HealthCatalogKind } from './medical.ts';
+import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 
 export interface FoodLibraryRecord {
   id: number;
@@ -40,6 +41,11 @@ export interface CommandEngagementRecord {
   completionDate: string | null;
   notes: string | null;
   aliases: string[];
+  parentId?: number | null;
+  childIds?: number[];
+  color?: string | null;
+  emoji?: string | null;
+  linkedNotePath?: string | null;
 }
 
 export interface CommandExerciseRecord {
@@ -153,6 +159,7 @@ export function queryCommandCatalog(db: Database): CommandCatalog {
     engagements: queryRows(db, `
       SELECT e.id, e.name, et.code AS type, es.code AS status,
              e.start_date, e.target_date, e.completion_date, e.notes
+             ${hasEngagementHierarchy(db) ? ', e.parent_id, e.color, e.emoji, e.linked_note_path' : ''}
       FROM engagements AS e
       JOIN engagement_types AS et ON et.id = e.type_id
       JOIN engagement_statuses AS es ON es.id = e.status_id
@@ -162,6 +169,11 @@ export function queryCommandCatalog(db: Database): CommandCatalog {
       startDate: nullableText(row.start_date), targetDate: nullableText(row.target_date),
       completionDate: nullableText(row.completion_date), notes: nullableText(row.notes),
       aliases: engagementAliases.get(Number(row.id)) ?? [],
+      ...(hasEngagementHierarchy(db)?{
+        parentId:nullableNumber(row.parent_id),color:nullableText(row.color),emoji:nullableText(row.emoji),
+        linkedNotePath:nullableText(row.linked_note_path),
+        childIds:queryRows(db,'SELECT id FROM engagements WHERE parent_id=? ORDER BY id',[row.id]).map(child=>Number(child.id)),
+      }:{}),
     })),
     exercises: queryRows(db, 'SELECT id, name, category FROM exercises ORDER BY name COLLATE NOCASE, id')
       .map((row): CommandExerciseRecord => ({

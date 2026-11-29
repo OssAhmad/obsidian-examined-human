@@ -1,6 +1,6 @@
 import { moment, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import { loadWeeklyReport } from './assessment-loaders.ts';
-import { weekStart } from './checks/rules.ts';
+import { startOfWeek } from './commitments/schedule.ts';
 import { addIsoDays, isIsoDate } from './domain/date.ts';
 import { formatMinutesAsClock } from './events.ts';
 import { backupMutationOutput } from './logger/service.ts';
@@ -60,7 +60,7 @@ export class WeeklyAssessmentView extends ReadingView {
       const items = await buildWeeklyNoteList(this.app, index, today, forms);
       if (generation !== this.generation) return;
       const item = items.find(candidate => candidate.weekStartDate <= date && date <= candidate.weekEndDate);
-      const start = item?.weekStartDate ?? weekStart(date);
+      const start = item?.weekStartDate ?? startOfWeek(date,this.plugin.settings.firstDayOfWeek);
       const end = item?.weekEndDate ?? addIsoDays(start, 6);
       caption.setText(formatWeekRange(start, end));
       this.paths = [...(item ? [item.filePath] : []), ...forms.filter(form => form.kind === 'daily' && form.date

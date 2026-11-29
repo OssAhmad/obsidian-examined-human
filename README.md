@@ -35,7 +35,7 @@ The usual rhythm is:
 5. Review the result in the calendar and dashboards.
 6. Improve your canonical lists of engagements, foods, exercises, accounts, health records, and aliases as your life changes.
 
-Daily history acts like a receipt: changing a note does not silently change its imported data. You can explicitly reimport a complete Daily Form for today or a past date after reviewing a red replacement warning and confirming deletion of the old day. Future Daily Forms can be reviewed but cannot be imported. Weekly plans and budgets can be updated by importing the same period again.
+Daily history acts like a receipt: changing a note does not silently change its imported data. You can explicitly reimport a complete Daily Form for a past date after reviewing a red replacement warning and confirming deletion of the old day. Today and future Daily Forms can be reviewed but cannot be imported. Weekly plans and budgets can be updated by importing the same period again.
 
 If you are new, the shortest useful path is: create and test an empty database, copy the explained Daily Form into your journal workflow, seed one engagement through its Admin Events section, and import that form. You can add foods, accounts, exercises, Weekly plans, and budgets only when you need them.
 
@@ -258,7 +258,7 @@ If automatic cleanup removed the source form, restore it from your note history 
 
 A Weekly Form covers exactly seven days. It records direction and **Expected time per engagement**. Use `hours | engagement | goal` rows. Import it through **Import Weekly Form from Active File** or **Weekly Assessment**. Importing the same starting date updates its expected-time entries. Historical forms with a **Commitments** heading remain readable.
 
-Use **Commitments** to plan recurring checks. Schedule specific events as [appointments](#appointments).
+Use staged commitment Admin Events to plan recurring intentions and one-off events.
 
 ### Budget Forms
 
@@ -285,7 +285,7 @@ Open **Command Center → Health** to inspect existing measurements, symptoms, m
 ### Set up and use Health, step by step
 
 1. Select and test the intended database in Settings. If Health asks for the medical migration, complete that separately confirmed Settings action first.
-2. Create or choose an unimported Daily Form dated today or earlier. Keep its `EH form: unimported` metadata and its **Admin Events → ENTRIES:** area. A setup-only Daily Form may leave its ordinary entries blank.
+2. Create or choose an unimported Daily Form dated before today. Keep its `EH form: unimported` metadata and its **Admin Events → ENTRIES:** area. A setup-only Daily Form may leave its ordinary entries blank.
 3. Open the sidebar's **Command Center**, then **Health**, or run **Examined Human: Health catalogs**. Choose Measurements, Symptoms, Medications, or Procedures and search before creating a duplicate.
 4. Choose **Add measurement**, **Add symptom**, **Add medication**, or **Add procedure**. For an existing record, choose **Edit and stage**. Fill in the fields in the table below.
 5. Choose **Review and stage creation** or **Review and stage update**. If more than one unimported Daily Form is available, choose the destination. Read the exact proposed command and choose **Stage command**.
@@ -483,7 +483,7 @@ Dashboard commands remain available in the Obsidian command palette, prefixed wi
 
 ### Calendar dashboard
 
-The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. Today and past dates can show valid sessions from a discovered, unimported Daily Form. These dates are marked in red as **Unimported**. Dates with stored sessions or an import receipt use the stored day. Future dates show timed engagement appointments. Today can show appointments as well as Daily Form sessions. Click a session for its exact time, duration, type, notes, and available details.
+The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. Today and past dates can show valid sessions from a discovered, unimported Daily Form. These dates are marked in red as **Unimported**. Dates with stored sessions or an import receipt use the stored day. Planned one-off commitment events will be shown after the future Calendar UI pass. Click a session for its exact time, duration, type, notes, and available details.
 
 Use it to answer: **When did I spend time, and what did I spend it on?**
 
@@ -495,7 +495,7 @@ On wider desktop panes, the day timeline uses the Calendar's configured desktop 
 
 The time chart can switch between **Time by engagement** and **Time by session type**, both here and in the active-file import preview. Session-type grouping uses the explicit session type, falling back to the engagement type when blank. Related types are combined: academic/course/certification/exam time becomes Study; career/startup time becomes Work; authorship/article/book/speech time becomes Writing; fitness becomes Exercise; relationship becomes Social; and Chore joins Maintenance. Reading, Research, Thinking, Practice, Meditation, and Leisure stay separate. An engagement named exactly Sleep always has its own Sleep category. This changes only the chart, not stored records or the inferred daily activity flags; totals use `hh:mm`.
 
-Daily Assessment lists discovered forms and imported days, newest first. It previews and validates Daily Forms, imports past dates or today, and offers explicit full-day reimport for imported dates. A form that fails validation can still show a partial assessment of valid rows and metrics. The import error log lists blockers and offers any available resolution actions. Import and reimport confirmations still require the complete strict validation.
+Daily Assessment lists discovered forms and imported days, newest first. It previews and validates Daily Forms, imports past dates only, and offers explicit full-day reimport for imported dates. A form that fails validation can still show a partial assessment of valid rows and metrics. The import error log lists blockers and offers any available resolution actions. Import and reimport confirmations still require the complete strict validation.
 
 When a form refers to an unknown engagement, food, exercise, or account, Daily Assessment can help stage the missing canonical record or alias into that unimported note. Revalidate after staging.
 
@@ -505,32 +505,37 @@ Use it to answer: **Is this day ready to import, and what exactly happened that 
 
 Weekly Assessment compares expected and actual time per engagement. It also shows the week’s direction and finance briefing. It includes valid rows from unimported Daily Forms through today and labels that time separately. An imported day takes precedence over its draft. Select a week by date to review activity even before adding a Weekly Form.
 
-### Commitments and checks
+### Commitments (0.9.9 backend preview)
 
-A **commitment** links one Markdown note to one or more engagements. A **check** is a recurring rule in the note. Each scheduled period has a **result**. The first linked engagement supplies the type and color. Enable the tables in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**.
-
-Create a Markdown note with an `#### EH Checks` heading and write one rule on each line. The next heading of level four or higher ends the section. Use **Commitments → Link commitment note** to register the note by its vault-relative path, then enter the linked engagement names or aliases. After editing the note, use **Update rules** on its commitment to review and activate the new definitions. The earlier Markdown prototype can be linked this way after adding an EH Checks section.
+Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** after reviewing the migration preview and backup. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. Stage administration in an unimported Daily Form:
 
 ```md
-#### EH Checks
-Study | daily | 2026-11-21 | | minutes >= 60 @ 12:00-20:00
-Read more | weekly | 2026-11-21 | | sessions >= 3
-Retreat | daily | 2026-11-23 | 2026-11-29 | minutes >= 420
-Snack budget | daily | 2026-11-21 | | spend TOMAN < 500
-Medication log | daily | 2026-11-21 | | medication Example tablet >= 1 @ 06:00-10:00 + 18:00-22:00
-Reflect | monthly | 2026-11-21 | | manual
-#### END
+##### Admin Events
+ENTRIES:
+ENGAGEMENT_UPDATE | Linear Algebra | parent=Mathematics | color=#2563EB | emoji=📐
+COMMITMENT_CREATE | Math weekly | 2026-11-28.. | recursive(Mathematics) | weekly | sessions.duration >= 10h
+COMMITMENT_CREATE | Read | 2026-11-28.. | Reading | daily | manual @ 1900-2200
+COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | manual
 ```
 
-Each row contains a name, cadence, start date, optional end date, and rule. Cadences are `daily`, `weekly` (Saturday–Friday), `monthly`, `seasonal` (calendar quarters), and `yearly` (calendar years). Dates are inclusive. A time window applies each day in a period and closes on the last day. `>=` means at least and `>` means strictly more. Spending uses gross outflows linked to the commitment's engagements in the stated account currency. Medication rules count logged intake rows for the named catalog entry. A rule with multiple medication windows requires its target in each window.
+Named updates preserve omitted fields; `null` clears an optional value, and JSON-style quotes protect delimiters in text values. The old positional catalog commands remain supported. Commitments support `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), and `yearly`, inclusive date bounds and a blank end for indefinite recurrence. Weekly schedules capture the default first day of week (Monday unless changed in Settings); append `week_start=Sat` to override it. One-off commitments replace separate appointments; optional `planned_start=09:00 | planned_end=10:00` identifies a planned time, not logged activity.
 
-The sidebar shows **Checks** by date with progress bars and manual checkoffs. Open **Dashboards** beneath the cards to see the dashboard links. **Commitments** shows a heatmap and streaks for open-ended checks, or pass/fail and totals for bounded runs. Draft facts contribute to the visible progress and carry a draft label. Imported days take precedence, including an imported day with zero relevant records.
+Manual confirmations are ordinary rows inside the relevant Daily Form:
 
-Confirmed Daily imports reconcile affected automatic results. Manual checkoffs save directly when clicked. Use **Record results** to review and save eligible outcomes from existing imports, including checks whose windows closed after the latest import. An updated rule or engagement list has a separate result history.
+```md
+##### Commitments
+ENTRIES:
+Read | 21:35
+```
 
+Only past dates can be canonically imported or reimported. At confirmed import, EH evaluates daily and longer-period commitments that close on that date, in the same transaction as the facts. Missing closing-day imports are failed until the user imports them; a weekly occurrence evaluates the whole normal week even if created on the last day. An unrelated later import does not rewrite a stored result. To correct a longer-period result, correct the relevant Daily Forms and reimport the closing date. Financial commitment conditions convert all scoped transactions, including transfers; missing conversion coverage is an import blocker. Supply the necessary rate in the closing Daily Form's Valuation Rates section and preview again.
+
+Active semantic definitions cannot change in place. Stage `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
+
+The new agenda, commitment cards and visual import-results section are planned for the separate UI pass. The former Check-note and appointment controls have been retired; the backend is usable through staged Daily Forms.
 ### Inline assessment reports
 
-Use a fenced `eh-report` block in any note. Daily reports accept a date. Weekly reports accept a date within the week or an ISO week number. The ISO week form uses the Saturday in that week to select the EH reporting week.
+Use a fenced `eh-report` block in any note. Daily reports accept a date. Weekly reports accept a date within the week or an ISO week number. The ISO week form uses the configured first day of that week (Monday by default).
 
 ```eh-report
 daily 2026-11-24
@@ -552,11 +557,7 @@ The **Transactions** ledger shows every linked transaction in the selected perio
 
 #### Appointments
 
-For an existing database, open **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** and confirm **Back up and update** to enable appointments. In **Command Center → Engagements**, select the engagement and choose **Stage appointment**. Enter a date and optionally both times, choose an unimported Daily Form dated on or before the appointment, then import that Daily Form.
-
-To write the Admin Event directly, use `APPOINTMENT_CREATE | Linear Algebra | 2026-12-12 | 09:00 | 10:30` or `APPOINTMENT_CREATE | Linear Algebra | 2026-12-12` for an appointment with no time. The Engagement Dashboard lists appointments in its selected range, and **All time** includes future appointments. **Due soon** covers today and the following seven days. Calendar shows imported timed appointments at their specified hours from today onward. Use the **Sessions** list to see what actually happened.
-
-Appointment commands are durable Admin Events. The existing full-day reimport requires an empty Admin Events section and retains previously created appointments.
+Appointments are now represented by one-off commitments (see the Commitments section). The former appointment command and table are retired; planned events remain distinct from logged sessions. Calendar rendering of the new commitments is planned for the UI pass.
 
 Use it to answer: **What is the complete story of this project, relationship, practice, course, or goal?**
 
@@ -599,7 +600,7 @@ Use it to answer: **What did this report or Daily medical log actually record, a
 1. Create today's Daily Form with `EH form: unimported` in its frontmatter.
 2. Add planned sessions if useful; opening or refreshing the Calendar synchronizes today's session plan automatically.
 3. During or after the day, fill in what actually happened.
-4. Validate the complete form and import it either today or later. Future-dated Daily Forms remain review-only.
+4. Validate the complete form and import it after its date has ended. Today and future-dated Daily Forms remain review-only.
 5. Keep the form as part of the readable journal, remove it manually, or enable the matching post-import cleanup switch.
 6. At the start of a week, create and import a Weekly Form.
 7. During the week, update and reimport the plan when necessary.
@@ -641,7 +642,7 @@ Use three fields for an ordinary session: `interval | engagement | notes`. Use f
 
 ### A future Daily Form will not import
 
-That is expected. A Daily Form can be finalized only for today or a past date. Future Calendar sessions must come from an imported Weekly Form; wait until the Daily Form's date before importing it as canonical fact.
+That is expected. A Daily Form can be finalized only for a past date. Today and future dates are review-only; wait until the date has ended before importing it as canonical fact.
 
 ### The database reports unfinished external changes
 
@@ -653,7 +654,7 @@ The general connection test and the optional health feature have different requi
 
 ### I staged a health record, but it is missing or import still says “Unknown”
 
-Staging changes only the selected note. Open that Daily Form and complete its confirmed Daily import, then refresh Command Center. A new medication or symptom can be defined and used in that same Daily import. A separate Medical Form must wait until its setup Daily Form is imported. Future-dated setup forms cannot be finalized yet; use an unimported form dated today or earlier if the definition is needed now. Check that setup and report imports use the same selected database.
+Staging changes only the selected note. Open that Daily Form and complete its confirmed Daily import, then refresh Command Center. A new medication or symptom can be defined and used in that same Daily import. A separate Medical Form must wait until its setup Daily Form is imported. Future-dated setup forms cannot be finalized yet; use an unimported form dated before today if the definition is needed now. Check that setup and report imports use the same selected database.
 
 ### There is no Daily Form available for staging
 

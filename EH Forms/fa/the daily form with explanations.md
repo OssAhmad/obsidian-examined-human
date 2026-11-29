@@ -218,6 +218,9 @@ score:
 notes:
 
 
+##### Commitments
+ENTRIES:
+
 ##### Admin Events
 
 فرمان‌های مدیریت فهرست‌ها

@@ -4,10 +4,11 @@ import test from 'node:test';
 import { TestElement } from '../test-support/obsidian-dom.mjs';
 const { InlineAssessment, parseInlineAssessment } = await import('./inline-assessment.ts');
 
-test('inline reports accept exact dates and select the Saturday of an ISO week', () => {
+test('inline reports accept exact dates and use the configured first day of an ISO week', () => {
   assert.deepEqual(parseInlineAssessment(' daily 2026-11-24\n'), { kind: 'daily', date: '2026-11-24' });
-  assert.deepEqual(parseInlineAssessment('weekly 2026-W36'), { kind: 'weekly', date: '2026-09-05' });
-  assert.deepEqual(parseInlineAssessment('weekly 2020-W53'), { kind: 'weekly', date: '2021-01-02' });
+  assert.deepEqual(parseInlineAssessment('weekly 2026-W36'), { kind: 'weekly', date: '2026-08-31' });
+  assert.deepEqual(parseInlineAssessment('weekly 2026-W36',6), { kind: 'weekly', date: '2026-09-05' });
+  assert.deepEqual(parseInlineAssessment('weekly 2020-W53',6), { kind: 'weekly', date: '2021-01-02' });
   assert.throws(() => parseInlineAssessment('weekly 2025-W53'), /does not exist/);
   assert.throws(() => parseInlineAssessment('daily 2026-02-30'), /calendar date/);
   assert.throws(() => parseInlineAssessment('daily 2026-11-24\nweekly 2026-W36'), /Use daily/);
@@ -18,7 +19,7 @@ test('inline blocks render the shared reports with read-only services', async ()
   const requests = [];
   const plugin = {
     app: {},
-    settings: { databasePath: 'EH.db', sessionColors: {} },
+    settings: { databasePath: 'EH.db', sessionColors: {}, firstDayOfWeek:6 },
     knownForms: () => [],
     database: {
       async dailyAssessment(_path, date) {

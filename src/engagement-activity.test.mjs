@@ -15,7 +15,7 @@ test('weekly heatmap cells count only logged minutes inside the selected range',
     { date: '2026-11-20', totalMinutes: 30 },
     { date: '2026-11-21', totalMinutes: 90 },
   ];
-  assert.deepEqual(buildEngagementHeatmap(activity, '2026-11-18', '2026-11-21', true), [
+  assert.deepEqual(buildEngagementHeatmap(activity, '2026-11-18', '2026-11-21', true, 6), [
     { date: '2026-11-14', start: '2026-11-18', end: '2026-11-20', minutes: 30 },
     { date: '2026-11-21', start: '2026-11-21', end: '2026-11-21', minutes: 90 },
   ]);

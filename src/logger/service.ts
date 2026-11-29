@@ -1,9 +1,8 @@
-import { canonicalCheckResults, prepareChecks, recordImportedCheckResults, saveCanonicalCheckResults, storeChecks, writeManualResult, type CommitmentSource } from '../checks/model.ts';
-import { addIsoDays } from '../domain/date.ts';
-import type { CheckClock } from '../checks/rules.ts';
 import { inspectMedicalForm, writeMedicalForm, writeHealthCatalog, type MedicalInput, type CatalogInput } from './medical.ts';
 import { App, normalizePath, TFile, TFolder } from 'obsidian';
 import type { Database } from 'sql.js';
+import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
+import { queryRows } from '../read-models/sql.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
 import { getSqlJs } from '../sql-runtime.ts';
@@ -238,6 +237,7 @@ export class LoggerService {
     private app: App,
     private pluginVersion: string,
     private backupRetentionLimit: () => number = () => 0,
+    private firstDayOfWeek: () => number = () => 1,
   ) {}
 
   get isRunning(): boolean {
@@ -412,34 +412,21 @@ export class LoggerService {
     }));
   }
 
-  checkRulePreview(databasePath: string, source: CommitmentSource) {
-    return this.inspectDatabase(databasePath, (db, checksum) => ({ checksum, checks: prepareChecks(db, source).rules }));
-  }
-
-  saveCheckRules(databasePath: string, source: CommitmentSource, checksum: string): Promise<unknown> {
-    return this.enqueue(async () => {
-      const file = this.requireFile(source.path, 'Commitment source');
-      const verifyNote = async () => {
-        if (await this.app.vault.read(file) !== source.text) throw new Error('The source note changed. Review its checks again.');
-      };
-      await verifyNote();
-      return this.mutateDatabase(databasePath, 'commitment-rules', db => storeChecks(db, source),
-        'durable', true, checksum, verifyNote);
+  /** Obsidian rename events maintain only the optional note path. No note
+   * contents or canonical settings are mirrored. */
+  followEngagementNoteRename(databasePath:string,oldPath:string,newPath:string):Promise<void>{
+    return this.enqueue(async()=>{
+      const affected=(db:Database)=>hasEngagementHierarchy(db)
+        ? queryRows(db,'SELECT id,linked_note_path FROM engagements WHERE linked_note_path IS NOT NULL')
+          .filter(row=>String(row.linked_note_path)===oldPath||String(row.linked_note_path).startsWith(oldPath+'/'))
+        : [];
+      const preview=await this.inspectDatabase(databasePath,(db,checksum)=>({rows:affected(db),checksum}));
+      if(!preview.rows.length)return;
+      await this.mutateDatabase(databasePath,'engagement-note-rename',db=>{
+        for(const row of affected(db))db.run('UPDATE engagements SET linked_note_path=? WHERE id=?',[
+          newPath+String(row.linked_note_path).slice(oldPath.length),row.id]);
+      },'durable',true,preview.checksum);
     });
-  }
-
-  saveManualCheck(databasePath: string, id: number, period: string, passed: boolean, clock: CheckClock): Promise<unknown> {
-    return this.enqueue(() => this.mutateDatabase(databasePath, 'manual-check',
-      db => writeManualResult(db, id, period, passed, clock)));
-  }
-
-  previewCheckResults(databasePath: string, clock: CheckClock) {
-    return this.inspectDatabase(databasePath, (db, checksum) => ({ checksum, count: canonicalCheckResults(db, clock).length }));
-  }
-
-  saveCheckResults(databasePath: string, clock: CheckClock, checksum: string): Promise<unknown> {
-    return this.enqueue(() => this.mutateDatabase(databasePath, 'commitment-results',
-      db => saveCanonicalCheckResults(db, clock), 'durable', true, checksum));
   }
 
   importHistoricalDaily(request: DailyRequest): Promise<DailyWriteResult> {
@@ -455,15 +442,7 @@ export class LoggerService {
       const mutation = await this.mutateDatabase(
         request.databasePath,
         'daily-import',
-        (db) => {
-          const result = writeHistoricalDailyNote(db, input);
-          const now = new Date();
-          const clock = { date: input.todayDate, minute: now.getHours() * 60 + now.getMinutes() };
-          recordImportedCheckResults(db, input.noteDate, clock);
-          const yesterday = addIsoDays(clock.date, -1);
-          if (yesterday !== input.noteDate) recordImportedCheckResults(db, yesterday, clock);
-          return result;
-        },
+        (db) => writeHistoricalDailyNote(db, input),
         'durable',
         true,
         request.expectedDatabaseChecksum,
@@ -687,6 +666,7 @@ export class LoggerService {
       ...request,
       sourceChecksum: await sha256Text(request.sourceText),
       pluginVersion: this.pluginVersion,
+      firstDayOfWeek: request.firstDayOfWeek ?? this.firstDayOfWeek(),
     };
   }
 

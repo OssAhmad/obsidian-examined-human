@@ -1,5 +1,6 @@
 import type { Database } from 'sql.js';
 import { dailyFormSections } from '../forms/form-document.ts';
+import { normalizeInputTime } from '../domain/time.ts';
 import { assertMedicalSchema, hasMedicalSchema } from '../read-models/medical.ts';
 import { healthSection, healthFields, resolveHealth } from './medical.ts';
 import { rowError, type RowDiagnostics, type RowLocation } from '../forms/row-diagnostics.ts';
@@ -34,8 +35,9 @@ export function inspectDailyHealth(db: Database, body: string, reviewErrors?: st
   const medicationRows = diagnostics?.entries(sections.get('medication'));
   const symptomRows = diagnostics?.entries(sections.get('symptoms'));
   function time(value: string): string {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new Error(`Health time must be HH:mm: ${value}`);
-    return value;
+    const normalized = normalizeInputTime(value);
+    if (!normalized) throw new Error(`Health time must be HH:mm or HHmm: ${value}`);
+    return normalized;
   }
   const intakes = (medication?.lines ?? []).map((line, index) => tryRead(() => {
     const [rawTime, name, rawAmount, notes] = healthFields(line, 4);

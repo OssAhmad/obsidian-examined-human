@@ -12,8 +12,7 @@ import {
 import { assertMealImportSchema } from './meal-import.ts';
 import { assertMedicalSchema, hasMedicalFoundation, hasMedicalSchema } from '../read-models/medical.ts';
 import { hasTableColumns } from '../read-models/sql.ts';
-import { hasAppointmentSchema } from '../read-models/appointments.ts';
-import { hasChecksSchema } from '../checks/model.ts';
+import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 
 export interface SchemaV1UpgradePreview {
   currentSchemaVersion: number;
@@ -26,8 +25,7 @@ export interface SchemaV1UpgradePreview {
   needsOptionalSessionTypes: boolean;
   needsMedicalFoundation: boolean;
   needsSingleOwnerMedical: boolean;
-  needsAppointments: boolean;
-  needsChecks: boolean;
+  needsCommitments: boolean;
   needed: boolean;
 }
 
@@ -50,8 +48,7 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
     needsMedicalFoundation: !hasMedicalFoundation(db),
     needsSingleOwnerMedical: hasTableColumns(db, 'reports', ['person_id']),
   };
-  const needsAppointments = !hasAppointmentSchema(db);
-  const needsChecks = !hasChecksSchema(db);
+  const needsCommitments = !hasEngagementHierarchy(db) || !hasTableColumns(db, 'commitment_results', ['period_end', 'evidence']);
   if (currentSchemaVersion === 5) {
     return {
       currentSchemaVersion,
@@ -63,8 +60,7 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       needsMutableBudgets: true,
       needsOptionalSessionTypes: true,
       ...medical,
-      needsAppointments,
-      needsChecks,
+      needsCommitments,
       needed: true,
     };
   }
@@ -79,10 +75,9 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       needsMutableBudgets: !hasFinanceFoundationSchema(db),
       needsOptionalSessionTypes: !hasOptionalSessionTypeSchema(db),
       ...medical,
-      needsAppointments,
-      needsChecks,
+      needsCommitments,
       needed: !hasFinanceFoundationSchema(db) || !hasValuationHistorySchema(db)
-        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db) || needsAppointments || needsChecks,
+        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db) || needsCommitments,
     };
   }
   {
@@ -101,8 +96,7 @@ export function applyV5ToOfficialSchemaV1(
   optionalSessionTypeUpgradeSql: string,
   medicalUpgradeSql: string,
   singleOwnerSql: string,
-  appointmentsSql: string,
-  checksSql: string,
+  commitmentsSql: string,
 ): SchemaV1UpgradePreview {
   const preview = previewSchemaV1Upgrade(db);
   if (preview.needsFoodDictionary) db.run(foodUpgradeSql);
@@ -122,15 +116,25 @@ export function applyV5ToOfficialSchemaV1(
     for (const object of objects) db.run(String(object.sql));
     db.run("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='reports'", [sequence]);
   }
-  if (preview.needsAppointments) db.run(appointmentsSql);
-  if (preview.needsChecks) db.run(checksSql);
+  if (preview.needsCommitments) {
+    // The published baseline never shipped migrations 008 and 009. Do not
+    // silently discard a database that unexpectedly contains prototype data.
+    const obsolete = ['commitment_check_results', 'commitment_checks', 'commitment_engagements', 'commitments', 'engagement_appointments'];
+    for (const table of obsolete) {
+      if (rows(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [table]).length
+        && rows(db, `SELECT 1 FROM ${table} LIMIT 1`).length) {
+        throw new Error('This database contains obsolete prototype commitments or appointments. Review and export those records before updating.');
+      }
+    }
+    for (const table of obsolete) db.run(`DROP TABLE IF EXISTS ${table}`);
+    db.run(commitmentsSql);
+  }
   assertSchemaV1(db);
   assertMealImportSchema(db);
   assertFinanceFoundationSchema(db);
   assertValuationHistorySchema(db);
   assertOptionalSessionTypeSchema(db);
   assertMedicalSchema(db);
-  if (!hasAppointmentSchema(db)) throw new Error('Appointment schema verification failed.');
-  if (!hasChecksSchema(db)) throw new Error('Commitment checks schema verification failed.');
+  if (!hasEngagementHierarchy(db) || !hasTableColumns(db, 'commitment_results', ['period_end', 'evidence'])) throw new Error('Commitment schema verification failed.');
   return preview;
 }

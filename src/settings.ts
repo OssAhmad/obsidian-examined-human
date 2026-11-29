@@ -15,6 +15,7 @@ export interface ExaminedHumanSettings {
   dailyCalorieLimitKcal: number;
   minimumProteinG: number;
   sleepDayBoundaryHour: number;
+  firstDayOfWeek: number;
   backupRetentionLimit: number;
   dismissedWarningKeys: string[];
   initialScrollHour: number;
@@ -39,6 +40,7 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   dailyCalorieLimitKcal: 1850,
   minimumProteinG: 0,
   sleepDayBoundaryHour: 21,
+  firstDayOfWeek: 1,
   backupRetentionLimit: 0,
   dismissedWarningKeys: [],
   initialScrollHour: 7,
@@ -189,6 +191,9 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
               },
             },
           ),
+          definition('first-day-of-week','First day of week','Default for new weekly commitments and week navigation. Existing commitments retain their own setting.',{
+            control:{type:'dropdown',key:'firstDayOfWeek',defaultValue:'1',options:{'1':'Monday','2':'Tuesday','3':'Wednesday','4':'Thursday','5':'Friday','6':'Saturday','0':'Sunday'}},
+          }),
           definition(
             'backup-retention-limit',
             'Backup retention limit',
@@ -361,7 +366,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
   }
 
   getControlValue(key: string): unknown {
-    if (key === 'sleepDayBoundaryHour') return String(this.plugin.settings.sleepDayBoundaryHour);
+    if (key === 'sleepDayBoundaryHour' || key === 'firstDayOfWeek') return String(this.plugin.settings[key]);
     return this.plugin.settings[key as keyof ExaminedHumanSettings];
   }
 
@@ -374,6 +379,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
         break;
       case 'backupRetentionLimit': this.plugin.settings.backupRetentionLimit = Number(value); break;
       case 'sleepDayBoundaryHour': this.plugin.settings.sleepDayBoundaryHour = Number(value); break;
+      case 'firstDayOfWeek': this.plugin.settings.firstDayOfWeek = Number(value); break;
       case 'defaultDashboardDays': this.plugin.settings.defaultDashboardDays = Number(value); break;
       case 'mealCalorieLimitKcal': this.plugin.settings.mealCalorieLimitKcal = Number(value); break;
       case 'dailyCalorieLimitKcal': this.plugin.settings.dailyCalorieLimitKcal = Number(value); break;
@@ -393,7 +399,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       default: throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
-    if (['sleepDayBoundaryHour', 'valuationUnitLabel', 'valuationReferenceUnit', 'dayColumnWidth', 'mobileDayColumnWidth'].includes(key)) {
+    if (['sleepDayBoundaryHour', 'firstDayOfWeek', 'valuationUnitLabel', 'valuationReferenceUnit', 'dayColumnWidth', 'mobileDayColumnWidth'].includes(key)) {
       await this.plugin.refreshViews();
     }
   }
@@ -547,7 +553,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
             title: 'Update to schema v1',
             explanation: 'Apply all missing Schema v1 updates, including commitment checks, engagement appointments, Medical Forms, and Daily health.',
             confirmLabel: 'Back up and update',
-            dryRunOutput: `Current SQLite schema marker: v${preview.currentSchemaVersion}\nTarget official schema marker: v${preview.targetSchemaVersion}\nFood Dictionary needed: ${preview.needsFoodDictionary ? 'yes' : 'already present'}\nFinance foundation needed: ${preview.needsFinanceFoundation ? 'yes' : 'already present'}\nMutable dated budgets needed: ${preview.needsMutableBudgets ? 'yes' : 'already present'}\nValuation history needed: ${preview.needsValuationHistory ? 'yes' : 'already present'}\nOptional canonical session types needed: ${preview.needsOptionalSessionTypes ? 'yes' : 'already present'}\nMedical Forms and Daily health needed: ${preview.needsMedicalFoundation ? 'yes' : 'already present'}\nSingle-owner medical records needed: ${preview.needsSingleOwnerMedical ? 'yes' : 'already present'}\nEngagement appointments needed: ${preview.needsAppointments ? 'yes' : 'already present'}\nCommitment checks needed: ${preview.needsChecks ? 'yes' : 'already present'}`,
+            dryRunOutput: `Current SQLite schema marker: v${preview.currentSchemaVersion}\nTarget official schema marker: v${preview.targetSchemaVersion}\nFood Dictionary needed: ${preview.needsFoodDictionary ? 'yes' : 'already present'}\nFinance foundation needed: ${preview.needsFinanceFoundation ? 'yes' : 'already present'}\nMutable dated budgets needed: ${preview.needsMutableBudgets ? 'yes' : 'already present'}\nValuation history needed: ${preview.needsValuationHistory ? 'yes' : 'already present'}\nOptional canonical session types needed: ${preview.needsOptionalSessionTypes ? 'yes' : 'already present'}\nMedical Forms and Daily health needed: ${preview.needsMedicalFoundation ? 'yes' : 'already present'}\nSingle-owner medical records needed: ${preview.needsSingleOwnerMedical ? 'yes' : 'already present'}\nEngagement hierarchy and commitments needed: ${preview.needsCommitments ? 'yes' : 'already present'}`,
             warning: 'A backup, transaction, integrity checks, and post-write verification run before the updated database becomes the source of truth.',
           });
           if (!confirmed) return;

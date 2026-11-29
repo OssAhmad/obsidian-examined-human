@@ -5,9 +5,28 @@ import { fileURLToPath } from "url";
 
 const prod = process.argv[2] === "production";
 
+// Bundle the isolated browser worker into main.js. The plugin deployment
+// remains limited to main.js, manifest.json and styles.css.
+const analyticsWorker = {
+  name: "eh-analytics-worker",
+  setup(build) {
+    build.onResolve({ filter: /^eh:analytics-worker$/ }, () => ({ path: "analytics-worker", namespace: "eh-worker" }));
+    build.onLoad({ filter: /.*/, namespace: "eh-worker" }, async () => {
+      const worker = await esbuild.build({
+        entryPoints: [fileURLToPath(new URL("src/analytics/worker.ts", import.meta.url))],
+        bundle: true, write: false, platform: "browser", format: "iife", target: "es2018",
+        minify: prod, logLevel: "silent",
+      });
+      return { contents: `export default ${JSON.stringify(worker.outputFiles[0].text)};`, loader: "js",
+        watchFiles: [fileURLToPath(new URL("src/analytics/worker.ts", import.meta.url)), fileURLToPath(new URL("src/analytics/query.ts", import.meta.url)), fileURLToPath(new URL("src/analytics/types.ts", import.meta.url))] };
+    });
+  },
+};
+
 const context = await esbuild.context({
   entryPoints: [fileURLToPath(new URL("src/main.ts", import.meta.url))],
   bundle: true,
+  plugins: [analyticsWorker],
   external: [
     "obsidian",
     "electron",

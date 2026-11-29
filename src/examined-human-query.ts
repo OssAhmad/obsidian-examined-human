@@ -12,7 +12,6 @@ import type {
 } from './events.ts';
 import { parseDatabaseTime, titleForEngagement } from './events.ts';
 import { normalizeValuationUnit } from './domain/valuation.ts';
-import { hasAppointmentSchema, queryEngagementAppointments } from './read-models/appointments.ts';
 import { engagementNetFlow } from './read-models/engagement-net-flow.ts';
 import {
   eventSignal,
@@ -741,7 +740,7 @@ export function queryEngagementDashboard(
       AND transaction_row.date <= ?
   `, [startDate, startDate, endDate])[0];
   const unassignedTransactionCount = Number(unresolvedRow?.unresolved_count ?? 0);
-  const appointmentsAvailable = hasAppointmentSchema(db);
+  const appointmentsAvailable = false;
 
   if (!selectedEngagement) {
     return {
@@ -935,7 +934,7 @@ export function queryEngagementDashboard(
     recentSessions: sessions.slice(-12).reverse(),
     sessions,
     appointmentsAvailable,
-    appointments: appointmentsAvailable ? queryEngagementAppointments(db, engagementId, startDate, options.allTime ? null : endDate) : [],
+    appointments: [],
     netFlow: engagementNetFlow(db, transactions, options.referenceUnit ?? 'USD'),
     unassignedTransactionCount,
   };

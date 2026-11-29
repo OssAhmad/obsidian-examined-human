@@ -1,7 +1,7 @@
 import { MedicalDashboardView, MEDICAL_DASHBOARD_VIEW_TYPE } from './MedicalDashboardView.ts';
 import { ReleaseNotesModal, RELEASE_NOTES_ID } from './ReleaseNotesModal.ts';
 import { importMedicalActiveFile } from './MedicalForms.ts';
-import { addIcon, moment, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
+import { addIcon, moment, Notice, Platform, Plugin, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import { ExaminedHumanDatabase } from './examined-human-database.ts';
 import { DailyAssessmentView, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE } from './DailyAssessmentView.ts';
 import { DailyLogModal } from './DailyLogModal.ts';
@@ -88,6 +88,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       this.app,
       this.manifest.version,
       () => this.settings.backupRetentionLimit,
+      () => this.settings.firstDayOfWeek,
     );
     this.registerMarkdownCodeBlockProcessor('eh-report', (source, element, context) => {
       context.addChild(new InlineAssessment(element, this, source));
@@ -222,7 +223,13 @@ export default class ExaminedHumanPlugin extends Plugin {
     };
     this.registerEvent(this.app.vault.on('modify', (file) => changedFile(file.path)));
     this.registerEvent(this.app.vault.on('delete', (file) => changedFile(file.path)));
-    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => { changedFile(oldPath); changedFile(file.path); }));
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+      changedFile(oldPath); changedFile(file.path);
+      if(file instanceof TFolder || (file instanceof TFile && file.extension==='md')){
+        void this.logger.followEngagementNoteRename(this.settings.databasePath,oldPath,file.path)
+          .catch(error=>new Notice(`EH linked note path was not updated: ${String(error)}`,10000));
+      }
+    }));
     this.register(() => {
       if (this.sourceCheckTimer != null) window.clearTimeout(this.sourceCheckTimer);
       this.sourceListeners.clear();
@@ -278,6 +285,7 @@ export default class ExaminedHumanPlugin extends Plugin {
         1,
         3650,
       ),
+      firstDayOfWeek: boundedInteger(stored?.firstDayOfWeek,1,0,6),
       sleepDayBoundaryHour: boundedInteger(
         stored?.sleepDayBoundaryHour,
         DEFAULT_SETTINGS.sleepDayBoundaryHour,
@@ -526,11 +534,11 @@ export default class ExaminedHumanPlugin extends Plugin {
           importedAt: null,
           sourceState: null,
         };
-        const future = noteDate > today;
+        const future = noteDate >= today;
         const confirmed = await confirmDailyImport(this.app, {
           title: inspection.replacement ? `Reimport daily assessment — ${noteDate}` : `${dailyAssessmentTitle(noteDate, today)} — ${noteDate}`,
           explanation: future
-            ? 'Review the future form below. It cannot become a canonical Daily receipt until its date arrives.'
+            ? 'Review the form below. It cannot become a canonical Daily receipt until its date has ended.'
             : `Review the complete assessment below. Confirmation writes a durable canonical Daily receipt with a backup.${this.settings.removeFormAfterDailyImport ? ' The exact imported Daily Form will then be removed from this note.' : ''}`,
           confirmLabel: 'Import daily assessment',
           inspection,
@@ -540,7 +548,7 @@ export default class ExaminedHumanPlugin extends Plugin {
           valuationLabel: this.settings.valuationUnitLabel,
           canConfirm: !future,
           blockedReason: future
-            ? 'Future Daily Forms are assessment-only. Wait until this date before importing it into the database.'
+            ? 'Today and future Daily Forms are assessment-only. Wait until the date has ended.'
             : undefined,
           onResolveReference: (reference) => {
             void this.database.commandCatalog(this.settings.databasePath).then((catalog) => {

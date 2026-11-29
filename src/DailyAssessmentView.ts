@@ -234,8 +234,8 @@ export class DailyAssessmentView extends ReadingView {
       this.actionButton.addClass('mod-warning');
       this.actionButton.addEventListener('click', () => { void this.handleImport(); });
     } else {
-      if (this.selectedItem.temporalState === 'future') {
-        this.actionButton.setText('Future assessment');
+      if (this.selectedItem.temporalState === 'future' || this.selectedItem.temporalState === 'current') {
+        this.actionButton.setText('Assessment only');
         this.actionButton.disabled = true;
       } else {
         this.actionButton.setText('Import');
@@ -566,8 +566,8 @@ export class DailyAssessmentView extends ReadingView {
     if (this.readOnly) return;
     const item = this.selectedItem;
     if (!item) return;
-    if (item.temporalState === 'future') {
-      new Notice('Future Daily Forms cannot be imported. Wait until that date.', 10_000);
+    if (item.date >= moment().format('YYYY-MM-DD')) {
+      new Notice('Today and future Daily Forms cannot be imported. Wait until the date has ended.', 10_000);
       return;
     }
     this.actionButton?.setText('Validating…');

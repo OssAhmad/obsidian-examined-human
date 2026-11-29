@@ -1,6 +1,6 @@
 import type { Database } from 'sql.js';
 import { hasMedicalSchema } from '../read-models/medical.ts';
-import { queryRows } from '../read-models/sql.ts';
+import { hasTableColumns, queryRows } from '../read-models/sql.ts';
 
 export interface DailyReplacementPreview {
   date: string;
@@ -14,6 +14,7 @@ const milestones = `SELECT id FROM engagement_milestones WHERE date = ?1 OR sess
 // Child rows precede their owners. The same predicates drive the preview and
 // deletion so the warning describes exactly the records being replaced.
 const REPLACEMENT_RECORDS = {
+  commitment_confirmations: 'date = ?1',
   medication_intakes: 'date = ?1',
   symptom_entries: 'date = ?1',
   daily_health: 'date = ?1',
@@ -39,7 +40,7 @@ const REPLACEMENT_RECORDS = {
 export function previewDailyReplacement(db: Database, date: string): DailyReplacementPreview {
   return {
     date,
-    records: Object.fromEntries(Object.entries(REPLACEMENT_RECORDS).filter(([table]) => !['medication_intakes', 'symptom_entries', 'daily_health'].includes(table) || hasMedicalSchema(db)).map(([table, predicate]) => [
+    records: Object.fromEntries(Object.entries(REPLACEMENT_RECORDS).filter(([table]) => table==='commitment_confirmations'?hasTableColumns(db,table,['date']):!['medication_intakes', 'symptom_entries', 'daily_health'].includes(table) || hasMedicalSchema(db)).map(([table, predicate]) => [
       table,
       Number(queryRows(db, `SELECT COUNT(*) AS count FROM ${table} WHERE ${predicate}`, [date])[0].count),
     ])),
@@ -69,6 +70,7 @@ export function deleteDailyRecords(db: Database, date: string): void {
     throw new Error('Replacement blocked: this day owns a planning projection for another date. Resolve that link first.');
   }
   for (const [table, predicate] of Object.entries(REPLACEMENT_RECORDS)) {
+    if(table==='commitment_confirmations'&&!hasTableColumns(db,table,['date']))continue;
     if (['medication_intakes', 'symptom_entries', 'daily_health'].includes(table) && !hasMedicalSchema(db)) continue;
     db.run(`DELETE FROM ${table} WHERE ${predicate}`, [date]);
   }

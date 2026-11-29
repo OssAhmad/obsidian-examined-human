@@ -1,7 +1,6 @@
 import { ReadingView } from './refresh/reading-view.ts';
 import { Modal, moment, Notice, Setting, TFile, WorkspaceLeaf } from 'obsidian';
 import { openEntityEditor, openFoodEditor } from './CommandForms.ts';
-import { AppointmentStageModal } from './AppointmentStageModal.ts';
 import { chooseUnimportedDailyNote, stageAdminCommands } from './command-staging.ts';
 import { confirmWeeklyAction } from './WeeklyActionConfirmationModal.ts';
 import type {
@@ -381,9 +380,6 @@ export class CommandCenterView extends ReadingView {
   }
 
   private renderEngagementActions(actions: HTMLElement, entity: CommandEngagementRecord): void {
-    actions.createEl('button', { text: 'Stage appointment' }).addEventListener('click', () => {
-      new AppointmentStageModal(this.app, this.plugin, entity.name).open();
-    });
     if (entity.status !== 'completed') {
       actions.createEl('button', { text: 'Stage completion' }).addEventListener('click', () => {
         void this.stage([`ENGAGEMENT_COMPLETE | ${entity.name}`]);

@@ -198,6 +198,9 @@ score:
 notes:
 
 
+##### Commitments
+ENTRIES:
+
 ##### Admin Events
 
 The Command Center is the easiest way to create these rows. Use the formats below for review, manual entry, or bulk staging. Canonical names and aliases are case-insensitive. Fields are pipe-separated; keep empty optional fields between their pipes. Alias lists use `[alias one, alias two]`. During full Daily validation these commands are staged in a disposable database first, so a newly created food, engagement, account, exercise, type, or alias can be used elsewhere in this same form. Nothing reaches the real database until you confirm a successful import.

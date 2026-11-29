@@ -5,6 +5,10 @@ import { normalizeValuationUnit } from '../domain/valuation.ts';
 import { parseDatabaseTime, type CalendarEvent } from '../events.ts';
 import { entryLines, findEntriesMarker, dailyFormSections, requireEhForm } from '../forms/form-document.ts';
 import { splitDelimitedFields } from '../forms/fields.ts';
+import { splitAdminFields } from './admin/named-fields.ts';
+import type { AdminFieldChange } from './admin/named-fields.ts';
+import { normalizeInputTime, inputTimeMinutes } from '../domain/time.ts';
+import { evaluateClosingCommitments, parseConfirmations, writeConfirmations, type CommitmentEvaluation } from '../commitments/domain.ts';
 import { parseSessionRowFields, SESSION_ROW_FORMAT } from '../forms/session-row.ts';
 import { checkRow, orderRowErrors, RowDiagnostics, rowError, type RowLocation } from '../forms/row-diagnostics.ts';
 import { applyAdminEvents, type AdminEvent } from './admin/command-handlers.ts';
@@ -43,6 +47,7 @@ export interface DailyNoteInput {
   valuationLabel?: string;
   valuationReferenceUnit?: string;
   sleepDayBoundaryHour?: number;
+  firstDayOfWeek?: number;
   /** Explicitly authorize replacing all dated records when a receipt exists. */
   replaceExisting?: boolean;
 }
@@ -107,6 +112,8 @@ export interface DailyInspection {
   ready: boolean;
   errors: string[];
   warnings: string[];
+  commitmentResults?: CommitmentEvaluation[];
+  adminFieldChanges?: AdminFieldChange[];
   completeness: DashboardCompleteness;
   preview: {
     health?: DailyHealth;
@@ -132,6 +139,7 @@ export interface DailyInspection {
 }
 
 export interface DailyImportResult {
+  commitmentResults?: CommitmentEvaluation[];
   noteDate: string;
   replaced: boolean;
   sessionCount: number;
@@ -224,6 +232,8 @@ interface ParsedDailyNote {
   valuationRates: ParsedValuationRate[];
   stoicism: { score: string | null; notes: string | null };
   adminEvents: AdminEvent[];
+  confirmationLines?: string[];
+  confirmationLocations?: RowLocation[];
   mealInspection: MealInspection;
 }
 
@@ -354,16 +364,15 @@ function optionalFlag(raw: string | null | undefined, label: string, errors: str
 }
 
 export function parseSessionInterval(raw: string): ParsedInterval | null {
-  const match = /^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/.exec(raw);
+  const match = /^\s*(\d{1,2}:?\d{2})\s*-\s*(\d{1,2}:?\d{2})\s*$/.exec(raw);
   if (!match) return null;
-  const [startHour, startMinute, endHour, endMinute] = match.slice(1).map(Number);
-  if (startHour > 23 || endHour > 23 || startMinute > 59 || endMinute > 59) return null;
-  const startTotal = startHour * 60 + startMinute;
-  const endTotal = endHour * 60 + endMinute;
+  const start = normalizeInputTime(match[1]), end = normalizeInputTime(match[2]);
+  const startTotal = inputTimeMinutes(match[1]), endTotal = inputTimeMinutes(match[2]);
+  if (start == null || end == null || startTotal == null || endTotal == null) return null;
   if (endTotal <= startTotal) return null;
   return {
-    start: `${String(startHour).padStart(2, '0')}:${String(startMinute).padStart(2, '0')}`,
-    end: `${String(endHour).padStart(2, '0')}:${String(endMinute).padStart(2, '0')}`,
+    start,
+    end,
     durationMinutes: endTotal - startTotal,
   };
 }
@@ -502,13 +511,19 @@ function parseDaily(db: Database, sourceText: string, noteDate: string, threshol
   const stoicismLines = sections.get('stoicism') ?? '';
   const score = /^score:[ \t]*(.*?)\s*$/im.exec(stoicismLines)?.[1]?.trim() || null;
   const notes = /^notes:[ \t]*(.*?)\s*$/im.exec(stoicismLines)?.[1]?.trim() || null;
-  const adminEvents = entries(sections.get('admin events')).map((line, index) => {
-    const parts = splitFields(line);
-    return { command: parts[0] ?? '', args: parts.slice(1), raw: line, location: adminLocations[index] };
+  const adminEvents = entries(sections.get('admin events')).flatMap((line, index) => {
+    try {
+      const parts = splitAdminFields(line);
+      return [{ command: parts[0] ?? '', args: parts.slice(1), raw: line, location: adminLocations[index] }];
+    } catch(error) {
+      errors.push(rowError(adminLocations[index],error instanceof Error?error.message:String(error)));
+      return [];
+    }
   });
+  if(sections.has('commitments')&&!findEntriesMarker(sections.get('commitments')!))errors.push('Commitments requires a standalone ENTRIES: marker.');
   return {
     metrics, metricLocations, sessions, transactions, exercises, milestones, valuationRates,
-    stoicism: { score, notes }, adminEvents,
+    stoicism: { score, notes }, adminEvents, confirmationLines:entries(sections.get('commitments')),confirmationLocations:rowLocations('commitments'),
     mealInspection: inspectMeals(db, formBody, thresholds, review ? sections : undefined),
   };
 }
@@ -876,6 +891,7 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
   requireIsoDate(input.todayDate, 'Today date');
   const errors: string[] = [];
   const warnings: string[] = [];
+  const adminFieldChanges:AdminFieldChange[]=[];
   const imported = queryRows(db, 'SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1', [input.noteDate]).length > 0;
   const replacement = imported && input.replaceExisting
     ? previewDailyReplacement(db, input.noteDate)
@@ -919,14 +935,17 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
   }
   if (reviewBody) {
     const diagnostics = new RowDiagnostics(reviewBody.body, input.sourceText.slice(0, reviewBody.bodyStart).split('\n').length);
-    inspectAdminRows(db, parsed.adminEvents, input.noteDate, replacement != null, errors);
+    inspectAdminRows(db, parsed.adminEvents, input.noteDate, replacement != null, errors, input.firstDayOfWeek,input.todayDate,adminFieldChanges);
+    try{
+      parseConfirmations(db,parsed.confirmationLines??[],input.noteDate,(index,message)=>errors.push(rowError(parsed.confirmationLocations?.[index],message)));
+    }catch(error){errors.push(error instanceof Error?error.message:String(error));}
     parsed.health = inspectDailyHealth(db, reviewBody.body, errors, diagnostics);
     const sections = dailyFormSections(reviewBody.body, []);
     const selectedSections = new Map([...sections].map(([name, section]) => [name, section.content]));
     parsed.mealInspection = inspectMeals(db, reviewBody.body, input.nutritionThresholds, selectedSections, diagnostics);
     validateFacts(db, parsed, errors, warnings);
   } else if (errors.length === 0) {
-    applyAdminEvents(db, parsed.adminEvents, input.noteDate, errors);
+    applyAdminEvents(db, parsed.adminEvents, input.noteDate, errors, input.firstDayOfWeek,input.todayDate);
   }
   if (!reviewBody && errors.length === 0) {
     try {
@@ -949,7 +968,7 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
     }
   }
   if (errors.length === 0) applyInferredMetrics(db, parsed, input, warnings);
-  return { parsed, inspection: { ...inspectionFor(db, input, parsed, imported, orderRowErrors(errors), warnings), replacement } };
+  return { parsed, inspection: { ...inspectionFor(db, input, parsed, imported, orderRowErrors(errors), warnings), replacement, adminFieldChanges } };
 }
 
 function inspectAdminRows(
@@ -958,6 +977,9 @@ function inspectAdminRows(
   date: string,
   replacing: boolean,
   errors: string[],
+  weekStart = 1,
+  todayDate = date,
+  changes?:AdminFieldChange[],
 ): void {
   for (const event of events) {
     if (replacing) {
@@ -967,7 +989,7 @@ function inspectAdminRows(
     const start = errors.length;
     db.run('SAVEPOINT admin_row_inspection');
     try {
-      checkRow(errors, event.location, () => applyAdminEvents(db, [event], date, errors));
+      checkRow(errors, event.location, () => applyAdminEvents(db, [event], date, errors, weekStart,todayDate,changes));
     } finally {
       if (errors.length > start) db.run('ROLLBACK TO admin_row_inspection');
       db.run('RELEASE admin_row_inspection');
@@ -981,8 +1003,8 @@ function validateReplacementForm(sourceText: string, date: string): void {
   }
   const body = dailyFormBody(sourceText, date);
   const seen = new Set<string>();
-  const known = new Set(['daily metrics', 'sessions', 'meals', 'transactions', 'exercise details', 'milestones', 'stoicism', 'admin events', 'valuation rates', 'medication', 'symptoms', 'medical', 'financial']);
-  const rowSections = new Set(['sessions', 'transactions', 'exercise details', 'milestones', 'admin events', 'valuation rates', 'medication', 'symptoms']);
+  const known = new Set(['daily metrics', 'sessions', 'meals', 'transactions', 'exercise details', 'milestones', 'stoicism', 'admin events', 'valuation rates', 'medication', 'symptoms', 'medical', 'financial','commitments']);
+  const rowSections = new Set(['sessions', 'transactions', 'exercise details', 'milestones', 'admin events', 'valuation rates', 'medication', 'symptoms','commitments']);
   for (const match of body.matchAll(/^#####(?!#)[ \t]+(.+?)[ \t]*$/gm)) {
     const name = match[1].trim().toLowerCase();
     if (!known.has(name)) throw new Error(`Reimport has an unrecognized section '${match[1]}'. Correct its heading so entries are not silently discarded.`);
@@ -998,12 +1020,20 @@ function validateReplacementForm(sourceText: string, date: string): void {
 
 export function inspectDailyNote(db: Database, input: DailyNoteInput): DailyInspection {
   db.run('SAVEPOINT daily_inspection');
+  let inspection:DailyInspection;
   try {
-    return prepareDaily(db, input, true).inspection;
+    inspection=prepareDaily(db, input, true).inspection;
   } finally {
     db.run('ROLLBACK TO daily_inspection');
     db.run('RELEASE daily_inspection');
   }
+  if(inspection.ready && input.noteDate<input.todayDate){
+    db.run('SAVEPOINT commitment_preview');
+    try{inspection.commitmentResults=writeHistoricalDailyNote(db,input).commitmentResults;}
+    catch(error){inspection.ready=false;inspection.errors.push(error instanceof Error?error.message:String(error));}
+    finally{db.run('ROLLBACK TO commitment_preview');db.run('RELEASE commitment_preview');}
+  }
+  return inspection;
 }
 
 /** Review only. Resolve against the stored catalog and never run Admin Events. */
@@ -1056,10 +1086,11 @@ export function writeHistoricalDailyNote(db: Database, input: DailyNoteInput): D
 }
 
 function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult {
-  if (input.noteDate > input.todayDate) throw new Error('Future Daily Forms cannot be imported. Wait until that date before creating a canonical Daily receipt.');
+  if (input.noteDate >= input.todayDate) throw new Error('Today and future Daily Forms cannot be imported. Wait until the date has ended.');
   const prepared = prepareDaily(db, input);
   if (!prepared.inspection.ready) throw new Error(prepared.inspection.errors.join('\n\n'));
   const parsed = prepared.parsed;
+  const confirmations=parseConfirmations(db,parsed.confirmationLines??[],input.noteDate);
 
   const existingMeals = queryMealComponentState(db, input.noteDate);
   if (existingMeals?.lifecycleState === 'finalized'
@@ -1195,8 +1226,11 @@ function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult 
   insertComponent(db, input, 'exercises', parsed.exercises.length + exerciseSetCount);
   insertComponent(db, input, 'milestones', parsed.milestones.length * 2);
   insertComponent(db, input, 'valuation_rates', valuationRateCount);
+  writeConfirmations(db,input.noteDate,confirmations);
+  const commitmentResults=evaluateClosingCommitments(db,input.noteDate,input.valuationReferenceUnit);
 
   return {
+    commitmentResults,
     noteDate: input.noteDate,
     replaced: prepared.inspection.replacement != null,
     sessionCount: parsed.sessions.length,

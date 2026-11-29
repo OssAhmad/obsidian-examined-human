@@ -148,7 +148,7 @@ test('native historical validation and import cover every Daily Note component',
   db.close();
 });
 
-test('today can be finalized with calculated nutrition, activity, and a configured sleep boundary', () => {
+test('today is previewable but only yesterday can finalize calculated nutrition, activity, and sleep', () => {
   const db = database();
   db.run(`
     INSERT INTO engagements (name, type_id, status_id)
@@ -176,7 +176,8 @@ test('today can be finalized with calculated nutrition, activity, and a configur
   assert.equal(inspection.preview.daily_metrics.studied, 1);
   assert.equal(inspection.preview.daily_metrics.worked, 0);
   assert.equal(inspection.preview.daily_metrics.exercised, 1);
-  writeHistoricalDailyNote(db, input);
+  assert.throws(() => writeHistoricalDailyNote(db, input), /Today and future Daily Forms/);
+  writeHistoricalDailyNote(db, { ...input, todayDate: '2026-08-21' });
   assert.deepEqual(db.exec(`
     SELECT sleep_hours, calories, protein_g, studied, worked, exercised
     FROM daily_metrics WHERE date = '2026-08-20'
@@ -191,7 +192,7 @@ test('canonical Daily import refuses future dates', () => {
     filePath: 'Journal/2026-08-21.md', sourceText: dailyNote('2026-08-21'),
     sourceChecksum: 'future-import', pluginVersion: '0.9.4', nutritionThresholds: thresholds,
   };
-  assert.throws(() => writeHistoricalDailyNote(db, input), /Future Daily Forms cannot be imported/);
+  assert.throws(() => writeHistoricalDailyNote(db, input), /Today and future Daily Forms cannot be imported/);
   assert.equal(db.exec('SELECT COUNT(*) FROM imported_notes')[0].values[0][0], 0);
   db.close();
 });

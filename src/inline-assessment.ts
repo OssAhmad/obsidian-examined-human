@@ -1,13 +1,13 @@
 import { MarkdownRenderChild, moment } from 'obsidian';
 import { addIsoDays, requireIsoDate } from './domain/date.ts';
-import { weekStart } from './checks/rules.ts';
+import { startOfWeek } from './commitments/schedule.ts';
 import { loadDailyReport, loadWeeklyReport } from './assessment-loaders.ts';
 import { renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
 import { formatWeekRange, renderWeeklyAssessment } from './WeeklyAssessmentReport.ts';
 import { buildWeeklyNoteList } from './weekly-note-index.ts';
 import type { FormWorkflowServices } from './plugin-services.ts';
 
-export function parseInlineAssessment(source: string): { kind: 'daily' | 'weekly'; date: string } {
+export function parseInlineAssessment(source: string, firstDayOfWeek = 1): { kind: 'daily' | 'weekly'; date: string } {
   const match = /^(daily|weekly)\s+(\d{4}-(?:\d{2}-\d{2}|W\d{2}))$/i.exec(source.trim());
   if (!match) throw new Error('Use daily YYYY-MM-DD or weekly YYYY-MM-DD / YYYY-Www.');
   const kind = match[1].toLowerCase() === 'daily' ? 'daily' : 'weekly';
@@ -18,7 +18,7 @@ export function parseInlineAssessment(source: string): { kind: 'daily' | 'weekly
     const offset = (new Date(`${january}T00:00:00Z`).getUTCDay() + 6) % 7;
     const monday = addIsoDays(january, -offset + 7 * (Number(week[2]) - 1));
     if (Number(week[2]) < 1 || addIsoDays(monday, 3).slice(0, 4) !== week[1]) throw new Error('That ISO week does not exist.');
-    date = addIsoDays(monday, 5);
+    date = addIsoDays(monday, (firstDayOfWeek + 6) % 7);
   }
   requireIsoDate(date, 'Report date');
   return { kind, date };
@@ -48,7 +48,7 @@ export class InlineAssessment extends MarkdownRenderChild {
     });
     const content = root.createDiv();
     try {
-      const { kind, date } = parseInlineAssessment(this.source);
+      const { kind, date } = parseInlineAssessment(this.source,this.plugin.settings.firstDayOfWeek);
       const today = moment().format('YYYY-MM-DD');
       const { app, settings } = this.plugin;
       title.setText(kind === 'daily' ? `Daily Assessment · ${date}` : 'Weekly Assessment');
@@ -63,7 +63,7 @@ export class InlineAssessment extends MarkdownRenderChild {
         const index = await this.plugin.database.weeklyPlanIndex(settings.databasePath);
         const items = await buildWeeklyNoteList(app, index, today, this.plugin.knownForms());
         const item = items.find(candidate => candidate.weekStartDate <= date && date <= candidate.weekEndDate);
-        const start = item?.weekStartDate ?? weekStart(date);
+        const start = item?.weekStartDate ?? startOfWeek(date,settings.firstDayOfWeek);
         const end = item?.weekEndDate ?? addIsoDays(start, 6);
         const { report, finance } = await loadWeeklyReport(app, this.plugin, start, end, today, item);
         if (generation !== this.generation) return;

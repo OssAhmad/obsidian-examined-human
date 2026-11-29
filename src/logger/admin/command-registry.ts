@@ -7,7 +7,10 @@ function command(...argumentCounts: number[]): AdminCommandDefinition {
 }
 
 export const ADMIN_COMMANDS = {
-  APPOINTMENT_CREATE: command(2, 4),
+  COMMITMENT_CREATE: command(5, 6, 7, 8, 9, 10, 11),
+  COMMITMENT_UPDATE: command(2),
+  COMMITMENT_DISCONTINUE: command(1, 2),
+  COMMITMENT_SUPERSEDE: command(7, 8, 9, 10, 11, 12, 13),
   MEASUREMENT_CREATE: command(3, 4),
   MEASUREMENT_UPDATE: command(5),
   PROCEDURE_CREATE: command(1, 2),
@@ -18,8 +21,11 @@ export const ADMIN_COMMANDS = {
   SYMPTOM_UPDATE: command(3),
   SESSION_TYPE_ADD: command(2, 3),
   SESSION_TYPE_REMOVE: command(1),
+  SESSION_TYPE_UPDATE: command(2),
   ENGAGEMENT_TYPE_ADD: command(2, 3),
   ENGAGEMENT_TYPE_REMOVE: command(1),
+  ENGAGEMENT_TYPE_UPDATE: command(2),
+  ENGAGEMENT_STATUS_UPDATE: command(2),
   ENGAGEMENT_CREATE: command(4),
   ENGAGEMENT_COMPLETE: command(1),
   ENGAGEMENT_PAUSE: command(1),

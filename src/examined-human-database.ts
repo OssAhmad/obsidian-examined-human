@@ -14,9 +14,8 @@ import type {
 import { queryCommandCatalog, queryFoodLibrary } from './read-models/command-catalog.ts';
 import type { SessionQueryResult } from './read-models/calendar.ts';
 import { querySessions } from './read-models/calendar.ts';
-import { queryCalendarAppointments } from './read-models/appointments.ts';
-import { queryChecks } from './checks/model.ts';
-import type { CheckClock } from './checks/rules.ts';
+import { queryCommitmentOccurrences } from './read-models/commitment-occurrences.ts';
+import { queryEngagementScope } from './read-models/engagement-scope.ts';
 import type { DailyAssessmentQueryResult, DailyNoteIndexQueryResult } from './read-models/daily.ts';
 import { queryDailyAssessment, queryDailyNoteIndex } from './read-models/daily.ts';
 import type { DatabaseInspection } from './read-models/database-inspection.ts';
@@ -30,7 +29,6 @@ import { queryFinancialDashboard } from './read-models/finance.ts';
 import type { NutritionDashboardQueryResult } from './read-models/nutrition.ts';
 import { queryNutritionDashboard } from './read-models/nutrition.ts';
 import type { WeeklyAssessmentQueryResult, WeeklyPlanIndexQueryResult } from './read-models/weekly.ts';
-import { queryCommitmentEvidence, type CommitmentEvidenceInput } from './read-models/commitments.ts';
 import {
   queryWeeklyAssessment,
   queryWeeklyPlanIndex,
@@ -84,7 +82,6 @@ export class ExaminedHumanDatabase {
       databasePath,
       (db) => {
         const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pendingSources);
-        if (includePlanning) result.events.push(...queryCalendarAppointments(db, startDate > todayDate ? startDate : todayDate, endDate));
         return result;
       },
     );
@@ -94,16 +91,16 @@ export class ExaminedHumanDatabase {
     return this.withDatabase(databasePath, (db) => queryWeeklyAssessment(db, requestedDate));
   }
 
+  commitments(databasePath:string,from:string,through:string,today:string,engagementId?:number){
+    return this.withDatabase(databasePath,db=>queryCommitmentOccurrences(db,from,through,today,engagementId));
+  }
+
+  engagementScope(databasePath:string,engagementId:number,recursive:boolean,start:string,end:string){
+    return this.withDatabase(databasePath,db=>queryEngagementScope(db,engagementId,recursive,start,end));
+  }
+
   weeklyReview(databasePath: string, input: WeeklyReviewInput) {
     return this.withDatabase(databasePath, db => queryWeeklyReview(db, input));
-  }
-
-  checks(databasePath: string, clock: CheckClock, start: string | null, end: string, pending: PendingDailySources) {
-    return this.withDatabase(databasePath, db => queryChecks(db, clock, start, end, pending));
-  }
-
-  commitmentEvidence(databasePath: string, input: CommitmentEvidenceInput) {
-    return this.withDatabase(databasePath, db => queryCommitmentEvidence(db, input));
   }
 
   async weeklyPlanIndex(databasePath: string): Promise<WeeklyPlanIndexQueryResult> {
@@ -200,6 +197,12 @@ export class ExaminedHumanDatabase {
     const walStats = await this.app.vault.adapter.stat(`${normalizedPath}-wal`);
     if (hasUncheckpointedWal(walStats?.size)) throw new Error(UNCHECKPOINTED_WAL_MESSAGE);
     return new Uint8Array(await this.app.vault.adapter.readBinary(normalizedPath));
+  }
+
+  /** Detached bytes only; the isolated analytical worker never sees the
+   * vault adapter, file path or guarded mutation services. */
+  analysisSnapshot(databasePath: string): Promise<Uint8Array> {
+    return this.readBytes(databasePath);
   }
 
   private async withDatabase<T>(databasePath: string, operation: (db: Database) => T): Promise<T> {

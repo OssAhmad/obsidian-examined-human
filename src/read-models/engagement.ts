@@ -1,4 +1,5 @@
-import type { EngagementAppointment } from './appointments.ts';
+/** Retained only for the existing report contract until its UI is replaced. */
+interface EngagementAppointment { id:number; date:string; startTime:string|null; endTime:string|null }
 
 export interface EngagementDashboardSummaryRecord {
   id: number;

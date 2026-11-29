@@ -201,7 +201,7 @@ export class EngagementDashboardView extends ReadingView {
       item.createEl('strong', { text: formatDashboardDate(date) });
     }
     if (engagement.notes) intro.createDiv({ cls: 'examined-human-engagement-notes', text: engagement.notes });
-    renderActivityHeatmap(parent, report, engagement, this.plugin.settings.sessionColors);
+    renderActivityHeatmap(parent, report, engagement, this.plugin.settings.sessionColors,this.plugin.settings.firstDayOfWeek);
     renderMilestoneTimeline(this.app, parent, report);
     if (report.unassignedTransactionCount) {
       renderDismissibleWarning(parent, this.plugin, DASHBOARD_WARNING_KEYS.engagementUnresolvedTransactions,

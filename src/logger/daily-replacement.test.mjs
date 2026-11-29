@@ -114,15 +114,16 @@ test('replacement blocks shared Admin Events and cross-date milestone measuremen
   } finally { db.close(); }
 });
 
-test('ordinary duplicate and future import guards remain, while today can be explicitly replaced', () => {
+test('duplicate, today and future import guards remain; historical dates can be explicitly replaced', () => {
   const db = replacementDatabase();
   try {
-    const input = { ...replacementInput(), todayDate: '2026-08-20' };
+    const input = { ...replacementInput(), todayDate: '2026-08-21' };
     writeHistoricalDailyNote(db, input);
     assert.throws(() => writeHistoricalDailyNote(db, input), /already represented/);
     assert.equal(writeHistoricalDailyNote(db, { ...input, replaceExisting: true }).replaced, true);
     const before = contents(db);
-    assert.throws(() => writeHistoricalDailyNote(db, { ...input, replaceExisting: true, todayDate: '2026-08-19' }), /Future Daily Forms/);
+    assert.throws(() => writeHistoricalDailyNote(db, { ...input, replaceExisting: true, todayDate: '2026-08-20' }), /Today and future Daily Forms/);
+    assert.throws(() => writeHistoricalDailyNote(db, { ...input, replaceExisting: true, todayDate: '2026-08-19' }), /Today and future Daily Forms/);
     assert.deepEqual(contents(db), before);
   } finally { db.close(); }
 });
