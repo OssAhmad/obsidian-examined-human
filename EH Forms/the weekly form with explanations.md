@@ -1,11 +1,10 @@
 ---
-EH form: <% "unimported" %>
+EH form: false
 ---
 
-# Examined Human Weekly Note
+# DEPRECATED — Examined Human Weekly Note
 
-> [!info] Using this template
-> Create the note through Templater so `EH form` becomes `unimported`. Weekly Assessment imports the expected time per engagement. If source cleanup is enabled in Settings, a successful import removes only this bounded form block and preserves the rest of the note.
+> **Deprecated in 0.9.9:** This form is preserved for historical reference only; new Weekly Form imports are no longer supported. Use commitments for planning and read-only reports for existing historical data.
 
 #### EH Weekly Form
 start date: <% moment().day(6 + (moment().day() >= 6 ? 7 : 0)).format('YYYY-MM-DD') %>

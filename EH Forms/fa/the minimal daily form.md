@@ -14,8 +14,6 @@ energy:
 stress:
 
 weight_kg:
-fasted:
-dieted:
 notes:
 
 ##### Sessions
@@ -37,17 +35,14 @@ ENTRIES:
 `خوراکی | مقدار به گرم`
 
 ###### Breakfast
-is_leisure:
 ENTRIES:
 
 
 ###### Lunch
-is_leisure:
 ENTRIES:
 
 
 ###### Dinner
-is_leisure:
 ENTRIES:
 
 
@@ -120,12 +115,31 @@ notes:
 
 
 ##### Commitments
+
+قالب:
+`نام تعهد یا #ID | زمان (HH:mm)`
+فقط برای تعهد دارای شرط دستی؛ برای تعهدهای تمام‌خودکار خالی بگذارید.
+
 ENTRIES:
 
 ##### Admin Events
 
 قالب:
 `فرمان | آرگومان‌ها`
+
+قالب فرمان‌های تعهد و سلسله‌مراتب:
+`COMMITMENT_CREATE | نام | YYYY-MM-DD..YYYY-MM-DD | دامنه | زمان‌بندی | شرط`
+`COMMITMENT_UPDATE | تعهد | key=value`
+`COMMITMENT_DISCONTINUE | تعهد | YYYY-MM-DD`
+`COMMITMENT_SUPERSEDE | [نام‌های قدیمی] | inherit=true | نام تازه | YYYY-MM-DD..YYYY-MM-DD | دامنه | زمان‌بندی | شرط`
+`ENGAGEMENT_CREATE | نام | type=course | parent=نام والد`
+`ENGAGEMENT_UPDATE | فعالیت | key=value`
+
+زمان‌بندی‌ها:
+`once, daily, every Mon, Wed, Fri, weekly, monthly, seasonal, yearly, yearly on MM-DD`
+
+دامنه‌ها:
+`فعالیت`، `[فعالیت اول, فعالیت دوم]`، `recursive(نام والد)`
 
 قالب فرمان‌های فهرست سلامت:
 `MEASUREMENT_CREATE | نام | نوع_مقدار | واحد | [نام‌های جایگزین]`

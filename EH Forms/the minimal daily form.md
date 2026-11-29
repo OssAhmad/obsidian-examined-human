@@ -14,8 +14,6 @@ energy:
 stress:
 
 weight_kg:
-fasted:
-dieted:
 notes:
 
 ##### Sessions
@@ -37,17 +35,14 @@ FORMAT:
 `food | amount_g`
 
 ###### Breakfast
-is_leisure:
 ENTRIES:
 
 
 ###### Lunch
-is_leisure:
 ENTRIES:
 
 
 ###### Dinner
-is_leisure:
 ENTRIES:
 
 
@@ -120,12 +115,31 @@ notes:
 
 
 ##### Commitments
+
+FORMAT:
+`commitment name or #ID | time (HH:mm)`
+Manual confirmations only; leave blank for fully automatic commitments.
+
 ENTRIES:
 
 ##### Admin Events
 
 FORMAT:
 `command | arguments`
+
+COMMITMENT AND HIERARCHY FORMATS:
+`COMMITMENT_CREATE | name | YYYY-MM-DD..YYYY-MM-DD | scope | schedule | condition`
+`COMMITMENT_UPDATE | commitment | key=value`
+`COMMITMENT_DISCONTINUE | commitment | YYYY-MM-DD`
+`COMMITMENT_SUPERSEDE | [old names] | inherit=true | new name | YYYY-MM-DD..YYYY-MM-DD | scope | schedule | condition`
+`ENGAGEMENT_CREATE | name | type=course | parent=parent name`
+`ENGAGEMENT_UPDATE | engagement | key=value`
+
+SCHEDULES:
+`once, daily, every Mon, Wed, Fri, weekly, monthly, seasonal, yearly, yearly on MM-DD`
+
+SCOPES:
+`engagement`, `[engagement one, engagement two]`, `recursive(parent name)`
 
 HEALTH CATALOG FORMATS:
 `MEASUREMENT_CREATE | name | value_type | unit | [aliases]`

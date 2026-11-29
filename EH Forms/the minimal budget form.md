@@ -1,8 +1,10 @@
 ---
-EH form: <% "unimported" %>
+EH form: false
 ---
 
-# Examined Human Budget Form
+# DEPRECATED — Examined Human Budget Form
+
+> **Deprecated in 0.9.9:** This form is preserved for historical reference only; new Budget Form imports are no longer supported. Record transactions in a Daily Form and use commitments or eh-analysis for financial intentions and reports.
 
 #### EH Budget Form
 period start:

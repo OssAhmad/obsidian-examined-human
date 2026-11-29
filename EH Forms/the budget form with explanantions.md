@@ -1,11 +1,10 @@
 ---
-EH form: <% "unimported" %>
+EH form: false
 ---
 
-# Examined Human Budget Form
+# DEPRECATED — Examined Human Budget Form
 
-> [!info] Using this template
-> A budget may span a week, month, season, year, or any other period of at least four calendar days. Dates use `YYYY-MM-DD`. Budget periods cannot overlap. Reimporting the exact same start and end dates replaces that stored budget; revisions are not retained. Expected movements remain plans and never create transactions. If source cleanup is enabled in Settings, a successful import removes only this bounded form block and preserves the rest of the note.
+> **Deprecated in 0.9.9:** This form is preserved for historical reference only; new Budget Form imports are no longer supported. Record transactions in a Daily Form and use commitments or eh-analysis for financial intentions and reports.
 
 #### EH Budget Form
 period start:

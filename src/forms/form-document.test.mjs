@@ -61,7 +61,7 @@ test('reports missing headings and unmatched form endings separately', () => {
   assert.throws(() => requireEhForm('#### EH Daily Form\ndate: 2026-09-10', 'daily'), /no matching #### END/);
 });
 
-test('repository EH Form templates retain the current public grammar', async () => {
+test('repository EH Form templates retain active and historical grammar with distinct discovery markers', async () => {
   const templates = [
     ['daily', 'the daily form with explanations.md'],
     ['daily', 'the minimal daily form.md'],
@@ -77,7 +77,12 @@ test('repository EH Form templates retain the current public grammar', async () 
     const text = await readFile(new URL(`../../EH Forms/${fileName}`, import.meta.url), 'utf8');
     const form = requireEhForm(text, kind);
     assert.equal(form.text.trimEnd().endsWith('#### END'), true, fileName);
-    assert.match(text, /EH form:\s*<% "unimported" %>/, fileName);
+    if (kind === 'weekly' || kind === 'budget') {
+      assert.match(text, /^EH form: false\r?$/m, fileName);
+      assert.match(text, /Deprecated in 0\.9\.9/, fileName);
+    } else {
+      assert.match(text, /EH form:\s*<% "unimported" %>/, fileName);
+    }
   }
 
   for (const fileName of ['the daily form with explanations.md', 'the minimal daily form.md']) {

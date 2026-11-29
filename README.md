@@ -118,19 +118,21 @@ After its past Daily and Medical Forms are imported, Examined Human normally cha
 
 ### 5. Put the forms into your note workflow
 
-The repository includes both explained and minimal versions:
+Use the active Daily and Medical templates for 0.9.9:
 
-- [Daily Form with explanations](<EH Forms/the daily form with explanations.md>)
+| Active form | Explained | Minimal |
+| --- | --- | --- |
+| Daily | [Daily Form with explanations](<EH Forms/the daily form with explanations.md>) | [Minimal Daily Form](<EH Forms/the minimal daily form.md>) |
+| Medical | [Medical Form with explanations](<EH Forms/the medical form with explanations.md>) | [Minimal Medical Form](<EH Forms/the minimal medical form.md>) |
 
+The Daily templates include manual commitment confirmations and Admin Events for creating commitments and hierarchical engagements. Neither commitments nor engagements require a separate form. The deprecated dietary-regime fields have been omitted; recorded food and nutrient observations are still supported.
 
-- [Minimal Daily Form](<EH Forms/the minimal daily form.md>)
+**Deprecated in 0.9.9 — historical reference only.** These files retain their old structure and have `EH form: false` to prevent active discovery. Do not use them for new imports.
 
-
-
-Medical Forms are also available:
-
-- [Medical Form with explanations](<EH Forms/the medical form with explanations.md>)
-- [Minimal Medical Form](<EH Forms/the minimal medical form.md>)
+| Retired form | Historical explained template | Historical minimal template |
+| --- | --- | --- |
+| Weekly | [Deprecated Weekly Form](<EH Forms/the weekly form with explanations.md>) | [Deprecated minimal Weekly Form](<EH Forms/the minimal weekly form.md>) |
+| Budget | [Deprecated Budget Form](<EH Forms/the budget form with explanantions.md>) | [Deprecated minimal Budget Form](<EH Forms/the minimal budget form.md>) |
 
 The templates, including historical Weekly/Budget examples, also have [Persian versions and a Persian usage guide](<EH Forms/fa/README.md>). Persian names, notes, explanations, and examples are supported. Parser keywords, section headings, command/type codes, weekday labels, and numeric date/time syntax remain unchanged; the Persian guide explains these boundaries. This translates the templates, not the plugin interface or its calendar system.
 

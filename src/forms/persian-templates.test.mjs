@@ -44,6 +44,23 @@ test('all eight Persian templates preserve machine headings, keys, commands and 
   for (const file of english) {
     const original = (await readFile(new URL(file, root), 'utf8')).replace(/\r\n/g, '\n');
     const text = await translated(file);
+    const kind = kindOf(file);
+    if (kind === 'weekly' || kind === 'budget') {
+      assert.match(original, /^EH form: false$/m, file);
+      assert.match(text, /^EH form: false$/m, file);
+      assert.match(original, /Deprecated in 0\.9\.9/, file);
+      assert.match(text, /منسوخ \(Deprecated\)/u, file);
+    } else {
+      assert.match(original, /^EH form: <% "unimported" %>$/m, file);
+      if (kind === 'daily') {
+        for (const template of [original, text]) {
+          assert.doesNotMatch(template, /^(?:fasted|dieted|is_leisure):/m, file);
+          assert.match(template, /^##### Commitments$/m, file);
+          assert.match(template, /COMMITMENT_CREATE \|/u, file);
+          assert.match(template, /yearly on MM-DD/u, file);
+        }
+      }
+    }
     assert.match(text, /[\u0600-\u06ff]/u, file);
     assert.doesNotMatch(text, /[\u202a-\u202e\u2066-\u2069]/u, `${file}: no bidi control characters in syntax`);
     assert.deepEqual(text.match(/^#{4,6} .+$/gm), original.match(/^#{4,6} .+$/gm), file);
@@ -61,32 +78,34 @@ test('all eight Persian templates preserve machine headings, keys, commands and 
   }
 });
 
-test('all translated explained and minimal templates validate with blank entries after date/title substitution', async () => {
+test('all English and Persian explained and minimal templates validate with blank entries after date/title substitution', async () => {
   for (const file of (await readdir(root)).filter(file => file.endsWith('.md'))) {
     const kind = kindOf(file);
-    const text = render(await translated(file), kind);
-    const db = createSchemaV1Database();
-    try {
-      if (kind === 'daily') {
-        const preview = inspectDailyNote(db, input(text));
-        assert.equal(preview.ready, true, `${file}: ${preview.errors.join('\n')}`);
-        writeHistoricalDailyNote(db, input(text));
-        assert.equal(queryRows(db, 'SELECT * FROM sessions').length, 0, file);
-      } else if (kind === 'weekly') {
-        const plan = parseWeeklyPlan(db, { ...input(text), weekStartDate: date });
-        assert.deepEqual(plan.sessions, [], file);
-        assert.deepEqual(plan.commitments, [], file);
-      } else if (kind === 'budget') {
-        const preview = inspectBudgetForm(db, input(text));
-        assert.equal(preview.targetCount, 0, file);
-        assert.equal(preview.expectedMovementCount, 0, file);
-      } else {
-        const preview = inspectMedicalForm(db, input(text));
-        assert.equal(preview.title, 'گزارش آزمایشی');
-        assert.deepEqual(preview.measurements, [], file);
-        assert.deepEqual(preview.procedures, [], file);
-      }
-    } finally { db.close(); }
+    for (const locale of ['', 'fa/']) {
+      const text = render((await readFile(new URL(locale + file, root), 'utf8')).replace(/\r\n/g, '\n'), kind);
+      const db = createSchemaV1Database();
+      try {
+        if (kind === 'daily') {
+          const preview = inspectDailyNote(db, input(text));
+          assert.equal(preview.ready, true, `${file}: ${preview.errors.join('\n')}`);
+          writeHistoricalDailyNote(db, input(text));
+          assert.equal(queryRows(db, 'SELECT * FROM sessions').length, 0, file);
+        } else if (kind === 'weekly') {
+          const plan = parseWeeklyPlan(db, { ...input(text), weekStartDate: date });
+          assert.deepEqual(plan.sessions, [], file);
+          assert.deepEqual(plan.commitments, [], file);
+        } else if (kind === 'budget') {
+          const preview = inspectBudgetForm(db, input(text));
+          assert.equal(preview.targetCount, 0, file);
+          assert.equal(preview.expectedMovementCount, 0, file);
+        } else {
+          const preview = inspectMedicalForm(db, input(text));
+          assert.equal(preview.title, 'گزارش آزمایشی');
+          assert.deepEqual(preview.measurements, [], file);
+          assert.deepEqual(preview.procedures, [], file);
+        }
+      } finally { db.close(); }
+    }
   }
 });
 
@@ -99,6 +118,8 @@ test('Persian records and notes import unchanged through Daily, Weekly, Budget a
       daily = daily.replace(/^notes:$/m, 'notes: یادداشت فارسی با نیم‌فاصله');
       daily = fill(daily, 'daily', 'Admin Events', [
         'ENGAGEMENT_CREATE | پژوهش فارسی | practice | active | شرح فعالیت',
+        'ENGAGEMENT_CREATE | مطالعهٔ فارسی | type=course | parent=پژوهش فارسی | color=#16A34A',
+        'COMMITMENT_CREATE | بررسی روزانه | 2026-10-24.. | recursive(پژوهش فارسی) | daily | manual @ 09:00-11:00',
         'ACCOUNT_CREATE | حساب نقدی | cash | USD |',
         'FOOD_CREATE | خوراک آزمایشی | نمونه | 100 | 10 | 10 | 2 | 0 | | | توضیح خوراک | [خوراک نمونه]',
         'MEDICATION_CREATE | داروی نمونه | قرص | [داروی آزمایشی]',
@@ -111,7 +132,8 @@ test('Persian records and notes import unchanged through Daily, Weekly, Budget a
       daily = fill(daily, 'daily', 'Medication', ['08:30 | داروی آزمایشی | 1 | صرفاً دادهٔ ساختگی برای آزمون']);
       daily = fill(daily, 'daily', 'Symptoms', ['10:30 | درد سر | ثبت شرح فارسی']);
       daily = fill(daily, 'daily', 'Transactions', ['-12.5 | حساب نقدی | پژوهش فارسی | خرید آزمایشی']);
-      daily = daily.replace('###### Breakfast\nis_leisure:\nENTRIES:', '###### Breakfast\nis_leisure:\nENTRIES:\nخوراک نمونه | 100');
+      daily = fill(daily, 'daily', 'Commitments', ['بررسی روزانه | 10:00']);
+      daily = daily.replace('###### Breakfast\nENTRIES:', '###### Breakfast\nENTRIES:\nخوراک نمونه | 100');
       const preview = inspectDailyNote(db, input(daily));
       assert.equal(preview.ready, true, preview.errors.join('\n'));
       writeHistoricalDailyNote(db, input(daily));
@@ -120,6 +142,10 @@ test('Persian records and notes import unchanged through Daily, Weekly, Budget a
       assert.equal(queryRows(db, 'SELECT unit_at_time FROM medication_intakes')[0].unit_at_time, 'قرص');
       assert.equal(queryRows(db, 'SELECT notes FROM symptom_entries')[0].notes, 'ثبت شرح فارسی');
       assert.equal(queryRows(db, 'SELECT description FROM transactions')[0].description, 'خرید آزمایشی');
+      assert.equal(queryRows(db, 'SELECT COUNT(*) AS n FROM daily_meals WHERE food_id IS NOT NULL')[0].n, 1);
+      assert.equal(queryRows(db, 'SELECT passed FROM commitment_results')[0].passed, 1);
+      assert.equal(queryRows(db, "SELECT parent_id FROM engagements WHERE name='مطالعهٔ فارسی'")[0].parent_id,
+        queryRows(db, "SELECT id FROM engagements WHERE name='پژوهش فارسی'")[0].id);
 
       let weekly = render(await translated(file('weekly')), 'weekly');
       weekly = weekly.replace('- Main outcome:', '- Main outcome: نتیجهٔ اصلی فارسی')

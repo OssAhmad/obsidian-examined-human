@@ -5,7 +5,7 @@ EH form: <% "unimported" %>
 # Examined Human Daily Form
 
 > [!info] Using this template
-> Create the note through Templater so `EH form` becomes `unimported`. The date must be an ISO date (`YYYY-MM-DD`); the default below expects the note title to be that date. Keep the `#### EH Daily Form`, section headings, `ENTRIES:` markers, and final `#### END` unchanged. Daily Assessment can review today or a past day and import it after confirmation. A future form can be reviewed but not imported until its date arrives. If source cleanup is enabled in Settings, a successful import removes only this bounded form block and preserves the rest of the note.
+> Create the note through Templater so `EH form` becomes `unimported`. The date must be an ISO date (`YYYY-MM-DD`); the default below expects the note title to be that date. Keep the `#### EH Daily Form`, section headings, `ENTRIES:` markers, and final `#### END` unchanged. Daily Assessment can review past, current and future dates; only dates strictly before today can be imported after confirmation. Use the + controls and staged-row editor to edit unimported forms without writing to SQLite. Full reimport removes and replaces all facts for that date, never merges them; Admin Events must be empty. If source cleanup is enabled in Settings, a successful import removes only this bounded form block and preserves the rest of the note.
 
 > [!info] Medication and Symptoms
 > These sections are included in full Daily import and reimport. Existing databases need **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** first, even when the Medical sections are empty. New databases are ready. Use **Command Center → Health** to inspect the selected database's records and stage medication/symptom creation or edits into this form's Admin Events; the full Daily import applies them before resolving the health rows. Staging does not itself change the database. One vault represents one owner; there is no People setup. Blank means unrecorded; standalone `none` means explicitly none. See the [README Health guide](../README.md#health-records).
@@ -15,7 +15,7 @@ date: <% tp.file.title %>
 
 ##### Daily Metrics
 
-Enter only observations you actually measured. Mood, energy, and stress accept values from `-2` through `2`; weight cannot be negative. Use `1` for yes and `0` for no. `dieted` is an optional fallback when both automatic nutrition rules are disabled.
+Enter only observations you actually measured. Mood, energy, and stress accept values from `-2` through `2`; weight cannot be negative.
 
 Examined Human calculates and stores `sleep_hours`, `calories`, `protein_g`, `studied`, `worked`, and `exercised`; they do not need fields in the form. Calories and protein come from the food rows below. Study, work, and exercise come from session and engagement evidence. Sleep comes from matching sleep sessions inside the whole-hour window configured in Settings, including the previous day's portion of an overnight sleep split into two sessions. A session qualifies as sleep when its explicit type, its engagement type, or its canonical engagement name is `sleep`.
 
@@ -24,8 +24,6 @@ energy:
 stress:
 
 weight_kg:
-fasted:
-dieted:
 notes:
 
 ##### Sessions
@@ -59,27 +57,17 @@ EXAMPLES (do not copy these below `ENTRIES:` unless they are real):
 
 Use an existing Food Library name or alias. Examined Human derives calories, protein, carbohydrates, fat, salt, fiber, and cholesterol from the food's per-100-g record. A full Daily import may create a food or alias in Admin Events and use it in Meals in the same form. A separate Meals-only import cannot commit that new definition, so use the full Daily import in that case.
 
-LEISURE RULES:
-
-- Breakfast, lunch, and dinner are the three counted meals.
-- Leave `is_leisure` blank for automatic evaluation. `1` always marks that meal as leisure; blank or `0` cannot bypass the configured meal-calorie limit.
-- The plugin sums every food row in a meal before evaluating it.
-- An empty meal starts as non-leisure.
-- If the effective daily calorie total, including snacks, exceeds the configured daily limit, the day counts at least two leisure meals.
-- Snacks never count as an individual leisure meal, but their calories contribute to the daily total.
+Record only the foods and amounts actually consumed. The nutrition dashboard reports observations; legacy diet and leisure-meal flags are not required.
 
 ###### Breakfast
-is_leisure:
 ENTRIES:
 
 
 ###### Lunch
-is_leisure:
 ENTRIES:
 
 
 ###### Dinner
-is_leisure:
 ENTRIES:
 
 
@@ -199,12 +187,56 @@ notes:
 
 
 ##### Commitments
+
+FORMAT:
+`commitment name or #ID | time (HH:mm)`
+
+Only record an actual manual confirmation for a scheduled commitment that uses a `manual` predicate. Example: `Read before bed | 21:15`. A timed manual window must contain the actual confirmation time. Do not add rows for automatically evaluated commitments unless their condition also requires manual evidence. Use Daily Assessment to stage confirmations if preferred.
+
 ENTRIES:
 
 ##### Admin Events
 
 The Command Center is the easiest way to create these rows. Use the formats below for review, manual entry, or bulk staging. Canonical names and aliases are case-insensitive. Fields are pipe-separated; keep empty optional fields between their pipes. Alias lists use `[alias one, alias two]`. During full Daily validation these commands are staged in a disposable database first, so a newly created food, engagement, account, exercise, type, or alias can be used elsewhere in this same form. Nothing reaches the real database until you confirm a successful import.
 
+COMMITMENT COMMANDS:
+
+- `COMMITMENT_CREATE | name | YYYY-MM-DD..YYYY-MM-DD | scope | schedule | condition`
+- `COMMITMENT_UPDATE | commitment | key=value`
+- `COMMITMENT_DISCONTINUE | commitment | YYYY-MM-DD`
+- `COMMITMENT_SUPERSEDE | [old names] | inherit=true | new name | YYYY-MM-DD..YYYY-MM-DD | scope | schedule | condition`
+
+A lifetime can end with `..` for an indefinite recurrence; a single-day `once` can use the same start and end date. Scope is an engagement name/alias, a list such as `[Algebra, Probability]`, or `recursive(Mathematics)` to include descendants without transferring ownership. Each commitment must link to at least one engagement, even when its condition uses non-engagement observations.
+
+Schedules: `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), `yearly` (whole calendar year), and `yearly on MM-DD` (annual calendar-date recurrence).
+
+Example definitions (illustrative only; use real names already in your catalog):
+
+- `COMMITMENT_CREATE | Mathematics weekly | 2026-12-01.. | recursive(Mathematics) | weekly | sessions.duration >= 10h | week_start=Mon`
+- `COMMITMENT_CREATE | Reading | 2026-12-01.. | Reading | daily | manual @ 19:00-22:00`
+- `COMMITMENT_CREATE | Friend's birthday | 2026-12-01.. | Friendships | yearly on 12-15 | manual`
+- `COMMITMENT_CREATE | Research meeting | 2026-12-10..2026-12-10 | Research | once | manual | planned_start=14:00 | planned_end=15:00`
+
+Conditions support session duration (with `h` or `m`), count and distinct days; manual confirmation; financial inflow/outflow/net in a named currency; recorded daily and nutrition facts; medication counts and milestone existence/counts. Combine predicates using `AND`, `OR` and parentheses. Examples: `sessions.count >= 3`, `sessions.distinct_days >= 3`, `sessions.duration >= 30m @ 09:00-12:00`, `manual AND milestones.exists("Draft submitted")`, `transactions.outflow.USD <= 50`. Missing required currency rates block import; add an applicable Valuation Rates row before retrying.
+
+Optional creation fields are `week_start`, paired `planned_start` and `planned_end`, `color` (#RRGGBB), `emoji`, `notes`, and `streak_enabled` (true, false, auto). Separate options with pipes; a single command accepts at most six optional creation fields. Use `COMMITMENT_UPDATE` for presentational metadata and pre-start definition changes; active commitment semantics are immutable. Supersede an active definition instead: `inherit=false` starts without inherited streak credit. Appointments are one-off commitments; their dashed Calendar projections never count as completed sessions or evidence.
+
+Definitions and confirmations are applied only by a confirmed past-date Daily import. Open-period progress can use valid draft rows, but only imported facts are used for stored results. The closing date's import evaluates the full applicable period. Correcting an earlier date does not rewrite its longer-period result; reimport the closing date to reevaluate it. See the [Commitments guide](../README.md#commitments).
+NAMED FIELDS AND HIERARCHY:
+
+Prefer named fields for edits: omitted attributes remain unchanged, `null` clears an optional attribute, and `aliases=[]` clears aliases. Quote values containing a pipe or other structural punctuation with JSON-style double quotes. The positional formats below remain supported.
+
+- `ENGAGEMENT_CREATE | Linear Algebra | type=course | status=active | parent=Mathematics | color=#16A34A | emoji=📐`
+- `ENGAGEMENT_UPDATE | Linear Algebra | notes="Lecture and problem sets" | linked_note_path=Engagements/Linear Algebra.md`
+- `ACCOUNT_UPDATE | Cash | address=null`
+- `FOOD_UPDATE | Rice | notes="Reference catalog entry"`
+- `EXERCISE_UPDATE | Cycling | category=endurance`
+- `MEDICATION_UPDATE | Example medicine | aliases=[Example alias]`
+- `SESSION_TYPE_UPDATE | study | label=Study`
+- `ENGAGEMENT_TYPE_UPDATE | course | label=Course`
+- `ENGAGEMENT_STATUS_UPDATE | active | label=Active`
+
+An engagement may have one parent (no cycles); parents and children retain their own facts and independent statuses. A linked Markdown note is optional and its path is relative to the vault. There is no separate required Engagement or Commitment Form. Create or edit them by staging Admin Events.
 HEALTH COMMANDS:
 
 - `MEASUREMENT_CREATE | name | value_type | unit | [aliases]`
