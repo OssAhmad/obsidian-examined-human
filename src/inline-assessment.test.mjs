@@ -47,3 +47,9 @@ test('inline blocks render the shared reports with read-only services', async ()
     assert.doesNotMatch(root.text(), /Import week|Sync week|Link commitment/);
   }
 });
+test('inline calendar and engagement reports accept bounded and relative date ranges', () => {
+  assert.deepEqual(parseInlineAssessment('calendar 2026-11-21..2026-11-23',6,'2026-11-29'),{kind:'calendar',date:'2026-11-21',end:'2026-11-23'});
+  assert.deepEqual(parseInlineAssessment('calendar this-week',6,'2026-11-29'),{kind:'calendar',date:'2026-11-28',end:'2026-12-04'});
+  assert.deepEqual(parseInlineAssessment('engagement #12 all-time',6,'2026-11-29'),{kind:'engagement',id:12,date:null,end:'2026-11-29'});
+  assert.throws(()=>parseInlineAssessment('calendar all-time'),/bounded range/);
+});

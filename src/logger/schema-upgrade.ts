@@ -7,6 +7,7 @@ import optionalSessionTypeSql from '../../migrations/005_make_session_type_optio
 import medicalUpgradeSql from '../../migrations/006_add_medical_forms_schema_v1.sql';
 import singleOwnerSql from '../../migrations/007_remove_people.sql';
 import commitmentsSql from '../../migrations/010_engagement_commitments.sql';
+import streakPreferenceSql from '../../migrations/011_commitment_streak_preference.sql';
 import {
   applyV5ToOfficialSchemaV1,
   previewSchemaV1Upgrade,
@@ -26,5 +27,6 @@ export function upgradeV5ToOfficialSchemaV1(db: Database): SchemaV1UpgradePrevie
     medicalUpgradeSql,
     singleOwnerSql,
     commitmentsSql,
+    streakPreferenceSql,
   );
 }

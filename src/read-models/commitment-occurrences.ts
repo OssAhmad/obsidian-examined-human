@@ -1,9 +1,10 @@
 import type { Database } from 'sql.js';
-import { definitions, hasCommitmentSchema } from '../commitments/definitions.ts';
+import { definitions, hasCommitmentSchema, streakEligible } from '../commitments/definitions.ts';
 import { calendarPeriod, closingPeriod, type Period } from '../commitments/schedule.ts';
 import { engagementScopeIds } from '../domain/engagement-hierarchy.ts';
 import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { queryRows } from './sql.ts';
+import { evidenceDomains } from '../commitments/conditions.ts';
 /** Elapsed missing results are failures without an autonomous database write. */
 export function queryCommitmentOccurrences(db: Database, from: string, through: string, today: string, engagementId?: number) {
   requireIsoDate(from, 'First date');
@@ -40,7 +41,7 @@ export function queryCommitmentOccurrences(db: Database, from: string, through: 
     }
     const lifecycle = def.start>today?'scheduled':def.discontinued&&def.discontinued<=today
       ? def.successor?'superseded':'discontinued':def.end&&def.end<today?'expired':'active';
-    return { ...def, lifecycle, scopeIds: engagementScopeIds(db, def.scopes), outcomes, streak: { local: missed ? 0 : Number(streak.local_streak),
+    return { ...def, lifecycle, domains: evidenceDomains(def.condition), streakEligible: streakEligible(def), scopeIds: engagementScopeIds(db, def.scopes), outcomes, streak: { local: missed ? 0 : Number(streak.local_streak),
         longest: Number(streak.longest_streak), inherited: Number(streak.inherited_streak), continuous: missed ? 0 : Number(streak.continuous_streak) } };
   });
 }

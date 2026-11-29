@@ -65,7 +65,7 @@ export class AnalyticsClient {
       await this.send({ kind: 'initialize', bytes: snapshot, wasm }, ANALYSIS_LIMITS.initializeMilliseconds, [snapshot, wasm]);
       this.path = path;
     } catch (error) {
-      this.resetWorker();
+      if (generation === this.generation) this.resetWorker();
       throw error;
     }
   }

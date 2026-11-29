@@ -3637,3 +3637,34 @@
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-m);
 }
+/* Inline analytical reports only; use the host theme and keep nested scrolling local. */
+.eh-inline-assessment {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.eh-inline-assessment .eh-check-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eh-inline-assessment .eh-check-heading h3 { margin: 0; }
+.eh-inline-status { min-height: 1.3em; font-size: var(--font-ui-smaller); color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.eh-inline-content { min-width: 0; max-width: 100%; }
+.eh-inline-calendar { max-width: 100%; min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 6px; overflow: hidden; }
+.eh-inline-calendar .examined-human-scroll { max-height: min(660px, 70vh); }
+.eh-analysis-table-controls { display: flex; gap: 8px; justify-content: flex-end; align-items: center; font-size: var(--font-ui-smaller); }
+.eh-analysis-table-controls[hidden] { display: none; }
+.eh-analysis-table-scroll { width: 100%; max-height: 420px; overflow: auto; overscroll-behavior: contain; }
+.eh-analysis-table { width: 100%; margin: 0; font-size: var(--font-ui-small); border-collapse: collapse; }
+.eh-analysis-table th, .eh-analysis-table td { padding: 6px 10px; text-align: start; overflow-wrap: anywhere; }
+.eh-analysis-table th { position: sticky; top: 0; background: var(--background-primary); z-index: 1; }
+.eh-analysis-card { border: 1px solid var(--background-modifier-border); border-radius: 6px; padding: 10px; min-width: 0; overflow-wrap: anywhere; }
+.eh-analysis-card h4 { margin: 0 0 6px; }
+.eh-analysis-card-label, .eh-analysis-status, .eh-analysis-notice, .eh-analysis-empty { color: var(--text-muted); font-size: var(--font-ui-small); }
+.eh-analysis-card strong { display: block; font-size: 1.4em; }
+.eh-analysis-card progress { display: block; margin: 8px 0; width: 100%; accent-color: var(--interactive-accent); }
+.eh-analysis-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 8px; }
+.eh-analysis-chart, .eh-analysis-graph { position: relative; min-width: 0; width: 100%; max-width: 100%; }
+.eh-analysis-raw-results { margin-top: 10px; font-size: var(--font-ui-small); }
+.eh-analysis-notice { padding: 6px 0; color: var(--text-warning); }

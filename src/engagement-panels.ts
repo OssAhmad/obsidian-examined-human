@@ -1,3 +1,6 @@
+import type { DashboardServices } from './plugin-services.ts';
+import { renderDismissibleWarning } from './dismissible-warning.ts';
+import { DASHBOARD_WARNING_KEYS } from './warning-preferences.ts';
 import { Modal, setTooltip, type App } from 'obsidian';
 import { formatDashboardAmount, formatDashboardDate, humanizeDashboardCode } from './DashboardViewBase.ts';
 import { addIsoDays } from './domain/date.ts';
@@ -263,4 +266,35 @@ export function renderAppointments(parent: HTMLElement, report: EngagementDashbo
     });
     row.createSpan({ cls: 'eh-appointment-status', text: status, attr: { 'data-status': status } });
   }
+}
+
+export function renderEngagementReport(app: App, parent: HTMLElement, report: EngagementDashboardQueryResult,
+  engagement: EngagementDashboardSummaryRecord, today: string, services: DashboardServices): void {
+  const intro = parent.createEl('section', { cls: 'examined-human-engagement-intro examined-human-engagement-panel' });
+  const title = intro.createDiv({ cls: 'examined-human-engagement-section-heading' });
+  title.createEl('h3', { text: engagement.name });
+  const badges = title.createDiv({ cls: 'examined-human-engagement-badges' });
+  badges.createSpan({ cls: `examined-human-engagement-badge is-${engagement.status}`, text: humanizeDashboardCode(engagement.status) });
+  badges.createSpan({ cls: 'examined-human-engagement-badge', text: humanizeDashboardCode(engagement.type) });
+  intro.createDiv({
+    cls: 'examined-human-engagement-period',
+    text: report.startDate ? `${formatDashboardDate(report.startDate)} – ${formatDashboardDate(report.endDate)}` : 'All time',
+  });
+  const dates = intro.createDiv({ cls: 'examined-human-engagement-dates' });
+  for (const [label, date] of [['Started', engagement.startDate], ['Target', engagement.targetDate], ['Completed', engagement.completionDate]] as const) {
+    const item = dates.createDiv({ cls: 'examined-human-engagement-date' });
+    item.createSpan({ text: label });
+    item.createEl('strong', { text: formatDashboardDate(date) });
+  }
+  if (engagement.notes) intro.createDiv({ cls: 'examined-human-engagement-notes', text: engagement.notes });
+  renderActivityHeatmap(parent, report, engagement, services.settings.sessionColors,services.settings.firstDayOfWeek);
+  renderMilestoneTimeline(app, parent, report);
+  if (report.unassignedTransactionCount) {
+    renderDismissibleWarning(parent, services, DASHBOARD_WARNING_KEYS.engagementUnresolvedTransactions,
+      `${report.unassignedTransactionCount} transaction rows in this period lack an engagement reference.`,
+      'examined-human-engagement-coverage-warning');
+  }
+  renderTransactions(parent, report);
+  renderSessions(parent, report.sessions);
+  renderAppointments(parent, report, today);
 }

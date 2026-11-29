@@ -530,7 +530,7 @@ Read | 21:35
 
 Only past dates can be canonically imported or reimported. At confirmed import, EH evaluates daily and longer-period commitments that close on that date, in the same transaction as the facts. Missing closing-day imports are failed until the user imports them; a weekly occurrence evaluates the whole normal week even if created on the last day. An unrelated later import does not rewrite a stored result. To correct a longer-period result, correct the relevant Daily Forms and reimport the closing date. Financial commitment conditions convert all scoped transactions, including transfers; missing conversion coverage is an import blocker. Supply the necessary rate in the closing Daily Form's Valuation Rates section and preview again.
 
-Active semantic definitions cannot change in place. Stage `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
+Active semantic definitions cannot change in place. Stage `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Set `streak_enabled=false` (or `true` / `auto`) on creation or update to control native streak presentation; bounded runs and one-offs do not display automatic streaks. Historical counters remain available in SQL. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
 
 The new agenda, commitment cards and visual import-results section are planned for the separate UI pass. The former Check-note and appointment controls have been retired; the backend is usable through staged Daily Forms.
 ### Inline assessment reports
@@ -545,7 +545,27 @@ daily 2026-11-24
 weekly 2026-W36
 ```
 
-These blocks render the Daily or Weekly Assessment with the same source precedence as the dashboards. Each block has a **Refresh** control.
+These blocks render the Daily or Weekly Assessment with the same source precedence as the dashboards. Use `calendar 2026-11-23..2026-11-29`, `engagement #12 past-30-days`, or `commitments this-week` in the same block type for more native reports.
+
+### Programmable inline analysis
+
+Use an `eh-analysis` code block for custom reports over the actual SQLite data. SQL-only blocks render a table; optional YAML presentation settings before a `---` line select charts, metrics, heatmaps, progress, commitment lists, and hierarchy/graph renderers. Nothing is parsed from unimported Markdown.
+
+```eh-analysis
+render: bar
+title: Logged sessions this week
+range: this-week
+x: date
+y: minutes
+format: duration
+---
+SELECT date, SUM(duration_minutes) AS minutes
+FROM sessions
+WHERE date BETWEEN :from AND :to
+GROUP BY date ORDER BY date;
+```
+
+Each inline block has a **Refresh** control. Background changes show an update notice without rebuilding its content. Read the [complete inline analytics guide](docs/ANALYTICS.md) for renderer column roles, raw schema discovery, canonical-vs-provisional records, date presets, limits, and examples suitable for users and agents.
 
 ### Engagement Dashboard
 

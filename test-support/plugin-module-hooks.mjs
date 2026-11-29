@@ -6,6 +6,9 @@ import ts from 'typescript';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === 'eh:analytics-worker') {
+      return { url: 'data:text/javascript,export default "";', shortCircuit: true };
+    }
     if (specifier === 'obsidian') {
       return { url: new URL('./obsidian-stub.mjs', import.meta.url).href, shortCircuit: true };
     }

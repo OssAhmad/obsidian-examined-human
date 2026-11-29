@@ -71,5 +71,15 @@ test('read-only content signatures never read main-file bytes while the WAL has 
     readBinary: async () => { reads++; return new Uint8Array([1]).buffer; },
   } } });
   await assert.rejects(db.contentSignature('EH.db'), /WAL|checkpoint/);
+  await assert.rejects(db.analysisSnapshot('EH.db'), /WAL|checkpoint/);
   assert.equal(reads, 0);
+});
+
+test('analytical snapshots reject a source that changes during the read', async () => {
+  let mtime = 1;
+  const db = new ExaminedHumanDatabase({ vault: { adapter: {
+    stat: async path => path.endsWith('-wal') ? null : { size: 100, mtime },
+    readBinary: async () => { mtime++; return new Uint8Array([1]).buffer; },
+  } } });
+  await assert.rejects(db.analysisSnapshot('EH.db'), /changed while taking/);
 });

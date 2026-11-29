@@ -792,6 +792,8 @@ CREATE TABLE commitment_results (
 );
 CREATE INDEX idx_commitment_results_end ON commitment_results(period_end);
 INSERT INTO schema_migrations(version,name) VALUES(10,'engagement hierarchy and discrete commitments');
+ALTER TABLE commitments ADD COLUMN streak_enabled INTEGER CHECK (streak_enabled IN (0,1) OR streak_enabled IS NULL);
+INSERT INTO schema_migrations(version,name) VALUES(11,'commitment streak presentation preference');
 
 COMMIT;
 PRAGMA foreign_keys = ON;

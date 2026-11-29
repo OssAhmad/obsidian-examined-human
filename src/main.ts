@@ -39,6 +39,8 @@ import { SourceMonitor } from './refresh/source-monitor.ts';
 import { DashboardSidebarView } from './DashboardSidebarView.ts';
 import { CommitmentsView } from './CommitmentsView.ts';
 import { InlineAssessment } from './inline-assessment.ts';
+import { AnalyticsClient } from './analytics/client.ts';
+import { InlineAnalysis } from './analytics/inline-analysis.ts';
 import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './dashboard-navigation.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
@@ -68,6 +70,8 @@ export default class ExaminedHumanPlugin extends Plugin {
   private dailyLogModal: DailyLogModal | null = null;
   settings: ExaminedHumanSettings = DEFAULT_SETTINGS;
   database!: ExaminedHumanDatabase;
+  private analytics = new AnalyticsClient(path => this.database.analysisSnapshot(path));
+  private inlineRefreshers = new Set<() => Promise<void>>();
   logger!: LoggerService;
   /** @deprecated Use logger. Retained temporarily for integration compatibility. */
   get nativeLogger(): LoggerService { return this.logger; }
@@ -92,6 +96,9 @@ export default class ExaminedHumanPlugin extends Plugin {
     );
     this.registerMarkdownCodeBlockProcessor('eh-report', (source, element, context) => {
       context.addChild(new InlineAssessment(element, this, source));
+    });
+    this.registerMarkdownCodeBlockProcessor('eh-analysis', (source, element, context) => {
+      context.addChild(new InlineAnalysis(element, this, source, this.analytics));
     });
 
     this.registerView(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE, (leaf) => new TimelineView(leaf, this));
@@ -242,7 +249,15 @@ export default class ExaminedHumanPlugin extends Plugin {
     return () => { this.sourceListeners.delete(subscription); };
   }
 
+  registerInlineRefresh(refresh: () => Promise<void>): () => void {
+    this.inlineRefreshers.add(refresh);
+    return () => { this.inlineRefreshers.delete(refresh); };
+  }
+
   private notifySourceUpdates(message: string, path?: string): void {
+    // Already-rendered blocks retain their output; subsequent queries must
+    // not silently reuse an old snapshot after the shared monitor detects a change.
+    if (path == null) this.analytics.invalidate();
     for (const subscription of this.sourceListeners) {
       if (path == null) {
         subscription.listener(message);
@@ -600,7 +615,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     await modal.refresh();
   }
 
-  onunload(): void { this.dailyLogModal?.close(); }
+  onunload(): void { this.dailyLogModal?.close(); this.analytics.invalidate(); this.inlineRefreshers.clear(); }
 
   async activateCommandCenterView(): Promise<void> {
     await this.openDashboard(EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE, true);
@@ -681,6 +696,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       await this.syncTodayPlanningFromDailyForm();
     }
     this.database = new ExaminedHumanDatabase(this.app);
+    this.analytics.invalidate();
     await this.sourceMonitor?.acknowledge();
     const calendarRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE)
       .map(async (leaf) => {
@@ -725,6 +741,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       if (leaf.view instanceof CommitmentsView) await leaf.view.refresh();
     });
     await Promise.all([
+      ...Array.from(this.inlineRefreshers, refresh => refresh()),
       this.dailyLogModal?.refresh(),
       ...navigationRefreshes,
       ...commitmentRefreshes,

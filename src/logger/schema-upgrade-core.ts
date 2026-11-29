@@ -26,6 +26,7 @@ export interface SchemaV1UpgradePreview {
   needsMedicalFoundation: boolean;
   needsSingleOwnerMedical: boolean;
   needsCommitments: boolean;
+  needsStreakPreference: boolean;
   needed: boolean;
 }
 
@@ -49,6 +50,7 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
     needsSingleOwnerMedical: hasTableColumns(db, 'reports', ['person_id']),
   };
   const needsCommitments = !hasEngagementHierarchy(db) || !hasTableColumns(db, 'commitment_results', ['period_end', 'evidence']);
+  const needsStreakPreference = needsCommitments || !hasTableColumns(db, 'commitments', ['streak_enabled']);
   if (currentSchemaVersion === 5) {
     return {
       currentSchemaVersion,
@@ -61,6 +63,7 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       needsOptionalSessionTypes: true,
       ...medical,
       needsCommitments,
+      needsStreakPreference,
       needed: true,
     };
   }
@@ -76,8 +79,9 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       needsOptionalSessionTypes: !hasOptionalSessionTypeSchema(db),
       ...medical,
       needsCommitments,
+      needsStreakPreference,
       needed: !hasFinanceFoundationSchema(db) || !hasValuationHistorySchema(db)
-        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db) || needsCommitments,
+        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db) || needsCommitments || needsStreakPreference,
     };
   }
   {
@@ -97,6 +101,7 @@ export function applyV5ToOfficialSchemaV1(
   medicalUpgradeSql: string,
   singleOwnerSql: string,
   commitmentsSql: string,
+  streakPreferenceSql: string,
 ): SchemaV1UpgradePreview {
   const preview = previewSchemaV1Upgrade(db);
   if (preview.needsFoodDictionary) db.run(foodUpgradeSql);
@@ -129,6 +134,7 @@ export function applyV5ToOfficialSchemaV1(
     for (const table of obsolete) db.run(`DROP TABLE IF EXISTS ${table}`);
     db.run(commitmentsSql);
   }
+  if (preview.needsStreakPreference) db.run(streakPreferenceSql);
   assertSchemaV1(db);
   assertMealImportSchema(db);
   assertFinanceFoundationSchema(db);
@@ -136,5 +142,6 @@ export function applyV5ToOfficialSchemaV1(
   assertOptionalSessionTypeSchema(db);
   assertMedicalSchema(db);
   if (!hasEngagementHierarchy(db) || !hasTableColumns(db, 'commitment_results', ['period_end', 'evidence'])) throw new Error('Commitment schema verification failed.');
+  if (!hasTableColumns(db, 'commitments', ['streak_enabled'])) throw new Error('Commitment streak preference schema verification failed.');
   return preview;
 }

@@ -1,15 +1,10 @@
 import { moment, WorkspaceLeaf } from 'obsidian';
 import { addIsoDays, isIsoDate } from './domain/date.ts';
-import { formatDashboardDate, humanizeDashboardCode } from './DashboardViewBase.ts';
-import { renderDismissibleWarning } from './dismissible-warning.ts';
 import { engagementMatchesSearch } from './engagement-search.ts';
-import {
-  renderActivityHeatmap, renderAppointments, renderMilestoneTimeline, renderSessions, renderTransactions,
-} from './engagement-panels.ts';
+import { renderEngagementReport } from './engagement-panels.ts';
 import type { DashboardServices } from './plugin-services.ts';
 import type { EngagementDashboardQueryResult, EngagementDashboardSummaryRecord } from './read-models/engagement.ts';
 import { ReadingView } from './refresh/reading-view.ts';
-import { DASHBOARD_WARNING_KEYS } from './warning-preferences.ts';
 
 export const EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE = 'examined-human-engagement-dashboard';
 
@@ -184,32 +179,6 @@ export class EngagementDashboardView extends ReadingView {
   }
 
   private renderReport(parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, today: string): void {
-    const intro = parent.createEl('section', { cls: 'examined-human-engagement-intro examined-human-engagement-panel' });
-    const title = intro.createDiv({ cls: 'examined-human-engagement-section-heading' });
-    title.createEl('h3', { text: engagement.name });
-    const badges = title.createDiv({ cls: 'examined-human-engagement-badges' });
-    badges.createSpan({ cls: `examined-human-engagement-badge is-${engagement.status}`, text: humanizeDashboardCode(engagement.status) });
-    badges.createSpan({ cls: 'examined-human-engagement-badge', text: humanizeDashboardCode(engagement.type) });
-    intro.createDiv({
-      cls: 'examined-human-engagement-period',
-      text: report.startDate ? `${formatDashboardDate(report.startDate)} – ${formatDashboardDate(report.endDate)}` : 'All time',
-    });
-    const dates = intro.createDiv({ cls: 'examined-human-engagement-dates' });
-    for (const [label, date] of [['Started', engagement.startDate], ['Target', engagement.targetDate], ['Completed', engagement.completionDate]] as const) {
-      const item = dates.createDiv({ cls: 'examined-human-engagement-date' });
-      item.createSpan({ text: label });
-      item.createEl('strong', { text: formatDashboardDate(date) });
-    }
-    if (engagement.notes) intro.createDiv({ cls: 'examined-human-engagement-notes', text: engagement.notes });
-    renderActivityHeatmap(parent, report, engagement, this.plugin.settings.sessionColors,this.plugin.settings.firstDayOfWeek);
-    renderMilestoneTimeline(this.app, parent, report);
-    if (report.unassignedTransactionCount) {
-      renderDismissibleWarning(parent, this.plugin, DASHBOARD_WARNING_KEYS.engagementUnresolvedTransactions,
-        `${report.unassignedTransactionCount} transaction rows in this period lack an engagement reference.`,
-        'examined-human-engagement-coverage-warning');
-    }
-    renderTransactions(parent, report);
-    renderSessions(parent, report.sessions);
-    renderAppointments(parent, report, today);
+    renderEngagementReport(this.app, parent, report, engagement, today, this.plugin);
   }
 }

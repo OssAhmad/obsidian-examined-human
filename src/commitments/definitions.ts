@@ -32,6 +32,7 @@ export interface CommitmentDefinition {
   color: string | null;
   emoji: string | null;
   notes: string | null;
+  streakEnabled: boolean | null;
 }
 export function definitions(db: Database): CommitmentDefinition[] {
   return queryRows(db, 'SELECT * FROM commitments ORDER BY id').map(row => ({
@@ -42,7 +43,22 @@ export function definitions(db: Database): CommitmentDefinition[] {
     successor: row.successor_id == null ? null : Number(row.successor_id), inherit: Number(row.inherit_streak) === 1, inherited: Number(row.inherited_streak), inheritedDays: Number(row.inherited_days),
     plannedStart: row.planned_start==null?null:String(row.planned_start), plannedEnd:row.planned_end==null?null:String(row.planned_end),
     color:row.color==null?null:String(row.color), emoji:row.emoji==null?null:String(row.emoji), notes:row.notes==null?null:String(row.notes),
+    streakEnabled: row.streak_enabled == null ? null : Number(row.streak_enabled) === 1,
   }));
+}
+
+/** Native reports show streaks only for open-ended recurring commitments.
+ * An explicit opt-out does not erase historical counters or SQL access. */
+export function streakEligible(def: Pick<CommitmentDefinition, 'schedule' | 'end' | 'streakEnabled'>): boolean {
+  return def.schedule.kind !== 'once' && def.end === null && def.streakEnabled !== false;
+}
+
+function streakPreference(db: Database, raw: string | null): number | null {
+  if (!hasTableColumns(db, 'commitments', ['streak_enabled'])) throw new Error('Update the database schema before setting a commitment streak preference.');
+  if (raw === null || raw.toLowerCase() === 'auto') return null;
+  if (raw.toLowerCase() === 'true') return 1;
+  if (raw.toLowerCase() === 'false') return 0;
+  throw new Error('Use streak_enabled=true, false or auto.');
 }
 export function resolveCommitment(db: Database, selector: string): number {
   selector = decodeSelector(selector);
@@ -95,7 +111,7 @@ export function createCommitment(db: Database, args: string[], defaultWeekStart 
   const opts = new Map<string, string>();
   for (const option of options) {
     const i = option.indexOf('='), key = option.slice(0, i).trim().toLowerCase();
-    if (i < 1 || !['week_start', 'planned_start', 'planned_end', 'color', 'emoji', 'notes'].includes(key) || opts.has(key))
+    if (i < 1 || !['week_start', 'planned_start', 'planned_end', 'color', 'emoji', 'notes', 'streak_enabled'].includes(key) || opts.has(key))
       throw new Error(`Unknown or duplicate commitment option: ${option}`);
     opts.set(key, decodeCommandValue(option.slice(i + 1)) ?? '');
   }
@@ -107,12 +123,14 @@ export function createCommitment(db: Database, args: string[], defaultWeekStart 
       throw new Error('Provide a valid planned start and end.');
   }
   const color = opts.get('color') ?? null;
+  const preference = opts.has('streak_enabled') ? streakPreference(db, opts.get('streak_enabled')!) : null;
   if (color && !/^#[0-9a-f]{6}$/i.test(color))
     throw new Error('Use #RRGGBB for commitment color.');
   db.run(`INSERT INTO commitments(name,start_date,end_date,schedule,week_start,condition,planned_start,planned_end,color,emoji,notes)
   VALUES(?,?,?,?,?,?,?,?,?,?,?)`, [name.trim(), start, schedule.kind === 'once' ? (end ?? start) : end, JSON.stringify(schedule), first, JSON.stringify(condition),
     plannedStart, plannedEnd, color, opts.get('emoji') ?? null, opts.get('notes') ?? null]);
   const id = lastInsertId(db);
+  if (opts.has('streak_enabled')) db.run('UPDATE commitments SET streak_enabled=? WHERE id=?', [preference, id]);
   for (const s of scopes)
     db.run('INSERT INTO commitment_engagements VALUES(?,?,?)', [id, s.id, Number(s.recursive)]);
   return id;
@@ -147,6 +165,10 @@ export function updateCommitment(db: Database, selector: string, fields: Map<str
   }
   for (const [key, value] of fields) {
     if(pairedFields.includes(key))continue;
+    if (key === 'streak_enabled') {
+      db.run('UPDATE commitments SET streak_enabled=? WHERE id=?', [streakPreference(db, value), id]);
+      continue;
+    }
     if (['name', 'emoji', 'color', 'notes'].includes(key)) {
       if (key === 'name' && !value)
         throw new Error('Commitment name cannot be empty.');

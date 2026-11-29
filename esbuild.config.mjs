@@ -2,6 +2,7 @@ import esbuild from "esbuild";
 import process from "process";
 import { builtinModules } from "module";
 import { fileURLToPath } from "url";
+import { readFileSync } from "fs";
 
 const prod = process.argv[2] === "production";
 
@@ -49,6 +50,7 @@ const context = await esbuild.context({
   logLevel: "info",
   sourcemap: prod ? false : "inline",
   treeShaking: true,
+  banner: { js: `/*! Bundled third-party notices\n${readFileSync(new URL('./THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8').replaceAll('*/', '* /')}\n*/` },
   loader: {
     ".wasm": "binary",
     ".sql": "text",

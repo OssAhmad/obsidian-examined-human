@@ -36,6 +36,21 @@ export type Condition = Predicate | {
   left: Condition;
   right: Condition;
 };
+
+export type EvidenceDomain = 'sessions' | 'finance' | 'nutrition' | 'daily' | 'health' | 'manual' | 'milestones';
+/** A compound condition may belong to several domains, without creating
+ * separate commitments or results. */
+export function evidenceDomains(condition: Condition): EvidenceDomain[] {
+  if ('left' in condition) return [...new Set([...evidenceDomains(condition.left), ...evidenceDomains(condition.right)])];
+  switch (condition.kind) {
+    case 'manual': return ['manual'];
+    case 'money': return ['finance'];
+    case 'fact': return [condition.field.startsWith('nutrition.') ? 'nutrition' : 'daily'];
+    case 'medication': return ['health'];
+    case 'milestone': return ['milestones'];
+    default: return ['sessions'];
+  }
+}
 function parseWindow(raw?: string): Window | undefined {
   if (!raw)
     return undefined;

@@ -35,6 +35,7 @@ import {
 } from './read-models/weekly.ts';
 import { getSqlJs } from './sql-runtime.ts';
 import { queryDashboardOverview, type DashboardOverview } from './read-models/dashboard-overview.ts';
+import { ANALYSIS_LIMITS } from './analytics/types.ts';
 
 export class ExaminedHumanDatabase {
   constructor(private app: App) {}
@@ -201,8 +202,16 @@ export class ExaminedHumanDatabase {
 
   /** Detached bytes only; the isolated analytical worker never sees the
    * vault adapter, file path or guarded mutation services. */
-  analysisSnapshot(databasePath: string): Promise<Uint8Array> {
-    return this.readBytes(databasePath);
+  async analysisSnapshot(databasePath: string): Promise<Uint8Array> {
+    const size = (await this.app.vault.adapter.stat(this.normalizeVaultPath(databasePath)))?.size;
+    if (size != null && size > ANALYSIS_LIMITS.databaseBytes) throw new Error('Database is too large for an analytical snapshot.');
+    const before = await this.fingerprint(databasePath);
+    const bytes = await this.readBytes(databasePath);
+    const after = await this.fingerprint(databasePath);
+    if (before !== after) throw new Error('The database changed while taking an analytical snapshot. Refresh to retry.');
+    const wal = await this.app.vault.adapter.stat(`${this.normalizeVaultPath(databasePath)}-wal`);
+    if (hasUncheckpointedWal(wal?.size)) throw new Error(UNCHECKPOINTED_WAL_MESSAGE);
+    return bytes;
   }
 
   private async withDatabase<T>(databasePath: string, operation: (db: Database) => T): Promise<T> {

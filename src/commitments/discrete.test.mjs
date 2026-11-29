@@ -164,3 +164,19 @@ test('supersession preserves earlier results and converts seven successful days 
     assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM commitment_results WHERE commitment_id=?',[old])[0].n,7);
   } finally {db.close();}
 });
+test('streak display is explicit and does not alter historical counter storage',()=>{
+  const db=fixture();
+  try {
+    const id=createCommitment(db,['Practice','2026-11-01..','Mathematics','daily','manual','streak_enabled=false']);
+    createCommitment(db,['Retreat','2026-11-01..2026-11-03','Mathematics','daily','manual','streak_enabled=true']);
+    createCommitment(db,['Appointment','2026-11-02','Mathematics','once','manual']);
+    db.run('UPDATE commitments SET local_streak=7,longest_streak=9 WHERE id=?',[id]);
+    const read=()=>queryCommitmentOccurrences(db,'2026-11-01','2026-11-03','2026-11-04');
+    assert.deepEqual(read().map(c=>c.streakEligible),[false,false,false]);
+    assert.deepEqual(admin(db,'COMMITMENT_UPDATE | Practice | streak_enabled=true'),[]);
+    assert.equal(read()[0].streakEligible,true);
+    assert.equal(queryRows(db,'SELECT longest_streak FROM commitments WHERE id=?',[id])[0].longest_streak,9);
+    assert.deepEqual(admin(db,'COMMITMENT_UPDATE | Practice | streak_enabled=auto'),[]);
+    assert.equal(read()[0].streakEnabled,null);
+  } finally {db.close();}
+});
