@@ -1515,27 +1515,6 @@
   margin-bottom: 0;
 }
 
-.examined-human-native-meals {
-  margin-top: 16px;
-  padding-top: 15px;
-  border-top: 1px solid var(--background-modifier-border);
-}
-
-.examined-human-native-meals h4 {
-  margin: 0;
-}
-
-.examined-human-native-meals-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.examined-human-native-meals-actions .examined-human-daily-validation-note {
-  min-width: 0;
-}
-
 .examined-human-daily-output-block {
   margin-top: 12px;
 }
@@ -2406,55 +2385,6 @@
 
 .examined-human-engagement-panel-subtitle {
   margin-top: 3px;
-}
-
-.examined-human-engagement-activity-scroll {
-  margin-top: 14px;
-  overflow-x: auto;
-}
-
-.examined-human-engagement-activity-chart {
-  display: grid;
-  grid-auto-columns: minmax(38px, 1fr);
-  grid-auto-flow: column;
-  min-width: min-content;
-  padding-right: 8px;
-  gap: 6px;
-}
-
-.examined-human-engagement-activity-column {
-  display: grid;
-  grid-template-rows: 22px 130px 28px;
-  min-width: 38px;
-  text-align: center;
-}
-
-.examined-human-engagement-activity-value {
-  align-self: end;
-  color: var(--text-muted);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-.examined-human-engagement-activity-stage {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  border-bottom: 1px solid var(--background-modifier-border-hover);
-}
-
-.examined-human-engagement-activity-bar {
-  width: min(24px, 70%);
-  height: var(--examined-human-activity-height);
-  border-radius: var(--radius-s) var(--radius-s) 0 0;
-  background: var(--interactive-accent);
-}
-
-.examined-human-engagement-activity-label {
-  padding-top: 6px;
-  color: var(--text-muted);
-  font-size: 10px;
-  white-space: nowrap;
 }
 
 .examined-human-engagement-type-chart {
@@ -3383,41 +3313,9 @@
   background: var(--background-modifier-hover);
 }
 
-.eh-engagement-heatmap-scroll,
 .eh-milestone-scroll {
   overflow-x: auto;
   padding: 6px 3px 10px;
-}
-
-.eh-engagement-heatmap {
-  display: grid;
-  width: max-content;
-  grid-template-rows: repeat(7, 13px);
-  grid-auto-columns: 13px;
-  grid-auto-flow: column;
-  gap: 4px;
-}
-
-.eh-engagement-heatmap.is-weekly {
-  grid-template-rows: 17px;
-  grid-auto-columns: 17px;
-}
-
-.eh-engagement-heatmap .eh-engagement-heatmap-cell {
-  height: 100%;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border-radius: 3px;
-  box-shadow: none;
-  background: var(--background-modifier-border);
-  background: color-mix(in srgb, var(--eh-engagement-color) var(--eh-heatmap-intensity), var(--background-modifier-border));
-}
-
-.eh-engagement-heatmap-cell:hover,
-.eh-engagement-heatmap-cell:focus-visible {
-  outline: 1px solid var(--text-normal);
-  outline-offset: 1px;
 }
 
 .eh-milestone-track {
@@ -3541,39 +3439,7 @@
   margin: 0 0 4px;
 }
 
-.eh-engagement-appointments {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.eh-engagement-appointments li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--background-modifier-border);
-}
-
-.eh-appointment-status[data-status="Passed"] { color: var(--text-error); }
-.eh-appointment-status[data-status="Due soon"] { color: var(--text-warning); }
-.eh-appointment-status[data-status="Planned"] { color: var(--text-success); }
-
-.examined-human-event--appointment {
-  border-style: dashed;
-}
-
-.eh-check-agenda,
-.eh-check-group,
-.eh-check-history {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-
-.eh-check-heading,
-.eh-check-dates {
+.eh-check-heading {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -3581,30 +3447,9 @@
   gap: 8px;
 }
 
-.eh-check-heading h3,
-.eh-check-history h4 {
+.eh-check-heading h3 {
   margin: 0;
 }
-
-.eh-check-dates[hidden] {
-  display: none;
-}
-
-.eh-check-item {
-  margin-block: 5px;
-  padding: 8px 10px;
-  background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
-  border-inline-start: 2px solid var(--eh-check-color);
-  border-radius: var(--radius-m);
-}
-
-.eh-check-item strong {
-  overflow-wrap: anywhere;
-}
-
-.eh-check-marker[data-state="passed"] { color: var(--text-success); }
-.eh-check-marker[data-state="failed"] { color: var(--text-error); }
 
 .eh-check-progress {
   height: 4px;
@@ -3623,12 +3468,6 @@
 }
 
 .eh-dashboard-fold .eh-navigation-summary { margin-top: 12px; }
-
-.eh-check-heatmap .eh-engagement-heatmap-cell[data-state="passed"] { background: var(--eh-check-color); }
-.eh-check-heatmap .eh-engagement-heatmap-cell[data-state="failed"] {
-  background: color-mix(in srgb, var(--text-error) 40%, var(--background-modifier-border));
-}
-.eh-check-heatmap .eh-engagement-heatmap-cell[data-draft="true"] { opacity: .48; }
 
 .eh-inline-assessment {
   display: grid;

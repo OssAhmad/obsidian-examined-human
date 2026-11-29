@@ -2,15 +2,16 @@ import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 const { ReadingView } = await import('./reading-view.ts');
-const { TimelineView } = await import('../TimelineView.ts');
-const { DailyAssessmentView } = await import('../DailyAssessmentView.ts');
-const { WeeklyAssessmentView } = await import('../WeeklyAssessmentView.ts');
-const { EngagementDashboardView } = await import('../EngagementDashboardView.ts');
-const { FinancialDashboardView } = await import('../FinancialDashboardView.ts');
-const { NutritionDashboardView } = await import('../NutritionDashboardView.ts');
-const { ExerciseDashboardView } = await import('../ExerciseDashboardView.ts');
-const { RecordsView } = await import('../RecordsView.ts');
-const { CommandCenterView } = await import('../CommandCenterView.ts');
+const { TimelineView } = await import('../calendar/TimelineView.ts');
+const { DailyAssessmentView } = await import('../daily/DailyAssessmentView.ts');
+const { CommitmentsView } = await import('../commitments/CommitmentsView.ts');
+const { DashboardSidebarView } = await import('../sidebar/DashboardSidebarView.ts');
+const { EngagementDashboardView } = await import('../engagements/EngagementDashboardView.ts');
+const { FinancialDashboardView } = await import('../dashboards/FinancialDashboardView.ts');
+const { NutritionDashboardView } = await import('../dashboards/NutritionDashboardView.ts');
+const { ExerciseDashboardView } = await import('../dashboards/ExerciseDashboardView.ts');
+const { MedicalDashboardView } = await import('../medical/MedicalDashboardView.ts');
+const { CommandCenterView } = await import('../commands/CommandCenterView.ts');
 
 let frames = [];
 globalThis.window = { requestAnimationFrame: (callback) => { frames.push(callback); } };
@@ -44,8 +45,8 @@ function fixture(Type = ReadingView) {
 }
 
 test('all EH views retain their rendered page on background updates and preserve nested scroll on refresh', async () => {
-  for (const Type of [DailyAssessmentView, WeeklyAssessmentView, EngagementDashboardView, FinancialDashboardView,
-    NutritionDashboardView, ExerciseDashboardView, CommandCenterView, TimelineView, RecordsView]) {
+  for (const Type of [DailyAssessmentView, CommitmentsView, DashboardSidebarView, EngagementDashboardView, FinancialDashboardView,
+    NutritionDashboardView, ExerciseDashboardView, CommandCenterView, TimelineView, MedicalDashboardView]) {
     const { view, listeners, renders, refreshes } = fixture(Type);
     view.startReadingUpdates();
     await view.refresh(); flushFrames();

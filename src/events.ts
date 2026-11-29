@@ -132,7 +132,7 @@ export interface CalendarEvent {
   durationMinutes: number;
   notes: string | null;
   sourceKind?: 'actual' | 'planned';
-  planningSource?: 'daily-note' | 'weekly-plan' | 'appointment' | 'commitment';
+  planningSource?: 'daily-note' | 'commitment';
   projectionColor?: string;
   pendingReview?: boolean;
   timeEstimated?: boolean;

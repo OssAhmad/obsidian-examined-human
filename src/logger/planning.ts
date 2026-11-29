@@ -17,8 +17,6 @@ export interface PlanningNote {
   sourceChecksum: string;
 }
 
-/** @deprecated Use PlanningNote. */
-export type NativePlanningNote = PlanningNote;
 
 export interface PlannedSession {
   ordinal: number;

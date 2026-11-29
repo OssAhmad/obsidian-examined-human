@@ -1,15 +1,15 @@
-import { MedicalDashboardView, MEDICAL_DASHBOARD_VIEW_TYPE } from './MedicalDashboardView.ts';
-import { ReleaseNotesModal, RELEASE_NOTES_ID } from './ReleaseNotesModal.ts';
-import { importMedicalActiveFile } from './MedicalForms.ts';
+import { MedicalDashboardView, MEDICAL_DASHBOARD_VIEW_TYPE } from './medical/MedicalDashboardView.ts';
+import { ReleaseNotesModal, RELEASE_NOTES_ID } from './ui/ReleaseNotesModal.ts';
+import { importMedicalActiveFile } from './medical/MedicalForms.ts';
 import { addIcon, moment, Notice, Platform, Plugin, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import { ExaminedHumanDatabase } from './examined-human-database.ts';
-import { DailyAssessmentView, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE } from './DailyAssessmentView.ts';
-import { DailyLogModal } from './DailyLogModal.ts';
-import { CommandCenterView, EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE } from './CommandCenterView.ts';
-import { EngagementDashboardView, EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE } from './EngagementDashboardView.ts';
-import { ExerciseDashboardView, EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE } from './ExerciseDashboardView.ts';
-import { FinancialDashboardView, EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE } from './FinancialDashboardView.ts';
-import { normalizeJournalFolder } from './journal-folder.ts';
+import { DailyAssessmentView, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE } from './daily/DailyAssessmentView.ts';
+import { DailyLogModal } from './daily/DailyLogModal.ts';
+import { CommandCenterView, EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE } from './commands/CommandCenterView.ts';
+import { EngagementDashboardView, EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE } from './engagements/EngagementDashboardView.ts';
+import { ExerciseDashboardView, EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE } from './dashboards/ExerciseDashboardView.ts';
+import { FinancialDashboardView, EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE } from './dashboards/FinancialDashboardView.ts';
+import { normalizeJournalFolder } from './forms/journal-folder.ts';
 import {
   cachedEhForms,
   discoverEhForms,
@@ -17,33 +17,34 @@ import {
   sanitizeFormDiscoveryCache,
   type EhFormKind,
   type FormDiscoveryResult,
-} from './form-discovery.ts';
+} from './forms/form-discovery.ts';
 import { requireEhForm } from './forms/form-document.ts';
 import {
   ehFormFrontmatterEntry,
   ehFormFrontmatterStatus,
   fileHasCompletedImportableForms,
-} from './form-status.ts';
+} from './forms/form-status.ts';
 import { LoggerService } from './logger/service.ts';
-import { NutritionDashboardView, EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE } from './NutritionDashboardView.ts';
-import { TimelineView, EXAMINED_HUMAN_CALENDAR_VIEW_TYPE } from './TimelineView.ts';
+import { NutritionDashboardView, EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE } from './dashboards/NutritionDashboardView.ts';
+import { TimelineView, EXAMINED_HUMAN_CALENDAR_VIEW_TYPE } from './calendar/TimelineView.ts';
 import { DEFAULT_SETTINGS, ExaminedHumanSettingTab, type ExaminedHumanSettings } from './settings.ts';
-import { sanitizeDismissedWarningKeys } from './warning-preferences.ts';
-import { confirmDailyImport } from './DailyImportConfirmationModal.ts';
-import { dailyAssessmentTitle } from './DailyAssessmentReport.ts';
-import { openReferenceRepair } from './CommandForms.ts';
-import type { DailyNoteListItem } from './daily-note-index.ts';
+import { sanitizeDismissedWarningKeys } from './dashboards/warning-preferences.ts';
+import { confirmDailyImport } from './daily/DailyImportConfirmationModal.ts';
+import { dailyAssessmentTitle } from './daily/DailyAssessmentReport.ts';
+import { openReferenceRepair } from './commands/CommandForms.ts';
+import type { DailyNoteListItem } from './daily/daily-note-index.ts';
 import { SourceMonitor } from './refresh/source-monitor.ts';
-import { DashboardSidebarView } from './DashboardSidebarView.ts';
-import { CommitmentsView } from './CommitmentsView.ts';
-import { InlineAssessment } from './inline-assessment.ts';
-import { makeDailyEntryActions } from './daily-entry-ui.ts';
+import { DashboardSidebarView } from './sidebar/DashboardSidebarView.ts';
+import { CommitmentsView } from './commitments/CommitmentsView.ts';
+import { InlineAssessment } from './reports/inline-assessment.ts';
+import { makeDailyEntryActions } from './daily/daily-entry-ui.ts';
+import { dailyRequest } from './daily/request.ts';
 import { loadCommitmentPortfolio, patchRenderedCommitments } from './commitments/presentation.ts';
 import type { DraftCommitmentChange } from './plugin-services.ts';
 import { AnalyticsClient } from './analytics/client.ts';
 import { isIsoDate } from './domain/date.ts';
 import { InlineAnalysis } from './analytics/inline-analysis.ts';
-import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './dashboard-navigation.ts';
+import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
 const DATABASE_FINGERPRINT_INTERVAL_MS = 10_000;
@@ -310,8 +311,6 @@ export default class ExaminedHumanPlugin extends Plugin {
       valuationReferenceUnit: storedText(stored?.valuationReferenceUnit, DEFAULT_SETTINGS.valuationReferenceUnit),
       dismissedWarningKeys: sanitizeDismissedWarningKeys(stored?.dismissedWarningKeys),
       removeFormAfterDailyImport: stored?.removeFormAfterDailyImport === true,
-      removeFormAfterWeeklyImport: stored?.removeFormAfterWeeklyImport === true,
-      removeFormAfterBudgetImport: stored?.removeFormAfterBudgetImport === true,
       lastSeenReleaseNotes: typeof stored?.lastSeenReleaseNotes === 'string' ? stored.lastSeenReleaseNotes : '',
     };
     if (hadLegacyPythonSetting) await this.saveData(this.settings);
@@ -446,13 +445,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     kind: EhFormKind,
     importedSourceText: string,
   ): Promise<'disabled' | 'removed' | 'retained'> {
-    if (kind === 'medical') return 'disabled';
-    const enabled = kind === 'daily'
-      ? this.settings.removeFormAfterDailyImport
-      : kind === 'weekly'
-        ? this.settings.removeFormAfterWeeklyImport
-        : this.settings.removeFormAfterBudgetImport;
-    if (!enabled) return 'disabled';
+    if (kind !== 'daily' || !this.settings.removeFormAfterDailyImport) return 'disabled';
 
     try {
       const expectedFormText = requireEhForm(importedSourceText, kind).text;
@@ -490,18 +483,10 @@ export default class ExaminedHumanPlugin extends Plugin {
 
         const today = moment().format('YYYY-MM-DD');
         const noteDate = form.date!;
-        const request = {
-          databasePath: this.settings.databasePath, noteDate, todayDate: today, fileName: file.name, filePath: file.path, sourceText,
+        const request = dailyRequest(this.settings, {
+          noteDate, todayDate: today, fileName: file.name, filePath: file.path, sourceText,
           replaceExisting: true,
-          nutritionThresholds: {
-            mealCalorieLimitKcal: this.settings.mealCalorieLimitKcal,
-            dailyCalorieLimitKcal: this.settings.dailyCalorieLimitKcal,
-            minimumProteinG: this.settings.minimumProteinG,
-          },
-          valuationLabel: this.settings.valuationUnitLabel,
-          valuationReferenceUnit: this.settings.valuationReferenceUnit,
-          sleepDayBoundaryHour: this.settings.sleepDayBoundaryHour,
-        };
+        });
         const inspection = await this.logger.inspectDaily(request);
         const temporalState: DailyNoteListItem['temporalState'] = noteDate < today
           ? 'overdue'

@@ -63,11 +63,11 @@ test('existing review database upgrades to single-owner schema only after checks
   db.run('DELETE FROM schema_migrations WHERE version=7; CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT NOT NULL); ALTER TABLE reports ADD COLUMN person_id INTEGER REFERENCES people(id);');
   state.bytes = db.export(); db.close();
   const original = state.bytes.slice();
-  const preview = await service.inspectMedicalUpgrade('EH.db');
+  const preview = await service.inspectSchemaV1Upgrade('EH.db');
   assert.equal(preview.needed, true);
   assert.deepEqual(state.bytes, original);
-  await assert.rejects(service.upgradeMedical('EH.db', 'stale checksum'), /changed after preview/);
-  await service.upgradeMedical('EH.db', preview.databaseChecksum);
+  await assert.rejects(service.upgradeToOfficialSchemaV1('EH.db', 'stale checksum'), /changed after preview/);
+  await service.upgradeToOfficialSchemaV1('EH.db', preview.databaseChecksum);
   assert.deepEqual([...state.backups.values()][0], original);
   assert.equal(state.writes, 1);
   const updated = new SQL.Database(state.bytes);
@@ -76,7 +76,7 @@ test('existing review database upgrades to single-owner schema only after checks
     assert.deepEqual(queryRows(updated, "SELECT name FROM sqlite_master WHERE name='people'"), []);
     assert.deepEqual(queryRows(updated, 'PRAGMA foreign_key_check'), []);
   } finally { updated.close(); }
-  assert.equal((await service.inspectMedicalUpgrade('EH.db')).needed, false);
+  assert.equal((await service.inspectSchemaV1Upgrade('EH.db')).needed, false);
 });
 
 test('unified schema update handles the legacy table-level person foreign key and preserves linked results and report sequence', async () => {

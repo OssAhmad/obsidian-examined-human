@@ -11,7 +11,7 @@ import { queryDailyHealth, queryHealthCatalog, hasMedicalSchema } from '../../re
 import { applyAdminEvents } from './command-handlers.ts';
 import { runDatabaseTransaction } from '../persistence/sqlite-transaction.ts';
 import { writeMedicalForm } from '../medical.ts';
-const { healthCatalogCommand } = await import('../../HealthCommandForms.ts');
+const { healthCatalogCommand } = await import('../../commands/HealthCommandForms.ts');
 
 const commands = [
   'MEASUREMENT_CREATE | Glucose | number | mg/dL | [Sugar]',

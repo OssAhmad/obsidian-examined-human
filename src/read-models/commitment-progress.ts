@@ -10,7 +10,7 @@ import { querySessions } from './calendar.ts';
 import { reviewDailyNote, type DailyInspection } from '../logger/daily-note.ts';
 import { inputTimeMinutes } from '../domain/time.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
-import type { PendingDailySources } from '../pending-daily-sources.ts';
+import type { PendingDailySources } from '../forms/pending-daily-sources.ts';
 import { addIsoDays } from '../domain/date.ts';
 
 export interface ProvisionalProgress { evidence: Evidence[]; passed: boolean; draft: boolean; warning?: string; manualDates?:string[] }

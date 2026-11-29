@@ -1,15 +1,12 @@
+import { SQL } from '../../test-support/database.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import test from 'node:test';
-import initSqlJs from 'sql.js';
 import { assertMealImportSchema } from './meal-import.ts';
 import { assertFinanceFoundationSchema, assertOptionalSessionTypeSchema } from './database-utils.ts';
 import { assertValuationHistorySchema } from './database-utils.ts';
 import { applyV5ToOfficialSchemaV1, previewSchemaV1Upgrade } from './schema-upgrade-core.ts';
 
-const require = createRequire(import.meta.url);
-const wasmBinary = await readFile(require.resolve('sql.js/dist/sql-wasm.wasm'));
 const upgradeSql = await readFile(new URL('../../migrations/001_upgrade_v5_to_schema_v1.sql', import.meta.url), 'utf8');
 const financeSql = await readFile(new URL('../../migrations/002_add_finance_foundation_schema_v1.sql', import.meta.url), 'utf8');
 const valuationSql = await readFile(new URL('../../migrations/003_add_valuation_history_schema_v1.sql', import.meta.url), 'utf8');
@@ -19,7 +16,6 @@ const medicalSql = await readFile(new URL('../../migrations/006_add_medical_form
 const singleOwnerSql = await readFile(new URL('../../migrations/007_remove_people.sql', import.meta.url), 'utf8');
 const commitmentsSql = await readFile(new URL('../../migrations/010_engagement_commitments.sql', import.meta.url), 'utf8');
 const streakPreferenceSql = await readFile(new URL('../../migrations/011_commitment_streak_preference.sql', import.meta.url), 'utf8');
-const SQL = await initSqlJs({ wasmBinary });
 
 function legacyV5Database() {
   const db = new SQL.Database();

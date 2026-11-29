@@ -4,7 +4,7 @@ import { createSchemaV1Database } from '../../test-support/database.mjs';
 import { buildDailyForm, buildEhForm } from '../../test-support/forms.mjs';
 import { querySessions } from '../examined-human-query.ts';
 import { inspectDailyNote, reviewDailyNote, writeHistoricalDailyNote } from '../logger/daily-note.ts';
-import { inspectWeeklyPlan } from '../logger/weekly.ts';
+import { inspectWeeklyPlan } from '../logger/legacy/weekly.ts';
 import { queryWeeklyReview } from './weekly-review.ts';
 
 const date = '2026-11-14';
@@ -56,7 +56,8 @@ test('partial Daily review uses valid rows and leaves strict inspection and impo
     assert.deepEqual(result.preview.transactions.map(row => row.amount), [-2]);
     assert.deepEqual(result.preview.meals.map(row => row.food), ['Rice']);
     assert.equal(result.preview.daily_metrics.calories, 300);
-    assert.equal(result.preview.daily_metrics.dieted, null);
+    assert.equal('dieted' in result.preview.daily_metrics, false);
+    assert.equal('fasted' in result.preview.daily_metrics, false);
     assert.equal(result.preview.daily_metrics.mood, null);
     assert.equal(result.preview.daily_metrics.studied, 1);
     assert.deepEqual(db.export(), before);

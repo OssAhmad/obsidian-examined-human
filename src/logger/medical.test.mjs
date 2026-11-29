@@ -7,8 +7,8 @@ import { inspectDailyHealth } from './daily-health.ts';
 import { queryRows } from '../read-models/sql.ts';
 import { queryRecordsPage, queryMedicalReport, hasMedicalSchema } from '../read-models/medical.ts';
 import { runDatabaseTransaction } from './persistence/sqlite-transaction.ts';
-import { formsInText } from '../form-discovery.ts';
-import { fileHasCompletedImportableForms } from '../form-status.ts';
+import { formsInText } from '../forms/form-discovery.ts';
+import { fileHasCompletedImportableForms } from '../forms/form-status.ts';
 import { writeHistoricalDailyNote, inspectDailyNote } from './daily-note.ts';
 import { replacementDatabase, replacementInput } from '../../test-support/daily-reimport.mjs';
 

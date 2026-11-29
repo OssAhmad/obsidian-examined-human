@@ -6,7 +6,7 @@ Read `docs/ARCHITECTURE.md` before structural changes. It is the durable design 
 
 - Desktop and mobile Obsidian plugin reading an Examined Human SQLite database through sql.js.
 - `ExaminedHumanDatabase` access is permanently read-only. Approved mutations belong only in `LoggerService`, with backups, transaction staging, conflict checks, and explicit confirmation.
-- Durable/finalized writes create backups; ephemeral Meals and planning-projection replacements do not. Backup retention is user-configurable: `0` keeps all, and a positive whole number keeps that many newest backups. Prune only exact EH-created backup names after verified durable writes; never remove unrelated files or turn a cleanup failure into a false database-write failure.
+- Durable/finalized writes create backups; the today-only planning-projection replacement does not. Backup retention is user-configurable: `0` keeps all, and a positive whole number keeps that many newest backups. Prune only exact EH-created backup names after verified durable writes; never remove unrelated files or turn a cleanup failure into a false database-write failure.
 - The database path must be relative to the vault root. Node filesystem/process modules are forbidden in runtime plugin code; every import workflow must remain mobile-safe.
 - A session title is the engagement's canonical name. Session type is optional; when present, show it only as secondary metadata on sufficiently tall, non-stacked cards and in accessible/details text. Typeless sessions use their engagement type for calendar color.
 - Duration is always displayed as `hh:mm`.
@@ -15,7 +15,7 @@ Read `docs/ARCHITECTURE.md` before structural changes. It is the durable design 
 - Canonical sessions win for dates present in `imported_notes`; otherwise an active `note_sources`/`planned_sessions` projection may supply mutable sessions.
 - The plugin natively parses, validates, previews, and imports Schema v1 EH Forms. Active Daily and Medical Forms are imported; Weekly and Budget workflows are retired with historical data and read-only compatibility retained. Calendar uses valid Daily rows and display-only projections from commitments. Python is not a plugin runtime dependency.
 - Commitments are canonical database records linked to one or more engagements, optionally recursively. They are defined through staged Admin Events; manual confirmations are Daily Form rows. Discrete results are evaluated only during closing-date imports/reimports, and the read layer never rescans historical facts to calculate outcomes. Today and future Daily Forms remain review-only. Inline assessment blocks share the read-only dashboard reports. Native graphical Daily edits modify only exact unimported Markdown rows via LoggerService; imported dates stay read-only for staging. Programmable sidebar defaults require no configuration and always retain navigation.
-- Historical Meals cannot be replaced by a Meals-only import once finalized. A separately confirmed full Daily reimport replaces all daily records for its date, including finalized Meals; missing entries are deleted, never merged. Shared catalogs and Weekly/Budget plans are retained; reimport requires empty Admin Events and refuses ambiguous cross-date dependencies. Current/future Meals are replaceable ephemeral components, and a still-ephemeral component remains replaceable once the date becomes historical so the completed note can finalize it. Snacks never count directly as leisure but must contribute to the effective daily calorie total.
+- Standalone Meals imports are retired. Foods are validated and imported with the complete Daily Form only. Existing finalized legacy Meals components must match before the first complete Daily import; previously ephemeral components may be finalized by a past-date Daily import. Explicit full Daily reimport replaces all daily records, including meals, with no merge; preserve shared catalogs and historical plans, require empty Admin Events, and block ambiguous cross-date dependencies. Dieted/fasted are accepted only as legacy observations, not current Daily Metrics, and omitted values stay NULL. Snacks still contribute to the recorded nutrient totals.
 - Engagement Dashboard ranges constrain the session list, milestone timeline, linked transactions. Search covers canonical names and `engagement_aliases`. Keep native totals by `accounts.currency` and the complete selected-period ledger. Converted Net Flow uses dated valuation rates into the configured reference currency and reports missing coverage.
 - Engagements may have a nullable parent (no cycles), optional color/emoji and ordinary vault-relative linked note. Aggregate facts without changing ownership and union overlapping recursive session intervals. One-off commitments replace appointments; annual date recurrence is separate from annual aggregates. Virtual planned times are not evidence or staged facts.
 - Non-blocking dashboard data-quality warnings may be closed temporarily or hidden persistently per warning type. Preserve Settings recovery and never make import blockers, validation errors, or write confirmations dismissible.
@@ -32,13 +32,13 @@ Read `docs/ARCHITECTURE.md` before structural changes. It is the durable design 
 
 - `src/examined-human-database.ts`: file access, sql.js initialization, read-only database lifetime.
 - `src/read-models/`: feature-specific read-model entry points plus shared SQL/schema helpers.
-- `src/examined-human-query.ts`: compatibility export surface plus the tightly coupled calendar, daily, engagement, and finance implementations.
+- `src/examined-human-query.ts`: small compatibility barrel only; implementations live under read-models/.
 - `src/forms/`: shared bounded-form, section, ENTRIES, field, and row primitives.
-- `src/logger/`: pure parsing/import logic plus the isolated guarded writer and shared persistence infrastructure. `src/native-logger/` contains temporary compatibility reexports only.
+- `src/logger/`: pure parsing/import logic plus the isolated guarded writer. `src/logger/daily/` separates parsing, parsed records and fact resolution; `src/logger/persistence/` handles transaction integrity.
 - `src/events.ts`: session domain model and formatting/color rules.
-- `src/TimelineView.ts`: calendar viewport and rendering.
-- `src/overlap.ts`: side-by-side placement for concurrent sessions.
-- `src/visual-stack.ts`: bounded compact layout for close, non-overlapping sessions.
+- `src/calendar/`: calendar viewport, session cards, details, overlap and compact layout.
+- `src/daily/`, `src/engagements/`, `src/commitments/`, `src/dashboards/`, `src/medical/`, `src/commands/`: feature-owned views and presentation.
+- `src/sidebar/`, `src/reports/`, `src/analytics/`, `src/heatmap/`, `src/refresh/`: shared navigation, embedded reports, rendering and refresh boundaries.
 - `src/settings.ts`: database path and session colors.
 
 Keep SQL/data mapping separate from DOM rendering so it remains testable with an in-memory SQLite fixture.

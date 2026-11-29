@@ -1,3 +1,12 @@
+import type { Database } from 'sql.js';
+import { queryRows as rows, hasTableColumns as hasColumns } from './sql.ts';
+import { finiteNumber as nullableNumber, trimmedText as nullableText } from './values.ts';
+import { validateSchema } from './core-schema.ts';
+import type { PendingDailySources } from '../forms/pending-daily-sources.ts';
+import { reviewDailySessions } from '../logger/daily/resolve.ts';
+import { parseDatabaseTime, titleForEngagement } from '../events.ts';
+import { attachExerciseDetails, attachMilestoneDetails } from './session-details.ts';
+
 import type { CalendarDayState, CalendarEvent, DataIssue } from '../events.ts';
 import type { ProjectionResult } from '../commitments/projection.ts';
 
@@ -8,4 +17,234 @@ export interface SessionQueryResult {
   projection?: ProjectionResult;
 }
 
-export { querySessions } from '../examined-human-query.ts';
+const PLANNING_COLUMNS: Record<string, string[]> = {
+  note_sources: ['id', 'note_date', 'lifecycle_state', 'parse_status', 'last_error'],
+  planned_sessions: [
+    'id', 'source_note_id', 'source_ordinal', 'date', 'start_time', 'end_time', 'duration_minutes',
+    'time_is_estimated', 'session_type_raw', 'resolved_session_type_id',
+    'engagement_raw', 'resolved_engagement_id',
+    'notes', 'warning_text',
+  ],
+};
+
+function hasPlanningSchema(db: Database): boolean {
+  return Object.entries(PLANNING_COLUMNS).every(([table, required]) => hasColumns(db, table, required));
+}
+
+export function importedNoteDates(db: Database, startDate: string, endDate: string): Set<string> {
+  if (!hasColumns(db, 'imported_notes', ['note_date'])) return new Set();
+  return new Set(rows(db, `
+    SELECT DISTINCT note_date
+    FROM imported_notes
+    WHERE note_date >= ? AND note_date <= ?
+  `, [startDate, endDate]).map((row) => String(row.note_date)));
+}
+
+function queryPlanningState(
+  db: Database,
+  startDate: string,
+  endDate: string,
+  todayDate: string,
+  importedDates: Set<string>,
+): { dayStates: Record<string, CalendarDayState>; unfinalizedDates: Set<string> } {
+  const dayStates: Record<string, CalendarDayState> = {};
+  const unfinalizedDates = new Set<string>();
+  if (!hasPlanningSchema(db)) return { dayStates, unfinalizedDates };
+
+  const sourceRows = rows(db, `
+    SELECT note_date, lifecycle_state, parse_status, last_error
+    FROM note_sources
+    WHERE note_date >= ? AND note_date <= ?
+      AND note_date = ?
+      AND lifecycle_state NOT IN ('finalized', 'deleted')
+  `, [startDate, endDate, todayDate]);
+  for (const row of sourceRows) {
+    const date = String(row.note_date);
+    if (importedDates.has(date)) continue;
+    unfinalizedDates.add(date);
+    dayStates[date] = {
+      source: 'planned',
+      lifecycleState: String(row.lifecycle_state),
+      overdue: date < todayDate,
+      message: nullableText(row.last_error),
+    };
+  }
+  return { dayStates, unfinalizedDates };
+}
+
+function queryPlannedEvents(
+  db: Database,
+  startDate: string,
+  endDate: string,
+  importedDates: Set<string>,
+  todayDate: string,
+  issues: DataIssue[],
+): CalendarEvent[] {
+  if (!hasPlanningSchema(db)) return [];
+  const plannedRows = rows(db, `
+    SELECT ps.id,
+           ps.date,
+           ps.start_time,
+           ps.end_time,
+           ps.duration_minutes,
+           ps.time_is_estimated,
+           ps.session_type_raw,
+           ps.engagement_raw,
+           ps.notes,
+           ps.warning_text,
+           st.code AS resolved_session_type,
+           e.name AS resolved_engagement_name,
+           et.code AS resolved_engagement_type
+    FROM planned_sessions AS ps
+    JOIN note_sources AS ns ON ns.id = ps.source_note_id
+    LEFT JOIN engagements AS e ON e.id = ps.resolved_engagement_id
+    LEFT JOIN engagement_types AS et ON et.id = e.type_id
+    LEFT JOIN session_types AS st ON st.id = ps.resolved_session_type_id
+    WHERE ps.date >= ? AND ps.date <= ?
+      AND ps.date = ?
+      AND ns.lifecycle_state NOT IN ('finalized', 'deleted')
+    ORDER BY ps.date, ps.start_time, ps.source_ordinal, ps.id
+  `, [startDate, endDate, todayDate]);
+
+  const events: CalendarEvent[] = [];
+  for (const row of plannedRows) {
+    const date = String(row.date);
+    if (importedDates.has(date)) continue;
+    const id = `planned:${String(row.id)}`;
+    const start = parseDatabaseTime(String(row.start_time ?? ''));
+    const end = parseDatabaseTime(String(row.end_time ?? ''));
+    if (start == null || end == null || end <= start) {
+      issues.push({ sessionId: id, message: `Planned session ${id} has an invalid display time.` });
+      continue;
+    }
+
+    const rawEngagement = String(row.engagement_raw ?? '').trim();
+    const engagementName = (nullableText(row.resolved_engagement_name) ?? rawEngagement) || 'Untitled session';
+    const warningText = nullableText(row.warning_text);
+    events.push({
+      id,
+      date,
+      sessionType: nullableText(row.resolved_session_type) ?? String(row.session_type_raw ?? '').trim(),
+      engagementName,
+      engagementType: nullableText(row.resolved_engagement_type) ?? '',
+      title: titleForEngagement(engagementName),
+      kind: 'timed',
+      startMinutes: start,
+      endMinutes: end,
+      durationMinutes: nullableNumber(row.duration_minutes) ?? end - start,
+      notes: nullableText(row.notes),
+      sourceKind: 'planned',
+      planningSource: 'daily-note',
+      timeEstimated: Number(row.time_is_estimated) === 1,
+      planningWarnings: warningText ? warningText.split('\n').filter(Boolean) : [],
+    });
+  }
+  return events;
+}
+
+export function querySessions(
+  db: Database,
+  startDate: string,
+  endDate: string,
+  todayDate = startDate,
+  includePlanning = true,
+  pendingSources?: PendingDailySources,
+): SessionQueryResult {
+  validateSchema(db);
+  const importedDates = includePlanning ? importedNoteDates(db, startDate, endDate) : new Set<string>();
+  const { dayStates, unfinalizedDates } = includePlanning
+    ? queryPlanningState(db, startDate, endDate, todayDate, importedDates)
+    : { dayStates: {}, unfinalizedDates: new Set<string>() };
+  const sourceRows = rows(db, `
+    SELECT s.id,
+           s.date,
+           s.start_time,
+           s.end_time,
+           s.duration_minutes,
+           st.code AS session_type,
+           s.notes,
+           e.name AS engagement_name,
+           et.code AS engagement_type
+    FROM sessions AS s
+    JOIN engagements AS e ON e.id = s.engagement_id
+    LEFT JOIN session_types AS st ON st.id = s.session_type_id
+    JOIN engagement_types AS et ON et.id = e.type_id
+    WHERE s.date >= ? AND s.date <= ?
+  `, [startDate, endDate]);
+
+  const events: CalendarEvent[] = [];
+  const issues: DataIssue[] = [];
+  for (const row of sourceRows) {
+    const date = String(row.date);
+    if (includePlanning && date > todayDate) continue;
+    if (unfinalizedDates.has(date) && !pendingSources?.has(date)) continue;
+    const id = String(row.id);
+    const start = parseDatabaseTime(String(row.start_time ?? ''));
+    const end = parseDatabaseTime(String(row.end_time ?? ''));
+    if (start == null || end == null || end <= start) {
+      issues.push({ sessionId: id, message: `Session ${id} has an invalid time range.` });
+      continue;
+    }
+
+    const sessionType = String(row.session_type ?? '').trim();
+    const engagementName = String(row.engagement_name ?? '').trim();
+    // A legacy NULL duration is missing evidence, not a zero-minute session.
+    const durationValue = nullableNumber(row.duration_minutes);
+    const durationMinutes = durationValue != null && durationValue >= 0
+      ? Math.round(durationValue)
+      : end - start;
+    const event: CalendarEvent = {
+      id,
+      date,
+      sessionType,
+      engagementName,
+      engagementType: String(row.engagement_type ?? ''),
+      title: titleForEngagement(engagementName),
+      kind: 'timed',
+      startMinutes: start,
+      endMinutes: end,
+      durationMinutes,
+      notes: row.notes == null ? null : String(row.notes),
+      sourceKind: 'actual',
+    };
+
+    if (sessionType.toLowerCase() === 'chor') {
+      event.dataWarning = `Session ${id} uses the invalid type "chor". Correct it in EH.db.`;
+      issues.push({ sessionId: id, message: event.dataWarning });
+    }
+    events.push(event);
+  }
+
+  attachExerciseDetails(db, startDate, endDate, events);
+  attachMilestoneDetails(db, startDate, endDate, events);
+  if (includePlanning) {
+    const storedDates = new Set(sourceRows.map(row => String(row.date)));
+    for (const [date, text] of pendingSources ?? []) {
+      if (date < startDate || date > endDate || importedDates.has(date)) continue;
+      if (!storedDates.has(date) && text != null) events.push(...reviewDailySessions(db, date, text));
+      if (!storedDates.has(date)) dayStates[date] = {
+        source: 'planned', lifecycleState: 'pending-review', overdue: date < todayDate,
+        pendingReview: true, message: 'Unimported Daily Form. Open Daily Assessment to review import readiness.',
+      };
+      else delete dayStates[date];
+    }
+    if (!pendingSources?.has(todayDate)) {
+      events.push(...queryPlannedEvents(db, startDate, endDate, importedDates, todayDate, issues));
+    }
+
+  }
+  for (const [date, state] of Object.entries(dayStates)) {
+    if (state.pendingReview) continue;
+    if (state.overdue) {
+      issues.push({
+        message: `${date} is awaiting finalization. Open its journal note for EH Logger feedback.`,
+      });
+    } else if (state.message) {
+      issues.push({
+        message: `${date} has planning-form issues. Open its journal note or run EH Logger in dry-run mode.`,
+      });
+    }
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes || a.id.localeCompare(b.id));
+  return { events, issues, dayStates };
+}

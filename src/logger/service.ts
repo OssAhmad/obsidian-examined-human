@@ -1,4 +1,5 @@
-import { inspectMedicalForm, writeMedicalForm, writeHealthCatalog, type MedicalInput, type CatalogInput } from './medical.ts';
+import { assertMealImportSchema } from './meal-import.ts';
+import { inspectMedicalForm, writeMedicalForm, type MedicalInput } from './medical.ts';
 import { App, normalizePath, TFile, TFolder } from 'obsidian';
 import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
@@ -10,13 +11,6 @@ import { getSqlJs } from '../sql-runtime.ts';
 import createSchemaV1Sql from '../../migrations/000_create_schema_v1.sql';
 import { arrayBufferFrom, sha256Bytes, sha256Text } from './checksum.ts';
 import {
-  type MealImportInput,
-  type MealImportResult,
-  assertMealImportSchema,
-  writeMealInspection,
-} from './meal-import.ts';
-import { inspectMeals, type MealInspection, type NutritionThresholds } from './meals.ts';
-import {
   inspectDailyNote,
   reconcileImportedMilestones,
   writeHistoricalDailyNote,
@@ -27,20 +21,9 @@ import {
 } from './daily-note.ts';
 import {
   syncPlanningDate as syncPlanningDateProjection,
-  syncPlanningNotes,
   type PlanningNote,
   type PlanningDateSyncResult,
-  type PlanningSyncResult,
 } from './planning.ts';
-import {
-  inspectWeeklyPlan,
-  prepareWeeklyDailyNoteWrites,
-  writeWeeklyPlan,
-  type DailyNoteWriteInput,
-  type WeeklyNoteInput,
-  type WeeklyImportResult,
-  type WeeklyNoteWritePreview,
-} from './weekly.ts';
 import {
   backupDirectoryForDatabase,
   ensureStorageFolder,
@@ -60,12 +43,6 @@ import {
   upgradeV5ToOfficialSchemaV1,
   type SchemaV1UpgradePreview,
 } from './schema-upgrade.ts';
-import {
-  inspectBudgetForm,
-  writeBudgetForm,
-  type BudgetImportResult,
-  type BudgetFormInput,
-} from './budget.ts';
 import {
   prepareFinanceEntryStage,
   type FinanceEntryStageInput,
@@ -97,22 +74,6 @@ export function backupMutationOutput(metadata: BackupMutationMetadata): string[]
   return lines;
 }
 
-export interface MealImportRequest extends Omit<MealImportInput, 'sourceChecksum' | 'pluginVersion'> {
-  databasePath: string;
-  sourceText: string;
-}
-
-export interface MealWriteResult extends MealImportResult, BackupMutationMetadata {
-  databasePath: string;
-  sourceChecksum: string;
-}
-
-export interface MealInspectionRequest {
-  databasePath: string;
-  sourceText: string;
-  nutritionThresholds: NutritionThresholds;
-}
-
 export interface CreatedDatabaseResult {
   databasePath: string;
   byteLength: number;
@@ -121,15 +82,6 @@ export interface CreatedDatabaseResult {
 
 export interface SchemaV1UpgradeResult extends SchemaV1UpgradePreview, BackupMutationMetadata {
   databasePath: string;
-}
-
-export interface BudgetRequest extends Omit<BudgetFormInput, 'sourceChecksum'> {
-  databasePath: string;
-}
-
-export interface BudgetWriteResult extends BudgetImportResult, BackupMutationMetadata {
-  databasePath: string;
-  sourceChecksum: string;
 }
 
 export interface DailyRequest extends Omit<DailyNoteInput, 'sourceChecksum' | 'pluginVersion'> {
@@ -149,57 +101,10 @@ export interface DailyWriteResult extends DailyImportResult, BackupMutationMetad
 
 export type PlanningNoteRequest = Omit<PlanningNote, 'sourceChecksum'>;
 
-export interface PlanningRequest {
-  databasePath: string;
-  cutoffDate: string;
-  notes: PlanningNoteRequest[];
-}
-
 export interface PlanningDateRequest {
   databasePath: string;
   noteDate: string;
   note: PlanningNoteRequest | null;
-}
-
-export interface WeeklyRequest extends Omit<WeeklyNoteInput, 'sourceChecksum'> {
-  databasePath: string;
-}
-
-export interface WeeklyWriteResult extends WeeklyImportResult, BackupMutationMetadata {
-  databasePath: string;
-  sourceChecksum: string;
-}
-
-/** @deprecated Use MealImportRequest. */
-export type NativeMealImportRequest = MealImportRequest;
-/** @deprecated Use MealWriteResult. */
-export type NativeMealImportResult = MealWriteResult;
-/** @deprecated Use MealInspectionRequest. */
-export type NativeMealInspectionRequest = MealInspectionRequest;
-/** @deprecated Use BudgetRequest. */
-export type NativeBudgetRequest = BudgetRequest;
-/** @deprecated Use BudgetWriteResult. */
-export type NativeBudgetWriteResult = BudgetWriteResult;
-/** @deprecated Use DailyRequest. */
-export type NativeDailyRequest = DailyRequest;
-/** @deprecated Use DailyWriteResult. */
-export type NativeDailyWriteResult = DailyWriteResult;
-/** @deprecated Use PlanningNoteRequest. */
-export type NativePlanningNoteRequest = PlanningNoteRequest;
-/** @deprecated Use PlanningRequest. */
-export type NativePlanningRequest = PlanningRequest;
-/** @deprecated Use PlanningDateRequest. */
-export type NativePlanningDateRequest = PlanningDateRequest;
-/** @deprecated Use WeeklyRequest. */
-export type NativeWeeklyRequest = WeeklyRequest;
-/** @deprecated Use WeeklyWriteResult. */
-export type NativeWeeklyWriteResult = WeeklyWriteResult;
-
-export interface WeeklyDailyNoteWriteRequest {
-  databasePath: string;
-  selector: string;
-  todayDate: string;
-  notes: Array<Omit<DailyNoteWriteInput, 'sourceChecksum'>>;
 }
 
 export interface AdminEventStageRequest {
@@ -243,27 +148,6 @@ export class LoggerService {
 
   get isRunning(): boolean {
     return this.activeWrites > 0;
-  }
-
-  inspectMedicalUpgrade(databasePath: string) {
-    return this.inspectSchemaV1Upgrade(databasePath);
-  }
-
-  upgradeMedical(databasePath: string, expectedDatabaseChecksum: string) {
-    return this.upgradeToOfficialSchemaV1(databasePath, expectedDatabaseChecksum);
-  }
-
-  inspectHealthCatalog(databasePath: string, input: CatalogInput) {
-    return this.inspectDatabase(databasePath, (db, databaseChecksum) => {
-      // Catalog validation runs against a disposable database, never the vault.
-      writeHealthCatalog(db, input);
-      return { databaseChecksum };
-    });
-  }
-
-  saveHealthCatalog(databasePath: string, input: CatalogInput, expectedDatabaseChecksum: string) {
-    return this.enqueue(() => this.mutateDatabase(databasePath, 'health-catalog', db => writeHealthCatalog(db, input),
-      'durable', true, expectedDatabaseChecksum));
   }
 
   async inspectMedical(request: MedicalRequest) {
@@ -351,61 +235,6 @@ export class LoggerService {
     });
   }
 
-  async inspectBudget(request: BudgetRequest): Promise<BudgetImportResult> {
-    const input = await this.budgetInput(request);
-    return this.inspectDatabase(request.databasePath, (db) => inspectBudgetForm(db, input));
-  }
-
-  importBudget(request: BudgetRequest): Promise<BudgetWriteResult> {
-    return this.enqueue(async () => {
-      const input = await this.budgetInput(request);
-      const mutation = await this.mutateDatabase(
-        request.databasePath,
-        'budget-plan',
-        (db) => writeBudgetForm(db, input),
-      );
-      return {
-        ...mutation.value,
-        databasePath: mutation.databasePath,
-        sourceChecksum: input.sourceChecksum,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning,
-      };
-    });
-  }
-
-  importMeals(request: MealImportRequest): Promise<MealWriteResult> {
-    return this.enqueue(async () => {
-      const sourceChecksum = await sha256Text(request.sourceText);
-      const mutation = await this.mutateDatabase(
-        request.databasePath,
-        'meals',
-        (db) => writeMealInspection(db, {
-            ...request,
-            sourceChecksum,
-            pluginVersion: this.pluginVersion,
-          }),
-        (result) => result.lifecycleState === 'ephemeral' ? 'ephemeral' : 'durable',
-      );
-      return {
-        ...mutation.value,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning,
-        databasePath: mutation.databasePath,
-        sourceChecksum,
-      };
-    });
-  }
-
-  inspectMeals(request: MealInspectionRequest): Promise<MealInspection> {
-    return this.inspectDatabase(
-      request.databasePath,
-      (db) => inspectMeals(db, request.sourceText, request.nutritionThresholds),
-    );
-  }
-
   async inspectDaily(request: DailyRequest): Promise<DailyPreview> {
     const input = await this.dailyInput(request);
     return this.inspectDatabase(request.databasePath, (db, databaseChecksum) => ({
@@ -483,32 +312,6 @@ export class LoggerService {
     });
   }
 
-  async previewPlanning(request: PlanningRequest): Promise<PlanningSyncResult> {
-    const notes = await this.planningInputs(request.notes);
-    return this.inspectDatabase(
-      request.databasePath,
-      (db) => syncPlanningNotes(db, notes, request.cutoffDate),
-    );
-  }
-
-  syncPlanning(request: PlanningRequest): Promise<PlanningSyncResult & BackupMutationMetadata> {
-    return this.enqueue(async () => {
-      const notes = await this.planningInputs(request.notes);
-      const mutation = await this.mutateDatabase(
-        request.databasePath,
-        'planning-sync',
-        (db) => syncPlanningNotes(db, notes, request.cutoffDate),
-        'ephemeral',
-      );
-      return {
-        ...mutation.value,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning,
-      };
-    });
-  }
-
   syncPlanningDate(
     request: PlanningDateRequest,
   ): Promise<PlanningDateSyncResult & BackupMutationMetadata> {
@@ -540,73 +343,6 @@ export class LoggerService {
         backupsPruned: mutation.backupsPruned,
         backupRetentionWarning: mutation.backupRetentionWarning,
       };
-    });
-  }
-
-  async inspectWeekly(request: WeeklyRequest): Promise<WeeklyImportResult> {
-    const input = await this.weeklyInput(request);
-    return this.inspectDatabase(request.databasePath, (db) => inspectWeeklyPlan(db, input));
-  }
-
-  importWeekly(request: WeeklyRequest): Promise<WeeklyWriteResult> {
-    return this.enqueue(async () => {
-      const input = await this.weeklyInput(request);
-      const mutation = await this.mutateDatabase(
-        request.databasePath,
-        'weekly-import',
-        (db) => writeWeeklyPlan(db, input),
-      );
-      return {
-        ...mutation.value,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning,
-        databasePath: mutation.databasePath,
-        sourceChecksum: input.sourceChecksum,
-      };
-    });
-  }
-
-  async previewWeeklyDailyNoteWrites(
-    request: WeeklyDailyNoteWriteRequest,
-  ): Promise<WeeklyNoteWritePreview> {
-    const notes = await this.dailyWriteInputs(request.notes);
-    return this.inspectDatabase(
-      request.databasePath,
-      (db) => prepareWeeklyDailyNoteWrites(db, request.selector, request.todayDate, notes),
-    );
-  }
-
-  writeWeeklyDailyNotes(request: WeeklyDailyNoteWriteRequest): Promise<WeeklyNoteWritePreview> {
-    return this.enqueue(async () => {
-      const preview = await this.previewWeeklyDailyNoteWrites(request);
-      const writable = preview.notes.filter((note) => note.updatedText != null);
-      const originals = new Map<string, string>();
-      for (const note of writable) {
-        const file = this.requireFile(note.filePath, 'Daily Note');
-        const current = await this.app.vault.read(file);
-        if (await sha256Text(current) !== note.sourceChecksum) {
-          throw new Error(`${note.fileName} changed during preview. Refresh and retry; no notes were written.`);
-        }
-        originals.set(note.filePath, current);
-      }
-      const modified: TFile[] = [];
-      try {
-        for (const note of writable) {
-          const file = this.requireFile(note.filePath, 'Daily Note');
-          await this.app.vault.modify(file, note.updatedText!);
-          modified.push(file);
-        }
-      } catch (error) {
-        for (const file of modified.reverse()) {
-          const original = originals.get(file.path);
-          if (original != null) await this.app.vault.modify(file, original);
-        }
-        throw new Error(
-          `Weekly-plan note write failed; modified notes were restored. ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-      return preview;
     });
   }
 
@@ -686,24 +422,7 @@ export class LoggerService {
     };
   }
 
-  private async weeklyInput(request: WeeklyRequest): Promise<WeeklyNoteInput> {
-    return { ...request, sourceChecksum: await sha256Text(request.sourceText) };
-  }
-
-  private async budgetInput(request: BudgetRequest): Promise<BudgetFormInput> {
-    return { ...request, sourceChecksum: await sha256Text(request.sourceText) };
-  }
-
   private async planningInputs(notes: PlanningNoteRequest[]): Promise<PlanningNote[]> {
-    return Promise.all(notes.map(async (note) => ({
-      ...note,
-      sourceChecksum: await sha256Text(note.sourceText),
-    })));
-  }
-
-  private async dailyWriteInputs(
-    notes: Array<Omit<DailyNoteWriteInput, 'sourceChecksum'>>,
-  ): Promise<DailyNoteWriteInput[]> {
     return Promise.all(notes.map(async (note) => ({
       ...note,
       sourceChecksum: await sha256Text(note.sourceText),
@@ -889,6 +608,3 @@ export class LoggerService {
     }
   }
 }
-
-/** @deprecated Import LoggerService from logger/service.ts. */
-export { LoggerService as NativeLoggerWriteService };

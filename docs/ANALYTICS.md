@@ -5,7 +5,7 @@ EH has two complementary block types. Neither executes JavaScript, invokes a lan
 - **eh-report** is a shortcut to EH's native read models and presentation.
 - **eh-analysis** runs a read-only SQL query on the actual SQLite schema and renders its result. It does not discover or parse Markdown Daily Forms, synthesize draft observations, create convenience views, or reinterpret historical commitment results.
 
-Native calendar/daily/weekly reports retain their existing forgiving pending-note behavior; SQL reports intentionally do not. Raw SQL can inspect already-persisted historical plan/projection tables and ephemeral Meals components explicitly. Those are not finalized facts. For an imported-only record set, select the actual facts and restrict the dates to the relevant import receipt or finalized component.
+Native Calendar and Daily reports retain forgiving pending-note behavior; historical weekly embeds read stored records only. SQL reports intentionally do not read pending Markdown. Raw SQL can inspect already-persisted historical plan/projection tables and ephemeral Meals components explicitly. Those are not finalized facts. For an imported-only record set, select the actual facts and restrict the dates to the relevant import receipt or finalized component.
 
 ## Native reports
 
@@ -33,7 +33,7 @@ Use a stable numeric engagement ID (find it with a SQL table query), followed by
 commitments this-week
 ```
 
-This compact read-only report generates bounded occurrences from the existing canonical scheduler and displays the stored outcomes, or open/upcoming/elapsed-unrecorded status. It does not reevaluate evidence or write missing results. A commitment report accepts a bounded range of up to ten years. This is not a separate Checks dashboard. The richer Commitment Dashboard, programmable sidebar, and additional Finance, Exercise, Nutrition and Medical native embeds belong to the subsequent presentation pass.
+This compact read-only report generates bounded occurrences from the existing canonical scheduler and displays the stored outcomes, or open/upcoming/elapsed-unrecorded status. It does not reevaluate evidence or write missing results. A commitment report accepts a bounded range of up to ten years. This is not a separate Checks dashboard. The native Commitments dashboard and programmable sidebar offer provisional progress and manual staging; this inline report remains read-only and uses stored outcomes. Additional native report types can be added later.
 
 Calendar, engagement and commitment dates accept a single ISO date, inclusive `YYYY-MM-DD..YYYY-MM-DD`, or a relative range from the list below. The legacy Daily and Weekly syntax is retained.
 

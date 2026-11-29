@@ -223,7 +223,7 @@ Examined Human deliberately separates preparation from import:
 5. **Confirm:** only an explicit confirmation applies the validated change.
 6. **Review the result:** refresh and inspect the relevant dashboard.
 
-Dashboard buttons that say **Stage** do not finish an import. They add reviewable text to a chosen unimported Daily Form, which may be past, today, or future. A future form can receive staged changes, but cannot be finalized until its date arrives. The database changes only when the appropriate form import later succeeds.
+Dashboard buttons that say **Stage** do not finish an import. They add reviewable text to a chosen unimported Daily Form, which may be past, today, or future. A future form can receive staged changes, but cannot be finalized until its date has ended. The database changes only when the appropriate form import later succeeds.
 
 ### Daily Forms
 
@@ -231,14 +231,14 @@ A Daily Form can contain observed metrics, a general daily note, sessions, meals
 
 Session rows use either `interval | engagement | notes` for a typeless session or `interval | type | engagement | notes` when an explicit session type is needed. The four-field form may also leave the type field blank. Typeless sessions inherit their engagement type for calendar color. If the form contains Exercise Details, exactly one session must use type `exercise`; all of that form's exercises and sets attach to that session.
 
-- For **today**, opening or refreshing the Calendar projects the eligible Daily Form's Sessions for display without finalizing the day. You may also validate and finalize today's complete form.
+- For **today**, opening or refreshing the Calendar projects the eligible Daily Form's Sessions for display without finalizing the day. You may validate and stage today's complete form, but canonical import is disabled until the date has ended.
 - For a **future date**, the assessment can be reviewed, but canonical Daily import is refused until that date has ended. Future Calendar sessions may be reviewed from valid rows in the unimported Daily Form, without importing it.
 - For a **past date**, importing creates the canonical historical record after validation and confirmation.
 - Once a Daily Form is finalized, further edits require an explicit full-day reimport with a replacement warning and acknowledgement.
 
 Calories and protein are calculated from every structured food row, including snacks, and are displayed to two decimal places. The plugin also derives `studied`, `worked`, and `exercised` from session/engagement types: `study` or `course` counts as study, `work` counts as work, and `exercise` or `fitness` plus structured exercise rows count as exercise. Sleep is calculated from matching sleep sessions during a configurable 24-hour assessment window, defaulting to 21:00 on the previous date through 21:00 on the assessed date; a session type, engagement type, or canonical engagement name of `sleep` qualifies. Split an overnight sleep into one session ending at `23:59` and another beginning at `00:00` on the next date.
 
-If a same-form Admin Event creates a food or food alias used by Meals, use the full Daily import. The separate Meals-only action cannot persist the new food definition by itself and will instead tell you to import the Daily Form first.
+Meals are part of the full Daily import. The separate **Import Meals** action has been retired; stage or edit food rows in the Daily Form and import the complete day after it ends. Same-form food definitions and aliases are resolved before the food rows. **Fasted** and **Dieted** are no longer Daily Metrics; use commitments for personal intentions. Older explicitly recorded values remain readable through SQLite, and new forms do not invent false flags.
 
 Use **Examined Human: Import Daily Form from Active File** while the note is open, or work from **Daily Assessment**.
 
@@ -322,7 +322,7 @@ SYMPTOM_CREATE | Demo headache | [Demo head pain]
 PROCEDURE_CREATE | Demo ultrasound | []
 ```
 
-Full Daily validation applies these commands before resolving that form's health rows. They are not applied by a Medical import, a Meals-only import, or the Calendar's session projection. After a successful Daily import, remove already-executed Admin Events before any full-day reimport; their catalog changes remain in place. Stage later changes in another unimported Daily Form.
+Full Daily validation applies these commands before resolving that form's health rows. They are not applied by a Medical import or the Calendar's session projection. After a successful Daily import, remove already-executed Admin Events before any full-day reimport; their catalog changes remain in place. Stage later changes in another unimported Daily Form.
 
 ### Import and correct a Medical report
 
@@ -479,7 +479,7 @@ The calendar shows sessions on a horizontally scrollable sequence of days and a 
 
 Use it to answer: **When did I spend time, and what did I spend it on?**
 
-Click a date heading such as **SAT Oct 24** to open its **Daily Log** in a pop-up over the Calendar. It uses the same Daily Assessment report, including medication and symptoms, with no import, reimport, or Meals import controls. Unimported forms can be edited through the shared staging controls. The bottom note directs imports to Daily Assessment. Imported days show stored records; pending Daily Forms show their validated preview. The requested date is retained even outside the recent-note list. Closing the pop-up returns to the unchanged Calendar and its scroll position.
+Click a date heading such as **SAT Oct 24** to open its **Daily Log** in a pop-up over the Calendar. It uses the same Daily Assessment report, including medication and symptoms, with no import or reimport controls. Unimported forms can be edited through the shared staging controls. The bottom note directs imports to Daily Assessment. Imported days show stored records; pending Daily Forms show their validated preview. The requested date is retained even outside the recent-note list. Closing the pop-up returns to the unchanged Calendar and its scroll position.
 
 ### Daily Assessment
 
@@ -676,7 +676,7 @@ If you chose Journal-folder discovery, also verify the configured Journal folder
 
 Sessions and plans need a known engagement; transactions also need a known account; meals need a known food; structured exercise rows need a known exercise. Correct a misspelling, use an existing alias, or stage the missing canonical record through Daily Assessment or Command Center, then revalidate.
 
-A full Daily Form may create the missing record or alias under Admin Events and use it elsewhere in that same form. If the Daily report accepts it but the separate Meals panel says **Import Daily first**, use the main Daily import so the canonical food and meal are committed together.
+A full Daily Form may create the missing record or alias under Admin Events and use it elsewhere in that same form. A full Daily import commits the canonical food and its meal records together.
 
 ### A typeless session is rejected or missing from the Calendar
 

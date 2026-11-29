@@ -8,9 +8,8 @@ import { inspectMeals } from './meals.ts';
 import { inspectPlannedNote, syncPlanningDate, syncPlanningNotes } from './planning.ts';
 import {
   inspectWeeklyPlan,
-  prepareWeeklyDailyNoteWrites,
   writeWeeklyPlan,
-} from './weekly.ts';
+} from './legacy/weekly.ts';
 
 function database() {
   const db = createSchemaV1Database();
@@ -146,6 +145,26 @@ test('native historical validation and import cover every Daily Note component',
   assert.deepEqual(db.exec('SELECT session_type_id FROM sessions ORDER BY id')[0].values, [[3], [null]]);
   assert.throws(() => writeHistoricalDailyNote(db, input), /already represented/);
   db.close();
+});
+
+test('current forms omit retired daily flags without inventing false observations', () => {
+  const db = database();
+  try {
+    const input = {
+      noteDate: '2026-08-20', todayDate: '2026-08-21', fileName: 'day.md', filePath: 'day.md',
+      sourceText: dailyNote().replace(/^fasted:.*\n|^dieted:.*\n/gm, ''),
+      sourceChecksum: 'current', pluginVersion: 'test',
+      nutritionThresholds: { mealCalorieLimitKcal: 0, dailyCalorieLimitKcal: 0, minimumProteinG: 0 },
+    };
+    const preview = inspectDailyNote(db, input);
+    assert.equal(preview.ready, true);
+    assert.equal('fasted' in preview.preview.daily_metrics, false);
+    assert.equal('dieted' in preview.preview.daily_metrics, false);
+    assert.ok(!preview.completeness.missing_daily_metrics.includes('fasted'));
+    assert.ok(!preview.completeness.missing_daily_metrics.includes('dieted'));
+    writeHistoricalDailyNote(db, input);
+    assert.deepEqual(db.exec('SELECT fasted, dieted FROM daily_metrics')[0].values, [[null, null]]);
+  } finally { db.close(); }
 });
 
 test('today is previewable but only yesterday can finalize calculated nutrition, activity, and sleep', () => {
@@ -698,24 +717,7 @@ end date: 2026-08-28
 #### END`;
 }
 
-function emptyDaily(date) {
-  const sourceText = `#### EH Daily Form
-date: ${date}
-##### Sessions
-ENTRIES:
-<!-- interval | type | engagement | notes -->
-##### Meals
-#### END`;
-  return {
-    noteDate: date,
-    fileName: `${date}.md`,
-    filePath: `Oss Ahmad Journal/2026/daily/${date}.md`,
-    sourceText,
-    sourceChecksum: `checksum-${date}`,
-  };
-}
-
-test('weekly forms import expected time without scheduling new Daily Note writes', () => {
+test('legacy weekly fixture stores historical expected time but no scheduled sessions', () => {
   const db = database();
   const input = {
     weekStartDate: '2026-08-22',
@@ -731,12 +733,6 @@ test('weekly forms import expected time without scheduling new Daily Note writes
   writeWeeklyPlan(db, input);
   assert.equal(inspectWeeklyPlan(db, input).weekStart, '2026-08-22');
 
-  const notes = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(Date.UTC(2026, 7, 22 + index)).toISOString().slice(0, 10);
-    return emptyDaily(date);
-  });
-  const writePreview = prepareWeeklyDailyNoteWrites(db, '2026-08-22', '2026-08-22', notes);
-  assert.equal(writePreview.writableNoteCount, 0);
-  assert.equal(writePreview.writtenSessionCount, 0);
+  assert.equal(db.exec("SELECT COUNT(*) FROM weekly_plan_sessions")[0].values[0][0], 0);
   db.close();
 });

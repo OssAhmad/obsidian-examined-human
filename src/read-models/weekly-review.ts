@@ -1,8 +1,8 @@
 import type { Database } from 'sql.js';
-import { importedNoteDates, querySessions } from '../examined-human-query.ts';
-import { reviewDailySessions } from '../logger/daily-note.ts';
-import { reviewWeeklyPlan } from '../logger/weekly.ts';
-import type { PendingDailySources } from '../pending-daily-sources.ts';
+import { importedNoteDates, querySessions } from './calendar.ts';
+import { reviewDailySessions } from '../logger/daily/resolve.ts';
+import { reviewWeeklyPlan } from '../logger/legacy/weekly.ts';
+import type { PendingDailySources } from '../forms/pending-daily-sources.ts';
 import { queryRows } from './sql.ts';
 import { queryWeeklyAssessment, type WeeklyAssessmentQueryResult } from './weekly.ts';
 

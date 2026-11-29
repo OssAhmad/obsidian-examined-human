@@ -1,14 +1,10 @@
+import { SQL } from '../../test-support/database.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import test from 'node:test';
-import initSqlJs from 'sql.js';
 import { parseValuationRateEntries, writeHistoricalValuationRates } from './valuation-rates.ts';
 
-const require = createRequire(import.meta.url);
-const wasmBinary = await readFile(require.resolve('sql.js/dist/sql-wasm.wasm'));
 const schema = await readFile(new URL('../../migrations/000_create_schema_v1.sql', import.meta.url), 'utf8');
-const SQL = await initSqlJs({ wasmBinary });
 
 test('valuation rates normalize units, reject duplicates, and retain each dated partial set', () => {
   const errors = [];

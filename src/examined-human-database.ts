@@ -1,9 +1,9 @@
-import { queryMedicalDashboardPage, queryHealthObservations, queryDailyHealth, queryHealthCatalog, queryRecordsPage, queryMedicalReport, medicalImportPaths, type HealthCatalogKind } from './read-models/medical.ts';
+import { queryMedicalDashboardPage, queryHealthObservations, queryDailyHealth, queryHealthCatalog, queryMedicalReport, medicalImportPaths, type HealthCatalogKind } from './read-models/medical.ts';
 import { App } from 'obsidian';
 import type { Database } from 'sql.js';
 import { reviewDailyNote } from './logger/daily-note.ts';
 import type { DailyRequest } from './logger/service.ts';
-import type { PendingDailySources } from './pending-daily-sources.ts';
+import type { PendingDailySources } from './forms/pending-daily-sources.ts';
 import { queryWeeklyReview, type WeeklyReviewInput } from './read-models/weekly-review.ts';
 import { normalizeVaultDatabasePath } from './database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from './database-source.ts';
@@ -28,9 +28,8 @@ import type { FinancialDashboardQueryResult, FinancialValuationOptions } from '.
 import { queryFinancialDashboard } from './read-models/finance.ts';
 import type { NutritionDashboardQueryResult } from './read-models/nutrition.ts';
 import { queryNutritionDashboard } from './read-models/nutrition.ts';
-import type { WeeklyAssessmentQueryResult, WeeklyPlanIndexQueryResult } from './read-models/weekly.ts';
+import type { WeeklyPlanIndexQueryResult } from './read-models/weekly.ts';
 import {
-  queryWeeklyAssessment,
   queryWeeklyPlanIndex,
 } from './read-models/weekly.ts';
 import { getSqlJs } from './sql-runtime.ts';
@@ -63,9 +62,6 @@ export class ExaminedHumanDatabase {
   }
   dailyHealth(databasePath: string, date: string) {
     return this.withDatabase(databasePath, db => queryDailyHealth(db, date));
-  }
-  recordsPage(databasePath: string, page: number) {
-    return this.withDatabase(databasePath, db => queryRecordsPage(db, page));
   }
   medicalReport(databasePath: string, id: number) {
     return this.withDatabase(databasePath, db => queryMedicalReport(db, id));
@@ -111,9 +107,6 @@ export class ExaminedHumanDatabase {
     );
   }
 
-  async weeklyAssessment(databasePath: string, requestedDate: string): Promise<WeeklyAssessmentQueryResult | null> {
-    return this.withDatabase(databasePath, (db) => queryWeeklyAssessment(db, requestedDate));
-  }
 
   commitments(databasePath:string,from:string,through:string,today:string,engagementId?:number){
     return this.withDatabase(databasePath,db=>queryCommitmentOccurrences(db,from,through,today,engagementId));

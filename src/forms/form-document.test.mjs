@@ -51,6 +51,16 @@ test('extracts multiple complete forms in source order', () => {
   assert.equal(forms[0].text.endsWith('#### END'), true);
 });
 
+test('canonical fixture builder can generate active Medical and nested Daily sections', () => {
+  const medical = buildEhForm('medical', { fields: { report: 'Example' } });
+  assert.match(requireEhForm(medical, 'medical').body, /report: Example/);
+  const daily = buildEhForm('daily', { fields: { date: '2026-01-01' }, sections: [
+    { name: 'Financial' }, { name: 'Transactions', level: 6, entries: true, lines: ['1 | Cash | Work | Example'] },
+  ] });
+  assert.match(requireEhForm(daily, 'daily').body, /###### Transactions\nENTRIES:/);
+  assert.throws(() => buildEhForm('unknown'), /Unknown test form kind/);
+});
+
 test('preserves CRLF detection and locates a complete-line ENTRIES marker', () => {
   assert.equal(lineEndingFor(note), '\r\n');
   assert.deepEqual(findEntriesMarker('instructional ENTRIES: text\nENTRIES:\nrow'), { start: 28, end: 36 });

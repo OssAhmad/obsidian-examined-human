@@ -1,14 +1,9 @@
+import { SQL } from '../../test-support/database.mjs';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import test from 'node:test';
-import initSqlJs from 'sql.js';
 import { queryMealComponentState, writeMealInspection } from './meal-import.ts';
 import { inspectMeals } from './meals.ts';
 
-const require = createRequire(import.meta.url);
-const wasmBinary = await readFile(require.resolve('sql.js/dist/sql-wasm.wasm'));
-const SQL = await initSqlJs({ wasmBinary });
 
 const thresholds = {
   mealCalorieLimitKcal: 700,

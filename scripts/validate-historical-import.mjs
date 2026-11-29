@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createRequire } from 'node:module';
 import initSqlJs from 'sql.js';
-import { writeHistoricalDailyNote } from '../src/native-logger/daily-note.ts';
-import { queryMealComponentState } from '../src/native-logger/meal-import.ts';
+import { writeHistoricalDailyNote } from '../src/logger/daily-note.ts';
+import { queryMealComponentState } from '../src/logger/meal-import.ts';
 
 const [databasePath, notePath, mealLimitRaw = '0', dailyLimitRaw = '1850', proteinRaw = '0'] =
   process.argv.slice(2);

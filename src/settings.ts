@@ -1,11 +1,11 @@
 import { App, moment, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { DEFAULT_SESSION_COLORS, ENGAGEMENT_TYPES, SESSION_TYPES } from './events.ts';
-import type { FormDiscoveryCache, FormDiscoveryMode } from './form-discovery.ts';
-import { DEFAULT_JOURNAL_FOLDER, normalizeJournalFolder } from './journal-folder.ts';
-import { confirmWeeklyAction } from './WeeklyActionConfirmationModal.ts';
+import type { FormDiscoveryCache, FormDiscoveryMode } from './forms/form-discovery.ts';
+import { DEFAULT_JOURNAL_FOLDER, normalizeJournalFolder } from './forms/journal-folder.ts';
+import { confirmAction } from './ui/ActionConfirmationModal.ts';
 import type ExaminedHumanPlugin from './main.ts';
 import { SidebarConfigurationModal } from './sidebar/config-modal.ts';
-import { ReleaseNotesModal } from './ReleaseNotesModal.ts';
+import { ReleaseNotesModal } from './ui/ReleaseNotesModal.ts';
 import { isIsoDate } from './domain/date.ts';
 
 export interface ExaminedHumanSettings {
@@ -32,8 +32,6 @@ export interface ExaminedHumanSettings {
   valuationReferenceUnit: string;
   sessionColors: Record<string, string>;
   removeFormAfterDailyImport: boolean;
-  removeFormAfterWeeklyImport: boolean;
-  removeFormAfterBudgetImport: boolean;
   lastSeenReleaseNotes: string;
 }
 
@@ -61,8 +59,6 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   valuationReferenceUnit: 'USD',
   sessionColors: { ...DEFAULT_SESSION_COLORS },
   removeFormAfterDailyImport: false,
-  removeFormAfterWeeklyImport: false,
-  removeFormAfterBudgetImport: false,
   lastSeenReleaseNotes: '',
 };
 
@@ -395,8 +391,6 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       case 'dayColumnWidth': this.plugin.settings.dayColumnWidth = Number(value); break;
       case 'mobileDayColumnWidth': this.plugin.settings.mobileDayColumnWidth = Number(value); break;
       case 'removeFormAfterDailyImport': this.plugin.settings.removeFormAfterDailyImport = value === true; break;
-      case 'removeFormAfterWeeklyImport': this.plugin.settings.removeFormAfterWeeklyImport = value === true; break;
-      case 'removeFormAfterBudgetImport': this.plugin.settings.removeFormAfterBudgetImport = value === true; break;
       default: throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
@@ -550,7 +544,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
         try {
           const preview = await this.plugin.logger.inspectSchemaV1Upgrade(databasePath);
           if (!preview.needed) return;
-          const confirmed = await confirmWeeklyAction(this.app, {
+          const confirmed = await confirmAction(this.app, {
             title: 'Update to schema v1',
             explanation: 'Apply all missing Schema v1 updates, including engagement hierarchy, commitments, streak preferences, Medical Forms, and Daily health.',
             confirmLabel: 'Back up and update',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 const { default: ExaminedHumanPlugin } = await import('../main.ts');
 const { ExaminedHumanDatabase } = await import('../examined-human-database.ts');
-const { DailyAssessmentView } = await import('../DailyAssessmentView.ts');
+const { DailyAssessmentView } = await import('../daily/DailyAssessmentView.ts');
 
 test('real plugin timers and file events detect changes without refreshing the reader', async () => {
   const timers = [];

@@ -2,7 +2,24 @@
 
 ## [Unreleased]
 
-Planned scope for 0.9.9 is tracked in the [roadmap](docs/ROADMAP.md).
+The 0.9.9 development build is under review. Current scope is tracked in the [roadmap](docs/ROADMAP.md).
+
+### Added
+
+- Engagement hierarchy and native commitments with stored closing-date results, manual Markdown confirmations, provisional progress, shared heatmaps, and display-only Calendar projections.
+- Foldable, configurable sidebar, in-place Daily staging, milestone timeline and native/SQL inline analysis with optional colors.
+
+### Changed
+
+- Retire Weekly/Budget planning and separate appointment/Check prototypes while preserving historical data and guarded schema upgrades.
+- Retire standalone Meals import; all foods are reviewed and imported as part of the full Daily Form.
+- Remove Dieted and Fasted from Daily Metrics presentation and readiness. Missing legacy values remain NULL.
+- Organize source by feature; split read models and the Daily parser/resolver; remove abandoned UI, duplicate compatibility modules and obsolete tests.
+
+### Fixed
+
+- Preserve the Calendar duration for legacy records with a missing or nonnumeric stored duration by using their valid time interval.
+- Patch manual-check cards in place instead of refreshing entire views; keep milestone scrolling inside the milestone card and remove duplicate heatmap tooltips.
 
 ## [0.9.8] - 2026-10-29
 

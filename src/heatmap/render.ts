@@ -1,7 +1,7 @@
 import type { App } from 'obsidian';
 import { addIsoDays } from '../domain/date.ts';
 import { formatMinutesAsClock } from '../events.ts';
-import { formatDashboardDate } from '../DashboardViewBase.ts';
+import { formatDashboardDate } from '../dashboards/DashboardViewBase.ts';
 import { WEEKDAYS } from '../commitments/schedule.ts';
 import { heatmapGrid, yearRange, lifeRange, initialHeatmapYear, intersectsRange, containsDate, LIFE_WEEKS, type HeatmapRange, type HeatmapMode } from './calendar.ts';
 import type { HeatmapData } from '../read-models/heatmap.ts';

@@ -4,8 +4,8 @@ import test from 'node:test';
 import { createSchemaV1Database } from '../../test-support/database.mjs';
 import { requireEhForm, dailyFormSections, formSections, findEntriesMarker, entryLines } from './form-document.ts';
 import { inspectDailyNote, writeHistoricalDailyNote } from '../logger/daily-note.ts';
-import { parseWeeklyPlan, writeWeeklyPlan } from '../logger/weekly.ts';
-import { inspectBudgetForm, writeBudgetForm } from '../logger/budget.ts';
+import { parseWeeklyPlan, writeWeeklyPlan } from '../logger/legacy/weekly.ts';
+import { inspectBudgetForm, writeBudgetForm } from '../logger/legacy/budget.ts';
 import { inspectMedicalForm, writeMedicalForm } from '../logger/medical.ts';
 import { queryRows } from '../read-models/sql.ts';
 

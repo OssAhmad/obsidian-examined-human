@@ -1,10 +1,11 @@
-const LABELS = { daily: 'Daily', weekly: 'Weekly', budget: 'Budget' };
+const LABELS = { daily: 'Daily', medical: 'Medical', weekly: 'Weekly', budget: 'Budget' };
 
 export function buildEhForm(kind, { fields = {}, sections = [], lineEnding = '\n' } = {}) {
+  if (!Object.hasOwn(LABELS, kind)) throw new Error(`Unknown test form kind: ${kind}`);
   const lines = [`#### EH ${LABELS[kind]} Form`];
   for (const [name, value] of Object.entries(fields)) lines.push(`${name}: ${value}`);
   for (const section of sections) {
-    lines.push('', `##### ${section.name}`);
+    lines.push('', `${'#'.repeat(section.level ?? 5)} ${section.name}`);
     if (section.entries) lines.push('ENTRIES:');
     lines.push(...(section.lines ?? []));
   }

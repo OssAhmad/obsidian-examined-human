@@ -4,10 +4,10 @@ import { formatMinutesAsClock } from '../events.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { TFile, type App } from 'obsidian';
 import type { DashboardServices } from '../plugin-services.ts';
-import { readPendingDailySources } from '../pending-daily-sources.ts';
+import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
 import type { ExaminedHumanPluginServices } from '../plugin-services.ts';
 import { renderSharedHeatmap } from '../heatmap/render.ts';
-import { formatDashboardDate } from '../DashboardViewBase.ts';
+import { formatDashboardDate } from '../dashboards/DashboardViewBase.ts';
 
 export type CommitmentOutcome = CommitmentRecord['outcomes'][number];
 export function commitmentScopeLabel(record:CommitmentRecord):string{

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
 import { replacementDatabase, replacementInput } from '../../test-support/daily-reimport.mjs';
 import { inspectDailyNote, writeHistoricalDailyNote } from './daily-note.ts';
-import { inspectWeeklyPlan, writeWeeklyPlan } from './weekly.ts';
+import { inspectWeeklyPlan, writeWeeklyPlan } from './legacy/weekly.ts';
 
 test('Daily validation reports every bad row across sections at its original CRLF line number', () => {
   const db = replacementDatabase();

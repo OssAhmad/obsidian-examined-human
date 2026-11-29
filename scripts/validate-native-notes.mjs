@@ -6,7 +6,7 @@ import { findAllEhForms } from '../src/forms/form-document.ts';
 import { labeledValue } from '../src/forms/fields.ts';
 import { invalidRowsFromErrors } from '../src/forms/row-diagnostics.ts';
 import { inspectDailyNote } from '../src/logger/daily-note.ts';
-import { inspectWeeklyPlan } from '../src/logger/weekly.ts';
+import { inspectWeeklyPlan } from '../src/logger/legacy/weekly.ts';
 
 const [databasePath, ...notePaths] = process.argv.slice(2);
 if (!databasePath || notePaths.length === 0) {
