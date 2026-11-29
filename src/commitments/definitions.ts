@@ -50,7 +50,7 @@ export function definitions(db: Database): CommitmentDefinition[] {
 /** Native reports show streaks only for open-ended recurring commitments.
  * An explicit opt-out does not erase historical counters or SQL access. */
 export function streakEligible(def: Pick<CommitmentDefinition, 'schedule' | 'end' | 'streakEnabled'>): boolean {
-  return def.schedule.kind !== 'once' && def.end === null && def.streakEnabled !== false;
+  return def.schedule.kind !== 'once' && def.schedule.kind !== 'anniversary' && def.end === null && def.streakEnabled !== false;
 }
 
 function streakPreference(db: Database, raw: string | null): number | null {

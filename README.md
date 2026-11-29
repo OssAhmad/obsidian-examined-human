@@ -28,16 +28,16 @@ This README is the user manual and feature reference. The current working build 
 
 The usual rhythm is:
 
-1. Plan a day, week, or budget in Markdown.
+1. Define commitments through staged Daily Admin Events and review the calendar projections.
 2. Record what actually happened in a Daily Form.
 3. Preview and validate the form.
 4. Confirm the import.
 5. Review the result in the calendar and dashboards.
 6. Improve your canonical lists of engagements, foods, exercises, accounts, health records, and aliases as your life changes.
 
-Daily history acts like a receipt: changing a note does not silently change its imported data. You can explicitly reimport a complete Daily Form for a past date after reviewing a red replacement warning and confirming deletion of the old day. Today and future Daily Forms can be reviewed but cannot be imported. Weekly plans and budgets can be updated by importing the same period again.
+Daily history acts like a receipt: changing a note does not silently change its imported data. You can explicitly reimport a complete Daily Form for a past date after reviewing a red replacement warning and confirming deletion of the old day. Today and future Daily Forms can be reviewed but cannot be imported. The former Weekly and Budget workflows are retired; their historical records remain available for read-only analysis.
 
-If you are new, the shortest useful path is: create and test an empty database, copy the explained Daily Form into your journal workflow, seed one engagement through its Admin Events section, and import that form. You can add foods, accounts, exercises, Weekly plans, and budgets only when you need them.
+If you are new, the shortest useful path is: create and test an empty database, copy the explained Daily Form into your journal workflow, seed one engagement through its Admin Events section, and import that form. You can add foods, accounts, exercises, and commitments only when you need them.
 
 ## Installation
 
@@ -111,38 +111,38 @@ EH form: unimported
 The marker tells the plugin that the note is ready to be discovered:
 
 - `unimported` or `true`: inspect this note.
-- `imported`: its importable Daily, Weekly, and Medical Forms are complete.
+- `imported`: its importable Daily and Medical Forms are complete.
 - `false`: deliberately ignore this note.
 
-After all eligible Daily Forms (past or today), Weekly Forms, and Medical Forms in a note have been imported, Examined Human normally changes the marker to `imported`. Budget imports and mutable planning updates do not change it because those plans remain editable.
+After its past Daily and Medical Forms are imported, Examined Human normally changes the marker to `imported`. Weekly and Budget notes are historical compatibility material.
 
 ### 5. Put the forms into your note workflow
 
 The repository includes both explained and minimal versions:
 
 - [Daily Form with explanations](<EH Forms/the daily form with explanations.md>)
-- [Weekly Form with explanations](<EH Forms/the weekly form with explanations.md>)
-- [Budget Form with explanations](<EH Forms/the budget form with explanantions.md>)
+
+
 - [Minimal Daily Form](<EH Forms/the minimal daily form.md>)
-- [Minimal Weekly Form](<EH Forms/the minimal weekly form.md>)
-- [Minimal Budget Form](<EH Forms/the minimal budget form.md>)
+
+
 
 Medical Forms are also available:
 
 - [Medical Form with explanations](<EH Forms/the medical form with explanations.md>)
 - [Minimal Medical Form](<EH Forms/the minimal medical form.md>)
 
-All eight forms also have [Persian versions and a Persian usage guide](<EH Forms/fa/README.md>). Persian names, notes, explanations, and examples are supported. Parser keywords, section headings, command/type codes, weekday labels, and numeric date/time syntax remain unchanged; the Persian guide explains these boundaries. This translates the templates, not the plugin interface or its calendar system.
+The templates, including historical Weekly/Budget examples, also have [Persian versions and a Persian usage guide](<EH Forms/fa/README.md>). Persian names, notes, explanations, and examples are supported. Parser keywords, section headings, command/type codes, weekday labels, and numeric date/time syntax remain unchanged; the Persian guide explains these boundaries. This translates the templates, not the plugin interface or its calendar system.
 
 The Daily templates group Medication and Symptoms under Medical, and Transactions and Valuation Rates under Financial. Existing databases need the confirmed **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** action before importing health entries. Read [Health records](#health-records) for catalog setup, Medical import/reimport, and the plain records dashboard.
 
 Start with the explained forms. Use the minimal forms after the entry formats feel familiar.
 
-Copy the forms into your Obsidian template system or paste them into notes manually. If you do not use the Templater community plugin, replace `EH form: <% "unimported" %>` with `EH form: unimported`, and replace date expressions such as `<% tp.file.title %>` with the real ISO date yourself. Weekly start/end expressions must also be replaced with actual dates.
+Copy the forms into your Obsidian template system or paste them into notes manually. If you do not use the Templater community plugin, replace `EH form: <% "unimported" %>` with `EH form: unimported`, and replace date expressions such as `<% tp.file.title %>` with the real ISO date yourself.
 
 Keep these structural elements unchanged:
 
-- the `#### EH Daily Form`, `#### EH Weekly Form`, `#### EH Budget Form`, or `#### EH Medical Form` heading;
+- the `#### EH Daily Form` or `#### EH Medical Form` heading;
 - the date fields inside the form;
 - the section headings and required `ENTRIES:` markers;
 - the closing `#### END` marker.
@@ -155,7 +155,7 @@ The current Daily templates intentionally omit `sleep_hours`, `calories`, `prote
 
 An empty database knows the allowed general types, but it does not know the names from your life. Before logging sessions, create at least one engagement. Add the other kinds of records only when you intend to use their sections:
 
-- an **engagement** is required for sessions, commitments, milestones, transactions, and budget targets;
+- an **engagement** is required for sessions, commitments, milestones, transactions, and commitments;
 - an **account** is required for transactions;
 - a **food** is required for meal rows;
 - an **exercise** is required for structured Exercise Details;
@@ -190,7 +190,7 @@ After your minimum seed import succeeds, you may want to explore immediately wit
 5. Repeat the minimum seed with obviously fictional names, such as `Demo Project`, `Demo Cash`, `Demo Meal`, and `Demo Exercise`.
 6. Add several dummy sessions, a meal, a transaction, exercise sets, and a milestone.
 7. Import the form and open every dashboard described below.
-8. Try a Weekly Form and a Budget Form, then reimport them after changing something so you can see how editable plans behave.
+8. Stage a fictional commitment, import its definition, and inspect its progress and Calendar projections.
 9. When finished, restore the original Database path and select **Test connection** before returning to real notes.
 
 For health practice, follow the [fictional health examples](<docs/examples/health/00 Start here.md>) or the [combined Medical/Daily review set](<docs/examples/medical-dashboard-review/00 Start here.md>). First stage and import the required catalog definitions in the temporary database; then import the example forms yourself. Do not import fictional health records into your real history. Your Journal folder and discovered notes do not become isolated just because you switch databases, so select only the intended demo notes.
@@ -201,12 +201,12 @@ The demo database is independent. Nothing seeded in your real database is automa
 
 Before regular use, review these settings:
 
-- **Nutrition evaluation:** set meal calories, daily calories, and minimum protein to match the rules you actually want. A value of zero disables that automatic rule.
+- **Planning:** choose your first day of the week and the hours available to automatic commitment projections.
 - **Backup retention:** `0` keeps every Examined Human backup; a positive whole number keeps that many newest backups.
 - **Default dashboard period:** controls the initial date range in analytical dashboards.
 - **Valuation:** choose the display label and reference asset class only if you want converted net-worth views.
 - **Calendar:** choose the initial hour, desktop day width, mobile day width, and session colors.
-- **Form cleanup after import:** the Daily, Weekly, and Budget switches are independent and disabled by default. When enabled, only the exact form block that was validated is removed after its database import succeeds; surrounding note text and other forms remain.
+- **Form cleanup after import:** the Daily switch is disabled by default. When enabled, only the exact form block that was validated is removed after its database import succeeds; surrounding note text and other forms remain.
 
 On Obsidian 1.13 and later, Examined Human preferences are organized into searchable General, Nutrition, Financial, Styling, and Exercise pages. Older supported Obsidian versions render the same preferences as a single categorized page.
 
@@ -230,7 +230,7 @@ A Daily Form can contain observed metrics, a general daily note, sessions, meals
 Session rows use either `interval | engagement | notes` for a typeless session or `interval | type | engagement | notes` when an explicit session type is needed. The four-field form may also leave the type field blank. Typeless sessions inherit their engagement type for calendar color. If the form contains Exercise Details, exactly one session must use type `exercise`; all of that form's exercises and sets attach to that session.
 
 - For **today**, opening or refreshing the Calendar projects the eligible Daily Form's Sessions for display without finalizing the day. You may also validate and finalize today's complete form.
-- For a **future date**, the assessment can be reviewed, but canonical Daily import is refused until that date arrives. Future Calendar sessions come only from an imported Weekly Form.
+- For a **future date**, the assessment can be reviewed, but canonical Daily import is refused until that date has ended. Future Calendar sessions may be reviewed from valid rows in the unimported Daily Form, without importing it.
 - For a **past date**, importing creates the canonical historical record after validation and confirmation.
 - Once a Daily Form is finalized, further edits require an explicit full-day reimport with a replacement warning and acknowledgement.
 
@@ -254,19 +254,9 @@ The plugin validates the replacement in memory, creates a backup, and performs d
 
 If automatic cleanup removed the source form, restore it from your note history or write a complete replacement form before reimporting. Imported days remain available in Daily Assessment even when the note is marked `EH form: imported`; the active-file command also works without changing that marker. If the note has moved, mark its replacement `unimported` and use **Discover forms**, or use the active-file command directly.
 
-### Weekly Forms
+### Historical Weekly and Budget Forms
 
-A Weekly Form covers exactly seven days. It records direction and **Expected time per engagement**. Use `hours | engagement | goal` rows. Import it through **Import Weekly Form from Active File** or **Weekly Assessment**. Importing the same starting date updates its expected-time entries. Historical forms with a **Commitments** heading remain readable.
-
-Use staged commitment Admin Events to plan recurring intentions and one-off events.
-
-### Budget Forms
-
-A Budget Form describes targets and expected movements for a non-overlapping period of at least four days. Import it with **Examined Human: Import Budget Form from Active File** or from the **Financial Dashboard**.
-
-Negative targets represent expected spending or liabilities; positive targets represent expected income or assets. Expected movements are plans only. They do not create transactions, reminders, or notifications.
-
-Importing the same start and end dates again updates that budget.
+The native import commands and planning dashboards have been retired. Existing Weekly and Budget tables, notes and templates are preserved. Use commitments to plan ahead, or read the old records through SQL and historical weekly inline reports.
 
 ### Command Center and other staging actions
 
@@ -338,7 +328,7 @@ Open a source note and run **Import or reimport Medical Form from Active File**.
 
 The source note path identifies an imported report. To move the note, obtain its ID from **Medical Dashboard** and add `report id: ID` to its header before reimporting from the new path. The ID must identify an existing native import. Reusing a source document already attached to another native report is refused; reports are never matched merely by title or date.
 
-A Medical report does not require a Daily Form for its report date, a session, or an engagement. Its catalog definitions must already exist. Keep exactly one Medical Form per source note; that note may also contain a Daily, Weekly, or Budget Form, but each form has its own import action. Completing only the Daily import does not import the report. Medical source forms are always retained automatically.
+A Medical report does not require a Daily Form for its report date, a session, or an engagement. Its catalog definitions must already exist. Keep exactly one Medical Form per source note; that note may also contain a Daily Form; each active form has its own import action. Completing only the Daily import does not import the report. Medical source forms are always retained automatically.
 
 **Medical Dashboard** lists imported **EH Medical Forms only** in a left-hand navigator. Select a report to see its measurements and procedures in imported order. Long report names wrap; the navigator scrolls vertically only. There are no charts or laboratory-category groupings. The list is newest first and paginated at 50 reports. Daily medication and symptoms stay in Daily Assessment and the Calendar's Daily Log view. Refresh rebuilds the shared database boundary and preserves the selected report and scroll positions; background updates show a notice until you refresh.
 
@@ -462,10 +452,10 @@ Choosing **Refresh** reloads the database and all open EH tabs while preserving 
 After an import succeeds, you have three valid choices:
 
 - **Keep the note.** This is recommended when you want a permanent, human-readable record of what happened, what you planned, and what was submitted to the plugin.
-- **Remove only the imported form automatically.** Enable the separate Daily, Weekly, or Budget cleanup switch in Settings. After a confirmed database import, Examined Human removes the exact validated form block while preserving surrounding journal text and other forms.
+- **Remove only the imported form automatically.** Enable the Daily cleanup switch in Settings. After a confirmed database import, Examined Human removes the exact validated form block while preserving surrounding journal text and other forms.
 - **Delete or edit the source manually.** Imported information remains in the database, so the form is not required for ordinary dashboard display.
 
-Medical Forms have no automatic cleanup switch: import always retains them. You may remove a Medical source note manually, but its dashboard link will no longer reach the original note and you will need to reconstruct the complete form to reimport it. Keep the original attached report independently. Cleanup of an imported Weekly plan does not remove its stored future Calendar sessions.
+Medical Forms have no automatic cleanup switch: import always retains them. You may remove a Medical source note manually, but its dashboard link will no longer reach the original note and you will need to reconstruct the complete form to reimport it. Keep the original attached report independently.
 
 Remove source material only after confirming that the import succeeded and the information appears correctly. Deleting an unimported form also discards staged changes that have not yet been applied. If automatic cleanup notices that the form changed after validation or cannot identify one exact block, it safely leaves the note untouched; the completed database import is not falsely reported as failed.
 
@@ -477,17 +467,17 @@ Each dashboard has a simple Lucide line icon and a colored selection accent. Sel
 
 To open an additional tab, **Ctrl-click** on Windows/Linux or **Cmd-click** on macOS, middle-click, or use the **↗ button** beside the dashboard name. The same ↗ button is always available on mobile. The mobile sidebar closes after a selection so you can see the dashboard.
 
-Open **Dashboards** below the checks to see the navigation list and the all-time summary of recorded time, sessions, engagements, and days. Background changes show an update notice. The refresh button rereads the selected database and refreshes all open EH views.
+Open **This day so far** or **This week so far** for activity and commitments. Open **Dashboards** for navigation. All three folds remember their open/closed state and begin collapsed. The all-time activity summary is at the bottom. Background changes show an update notice. The refresh button rereads the selected database and refreshes all open EH views.
 
 Dashboard commands remain available in the Obsidian command palette, prefixed with `Examined Human:`. Each dashboard-opening command opens a separate tab, even when that dashboard is already open.
 
 ### Calendar dashboard
 
-The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. Today and past dates can show valid sessions from a discovered, unimported Daily Form. These dates are marked in red as **Unimported**. Dates with stored sessions or an import receipt use the stored day. Planned one-off commitment events will be shown after the future Calendar UI pass. Click a session for its exact time, duration, type, notes, and available details.
+The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. Past, current, and future dates can show valid sessions from a discovered, unimported Daily Form as solid cards. Overdue unimported dates are marked in red; canonical data takes precedence. The optional **Show projections** control displays dashed virtual commitment blocks and untimed date-specific reminders. Click a session for its exact time, duration, type, notes, and available details.
 
 Use it to answer: **When did I spend time, and what did I spend it on?**
 
-Click a date heading such as **SAT Oct 24** to open its **Daily Log** in a pop-up over the Calendar. It uses the same Daily Assessment report, including medication and symptoms, with no import, reimport, Meals import, or correction controls. The bottom note directs imports to Daily Assessment. Imported days show stored records; pending Daily Forms show their validated preview. The requested date is retained even outside the recent-note list. Closing the pop-up returns to the unchanged Calendar and its scroll position.
+Click a date heading such as **SAT Oct 24** to open its **Daily Log** in a pop-up over the Calendar. It uses the same Daily Assessment report, including medication and symptoms, with no import, reimport, or Meals import controls. Unimported forms can be edited through the shared staging controls. The bottom note directs imports to Daily Assessment. Imported days show stored records; pending Daily Forms show their validated preview. The requested date is retained even outside the recent-note list. Closing the pop-up returns to the unchanged Calendar and its scroll position.
 
 ### Daily Assessment
 
@@ -499,13 +489,15 @@ Daily Assessment lists discovered forms and imported days, newest first. It prev
 
 When a form refers to an unknown engagement, food, exercise, or account, Daily Assessment can help stage the missing canonical record or alias into that unimported note. Revalidate after staging.
 
+For an unimported date, use **Create Daily Form** when none exists, or the **+** buttons to stage sessions, food, transactions, exercises, medication and symptoms. Click or drag an empty part of the timeline to prefill the session interval. Select existing rows to edit or delete their exact source lines. Catalog suggestions include canonical names and aliases; an unknown name remains a draft and blocks strict import until resolved. Manual commitment confirmations are staged under the Daily Form's Commitments section. If the note changes after the report or dialog opens, refresh instead of overwriting it. Imported dates are read-only here; a full confirmed reimport is required to correct canonical facts. Embedded reports remain read-only.
+
 Use it to answer: **Is this day ready to import, and what exactly happened that day?**
 
-### Weekly Assessment
+### Historical Weekly Assessment
 
-Weekly Assessment compares expected and actual time per engagement. It also shows the week’s direction and finance briefing. It includes valid rows from unimported Daily Forms through today and labels that time separately. An imported day takes precedence over its draft. Select a week by date to review activity even before adding a Weekly Form.
+The active dashboard has been replaced by Commitments. Historical Weekly assessments remain available through the read-only weekly inline report.
 
-### Commitments (0.9.9 backend preview)
+### Commitments
 
 Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** after reviewing the migration preview and backup. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. Stage administration in an unimported Daily Form:
 
@@ -518,7 +510,7 @@ COMMITMENT_CREATE | Read | 2026-11-28.. | Reading | daily | manual @ 1900-2200
 COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | manual
 ```
 
-Named updates preserve omitted fields; `null` clears an optional value, and JSON-style quotes protect delimiters in text values. The old positional catalog commands remain supported. Commitments support `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), and `yearly`, inclusive date bounds and a blank end for indefinite recurrence. Weekly schedules capture the default first day of week (Monday unless changed in Settings); append `week_start=Sat` to override it. One-off commitments replace separate appointments; optional `planned_start=09:00 | planned_end=10:00` identifies a planned time, not logged activity.
+Named updates preserve omitted fields; `null` clears an optional value, and JSON-style quotes protect delimiters in text values. The old positional catalog commands remain supported. Commitments support `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), `yearly` (whole calendar year), and `yearly on MM-DD` (annual anniversary), inclusive date bounds and a blank end for indefinite recurrence. Weekly schedules capture the default first day of week (Monday unless changed in Settings); append `week_start=Sat` to override it. One-off commitments replace separate appointments; optional `planned_start=09:00 | planned_end=10:00` identifies a planned time, not logged activity.
 
 Manual confirmations are ordinary rows inside the relevant Daily Form:
 
@@ -530,9 +522,39 @@ Read | 21:35
 
 Only past dates can be canonically imported or reimported. At confirmed import, EH evaluates daily and longer-period commitments that close on that date, in the same transaction as the facts. Missing closing-day imports are failed until the user imports them; a weekly occurrence evaluates the whole normal week even if created on the last day. An unrelated later import does not rewrite a stored result. To correct a longer-period result, correct the relevant Daily Forms and reimport the closing date. Financial commitment conditions convert all scoped transactions, including transfers; missing conversion coverage is an import blocker. Supply the necessary rate in the closing Daily Form's Valuation Rates section and preview again.
 
-Active semantic definitions cannot change in place. Stage `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Set `streak_enabled=false` (or `true` / `auto`) on creation or update to control native streak presentation; bounded runs and one-offs do not display automatic streaks. Historical counters remain available in SQL. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
+Active semantic definitions cannot change in place. Stage `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Set `streak_enabled=false` (or `true` / `auto`) on creation or update to control native streak presentation; bounded runs, anniversaries and one-offs do not display automatic streaks. Historical counters remain available in SQL. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
 
-The new agenda, commitment cards and visual import-results section are planned for the separate UI pass. The former Check-note and appointment controls have been retired; the backend is usable through staged Daily Forms.
+The sidebar and Commitments dashboard share the same stored outcomes and provisional evidence. Use the portfolio search, lifecycle/cadence/domain filters, expandable occurrence history, progress and eligible streaks. A green tick with Draft identifies provisional success based on unimported facts; it is not a finalized result. Closing-date import previews show proposed evaluations before any write.
+#### Calendar projections
+
+Automatic projections use remaining session duration, count, or distinct-day targets (unambiguous lower bounds, including AND conditions). They avoid recorded and valid staged sessions, use each applicable condition's time window and the configured available hours, and share allocations across overlapping scopes. Count estimates sample prior session lengths or a stable pseudo-random 10–120 minute estimate when no history exists. A fixed timed commitment has a dashed block unless it conflicts with a session. Untimed one-off and annual date reminders appear above the day. When concurrent forecasts or insufficient capacity prevent a sequential schedule, EH displays a warning. The planner is a bounded heuristic, not a guarantee that the workload is feasible; it never writes projected events to the database or a form.
+
+#### Programmable sidebar
+
+Settings includes a **Programmable sidebar** editor with a YAML outline preview, validation, reset and copy. The default needs no configuration. An example:
+
+```yaml
+version: 1
+sections:
+  - id: week-focus
+    title: Mathematics
+    blocks:
+      - type: commitments
+        range: this-week
+        engagement: Mathematics
+        recursive: true
+      - type: analysis
+        render: metric
+        title: Canonical sessions
+        sql: SELECT COUNT(*) AS value FROM sessions
+  - id: navigation
+    title: Dashboards
+    blocks:
+      - type: navigation
+```
+
+Native block types are activity, commitments, calendar (date links), file, navigation and lifetime. Analysis blocks accept the same SQL and presentation options as eh-analysis. Native blocks use bounded relative/absolute date ranges; commitments can filter by cadence, evidence domain, engagement, and recursive scope. SQL sees the read-only database, not draft forms. Invalid configuration falls back to the default; navigation remains available if the custom layout omits it.
+
 ### Inline assessment reports
 
 Use a fenced `eh-report` block in any note. Daily reports accept a date. Weekly reports accept a date within the week or an ISO week number. The ISO week form uses the configured first day of that week (Monday by default).
@@ -545,7 +567,7 @@ daily 2026-11-24
 weekly 2026-W36
 ```
 
-These blocks render the Daily or Weekly Assessment with the same source precedence as the dashboards. Use `calendar 2026-11-23..2026-11-29`, `engagement #12 past-30-days`, or `commitments this-week` in the same block type for more native reports.
+Daily blocks render the shared read-only assessment. Legacy weekly blocks review imported historical data only; no new Weekly plan workflow is exposed. Use `calendar 2026-11-23..2026-11-29`, `engagement #12 past-30-days`, or `commitments this-week` in the same block type for more native reports.
 
 ### Programmable inline analysis
 
@@ -569,7 +591,7 @@ Each inline block has a **Refresh** control. Background changes show an update n
 
 ### Engagement Dashboard
 
-Search for a canonical engagement name or alias in the toolbar. Choose **Past days**, **All time**, or **Custom dates**. The activity heatmap uses the engagement type color from Settings and scales it to the selected engagement's activity. Hover or select a square for the logged time, and switch between **Day** and **Week** at the top of the card. All-time heatmaps use the latest 385 days when the engagement has over two years of logs.
+Search for a canonical engagement name or alias in the toolbar. Choose **Past days**, **All time**, or **Custom dates**. The activity heatmap uses the engagement's own color when configured, otherwise its type color from Settings. It scales intensity to that engagement and highlights the selected period. Parent engagement reports include descendants by default; switch to direct facts to exclude descendants. Sessions retain their canonical owners. Hover or select a square for the logged time, and switch between **Day** and **Week** at the top of the card. All-time heatmaps use the latest 385 days when the engagement has over two years of logs.
 
 The milestone timeline follows the selected range. Open a milestone for its notes, measurements, and owner session. The **Sessions** list starts in chronological order and supports grouping by session type and sorting by duration.
 
@@ -577,23 +599,23 @@ The **Transactions** ledger shows every linked transaction in the selected perio
 
 #### Appointments
 
-Appointments are now represented by one-off commitments (see the Commitments section). The former appointment command and table are retired; planned events remain distinct from logged sessions. Calendar rendering of the new commitments is planned for the UI pass.
+Appointments are now represented by one-off commitments (see the Commitments section). The former appointment command and table are retired; planned events remain distinct from logged sessions. The Calendar renders eligible future commitments as display-only projections.
 
 Use it to answer: **What is the complete story of this project, relationship, practice, course, or goal?**
 
 ### Financial Dashboard
 
-The Financial Dashboard shows balances as of a selected date, account and net-worth history, period inflow and outflow, financial activity by engagement, recent transactions, active budget targets, and expected movements. You can inspect one account or all accounts and use native units or your configured valuation view when rates are available.
+The Financial Dashboard shows balances as of a selected date, account and net-worth history, period inflow and outflow, financial activity by engagement, recent transactions, and neutral cash-flow and balance trends. You can inspect one account or all accounts and use native units or your configured valuation view when rates are available.
 
 It can also stage an opening balance or reconciliation into a Daily Form. A period's net flow is activity during that period; it is not the same thing as an account balance.
 
-Use it to answer: **What do my accounts show, how did money move, and how does that compare with the plan?**
+Use it to answer: **What do my accounts show, how did money move, over the selected period?**
 
 ### Nutrition Dashboard
 
-The Nutrition Dashboard shows calorie and protein trends, meal and food breakdowns, diet adherence, data coverage, and leisure-meal debt for assessed days. Snacks contribute to daily calories but do not count directly as one of the three main meal opportunities.
+The Nutrition Dashboard shows recorded nutrient trends, meal and food breakdowns, and data coverage. No prescribed dietary regime is shown.
 
-Use it to answer: **What did I eat, how complete is the evidence, and am I following the rules I configured?**
+Use it to answer: **What did I eat, how complete is the evidence, over the selected period?**
 
 ### Exercise Dashboard
 
@@ -618,14 +640,12 @@ Use it to answer: **What did this report or Daily medical log actually record, a
 ## A practical daily and weekly routine
 
 1. Create today's Daily Form with `EH form: unimported` in its frontmatter.
-2. Add planned sessions if useful; opening or refreshing the Calendar synchronizes today's session plan automatically.
+2. Use commitments for planning. Add or edit actual or anticipated rows in unimported Daily Forms when useful; virtual Calendar projections never stage rows.
 3. During or after the day, fill in what actually happened.
 4. Validate the complete form and import it after its date has ended. Today and future-dated Daily Forms remain review-only.
 5. Keep the form as part of the readable journal, remove it manually, or enable the matching post-import cleanup switch.
-6. At the start of a week, create and import a Weekly Form.
-7. During the week, update and reimport the plan when necessary.
-8. At review time, compare Weekly Assessment with the canonical Daily Forms.
-9. Create or update a Budget Form whenever you begin a new planning period.
+6. At the start of a week, review your commitments and their remaining projected workload.
+7. Review stored closing-date commitment outcomes and use inline analysis for personal reports.
 
 Use **Examined Human: Reload EH.db and refresh all dashboards** whenever you want every open view to reread the selected database immediately.
 

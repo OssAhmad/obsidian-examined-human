@@ -18,6 +18,7 @@ function fixture(items, overrides={}) {
     async refreshViews(){await view.refresh();},
     database:{
       async medicalDashboardPage(){return {needsMigration:false,total:items.length,items};},
+      async healthObservations(){return {days:0,medication:[],symptoms:[]};},
       async medicalReport(_path,id){return {report:{report_id:id,performed:'2026-10-20',reported:'2026-10-21',measurements_state:'recorded',procedures_state:'none'},
         measurements:[{name:`Z-first-${id}`,value_text:'12',unit_at_time:'mm',notes:'first imported row'},{name:`A-second-${id}`,value_text:'no',unit_at_time:null,notes:'second imported row'}],procedures:[]};},
       async dailyHealth(){return {medicationState:'none',symptomsState:'unrecorded',intakes:[],occurrences:[]};},
@@ -65,6 +66,8 @@ test('medical report pages retain all reports and are bounded with deterministic
     const a=queryMedicalDashboardPage(db,0),b=queryMedicalDashboardPage(db,1);
     assert.equal(a.total,55);assert.equal(a.items.length,50);assert.equal(b.items.length,5);
     assert.equal(new Set([...a.items,...b.items].map(r=>r.key)).size,55);
+    assert.equal(queryMedicalDashboardPage(db,0,'2026-10-01','2026-10-31').total,55);
+    assert.equal(queryMedicalDashboardPage(db,0,'2026-11-01','2026-11-30').total,0);
   }finally{db.close();}
 });
 test('migration is exposed in shared Settings definitions and is absent from command registration',async()=>{

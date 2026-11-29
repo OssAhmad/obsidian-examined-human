@@ -5,15 +5,12 @@ import {
   DashboardViewBase,
   formatDashboardDate,
   formatDashboardNumber,
-  formatDashboardPercent,
   humanizeDashboardCode,
   renderDashboardBars,
   renderDashboardTrend,
 } from './DashboardViewBase.ts';
-import { renderDismissibleWarning } from './dismissible-warning.ts';
 import type { DashboardServices } from './plugin-services.ts';
 import type { NutritionDashboardQueryResult, NutritionDailyRecord } from './read-models/nutrition.ts';
-import { DASHBOARD_WARNING_KEYS } from './warning-preferences.ts';
 
 export const EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE = 'examined-human-nutrition-dashboard';
 
@@ -52,49 +49,13 @@ export class NutritionDashboardView extends DashboardViewBase<NutritionDashboard
   }
 
   protected renderDashboard(result: NutritionDashboardQueryResult): void {
-    this.renderToolbar(`${this.periodLabel()} · Effective daily nutrition and 10% leisure-meal target`);
+    this.renderToolbar(`${this.periodLabel()} · Recorded nutrition observations`);
     const avgCalories = average(result.daily.map((day) => day.calories));
     const avgProtein = average(result.daily.map((day) => day.proteinG));
-    const adherenceRate = result.dietedEvaluatedDays > 0
-      ? result.dietedDays / result.dietedEvaluatedDays
-      : null;
-    const debt = result.leisureDebt;
     const metrics = this.contentEl.createDiv({ cls: 'examined-human-domain-metrics' });
     createDashboardMetric(metrics, 'Recorded days', formatDashboardNumber(result.recordedDays, 0), `${result.missingCaloriesDays} without calories`);
     createDashboardMetric(metrics, 'Average calories', avgCalories == null ? '—' : `${formatDashboardNumber(avgCalories, 0)} kcal`, 'Days with a calorie value');
     createDashboardMetric(metrics, 'Average protein', avgProtein == null ? '—' : `${formatDashboardNumber(avgProtein, 1)} g`, 'Days with a protein value');
-    createDashboardMetric(
-      metrics,
-      'Diet adherence',
-      formatDashboardPercent(adherenceRate),
-      `${result.dietedDays} of ${result.dietedEvaluatedDays} evaluable days`,
-      adherenceRate != null && adherenceRate >= 0.8 ? 'positive' : undefined,
-    );
-    createDashboardMetric(
-      metrics,
-      'Leisure-meal rate',
-      formatDashboardPercent(debt.leisureRate),
-      `${debt.leisureMeals} of ${debt.countedMeals} assessed meal opportunities`,
-      debt.leisureRate != null && debt.leisureRate > debt.targetRate ? 'warning' : 'positive',
-    );
-    createDashboardMetric(
-      metrics,
-      'Leisure debt',
-      debt.assessedDays > 0 ? `${formatDashboardNumber(debt.debtMeals, 1)} meals` : '—',
-      debt.assessedDays > 0 ? `${debt.balanceDays} fully dieted days to reach 10%` : 'No Schema v1 meal assessments yet',
-      debt.debtMeals > 0 ? 'negative' : debt.assessedDays > 0 ? 'positive' : undefined,
-    );
-
-    if (debt.assessedDays < result.recordedDays) {
-      renderDismissibleWarning(
-        this.contentEl,
-        this.plugin,
-        DASHBOARD_WARNING_KEYS.nutritionIncompleteMealEvidence,
-        `Leisure debt uses ${debt.assessedDays} Schema v1 assessed meal days; ${result.recordedDays - debt.assessedDays} nutrition days do not contain meal-level leisure evidence. Diet adherence still uses their recorded dieted value.`,
-        'examined-human-domain-warning',
-      );
-    }
-
     const panels = this.contentEl.createDiv({ cls: 'examined-human-domain-panel-grid' });
     this.renderCalorieTrend(panels, result);
     this.renderProteinTrend(panels, result);
@@ -126,12 +87,12 @@ export class NutritionDashboardView extends DashboardViewBase<NutritionDashboard
   }
 
   private renderMealMix(container: HTMLElement, result: NutritionDashboardQueryResult): void {
-    const panel = createDashboardPanel(container, 'Meal-type calories', 'Structured Schema v1 food rows; snacks affect daily calories but not leisure count');
+    const panel = createDashboardPanel(container, 'Meal-type calories', 'Structured food rows grouped by meal');
     renderDashboardBars(panel, result.mealTypes.map((meal) => ({
       label: humanizeDashboardCode(meal.mealType),
       value: meal.calories,
       displayValue: `${formatDashboardNumber(meal.calories, 0)} kcal`,
-      detail: `${meal.itemCount} foods · ${formatDashboardNumber(meal.proteinG, 1)} g protein · ${meal.leisureMeals} leisure`,
+      detail: `${meal.itemCount} foods · ${formatDashboardNumber(meal.proteinG, 1)} g protein`,
     })));
   }
 
@@ -154,16 +115,13 @@ export class NutritionDashboardView extends DashboardViewBase<NutritionDashboard
     }
     const table = panel.createEl('table', { cls: 'examined-human-domain-table' });
     const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Date', 'Calories', 'Protein', 'Dieted', 'Leisure meals', 'Evidence']) head.createEl('th', { text: label });
+    for (const label of ['Date', 'Calories', 'Protein']) head.createEl('th', { text: label });
     const body = table.createEl('tbody');
     for (const day of records) {
       const row = body.createEl('tr');
       row.createEl('td', { text: formatDashboardDate(day.date) });
       row.createEl('td', { text: day.calories == null ? '—' : `${formatDashboardNumber(day.calories, 0)} kcal` });
       row.createEl('td', { text: day.proteinG == null ? '—' : `${formatDashboardNumber(day.proteinG, 1)} g` });
-      row.createEl('td', { text: day.dieted == null ? '—' : day.dieted === 1 ? 'Yes' : 'No' });
-      row.createEl('td', { text: day.leisureMeals == null ? '—' : `${day.leisureMeals} / ${day.countedMeals ?? 0}` });
-      row.createEl('td', { text: humanizeDashboardCode(day.dietedSource) });
     }
   }
 }

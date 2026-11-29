@@ -16,6 +16,10 @@ export interface EngagementDashboardSummaryRecord {
   firstSessionDate: string | null;
   lastSessionDate: string | null;
   milestoneCount: number;
+  parentId?:number|null;
+  color?:string|null;
+  emoji?:string|null;
+  linkedNotePath?:string|null;
 }
 
 export interface EngagementActivityRecord {
@@ -61,6 +65,7 @@ export interface EngagementTransactionTotalRecord {
 
 export interface EngagementRecentSessionRecord {
   id: number;
+  engagementName?: string;
   date: string;
   startTime: string | null;
   endTime: string | null;
@@ -84,6 +89,7 @@ export interface EngagementDashboardQueryResult {
   engagements: EngagementDashboardSummaryRecord[];
   selectedEngagement: EngagementDashboardSummaryRecord | null;
   dailyActivity: EngagementActivityRecord[];
+  heatmapActivity?: EngagementActivityRecord[];
   sessionTypes: EngagementSessionTypeRecord[];
   milestones: EngagementMilestoneRecord[];
   transactionTotals: EngagementTransactionTotalRecord[];

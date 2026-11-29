@@ -13,6 +13,9 @@ import { backupMutationOutput } from './logger/service.ts';
 import { openReferenceRepair } from './CommandForms.ts';
 import { unresolvedReferencesFromErrors } from './unresolved-references.ts';
 import { isIsoDate } from './domain/date.ts';
+import { makeDailyEntryActions, DAILY_EDIT_SECTIONS } from './daily-entry-ui.ts';
+import { loadCommitmentPortfolio } from './commitments/presentation.ts';
+import type { CommitmentRecord } from './read-models/commitment-progress.ts';
 import {
   renderDailyAssessmentReport,
   reportFromAssessment,
@@ -40,6 +43,8 @@ export class DailyAssessmentView extends ReadingView {
   private loggerOutput: string | null = null;
   private renderGeneration = 0;
   private actionButton: HTMLButtonElement | null = null;
+  private commitments:CommitmentRecord[]=[];
+  private displayedSource: string | undefined;
 
   constructor(leaf: WorkspaceLeaf, private plugin: FormWorkflowServices, private readonly readOnly = false) {
     super(leaf, plugin);
@@ -91,15 +96,13 @@ export class DailyAssessmentView extends ReadingView {
       const items = await buildDailyNoteList(this.app, index, today, this.plugin.knownForms(), true);
       if (generation !== this.renderGeneration) return;
       this.items = items;
-      if (!this.selectedDate || (!this.readOnly && !items.some((item) => item.date === this.selectedDate))) {
-        this.selectedDate = items.find((item) => item.temporalState === 'current')?.date
-          ?? items[0]?.date
-          ?? (this.readOnly ? today : null);
+      if (!this.selectedDate) {
+        this.selectedDate = today;
       }
       this.selectedItem = items.find((item) => item.date === this.selectedDate) ?? null;
       // A calendar date can fall outside the bounded recent-note index or have
       // no form at all. Keep that requested date instead of changing days.
-      if (this.readOnly && this.selectedDate && !this.selectedItem) {
+      if (this.selectedDate && !this.selectedItem) {
         const sources = this.plugin.knownForms().filter(form => form.kind === 'daily' && form.date === this.selectedDate);
         if (sources.length > 1) throw new Error(`Two EH Daily Forms declare ${this.selectedDate}.`);
         const source = sources[0];
@@ -119,10 +122,11 @@ export class DailyAssessmentView extends ReadingView {
           this.plugin.settings.sleepDayBoundaryHour,
         )
         : null;
-      if (this.readOnly && this.assessment?.imported && this.selectedItem) {
+      if (this.assessment?.imported && this.selectedItem) {
         this.selectedItem = { ...this.selectedItem, status: 'imported', temporalState: 'imported' };
       }
       this.inspection = null;
+      this.displayedSource = undefined;
       this.pendingReview = null;
       this.mealInspection = null;
       this.standaloneMealInspection = null;
@@ -130,6 +134,7 @@ export class DailyAssessmentView extends ReadingView {
         const noteFile = this.app.vault.getAbstractFileByPath(this.selectedItem.filePath);
         if (noteFile instanceof TFile) {
           const sourceText = await this.app.vault.read(noteFile);
+          this.displayedSource = sourceText;
           const thresholds = {
             mealCalorieLimitKcal: this.plugin.settings.mealCalorieLimitKcal,
             dailyCalorieLimitKcal: this.plugin.settings.dailyCalorieLimitKcal,
@@ -162,6 +167,8 @@ export class DailyAssessmentView extends ReadingView {
           if (!this.inspection?.ready) this.pendingReview = await this.plugin.database.reviewDaily(request);
         }
       }
+      try{this.commitments=this.selectedDate?await loadCommitmentPortfolio(this.app,this.plugin,this.selectedDate,this.selectedDate,today):[];}
+      catch{this.commitments=[];}
       if (generation !== this.renderGeneration) return;
       this.renderDashboard();
     } catch (error) {
@@ -187,6 +194,9 @@ export class DailyAssessmentView extends ReadingView {
     const report = preview
       ? reportFromInspection(preview)
       : reportFromAssessment(this.selectedItem.date, this.assessment);
+    report.commitmentRecords=this.commitments;
+    const edit=report.imported?undefined:makeDailyEntryActions(this.plugin,this.selectedItem.date,this.selectedItem.filePath||undefined,undefined,this.displayedSource);
+    if(edit&&!this.selectedItem.filePath)main.createEl('button',{text:'Create Daily Form'}).addEventListener('click',edit.create);
     if (preview) {
       report.errors = [];
       report.warnings = [];
@@ -204,7 +214,12 @@ export class DailyAssessmentView extends ReadingView {
       sessionColors: this.plugin.settings.sessionColors,
       initialScrollHour: this.plugin.settings.initialScrollHour,
       valuationLabel: this.plugin.settings.valuationUnitLabel,
+      entryActions:this.selectedItem.filePath&&preview?edit:undefined,
     });
+    if(edit&&this.selectedItem.filePath&&!preview) {
+      main.createDiv({text:'No trustworthy parsed preview is available. Repair the original Markdown rows before importing.'});
+      for(const section of DAILY_EDIT_SECTIONS)main.createEl('button',{text:'Edit '+section}).addEventListener('click',()=>edit.open(section,{choose:true}));
+    }
     if (this.readOnly) main.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'For imports, please visit the Daily Assessment dashboard.' });
   }
 
@@ -219,13 +234,15 @@ export class DailyAssessmentView extends ReadingView {
         : 'Review journal data and safely import historical notes',
     });
     const actions = header.createDiv({ cls: 'examined-human-toolbar-actions' });
+    const dateInput=actions.createEl('input',{type:'date',value:this.selectedDate??'',attr:{'aria-label':'Daily Assessment date'}});
+    dateInput.addEventListener('change',()=>{if(isIsoDate(dateInput.value)){this.selectedDate=dateInput.value;void this.refresh();}});
     if (this.readOnly) {
       actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' })
         .addEventListener('click', () => { void this.plugin.refreshViews(); });
       return;
     }
     this.actionButton = actions.createEl('button', { cls: 'examined-human-toolbar-button mod-cta' });
-    if (!this.selectedItem) {
+    if (!this.selectedItem || !this.selectedItem.filePath) {
       this.actionButton.setText('Import');
       this.actionButton.disabled = true;
     } else if (this.selectedItem.status === 'imported') {
@@ -395,18 +412,13 @@ export class DailyAssessmentView extends ReadingView {
       : component ? 'Ephemeral · replaceable' : inspection.ready ? 'Ready' : 'Needs attention');
     block.createDiv({
       cls: 'examined-human-daily-section-subtitle',
-      text: 'Parsed and validated inside Obsidian on desktop and mobile. Snacks count toward daily calories but never directly as leisure.',
+      text: 'Parsed and validated inside Obsidian on desktop and mobile. All recorded foods contribute to nutritional totals.',
     });
     const grid = block.createDiv({ cls: 'examined-human-daily-completeness-grid' });
     const values = [
       ['Foods', inspection.foodRowCount],
-      ['Direct leisure', `${inspection.directLeisureMeals}/3`],
-      ['Final leisure', `${inspection.leisureMeals}/3`],
       ['Calories', inspection.nutrition.dailyCaloriesKcal == null ? '—' : formatDecimal(inspection.nutrition.dailyCaloriesKcal)],
       ['Protein', inspection.nutrition.proteinG == null ? '—' : `${formatDecimal(inspection.nutrition.proteinG)} g`],
-      ['Dieted', inspection.nutrition.evaluatedDieted == null
-        ? '—'
-        : inspection.nutrition.evaluatedDieted === 1 ? 'Yes' : 'No'],
     ];
     for (const [label, value] of values) {
       const card = grid.createDiv({ cls: 'examined-human-daily-mini-stat' });
@@ -547,7 +559,7 @@ export class DailyAssessmentView extends ReadingView {
       });
       this.loggerOutput = [
         `${result.replaced ? 'Replaced' : 'Imported'} ${result.foodRowCount} food row${result.foodRowCount === 1 ? '' : 's'} across ${result.mealEventCount} meal events.`,
-        `Leisure result: ${result.leisureMeals}/3. Lifecycle: ${result.lifecycleState}.`,
+        `Lifecycle: ${result.lifecycleState}.`,
         ...backupMutationOutput(result),
       ].join('\n');
       await this.refresh();

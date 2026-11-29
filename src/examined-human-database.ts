@@ -1,4 +1,4 @@
-import { queryMedicalDashboardPage, queryDailyHealth, queryHealthCatalog, queryRecordsPage, queryMedicalReport, medicalImportPaths, type HealthCatalogKind } from './read-models/medical.ts';
+import { queryMedicalDashboardPage, queryHealthObservations, queryDailyHealth, queryHealthCatalog, queryRecordsPage, queryMedicalReport, medicalImportPaths, type HealthCatalogKind } from './read-models/medical.ts';
 import { App } from 'obsidian';
 import type { Database } from 'sql.js';
 import { reviewDailyNote } from './logger/daily-note.ts';
@@ -36,6 +36,11 @@ import {
 import { getSqlJs } from './sql-runtime.ts';
 import { queryDashboardOverview, type DashboardOverview } from './read-models/dashboard-overview.ts';
 import { ANALYSIS_LIMITS } from './analytics/types.ts';
+import { addIsoDays } from './domain/date.ts';
+import { queryRows } from './read-models/sql.ts';
+import { projectCommitments, type ProjectionOptions } from './commitments/projection.ts';
+import { hasEngagementHierarchy } from './domain/engagement-hierarchy.ts';
+import { queryCommitmentPortfolio } from './read-models/commitment-progress.ts';
 
 export class ExaminedHumanDatabase {
   constructor(private app: App) {}
@@ -47,8 +52,11 @@ export class ExaminedHumanDatabase {
   healthCatalog(databasePath: string, kind: HealthCatalogKind) {
     return this.withDatabase(databasePath, db => queryHealthCatalog(db, kind));
   }
-  medicalDashboardPage(databasePath: string, page: number) {
-    return this.withDatabase(databasePath, db => queryMedicalDashboardPage(db, page));
+  medicalDashboardPage(databasePath: string, page: number, from?: string | null, through?: string) {
+    return this.withDatabase(databasePath, db => queryMedicalDashboardPage(db, page, from, through));
+  }
+  healthObservations(databasePath:string,from:string|null,through:string){
+    return this.withDatabase(databasePath,db=>queryHealthObservations(db,from,through));
   }
   dailyHealth(databasePath: string, date: string) {
     return this.withDatabase(databasePath, db => queryDailyHealth(db, date));
@@ -78,11 +86,23 @@ export class ExaminedHumanDatabase {
     todayDate: string,
     includePlanning = true,
     pendingSources?: PendingDailySources,
+    projectionOptions?: Pick<ProjectionOptions,'now'|'earliest'|'latest'>,
   ): Promise<SessionQueryResult> {
     return this.withDatabase(
       databasePath,
       (db) => {
         const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pendingSources);
+        if (projectionOptions && endDate >= todayDate) {
+          const from = startDate > todayDate ? startDate : todayDate;
+          const defs = queryCommitmentOccurrences(db, from, endDate, todayDate);
+          const start = addIsoDays(todayDate,-366);
+          const deadline = defs.flatMap(def=>def.outcomes.map(o=>o.end)).sort().at(-1) ?? endDate;
+          const extended = deadline>addIsoDays(endDate,366)?addIsoDays(endDate,366):deadline;
+          const data = querySessions(db, startDate < start ? startDate : start, extended, todayDate, true, pendingSources);
+          const engagements = queryRows(db,`SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db)?'e.color':'NULL'} AS color
+            FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map(row=>({id:Number(row.id),name:String(row.name),type:String(row.type),color:row.color==null?null:String(row.color)}));
+          result.projection = projectCommitments(defs, engagements, data.events, {from:startDate,through:endDate,today:todayDate,...projectionOptions});
+        }
         return result;
       },
     );
@@ -94,6 +114,9 @@ export class ExaminedHumanDatabase {
 
   commitments(databasePath:string,from:string,through:string,today:string,engagementId?:number){
     return this.withDatabase(databasePath,db=>queryCommitmentOccurrences(db,from,through,today,engagementId));
+  }
+  commitmentPortfolio(databasePath:string,from:string,through:string,today:string,pending?:PendingDailySources,reference='USD',includeHistory=false){
+    return this.withDatabase(databasePath,db=>queryCommitmentPortfolio(db,from,through,today,pending,reference,includeHistory));
   }
 
   engagementScope(databasePath:string,engagementId:number,recursive:boolean,start:string,end:string){
@@ -134,7 +157,7 @@ export class ExaminedHumanDatabase {
     engagementId: number | null,
     startDate: string | null,
     endDate: string,
-    options: { referenceUnit?: string; allTime?: boolean } = {},
+    options: { referenceUnit?: string; allTime?: boolean; recursive?:boolean } = {},
   ): Promise<EngagementDashboardQueryResult> {
     return this.withDatabase(
       databasePath,
@@ -148,7 +171,7 @@ export class ExaminedHumanDatabase {
     endDate: string,
     valuationOptions: FinancialValuationOptions,
   ): Promise<FinancialDashboardQueryResult> {
-    return this.withDatabase(databasePath, (db) => queryFinancialDashboard(db, startDate, endDate, valuationOptions));
+    return this.withDatabase(databasePath, (db) => queryFinancialDashboard(db, startDate, endDate, {...valuationOptions,includeLegacyBudget:false}));
   }
 
   async nutritionDashboard(

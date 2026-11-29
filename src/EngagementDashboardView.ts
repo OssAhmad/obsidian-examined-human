@@ -1,8 +1,12 @@
 import { moment, WorkspaceLeaf } from 'obsidian';
-import { addIsoDays, isIsoDate } from './domain/date.ts';
+import { addIsoDays } from './domain/date.ts';
+import { resolveDateRange } from './analytics/spec.ts';
+import { renderPeriodControl } from './dashboard-range.ts';
+import { loadCommitmentPortfolio,renderOutcome,renderCommitmentDetails } from './commitments/presentation.ts';
+import type { CommitmentRecord } from './read-models/commitment-progress.ts';
 import { engagementMatchesSearch } from './engagement-search.ts';
 import { renderEngagementReport } from './engagement-panels.ts';
-import type { DashboardServices } from './plugin-services.ts';
+import type { CommandServices } from './plugin-services.ts';
 import type { EngagementDashboardQueryResult, EngagementDashboardSummaryRecord } from './read-models/engagement.ts';
 import { ReadingView } from './refresh/reading-view.ts';
 
@@ -11,23 +15,21 @@ export const EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE = 'examined-human-eng
 export class EngagementDashboardView extends ReadingView {
   private engagements: EngagementDashboardSummaryRecord[] = [];
   private selectedId: number | null = null;
-  private range: 'days' | 'all' | 'custom' = 'days';
-  private days: number;
-  private customStart = '';
-  private customEnd = '';
+  private range='past-30-days';
+  private recursive=true;
   private generation = 0;
   private panel: HTMLElement | null = null;
   private search: HTMLInputElement | null = null;
 
-  constructor(leaf: WorkspaceLeaf, private plugin: DashboardServices) {
+  constructor(leaf: WorkspaceLeaf, private plugin: CommandServices) {
     super(leaf, plugin);
-    this.days = plugin.settings?.defaultDashboardDays ?? 30;
+    this.range='past-'+(plugin.settings?.defaultDashboardDays??30)+'-days';
   }
 
   getViewType(): string { return EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE; }
   getDisplayText(): string { return 'Examined Human — Engagements'; }
   getIcon(): string { return 'target'; }
-  protected scrollContext(): string { return `${this.selectedId}:${this.range}:${this.days}:${this.customStart}:${this.customEnd}`; }
+  protected scrollContext(): string { return `${this.selectedId}:${this.range}:${this.recursive}`; }
 
   async onOpen(): Promise<void> {
     this.startReadingUpdates();
@@ -46,14 +48,15 @@ export class EngagementDashboardView extends ReadingView {
     const panel = this.panel!;
     const generation = ++this.generation;
     const today = moment().format('YYYY-MM-DD');
-    const start = this.range === 'all' ? null : this.range === 'custom' ? this.customStart : addIsoDays(today, 1 - this.days);
-    const end = this.range === 'custom' ? this.customEnd : today;
+    let range:ReturnType<typeof resolveDateRange>;try{range=resolveDateRange(this.range,today,this.plugin.settings.firstDayOfWeek);}catch{range=resolveDateRange('past-30-days',today,this.plugin.settings.firstDayOfWeek);}
+    const start=range?.from??null;
+    const end=range?.to??today;
     panel.setAttribute('aria-busy', 'true');
     if (!panel.children.length) panel.createDiv({ cls: 'examined-human-loading', text: 'Loading engagement…' });
     let report: EngagementDashboardQueryResult;
     try {
       report = await this.plugin.database.engagementDashboard(this.plugin.settings.databasePath, this.selectedId, start, end, {
-        allTime: this.range === 'all',
+        allTime: start===null, recursive:this.recursive,
         referenceUnit: this.plugin.settings.valuationReferenceUnit,
       });
     } catch (error) {
@@ -69,7 +72,15 @@ export class EngagementDashboardView extends ReadingView {
     const engagement = report.selectedEngagement;
     this.search?.setAttribute('placeholder', engagement ? `Search engagements · ${engagement.name}` : 'Search engagements or aliases');
     const replacement = panel.createDiv({ cls: 'examined-human-engagement-report' });
-    if (engagement) this.renderReport(replacement, report, engagement, today);
+    if(engagement){
+      this.renderHierarchy(replacement,engagement);
+      this.renderReport(replacement,report,engagement,today);
+      try{
+        const records=await loadCommitmentPortfolio(this.app,this.plugin,start??addIsoDays(today,-3650),end,today,true);
+        if(generation!==this.generation){replacement.remove();return;}
+        this.renderContextualCommitments(replacement,records,engagement);
+      }catch(error){replacement.createDiv({cls:'eh-commitment-muted',text:'Commitments unavailable: '+String(error)});}
+    }
     else replacement.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No engagements found.' });
     for (const child of Array.from(panel.children)) if (child !== replacement) child.remove();
     panel.setAttribute('aria-busy', 'false');
@@ -133,51 +144,58 @@ export class EngagementDashboardView extends ReadingView {
     });
   }
 
-  private mountRange(header: HTMLElement): void {
-    const form = header.createEl('form', { cls: 'eh-engagement-range' });
-    const mode = form.createEl('select', { attr: { 'aria-label': 'Date range' } });
-    for (const [value, label] of [['days', 'Past days'], ['all', 'All time'], ['custom', 'Custom dates']]) {
-      mode.createEl('option', { value, text: label });
-    }
-    const today = moment().format('YYYY-MM-DD');
-    const days = form.createEl('input', { type: 'number', value: String(this.days), attr: { min: '1', max: '36500', 'aria-label': 'Number of past days' } });
-    const from = form.createEl('input', { type: 'date', value: addIsoDays(today, 1 - this.days), attr: { 'aria-label': 'Start date' } });
-    const to = form.createEl('input', { type: 'date', value: today, attr: { 'aria-label': 'End date' } });
-    const error = form.createSpan({ cls: 'eh-commitment-form-error', attr: { role: 'alert' } });
-    const apply = form.createEl('button', { text: 'Apply range', type: 'submit' });
-    const update = () => {
-      days.hidden = mode.value !== 'days';
-      from.hidden = to.hidden = mode.value !== 'custom';
-      days.disabled = days.hidden;
-      from.disabled = to.disabled = from.hidden;
-      apply.hidden = mode.value === 'all';
-      error.empty();
-    };
-    mode.addEventListener('change', () => {
-      update();
-      if (mode.value === 'all') { this.range = 'all'; void this.refreshContent(); }
-    });
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      const count = Number(days.value);
-      if (mode.value === 'days' && (!Number.isInteger(count) || count < 1 || count > 36500)) {
-        error.setText('Enter 1 to 36,500 days.');
-        return;
-      }
-      if (mode.value === 'custom' && (!isIsoDate(from.value) || !isIsoDate(to.value) || from.value > to.value)) {
-        error.setText('Enter a valid start and end date in order.');
-        return;
-      }
-      this.range = mode.value === 'custom' ? 'custom' : mode.value === 'all' ? 'all' : 'days';
-      if (this.range === 'days') this.days = count;
-      this.customStart = from.value;
-      this.customEnd = to.value;
-      error.empty();
-      void this.refreshContent();
-    });
-    update();
+  private mountRange(header:HTMLElement):void{
+    this.range=renderPeriodControl(header,this.app,'engagement',this.range,value=>{this.range=value;void this.refreshContent();});
+    const scope=header.createEl('select',{attr:{'aria-label':'Engagement report scope'}});
+    scope.createEl('option',{value:'recursive',text:'Recursive'});scope.createEl('option',{value:'direct',text:'Direct'});
+    scope.value=this.recursive?'recursive':'direct';
+    scope.addEventListener('change',()=>{this.recursive=scope.value==='recursive';void this.refreshContent();});
   }
-
+  private renderHierarchy(parent:HTMLElement,selected:EngagementDashboardSummaryRecord):void{
+    const panel=parent.createEl('section',{cls:'examined-human-engagement-panel eh-local-tree'});
+    panel.createEl('h3',{text:'Engagement hierarchy'});
+    const ancestors:EngagementDashboardSummaryRecord[]=[];
+    const visited=new Set<number>([selected.id]);
+    let current=selected;
+    while(current.parentId!=null){
+      const p=this.engagements.find(e=>e.id===current.parentId);if(!p||visited.has(p.id))break;
+      ancestors.unshift(p);visited.add(p.id);current=p;
+    }
+    const navigate=(el:HTMLElement,e:EngagementDashboardSummaryRecord)=>{
+      const button=el.createEl('button',{text:[e.emoji,e.name].filter(Boolean).join(' ')});
+      if(e.color)button.style.setProperty('color',e.color);
+      button.addEventListener('click',()=>{this.selectedId=e.id;void this.refreshContent();});
+    };
+    const trail=panel.createDiv({cls:'eh-hierarchy-trail'});
+    for(const ancestor of ancestors){navigate(trail,ancestor);trail.createSpan({text:'›'});}
+    trail.createEl('strong',{text:[selected.emoji,selected.name].filter(Boolean).join(' ')});
+    if(selected.linkedNotePath)panel.createEl('button',{text:'Open linked workspace note'}).addEventListener('click',()=>{
+      void this.app.workspace.openLinkText(selected.linkedNotePath!,'',false);
+    });
+    const children=(node:EngagementDashboardSummaryRecord,host:HTMLElement,seen:Set<number>,depth:number)=>{
+      if(depth>30)return;
+      for(const child of this.engagements.filter(e=>e.parentId===node.id&&!seen.has(e.id))){
+        const branch=host.createEl('details',{cls:'eh-tree-branch'});
+        const summary=branch.createEl('summary');navigate(summary,child);
+        branch.addEventListener('toggle',()=>{if(branch.open&&!branch.dataset.loaded){branch.dataset.loaded='yes';children(child,branch,new Set([...seen,child.id]),depth+1);}});
+      }
+    };
+    children(selected,panel,new Set([selected.id]),0);
+  }
+  private renderContextualCommitments(parent:HTMLElement,records:CommitmentRecord[],selected:EngagementDashboardSummaryRecord):void{
+    const scope=new Set([selected.id]);
+    if(this.recursive){let changed=true;while(changed){changed=false;for(const e of this.engagements)if(e.parentId!=null&&scope.has(e.parentId)&&!scope.has(e.id)){scope.add(e.id);changed=true;}}}
+    const relevant=records.filter(record=>record.scopeIds.some(id=>scope.has(id)));
+    const panel=parent.createEl('section',{cls:'examined-human-engagement-panel'});
+    panel.createEl('h3',{text:'Commitments'});
+    if(!relevant.length)panel.createDiv({text:'No commitments in this scope.'});
+    for(const record of relevant){
+      const details=panel.createEl('details',{cls:'eh-portfolio-card'});
+      details.createEl('summary',{text:record.name+' · '+record.lifecycle});
+      const ongoing=record.outcomes.find(o=>o.state==='open');if(ongoing)renderOutcome(details,record,ongoing);
+      details.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='yes';renderCommitmentDetails(details,record);}});
+    }
+  }
   private renderReport(parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, today: string): void {
     renderEngagementReport(this.app, parent, report, engagement, today, this.plugin);
   }

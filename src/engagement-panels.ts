@@ -38,10 +38,11 @@ export function renderActivityHeatmap(
   const later = navigation.createEl('button', { text: 'Later' });
   const scroller = section.createDiv({ cls: 'eh-engagement-heatmap-scroll' });
   const details = section.createDiv({ cls: 'eh-commitment-muted', attr: { 'aria-live': 'polite' } });
-  const first = engagementHeatmapStart(report.startDate, engagement.firstSessionDate, report.endDate);
+  const activity=report.heatmapActivity??report.dailyActivity;
+  const first = engagementHeatmapStart(null,activity[0]?.date??engagement.firstSessionDate, report.endDate);
   const paged = first < addIsoDays(report.endDate, -729);
   const chart = section.createDiv({ cls: 'eh-commitment-muted', text: 'Color intensity is relative to this engagement.' });
-  chart.hidden = !report.dailyActivity.length;
+  chart.hidden = !activity.length;
   let end = report.endDate;
   let start = first;
   const draw = () => {
@@ -54,8 +55,8 @@ export function renderActivityHeatmap(
     details.setText('Select a square to see logged time.');
     const weekly = mode.value === 'week';
     const grid = scroller.createDiv({ cls: `eh-engagement-heatmap${weekly ? ' is-weekly' : ''}` });
-    grid.style.setProperty('--eh-engagement-color', colorForSession({ sessionType: '', engagementType: engagement.type }, colors));
-    const cells = buildEngagementHeatmap(report.dailyActivity, start, end, weekly,firstDayOfWeek);
+    grid.style.setProperty('--eh-engagement-color', engagement.color??colorForSession({ sessionType: '', engagementType: engagement.type }, colors));
+    const cells = buildEngagementHeatmap(activity, start, end, weekly,firstDayOfWeek);
     const active = cells.map(cell => cell.minutes).filter(minutes => minutes > 0).sort((a, b) => a - b);
     const scale = active[Math.ceil(active.length * 0.95) - 1] ?? 1;
     if (!weekly) {
@@ -66,6 +67,7 @@ export function renderActivityHeatmap(
       const dates = weekly ? `${formatDashboardDate(cell.start)} – ${formatDashboardDate(cell.end)}` : formatDashboardDate(cell.date);
       const label = `${dates} · ${formatMinutesAsClock(cell.minutes)} logged`;
       const square = grid.createEl('button', { cls: 'eh-engagement-heatmap-cell', attr: { 'aria-label': label } });
+      if((!report.startDate||cell.end>=report.startDate)&&cell.start<=report.endDate)square.addClass('is-selected-period');
       const intensity = cell.minutes > 0 ? Math.max(8, 100 * Math.min(1, (cell.minutes / scale) ** 1.65)) : 0;
       square.style.setProperty('--eh-heatmap-intensity', `${intensity}%`);
       setTooltip(square, label);
@@ -213,7 +215,8 @@ export function renderSessions(parent: HTMLElement, sessions: EngagementRecentSe
   const group = controls.createEl('select', { attr: { 'aria-label': 'Session grouping' } });
   group.createEl('option', { value: '', text: 'Group by…' });
   group.createEl('option', { value: 'type', text: 'Session type' });
-  const labels = ['Date', 'Time', 'Type', 'Duration', 'Notes'];
+  const ownerColumn=sessions.some(s=>s.engagementName);
+  const labels = ['Date', 'Time', ...(ownerColumn?['Engagement']:[]), 'Type', 'Duration', 'Notes'];
   const table = detailTable(section, labels, 'Sessions in this period');
   const body = table.createEl('tbody');
   const draw = () => {
@@ -232,11 +235,12 @@ export function renderSessions(parent: HTMLElement, sessions: EngagementRecentSe
     for (const session of records) {
       const type = humanizeDashboardCode(session.sessionType);
       if (group.value === 'type' && previous !== session.sessionType) {
-        body.createEl('tr', { cls: 'eh-session-group' }).createEl('th', { text: type, attr: { colspan: '5' } });
+        body.createEl('tr', { cls: 'eh-session-group' }).createEl('th', { text: type, attr: { colspan: String(labels.length) } });
         previous = session.sessionType;
       }
       detailRow(body, [
         ['Date', formatDashboardDate(session.date)], ['Time', timeRange(session.startTime, session.endTime)],
+        ...(ownerColumn?[['Engagement',session.engagementName??'—'] as [string,string]]:[]),
         ['Type', type], ['Duration', formatMinutesAsClock(session.durationMinutes)], ['Notes', session.notes ?? '—'],
       ]);
     }
@@ -272,7 +276,7 @@ export function renderEngagementReport(app: App, parent: HTMLElement, report: En
   engagement: EngagementDashboardSummaryRecord, today: string, services: DashboardServices): void {
   const intro = parent.createEl('section', { cls: 'examined-human-engagement-intro examined-human-engagement-panel' });
   const title = intro.createDiv({ cls: 'examined-human-engagement-section-heading' });
-  title.createEl('h3', { text: engagement.name });
+  title.createEl('h3', { text: (engagement.emoji?engagement.emoji+' ':'')+engagement.name });
   const badges = title.createDiv({ cls: 'examined-human-engagement-badges' });
   badges.createSpan({ cls: `examined-human-engagement-badge is-${engagement.status}`, text: humanizeDashboardCode(engagement.status) });
   badges.createSpan({ cls: 'examined-human-engagement-badge', text: humanizeDashboardCode(engagement.type) });
@@ -296,5 +300,5 @@ export function renderEngagementReport(app: App, parent: HTMLElement, report: En
   }
   renderTransactions(parent, report);
   renderSessions(parent, report.sessions);
-  renderAppointments(parent, report, today);
+  void today;
 }

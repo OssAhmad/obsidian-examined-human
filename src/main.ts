@@ -27,10 +27,8 @@ import {
 import { LoggerService } from './logger/service.ts';
 import { NutritionDashboardView, EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE } from './NutritionDashboardView.ts';
 import { TimelineView, EXAMINED_HUMAN_CALENDAR_VIEW_TYPE } from './TimelineView.ts';
-import { WeeklyAssessmentView, EXAMINED_HUMAN_WEEKLY_ASSESSMENT_VIEW_TYPE } from './WeeklyAssessmentView.ts';
 import { DEFAULT_SETTINGS, ExaminedHumanSettingTab, type ExaminedHumanSettings } from './settings.ts';
 import { sanitizeDismissedWarningKeys } from './warning-preferences.ts';
-import { confirmWeeklyAction } from './WeeklyActionConfirmationModal.ts';
 import { confirmDailyImport } from './DailyImportConfirmationModal.ts';
 import { dailyAssessmentTitle } from './DailyAssessmentReport.ts';
 import { openReferenceRepair } from './CommandForms.ts';
@@ -39,6 +37,8 @@ import { SourceMonitor } from './refresh/source-monitor.ts';
 import { DashboardSidebarView } from './DashboardSidebarView.ts';
 import { CommitmentsView } from './CommitmentsView.ts';
 import { InlineAssessment } from './inline-assessment.ts';
+import { makeDailyEntryActions } from './daily-entry-ui.ts';
+import { loadCommitmentPortfolio } from './commitments/presentation.ts';
 import { AnalyticsClient } from './analytics/client.ts';
 import { InlineAnalysis } from './analytics/inline-analysis.ts';
 import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './dashboard-navigation.ts';
@@ -102,7 +102,6 @@ export default class ExaminedHumanPlugin extends Plugin {
     });
 
     this.registerView(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE, (leaf) => new TimelineView(leaf, this));
-    this.registerView(EXAMINED_HUMAN_WEEKLY_ASSESSMENT_VIEW_TYPE, (leaf) => new WeeklyAssessmentView(leaf, this));
     this.registerView(EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, (leaf) => new DailyAssessmentView(leaf, this));
     // Restore tabs saved by the earlier review build; new calendar clicks open a modal.
     this.registerView(DAILY_LOG_VIEW_TYPE, (leaf) => new DailyAssessmentView(leaf, this, true));
@@ -133,24 +132,9 @@ export default class ExaminedHumanPlugin extends Plugin {
       callback: () => { void this.importActiveForm('daily'); },
     });
     this.addCommand({
-      id: 'import-weekly-form-from-active-file',
-      name: 'Import Weekly Form from Active File',
-      callback: () => { void this.importActiveForm('weekly'); },
-    });
-    this.addCommand({
-      id: 'import-budget-form-from-active-file',
-      name: 'Import Budget Form from Active File',
-      callback: () => { void this.importActiveForm('budget'); },
-    });
-    this.addCommand({
       id: COMMAND_DASHBOARD_COMMAND_ID,
       name: COMMAND_DASHBOARD_COMMAND_NAME,
       callback: () => { void this.activateCommandCenterView(); },
-    });
-    this.addCommand({
-      id: 'open-weekly-assessment',
-      name: 'Weekly Assessment',
-      callback: () => { void this.activateWeeklyAssessmentView(); },
     });
     this.addCommand({
       id: 'open-commitments',
@@ -189,7 +173,9 @@ export default class ExaminedHumanPlugin extends Plugin {
     });
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
     this.app.workspace.onLayoutReady?.(() => {
-      void this.ensureDashboardSidebar().catch(error => new Notice(`Could not create EH sidebar: ${String(error)}`));
+      for(const leaf of this.app.workspace.getLeavesOfType('examined-human-weekly-assessment'))void leaf.setViewState({type:COMMITMENTS_VIEW_TYPE,active:false});
+      void this.discoverForms().catch(error=>new Notice('EH Form discovery: '+String(error)))
+        .then(()=>this.ensureDashboardSidebar()).catch(error => new Notice(`Could not create EH sidebar: ${String(error)}`));
     });
     this.app.workspace.onLayoutReady?.(() => {
       if (this.settings.lastSeenReleaseNotes === RELEASE_NOTES_ID) return;
@@ -254,6 +240,10 @@ export default class ExaminedHumanPlugin extends Plugin {
     return () => { this.inlineRefreshers.delete(refresh); };
   }
 
+  runAnalysis(query: import('./analytics/types.ts').AnalysisQuery) {
+    return this.analytics.query(this.settings.databasePath,query);
+  }
+
   private notifySourceUpdates(message: string, path?: string): void {
     // Already-rendered blocks retain their output; subsequent queries must
     // not silently reuse an old snapshot after the shared monitor detects a change.
@@ -301,6 +291,12 @@ export default class ExaminedHumanPlugin extends Plugin {
         3650,
       ),
       firstDayOfWeek: boundedInteger(stored?.firstDayOfWeek,1,0,6),
+      mealCalorieLimitKcal:0,
+      dailyCalorieLimitKcal:0,
+      minimumProteinG:0,
+      projectionStartHour: boundedInteger(stored?.projectionStartHour,7,0,23),
+      projectionEndHour: boundedInteger(stored?.projectionEndHour,22,1,24),
+      sidebarConfiguration: typeof stored?.sidebarConfiguration === 'string' ? stored.sidebarConfiguration : '',
       sleepDayBoundaryHour: boundedInteger(
         stored?.sleepDayBoundaryHour,
         DEFAULT_SETTINGS.sleepDayBoundaryHour,
@@ -327,7 +323,7 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   knownForms(): FormDiscoveryResult['forms'] {
-    return cachedEhForms(this.app, this.settings.formDiscoveryCache);
+    return cachedEhForms(this.app, this.settings.formDiscoveryCache).filter(form=>form.kind==='daily'||form.kind==='medical');
   }
 
   async discoverForms(): Promise<FormDiscoveryResult> {
@@ -336,6 +332,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       this.settings.formDiscoveryMode,
       this.settings.journalFolder,
       this.settings.formDiscoveryCache,
+      ['daily','medical'],
     );
     this.settings.formDiscoveryCache = result.cache;
     await this.saveSettings();
@@ -389,7 +386,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       const file = this.app.vault.getAbstractFileByPath(discovered.filePath);
       if (!(file instanceof TFile)) throw new Error(`Daily Form was not found: ${discovered.filePath}`);
       const sourceText = await this.app.vault.read(file);
-      const dailyForms = formsInText(file, sourceText).filter((form) => form.kind === 'daily');
+      const dailyForms = formsInText(file, sourceText,['daily']);
       if (dailyForms.length !== 1 || dailyForms[0].date !== today) {
         throw new Error(`${file.path} must contain exactly one Daily Form dated ${today}.`);
       }
@@ -407,17 +404,16 @@ export default class ExaminedHumanPlugin extends Plugin {
   async markImportedEhFormFileIfComplete(file: TFile): Promise<boolean> {
     try {
       const sourceText = await this.app.vault.read(file);
-      const forms = formsInText(file, sourceText);
-      const [dailyIndex, weeklyIndex, medicalPaths] = await Promise.all([
+      const forms = formsInText(file, sourceText,['daily','medical']);
+      const [dailyIndex, medicalPaths] = await Promise.all([
         this.database.dailyNoteIndex(this.settings.databasePath),
-        this.database.weeklyPlanIndex(this.settings.databasePath),
         this.database.medicalImportPaths(this.settings.databasePath, file.path),
       ]);
       const complete = fileHasCompletedImportableForms(
-        forms,
+        forms.filter(form=>form.kind==='daily'||form.kind==='medical'),
         file.path,
         dailyIndex.importedNotes,
-        weeklyIndex.importedPlans,
+        [],
         medicalPaths,
       );
       if (!complete) return false;
@@ -479,49 +475,16 @@ export default class ExaminedHumanPlugin extends Plugin {
     const file = this.app.workspace.getActiveFile();
     if (!(file instanceof TFile)) throw new Error('Open a Markdown note that contains the form you want to import.');
     const sourceText = await this.app.vault.read(file);
-    const matches = formsInText(file, sourceText).filter((form) => form.kind === kind);
+    const matches = formsInText(file, sourceText,[kind]);
     if (matches.length === 0) throw new Error(`The active note contains no EH ${kind === 'daily' ? 'Daily' : kind === 'weekly' ? 'Weekly' : 'Budget'} Form.`);
     if (matches.length > 1) throw new Error(`The active note contains ${matches.length} EH ${kind} forms. Keep one form of each kind per note before importing.`);
     return { file, sourceText, form: matches[0] };
   }
 
-  private async importActiveForm(kind: EhFormKind): Promise<void> {
+  private async importActiveForm(kind: 'daily'): Promise<void> {
     try {
       const { file, sourceText, form } = await this.activeForm(kind);
-      if (kind === 'weekly') {
-        const preview = await this.logger.inspectWeekly({
-          databasePath: this.settings.databasePath, weekStartDate: form.startDate!, fileName: file.name, filePath: file.path, sourceText,
-        });
-        const confirmed = await confirmWeeklyAction(this.app, {
-          title: `Import Weekly Form starting ${preview.weekStart}`,
-          explanation: 'Save the weekly direction and expected time per engagement. Importing the same start date updates those entries.',
-          confirmLabel: 'Import week',
-          dryRunOutput: `Source: ${file.path}\nWeek: ${preview.weekStart}\nExpected-time entries: ${preview.commitmentCount}\nExpected time: ${preview.plannedMinutes} minutes`,
-          warning: this.settings.removeFormAfterWeeklyImport
-            ? 'After confirmation, the exact imported Weekly Form will be removed from this note.'
-            : '',
-        });
-        if (!confirmed) return;
-        await this.logger.importWeekly({ databasePath: this.settings.databasePath, weekStartDate: form.startDate!, fileName: file.name, filePath: file.path, sourceText });
-        await this.markImportedEhFormFileIfComplete(file);
-        const cleanup = await this.removeImportedFormAfterImport(file, 'weekly', sourceText);
-        new Notice(`Imported Weekly Form starting ${preview.weekStart}.${cleanup === 'removed' ? ' Source form removed.' : ''}`, 8_000);
-      } else if (kind === 'budget') {
-        const preview = await this.logger.inspectBudget({ databasePath: this.settings.databasePath, fileName: file.name, filePath: file.path, sourceText });
-        const confirmed = await confirmWeeklyAction(this.app, {
-          title: 'Import Budget Form',
-          explanation: preview.updatedExistingBudget ? 'This updates the stored Budget Form with the same start and end dates.' : 'This adds this dated Budget Form to the database.',
-          confirmLabel: preview.updatedExistingBudget ? 'Update budget' : 'Import budget',
-          dryRunOutput: `Source: ${file.path}\nPeriod: ${preview.periodStart} through ${preview.periodEnd}\nBudget targets: ${preview.targetCount}\nExpected movements: ${preview.expectedMovementCount}`,
-          warning: this.settings.removeFormAfterBudgetImport
-            ? 'After confirmation, the exact imported Budget Form will be removed from this note. Expected movements remain planning evidence only.'
-            : 'Nothing has changed yet. Expected movements are planning evidence only; they never create transactions or reminders.',
-        });
-        if (!confirmed) return;
-        await this.logger.importBudget({ databasePath: this.settings.databasePath, fileName: file.name, filePath: file.path, sourceText });
-        const cleanup = await this.removeImportedFormAfterImport(file, 'budget', sourceText);
-        new Notice(`Imported Budget Form for ${preview.periodStart} through ${preview.periodEnd}.${cleanup === 'removed' ? ' Source form removed.' : ''}`, 8_000);
-      } else {
+
         const today = moment().format('YYYY-MM-DD');
         const noteDate = form.date!;
         const request = {
@@ -550,6 +513,8 @@ export default class ExaminedHumanPlugin extends Plugin {
           sourceState: null,
         };
         const future = noteDate >= today;
+        let commitmentRecords:Awaited<ReturnType<typeof loadCommitmentPortfolio>>|undefined;
+        try{commitmentRecords=await loadCommitmentPortfolio(this.app,this,noteDate,noteDate,today);}catch{/* Older schema */}
         const confirmed = await confirmDailyImport(this.app, {
           title: inspection.replacement ? `Reimport daily assessment — ${noteDate}` : `${dailyAssessmentTitle(noteDate, today)} — ${noteDate}`,
           explanation: future
@@ -557,6 +522,8 @@ export default class ExaminedHumanPlugin extends Plugin {
             : `Review the complete assessment below. Confirmation writes a durable canonical Daily receipt with a backup.${this.settings.removeFormAfterDailyImport ? ' The exact imported Daily Form will then be removed from this note.' : ''}`,
           confirmLabel: 'Import daily assessment',
           inspection,
+          commitmentRecords,
+          entryActions:inspection.imported?undefined:makeDailyEntryActions(this,noteDate,file.path,()=>this.importActiveForm('daily'),sourceText),
           dayColumnWidth: this.settings.dayColumnWidth,
           sessionColors: this.settings.sessionColors,
           initialScrollHour: this.settings.initialScrollHour,
@@ -582,7 +549,6 @@ export default class ExaminedHumanPlugin extends Plugin {
         await this.markImportedEhFormFileIfComplete(file);
         const cleanup = await this.removeImportedFormAfterImport(file, 'daily', sourceText);
         new Notice(`${result.replaced ? 'Day replaced successfully.' : 'Imported successfully.'}${cleanup === 'removed' ? ' Source form removed.' : ''}`, 8_000);
-      }
       await this.refreshViews();
     } catch (error) {
       new Notice(`EH Form import did not complete: ${error instanceof Error ? error.message : String(error)}`, 12_000);
@@ -591,10 +557,6 @@ export default class ExaminedHumanPlugin extends Plugin {
 
   async activateView(): Promise<void> {
     await this.openDashboard(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE, true);
-  }
-
-  async activateWeeklyAssessmentView(): Promise<void> {
-    await this.openDashboard(EXAMINED_HUMAN_WEEKLY_ASSESSMENT_VIEW_TYPE, true);
   }
 
   async activateCommitmentsView(): Promise<void> {
@@ -654,8 +616,11 @@ export default class ExaminedHumanPlugin extends Plugin {
 
   private ensureDashboardSidebar(): Promise<WorkspaceLeaf | null> {
     const { workspace } = this.app;
-    const existing = workspace.getLeavesOfType(DASHBOARD_SIDEBAR_VIEW_TYPE)[0];
-    if (existing) return Promise.resolve(existing);
+    const [existing,...duplicates] = workspace.getLeavesOfType(DASHBOARD_SIDEBAR_VIEW_TYPE);
+    if (existing) {
+      for(const duplicate of duplicates) duplicate.detach();
+      return Promise.resolve(existing);
+    }
     if (this.sidebarCreation) return this.sidebarCreation;
     this.sidebarCreation = (async () => {
       const leaf = workspace.getRightLeaf(false);
@@ -694,17 +659,13 @@ export default class ExaminedHumanPlugin extends Plugin {
     // own refresh-triggered write.
     if (this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE).length > 0) {
       await this.syncTodayPlanningFromDailyForm();
-    }
+    } else await this.discoverForms().catch(error=>new Notice('EH Form discovery: '+String(error)));
     this.database = new ExaminedHumanDatabase(this.app);
     this.analytics.invalidate();
     await this.sourceMonitor?.acknowledge();
     const calendarRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE)
       .map(async (leaf) => {
         if (leaf.view instanceof TimelineView) await leaf.view.refresh();
-      });
-    const weeklyRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_WEEKLY_ASSESSMENT_VIEW_TYPE)
-      .map(async (leaf) => {
-        if (leaf.view instanceof WeeklyAssessmentView) await leaf.view.refresh();
       });
     const dailyRefreshes = [EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, DAILY_LOG_VIEW_TYPE]
       .flatMap(type => this.app.workspace.getLeavesOfType(type))
@@ -747,7 +708,6 @@ export default class ExaminedHumanPlugin extends Plugin {
       ...commitmentRefreshes,
       ...recordsRefreshes,
       ...calendarRefreshes,
-      ...weeklyRefreshes,
       ...dailyRefreshes,
       ...commandCenterRefreshes,
       ...engagementRefreshes,

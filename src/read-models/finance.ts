@@ -155,6 +155,7 @@ export interface FinancialValuationOptions {
   label: string;
   referenceUnit: string;
   selectedAccountId?: number | null;
+  includeLegacyBudget?:boolean;
 }
 
 export { queryFinancialDashboard } from '../examined-human-query.ts';

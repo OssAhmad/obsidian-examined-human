@@ -45,13 +45,8 @@ class MealImportConfirmationModal extends Modal {
     const summary = this.contentEl.createDiv({ cls: 'examined-human-daily-confirm-summary' });
     const values = [
       ['Food rows', inspection.foodRowCount],
-      ['Direct leisure', `${inspection.directLeisureMeals}/3`],
-      ['Final leisure', `${inspection.leisureMeals}/3`],
       ['Daily calories', inspection.nutrition.dailyCaloriesKcal ?? '—'],
       ['Daily protein', inspection.nutrition.proteinG == null ? '—' : `${inspection.nutrition.proteinG} g`],
-      ['Dieted', inspection.nutrition.evaluatedDieted == null
-        ? '—'
-        : inspection.nutrition.evaluatedDieted === 1 ? 'Yes' : 'No'],
     ];
     for (const [label, value] of values) {
       const card = summary.createDiv({ cls: 'examined-human-daily-confirm-stat' });

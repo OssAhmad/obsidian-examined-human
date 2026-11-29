@@ -1,0 +1,190 @@
+import { addIsoDays } from '../domain/date.ts';
+import { inputTimeMinutes } from '../domain/time.ts';
+import { formatMinutesAsClock, type CalendarEvent } from '../events.ts';
+import type { CommitmentDefinition } from './definitions.ts';
+import type { Condition, Predicate } from './conditions.ts';
+import type { Period } from './schedule.ts';
+
+type Interval = { start: number; end: number };
+type Activity = Interval & { date: string; engagement: number };
+type SessionPredicate = Extract<Predicate, { kind: 'duration' | 'count' | 'distinct_days' }>;
+export type ProjectionDefinition = CommitmentDefinition & { scopeIds: number[]; outcomes: Array<Period & { state: string }> };
+export interface ProjectionEngagement { id: number; name: string; type: string; color?: string | null }
+export interface ProjectionOptions { from: string; through: string; today: string; now: number; earliest: number; latest: number }
+export interface ProjectionResult {
+  events: CalendarEvent[];
+  reminders: Record<string, string[]>;
+  overflowMinutes: number;
+  warnings: string[];
+}
+
+function intersects(a: Interval, b: Interval): boolean { return a.start < b.end && b.start < a.end; }
+function unionMinutes(intervals: Interval[]): number {
+  let end = 0, total = 0;
+  for (const i of [...intervals].sort((a,b) => a.start-b.start)) {
+    total += Math.max(0,i.end-Math.max(end,i.start));
+    end = Math.max(end,i.end);
+  }
+  return total;
+}
+function gaps(window: Interval, busy: Interval[]): Interval[] {
+  let cursor = window.start;
+  const result: Interval[] = [];
+  for (const i of [...busy].sort((a,b) => a.start-b.start)) {
+    if (i.end <= cursor || i.start >= window.end) continue;
+    if (i.start > cursor) result.push({start:cursor,end:Math.min(i.start,window.end)});
+    cursor = Math.max(cursor,i.end);
+    if (cursor >= window.end) break;
+  }
+  if (cursor < window.end) result.push({start:cursor,end:window.end});
+  return result;
+}
+/** Seeded variation remains stable across refreshes and changes with evidence/date. */
+export function stableRandom(seed: string): number {
+  let h = 2166136261;
+  for (const char of seed) { h ^= char.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+function sessionRequirements(condition: Condition): SessionPredicate[] {
+  if ('left' in condition) return condition.kind === 'and'
+    ? [...sessionRequirements(condition.left), ...sessionRequirements(condition.right)] : [];
+  return (condition.kind === 'duration' || condition.kind === 'count' || condition.kind === 'distinct_days')
+    && (condition.compare === '>=' || condition.compare === '>') && condition.target > 0 ? [condition] : [];
+}
+function target(p: SessionPredicate): number {
+  return p.compare === '>' ? Math.floor(p.target)+1 : Math.ceil(p.target);
+}
+export function sessionMeasure(activity: Activity[], ids: Set<number>, period: Period, predicate: SessionPredicate): number {
+  const days = new Map<string,Interval[]>();
+  for (const a of activity) {
+    if (!ids.has(a.engagement) || a.date < period.start || a.date > period.end) continue;
+    const start = Math.max(a.start,predicate.window?.start ?? 0);
+    const end = Math.min(a.end,predicate.window?.end ?? 1440);
+    if (end <= start) continue;
+    const day = days.get(a.date) ?? []; day.push({start,end}); days.set(a.date,day);
+  }
+  if (predicate.kind === 'distinct_days') return days.size;
+  return [...days.values()].reduce((sum,day) => sum+(predicate.kind === 'count' ? day.length : unionMinutes(day)),0);
+}
+export function guessSessionMinutes(history: readonly number[], seed: string): number {
+  const valid = history.filter(n => Number.isFinite(n) && n > 0 && n <= 1440).sort((a,b)=>a-b);
+  if (valid.length) return Math.max(1,Math.round(valid[Math.min(valid.length-1,Math.floor(stableRandom(seed)*valid.length))]));
+  return 10+Math.floor(stableRandom(seed)*111);
+}
+interface Demand { def: ProjectionDefinition; period: Period; predicate: SessionPredicate; ids: Set<number> }
+
+/** Pure, display-only allocator. Real and staged sessions always own their
+ * intervals. Overflow may overlap virtual allocations but never real facts. */
+export function projectCommitments(defs: ProjectionDefinition[], engagements: ProjectionEngagement[],
+  observed: CalendarEvent[], options: ProjectionOptions): ProjectionResult {
+  const result: ProjectionResult = {events:[],reminders:{},overflowMinutes:0,warnings:[]};
+  const byName = new Map(engagements.map(e=>[e.name,e.id]));
+  const byId = new Map(engagements.map(e=>[e.id,e]));
+  const actual: Activity[] = observed.flatMap(e => {
+    const engagement = byName.get(e.engagementName);
+    return engagement === undefined || e.planningSource === 'commitment' ? [] :
+      [{date:e.date,start:e.startMinutes,end:e.endMinutes,engagement}];
+  });
+  const busy = new Map<string,Interval[]>();
+  for (const e of observed) {
+    const list = busy.get(e.date) ?? []; list.push({start:e.startMinutes,end:e.endMinutes}); busy.set(e.date,list);
+  }
+  const actualBusy = new Map([...busy].map(([day,items])=>[day,[...items]]));
+  const hard = new Map([...busy].map(([day,items])=>[day,[...items]]));
+  const activity = [...actual], demands: Demand[] = [];
+  const history = new Map<number,number[]>();
+  for (const a of actual.filter(a=>a.date<options.today)) {
+    const lengths=history.get(a.engagement)??[]; lengths.push(a.end-a.start); history.set(a.engagement,lengths);
+  }
+  let sequence = 0;
+  function append(def: ProjectionDefinition, period: Period, date: string, interval: Interval, engagement: number, estimated: boolean, overflow = false, countAsSession = true) {
+    const owner=byId.get(engagement);
+    if (!owner) return;
+    const event: CalendarEvent = {id:`commitment:${def.id}:${period.end}:${sequence++}`,date,
+      title:def.name,engagementName:owner.name,engagementType:owner.type,sessionType:'',kind:'timed',
+      startMinutes:interval.start,endMinutes:interval.end,durationMinutes:interval.end-interval.start,notes:def.notes,
+      sourceKind:'planned',planningSource:'commitment',timeEstimated:estimated,projectionColor:def.color??owner.color??undefined,
+      planningWarnings:overflow?['Overlapping forecast — not feasible sequentially.']:['Commitment projection; not a recorded session.']};
+    const list=busy.get(date)??[];list.push(interval);busy.set(date,list);
+    // A fixed event is an allocation for a session predicate only if the
+    // predicate applies; it is never passed to canonical evaluation.
+    if(countAsSession)activity.push({...interval,date,engagement});
+    if (date>=options.from&&date<=options.through) result.events.push(event);
+    if(overflow)result.overflowMinutes+=interval.end-interval.start;
+  }
+  for(const def of defs) for(const period of def.outcomes) {
+    if(period.end<options.today||period.state==='passed'||period.state==='failed'||!def.scopeIds.length)continue;
+    const fixedStart=def.plannedStart?inputTimeMinutes(def.plannedStart):null;
+    const fixedEnd=def.plannedEnd?inputTimeMinutes(def.plannedEnd,true):null;
+    const single=period.start===period.end;
+    const requirements=sessionRequirements(def.condition);
+    const engagement=def.scopeIds[0];
+    if(single&&fixedStart!=null&&fixedEnd!=null&&fixedEnd>fixedStart) {
+      const date=period.start,interval={start:fixedStart,end:fixedEnd};
+      if((date>options.today||fixedEnd>options.now)&&!(actualBusy.get(date)??[]).some(i=>intersects(i,interval))) {
+        append(def,period,date,interval,engagement,false,false,requirements.length>0);
+        const list=hard.get(date)??[];list.push(interval);hard.set(date,list);
+      }
+      continue;
+    }
+    if(!requirements.length) {
+      if((single||def.schedule.kind==='once')&&period.end>=options.from&&period.end<=options.through)
+        (result.reminders[period.end]??=[]).push(def.name);
+      continue;
+    }
+    for(const predicate of requirements) demands.push({def,period,predicate,ids:new Set(def.scopeIds)});
+  }
+  // Narrower scopes and nearer deadlines first: a child allocation also
+  // contributes to eligible parent targets without duplicate planned time.
+  demands.sort((a,b)=>a.period.end.localeCompare(b.period.end)||a.ids.size-b.ids.size||a.def.id-b.def.id);
+  let steps=0;
+  for(const demand of demands) {
+    const {def,period,predicate,ids}=demand;
+    const first=[options.today,period.start,def.start].sort().at(-1)!;
+    const end=[period.end,addIsoDays(first,365)].sort()[0];
+    const eligible: Array<{date:string;window:Interval}>= [];
+    const fixedStart=def.plannedStart?inputTimeMinutes(def.plannedStart):null;
+    const fixedEnd=def.plannedEnd?inputTimeMinutes(def.plannedEnd,true):null;
+    for(let date=first;date<=end;date=addIsoDays(date,1)){
+      const start=Math.max(options.earliest,predicate.window?.start??0,fixedStart??0,date===options.today?options.now:0);
+      const finish=Math.min(options.latest,predicate.window?.end??1440,fixedEnd??1440);
+      if(finish>start)eligible.push({date,window:{start,end:finish}});
+    }
+    const candidates=[...ids].filter(id=>byId.has(id));
+    // Prefer a concrete member shared with other applicable commitments.
+    const score=(id:number)=>demands.filter(d=>d.ids.has(id)&&d.period.start<=period.end&&d.period.end>=period.start).length;
+    candidates.sort((a,b)=>score(b)-score(a)||a-b);
+    const owner=candidates[0];
+    if(owner==null)continue;
+    const required=target(predicate);
+    const lengths=candidates.flatMap(id=>history.get(id)??[]);
+    let remaining=required-sessionMeasure(activity,ids,period,predicate);
+    while(remaining>0 && steps++<5000 && eligible.length) {
+      const seed=`${def.id}:${period.end}:${sequence}`;
+      const desired=predicate.kind==='duration'
+        ? Math.min(remaining,120,Math.max(15,Math.ceil(remaining/Math.max(1,eligible.length))))
+        : guessSessionMinutes(lengths,seed);
+      const candidateDays=eligible.filter(d=>predicate.kind!=='distinct_days'||
+        !activity.some(a=>a.date===d.date&&ids.has(a.engagement)&&intersects(a,d.window)));
+      let chosen:{date:string;slot:Interval;overflow:boolean}|undefined;
+      for(const overflow of [false,true]) {
+        const slots=candidateDays.flatMap(d=>gaps(d.window,(overflow?hard:busy).get(d.date)??[])
+          .filter(g=>predicate.kind==='duration'?g.end>g.start:g.end-g.start>=desired).map(slot=>({date:d.date,slot,overflow})));
+        slots.sort((a,b)=>unionMinutes(busy.get(a.date)??[])-unionMinutes(busy.get(b.date)??[])
+          ||stableRandom(seed+a.date+a.slot.start)-stableRandom(seed+b.date+b.slot.start));
+        chosen=slots[0];if(chosen)break;
+      }
+      if(!chosen)break;
+      const duration=Math.min(desired,chosen.slot.end-chosen.slot.start);
+      const slack=chosen.slot.end-chosen.slot.start-duration;
+      const start=chosen.slot.start+Math.floor(stableRandom(seed+'position')*Math.max(0,slack)/5)*5;
+      // Distinct intervals in overflow can still fail to advance unioned
+      // duration. Retain the visual excess, but bound the number of attempts.
+      append(def,period,chosen.date,{start,end:start+duration},owner,true,chosen.overflow);
+      const next=required-sessionMeasure(activity,ids,period,predicate);
+      remaining=chosen.overflow?Math.min(next,remaining-(predicate.kind==='duration'?duration:1)):next;
+    }
+    if(remaining>0)result.warnings.push(`${def.name}: ${predicate.kind==='duration'?formatMinutesAsClock(Math.ceil(remaining)):`${Math.ceil(remaining)} ${predicate.kind==='count'?'sessions':'days'}`} could not be placed.`);
+  }
+  return result;
+}

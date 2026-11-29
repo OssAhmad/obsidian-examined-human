@@ -7,7 +7,6 @@ const { DashboardSidebarView } = await import('./DashboardSidebarView.ts');
 const { default: ExaminedHumanPlugin } = await import('./main.ts');
 const { TimelineView } = await import('./TimelineView.ts');
 const { DailyAssessmentView } = await import('./DailyAssessmentView.ts');
-const { WeeklyAssessmentView } = await import('./WeeklyAssessmentView.ts');
 const { CommitmentsView } = await import('./CommitmentsView.ts');
 const { EngagementDashboardView } = await import('./EngagementDashboardView.ts');
 const { FinancialDashboardView } = await import('./FinancialDashboardView.ts');
@@ -48,7 +47,7 @@ function fixture(type = 'examined-human') {
 }
 
 test('sidebar dashboard IDs match every registered dashboard, including Medical', () => {
-  const types = [TimelineView, DailyAssessmentView, WeeklyAssessmentView, CommitmentsView, EngagementDashboardView,
+  const types = [TimelineView, DailyAssessmentView, CommitmentsView, EngagementDashboardView,
     FinancialDashboardView, NutritionDashboardView, ExerciseDashboardView, MedicalDashboardView, CommandCenterView];
   assert.deepEqual(DASHBOARDS.map(d => d.viewType), types.map(Type => new Type({ app: {} }, {}).getViewType()));
   assert.equal(new Set(DASHBOARDS.map(d => d.viewType)).size, types.length);
@@ -96,7 +95,7 @@ test('new-tab navigation always creates a tab, even when the requested dashboard
 test('existing command entry points open fresh tabs and mobile navigation closes the drawer', async () => {
   const { workspace, leaves } = fixture();
   const plugin = new ExaminedHumanPlugin({ workspace });
-  const methods = ['activateView', 'activateDailyAssessmentView', 'activateWeeklyAssessmentView',
+  const methods = ['activateView', 'activateDailyAssessmentView',
     'activateCommitmentsView',
     'activateEngagementDashboardView', 'activateFinancialDashboardView', 'activateNutritionDashboardView',
     'activateExerciseDashboardView', 'activateMedicalDashboardView', 'activateCommandCenterView'];
@@ -208,7 +207,7 @@ test('obsolete Check actions no longer render; restored commitment leaves are sa
   const { app } = fixture();
   const services = {
     settings: { databasePath: 'EH.db', sessionColors: {} },
-    database: { async dashboardOverview() { return { totalMinutes: 0, sessionCount: 0, engagementCount: 0, recordedDays: 0 }; } },
+    database: { async dashboardOverview() { return { totalMinutes: 0, sessionCount: 0, engagementCount: 0, recordedDays: 0 }; }, async commitmentPortfolio(){return [];} },
     watchSourceUpdates() { return () => {}; },
     knownForms: () => [],
   };
@@ -217,7 +216,7 @@ test('obsolete Check actions no longer render; restored commitment leaves are sa
     view.registerEvent = () => {};
     await view.onOpen();
     assert.doesNotMatch(view.contentEl.text(), /Link commitment note|Record results|Update rules/);
-    if (Type === CommitmentsView) assert.match(view.contentEl.text(), /Daily Form Admin Events/);
+    if (Type === CommitmentsView) assert.match(view.contentEl.text(), /No commitments matching/);
     await view.onClose();
   }
 });

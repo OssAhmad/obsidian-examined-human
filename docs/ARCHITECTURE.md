@@ -17,8 +17,8 @@ Treat these as part of the plugin contract unless a deliberate product decision 
 9. Database paths are always relative to the vault root so the same setting works on desktop and mobile.
 10. Close-session visual packing may move a displayed start or end by at most ten minutes. It never changes stored data, tooltips, or modal details.
 11. Exercise and milestone details are optional. Missing extension tables or columns must not prevent ordinary sessions from loading. Exercise Details in a Daily Form require exactly one session whose optional type is `exercise`; every structured exercise row in that form belongs to that one session.
-12. Calendar review can read valid timed sessions from a single discovered Daily Form for each date through today. A canonical receipt or stored session rows take precedence for the date. Future one-off commitment rendering is deferred.
-13. Form discovery reads only opted-in Markdown notes (`EH form: true` or `unimported` in YAML, case-insensitive) by default, or unmarked/eligible Markdown notes in the configured Journal folder when the user explicitly chooses that slower mode. Explicit `imported` and `false` markers are skipped. It caches descriptors and file timestamps—not note content—in local settings. Once every Daily Form in a file is historically finalized and every Weekly Form is imported, the marker becomes `imported`; Budget imports and mutable planning syncs never advance it.
+12. Calendar review can read valid timed sessions from a single discovered Daily Form for past, current and future dates. A canonical receipt or stored session rows take precedence for the date. Commitment projections and untimed reminders are generated in memory, never as observations.
+13. Form discovery reads only opted-in Markdown notes (`EH form: true` or `unimported` in YAML, case-insensitive) by default, or unmarked/eligible Markdown notes in the configured Journal folder when the user explicitly chooses that slower mode. Explicit `imported` and `false` markers are skipped. It caches descriptors and file timestamps—not note content—in local settings. Once every eligible Daily and Medical Form in a file is imported, the marker becomes `imported`. Native discovery excludes retired Weekly and Budget forms; compatibility parsing remains available for historical tools.
 14. Runtime logger code uses only Obsidian APIs, Web Crypto, and SQL.js. Python and Node process/filesystem APIs are not plugin dependencies, so the complete workflow is mobile-compatible.
 15. Daily, Weekly, and Budget form filenames are irrelevant. Canonical form headings are `#### EH Daily Form`, `#### EH Weekly Form`, and `#### EH Budget Form`, each closed by `#### END`; Daily Forms require `date`, Weekly Forms require an exact seven-day `start date`/`end date`, and Budget Forms require `period start`/`period end`.
 16. Native writes are serialized. Daily Form imports are confirmation-gated, accept past dates only, and refuse today and future dates. The reversible, idempotent, today-only Calendar planning reconciliation remains the sole automatic write. Every actual write must verify official Data Schema v1, snapshot the source checksum, detect stale database bytes, use one transaction, run `quick_check` and `foreign_key_check`, and verify the persisted bytes. Durable/finalized writes create a pre-write backup; replaceable ephemeral Meals and planning projections deliberately do not. Optional retention cleanup runs only after a verified durable write, keeps the current backup, and targets only exact EH-created backup names. The optional-session-type table rebuild is the one migration that temporarily disables enforcement before its transaction; it still runs explicit foreign-key checks before commit and again after enforcement is restored.
@@ -28,12 +28,23 @@ Treat these as part of the plugin contract unless a deliberate product decision 
 20. Every native milestone has exactly one owning canonical session. The required owner interval must match one same-engagement Daily Note session; official Data Schema v1 enforces `engagement_milestones.session_id NOT NULL` with restricted owner deletion.
 21. Engagement Dashboard activity uses canonical sessions only. Its date range constrains sessions, the milestone timeline, engagement-linked transactions. The ledger preserves native amounts and per-currency totals. Net Flow uses point-in-time conversion to the configured reference currency and reports uncovered rows.
 22. Financial Dashboard derives each account's recorded balance from every imported transaction through the selected as-of date. All-accounts analysis uses point-in-time valuation and single-account analysis can switch between native and valuation units. Each unit's latest observation carries forward independently but never backward; missing rates are omitted with visible coverage warnings. Only an unambiguous same-day, same-currency pair of opposite amounts in different accounts is classified as an internal transfer and excluded from personal inflow/outflow; it remains in both account balances and ledgers. Numeric engagement references alone participate in engagement and budget attribution.
-23. Nutrition Dashboard prefers Schema v1 assessment snapshots, uses legacy Daily Metrics only as a labeled fallback, and computes the 10% leisure-meal rate/debt only from assessed meal days.
+23. Nutrition Dashboard shows neutral facts, nutrient trends and coverage. Legacy assessment snapshots and historical strategy columns remain in the database for SQL compatibility.
 24. Exercise Dashboard counts canonical sessions typed `exercise` plus canonical sessions carrying structured exercise rows. Session totals and set-detail coverage remain separate so incomplete detail never erases valid workout time.
 25. Engagement search covers canonical names and every `engagement_aliases.alias`. Linked-money totals and the complete selected-period transaction ledger use the same strict numeric engagement ownership and currency-separation rules.
 26. Non-blocking dashboard data-quality warnings may be closed for the current render or hidden persistently by stable warning key. Settings must restore hidden warnings. Import blockers, validation errors, and mutation confirmations are never hideable.
 27. Daily assessment derives `studied`, `worked`, `exercised`, calories, protein, and sleep instead of trusting manual values. Study is inferred from session type `study` or engagement type `study`/`course`; work from session or engagement type `work`; exercise from structured sets, session type `exercise`, or engagement type `exercise`/`fitness`. Sleep is inferred from session type `sleep`, engagement type `sleep`, or canonical engagement name `Sleep`, within a half-open 24-hour window ending at the user's configured whole-hour boundary on the assessment date; the default boundary is 21:00.
 28. The active-file import command and Daily Assessment use one report model and renderer. Import confirmations require strict validation. Daily Assessment can independently render a partial report for an unimported form, with row errors in its import log. Missing historical valuation coverage is shown as `%$% error`.
+
+## 0.9.9 native UI seams
+
+- `commitments/projection.ts`: bounded, deterministic display-only allocation; fixed commitment blocks and untimed reminders, then session duration/count/distinct-days targets. Narrow scopes precede overlapping broad scopes when deadlines match. Real or staged intervals cannot be covered by a forecast. Overlapping virtual blocks are explicitly reported as overload. No SQL, Markdown or database writes in the allocator.
+- `read-models/commitment-progress.ts`: canonical stored outcomes are immutable on read. Only open periods compute provisional observations from imported facts and valid source rows through today. Future staged rows are occupancy for the planner, not evidence of completed work. Upper-bound success remains conservative while evidence is incomplete.
+- `commitments/presentation.ts`: common outcome cards, progress, heatmap and evidence details for native portfolio, sidebar, Daily report and Engagement dashboard. Anniversary cadence is date-specific and does not participate in streak inheritance.
+- `sidebar/config.ts` and `DashboardSidebarView.ts`: bounded versioned YAML, native read-only components and shared analytical renderer, lazy section mounting, remembered folds and guaranteed navigation fallback. Raw SQL uses the existing analytical worker (no JS execution or write access).
+- `dashboard-range.ts`: independently remembered range controls over the existing inclusive date resolver. Engagement views query the recursive scope without rewriting fact ownership; direct-only is selectable. Recursive duration uses interval union.
+- `daily-entry-ui.ts` and `logger/daily-row-edit.ts`: shared native Daily entry editor and pure, exact bounded row edits. A displayed source snapshot is checked before choosing an ordinal, and LoggerService rechecks the imported receipt and complete source text before atomically replacing Markdown. Stage is never an import. Imported dates are read-only in graphical staging; strict full-date reimport is unchanged. Inline Daily reports never receive edit actions.
+- Native Weekly and Budget commands, dashboard navigation, settings and active discovery are retired. Keep old tables, test fixtures, legacy parsers, and shipped historical templates for existing data and read-only SQL/weekly reports. Do not delete or auto-convert historical records.
+- Before release, exercise the native surfaces in WaxVault on desktop and phone (staging dialogs, touch scrolling, fold state, projections, and refresh/scroll retention). The follow-up inline UI pass is deliberately separate.
 
 ## Runtime data flow
 
@@ -45,7 +56,7 @@ TimelineView
         |
         +--> discover today's eligible Daily Form --> today-only ephemeral planning reconciliation
         |
-        | visible YYYY-MM-DD range; today interval merge; future Weekly-only policy
+        | visible YYYY-MM-DD range; valid Daily drafts including future; virtual commitments
         v
 ExaminedHumanDatabase
         |
@@ -57,29 +68,15 @@ sql.js in-memory Database -- PRAGMA query_only = ON
 feature read model + shared SQL/schema helpers
         |
         v
-CalendarEvent[] + DataIssue[]
+CalendarEvent[] + DataIssue[] + display-only ProjectionResult
         |
         +--> overlap layout --> positioned cards
         +--> warning banner / Obsidian Notice
         +--> read-only details modal, including source state, exercise sets, and milestones
 
-Weekly Assessment command
+Historical Weekly eh-report (read-only)
         |
-        +--> weekly-note scan + read-only weekly-plan index
-        |        |
-        |        +--> one newest-first pending/imported list
-        |
-        +--> WeeklyAssessmentView --> ExaminedHumanDatabase --> queryWeeklyAssessment
-        |        |
-        |        +--> weekly direction and totals
-        |        +--> separate target/actual bars by committed engagement
-        |
-        +--> native weekly parser + guarded writer
-                 |
-                 +--> pending-week preview + confirmed import
-                 +--> direct current/future Calendar fallback
-                 +--> checksum-guarded current/future Daily Note write
-                 +--> automatic future-projection preview + sync
+        +--> historical plans and canonical facts --> shared report renderer
 
 Daily Assessment / active-file Daily import
         |
@@ -131,7 +128,7 @@ The source database is read into memory for each inspection or range query. sql.
 
 - `src/main.ts` — plugin lifecycle, settings load/save, view registration, ribbon icon, commands, and refreshing all open dashboard views.
 - `src/DashboardSidebarView.ts` — native right-sidebar dashboard navigation, active-dashboard highlighting, touch-accessible new-tab buttons, and the compact recorded-activity summary.
-- `src/commitments/` — canonical definitions, deterministic schedule and condition parser, manual observations, closing-date evaluations, and stored streak succession. The old dashboard is a temporary compatibility view.
+- `src/commitments/` — canonical definitions, deterministic schedule and condition parser, manual observations, closing-date evaluations, and stored streak succession. Native portfolio, sidebar and contextual engagement panels share the open-progress/stored-outcome boundary.
 - `src/inline-assessment.ts`, `src/assessment-loaders.ts`, and the assessment report renderers — read-only Daily and Weekly Assessment results embedded in Markdown.
 - `src/read-models/commitment-occurrences.ts` and `src/read-models/engagement-scope.ts` — bounded stored-outcome and explicit direct/recursive fact queries; no writes or historical evidence reevaluation.
 - `src/dashboard-navigation.ts` — dashboard registry, custom Stoic portico icon, modifier-click policy, and main-leaf routing shared by the sidebar and dashboard commands.
@@ -148,7 +145,7 @@ The source database is read into memory for each inspection or range query. sql.
 - `src/domain/` — runtime-neutral date and valuation normalization rules shared by readers and importers.
 - `src/events.ts` — shared event model, known session and engagement types, default colors, time parsing, duration/time formatting, card-label policy, and the hard-coded gray `chor` rule.
 - `src/TimelineView.ts` — calendar range management, SQL queries, toolbar, sticky grid, scrolling, zoom, event rendering, warnings, and automatic refresh.
-- `src/WeeklyAssessmentView.ts` — unified weekly-note navigation, direction and total cards, commitment goals, target/actual bars, and native confirmation-gated actions.
+- `src/WeeklyAssessmentView.ts` — retained compatibility implementation; no longer registered in the native app.
 - `src/weekly-note-index.ts` — weekly Markdown discovery, imported-plan reconciliation, newest-first ordering, and overdue/current/future classification.
 - `src/DailyAssessmentView.ts` — daily-note navigation, assessment panels, full native preview/import, planning sync, and Meals component controls.
 - `src/CommandCenterView.ts` — canonical Food, Engagement, Exercise, and Account audit/maintenance surface plus raw Batch staging; it only stages commands into unimported Daily Notes and never writes directly to SQLite.
@@ -159,7 +156,7 @@ The source database is read into memory for each inspection or range query. sql.
 - `src/DashboardViewBase.ts` — shared range, fingerprint refresh, toolbar, formatting, metric-card, bar, and trend primitives for analytical domain dashboards.
 - `src/dismissible-warning.ts` and `src/warning-preferences.ts` — shared non-blocking warning UI, stable dismissal keys, persistent preference sanitization, and Settings recovery contract.
 - `src/engagement-search.ts` — pure canonical-name and alias matching used by the Engagement navigator.
-- `src/FinancialDashboardView.ts` — account selection, native/valuation display, exact balance and sampled trend presentation, opening/reconciliation staging, Budget Form import, engagement cash flow, and recent transactions.
+- `src/FinancialDashboardView.ts` — account selection, native/valuation display, exact balance and sampled trend presentation, opening/reconciliation staging, engagement cash flow, and recent transactions.
 - `src/NutritionDashboardView.ts` — effective nutrition trends, adherence, meal/food mix, leisure debt, and assessment-coverage warnings.
 - `src/ExerciseDashboardView.ts` — workout time/frequency, structured detail coverage, exercise performance, muscle exposure, and recent workouts.
 - `src/daily-note-index.ts` — standard Daily Note discovery, imported/pending reconciliation, newest-first ordering, and overdue/current/future classification.
@@ -247,7 +244,7 @@ Exercise metadata is an optional extension of this base contract. When all docum
 
 Milestone metadata is an optional display extension. When `engagement_milestones.session_id` and the documented measurement columns are available, the query attaches every linked milestone and its measurements to the canonical session. The card footer adds a singular/plural milestone count, while the modal shows names, dates, values, and notes. Native input requires `engagement | milestone | metric | value | owner session interval`, and resolution must find exactly one same-engagement session. Official Data Schema v1 enforces a non-null owner with restricted deletion. Legacy unlinked milestones and databases without the optional column remain readable and do not affect ordinary session rendering, but native import and reconciliation will not create another ownerless milestone. Planned milestone projections are deliberately deferred.
 
-Today and past dates can use valid timed rows directly from a discovered Daily Form. Today's stored projection remains a fallback when the Calendar has no indexed source. Stored receipts or sessions take precedence on the day. The prior appointment projection is retired. Historical Weekly grid rows remain in the database for compatibility.
+Past, current and future dates can use valid timed rows directly from a discovered Daily Form. Today's stored projection remains a fallback when the Calendar has no indexed source. Stored receipts or sessions take precedence on the day. The prior appointment projection is retired. Historical Weekly grid rows remain in the database for compatibility.
 
 Official Data Schema v1 includes canonical session and engagement taxonomies, `weekly_plans`, `weekly_plan_sessions`, and `weekly_commitments`; `sessions.session_type_id` optionally joins `session_types.id`, while `engagements.type_id` remains required and joins `engagement_types.id`. The Admin Events `SESSION_TYPE_ADD`, `SESSION_TYPE_REMOVE`, `ENGAGEMENT_TYPE_ADD`, and `ENGAGEMENT_TYPE_REMOVE` maintain those vocabularies. Removal is soft deactivation so historical references remain intact; add reactivates an existing code. It also includes normalized `meal_events`, daily nutrition/leisure assessment snapshots, component provenance, and summary views. The Food Dictionary stores canonical foods with required per-100 g calories, protein, carbs, fat, and salt plus optional fiber/cholesterol; compact `food_aliases` resolve alternative note spellings. The native parser accepts only `food | amount_g` meal rows (with an optional `g` suffix), resolves a canonical food, and records its ID, gram amount, and immutable nutrient snapshots. The Meals-only importer writes four meal events even when headings are missing (missing headings produce warnings and empty non-leisure opportunities), preserves legacy `daily_meals` rows whose `food_id` is null, and deletes/replaces only linked native rows for current/future dates. `note_import_components` records lifecycle, source path/checksum, plugin version, row count, and timestamps. The same official Schema v1 includes dated, mutually non-overlapping `budget_plans`, signed `budget_targets`, and dated `expected_financial_movements`. Reimporting a Budget Form with identical start and end dates updates that plan; a Budget panel selects the plan containing its selected as-of date. Weekly plans similarly update by week start, while finalized Daily receipts require the explicit full-date replacement workflow described below. Expected movements are planning evidence only: they never create transactions, reminders, or notifications. Valuation history is stored as dated partial `valuation_rate_sets` and `valuation_rates`: each set contains one positive multiplier per normalized unit, every account unit matches case-insensitively, and each unit carries its most recent rate forward independently for a selected Finance as-of date. The user-configured reference asset class always has multiplier 1; balances without an applicable rate remain native-unit evidence and are excluded from the aggregate valuation.
 
@@ -290,7 +287,7 @@ The plugin does not send database content over the network. It does not log sess
 
 On layout readiness the plugin ensures one `examined-human-dashboard-sidebar` leaf in the native right sidebar without revealing it or changing the active main tab. Its custom `examined-human-stoa` icon depicts a classical portico. The ribbon and `open-dashboard-sidebar` command reveal this panel. Saved sidebar leaves are reused, and concurrent creation requests share a promise.
 
-The dashboard registry covers Calendar, Daily/Weekly Assessment, Engagements, Finance, Nutrition, Exercise, Medical, and Command Center, with a native Lucide line icon for each accessible dashboard name. Normal selection uses `workspace.getMostRecentLeaf()` so focusing the sidebar does not lose the main destination. Only an unpinned EH dashboard is replaced; notes, other plugins, and pinned dashboards cause a new main tab. Selecting the same dashboard preserves its live view. Ctrl/Cmd-click, middle-click, each row's visible new-tab button, and existing dashboard commands request a fresh tab. Main navigation is serialized to keep rapid selections ordered. The mobile right drawer collapses after successful navigation.
+The dashboard registry covers Calendar, Daily Assessment, Commitments, Engagements, Finance, Nutrition, Exercise, Medical, and Command Center, with a native Lucide line icon for each accessible dashboard name. Normal selection uses `workspace.getMostRecentLeaf()` so focusing the sidebar does not lose the main destination. Only an unpinned EH dashboard is replaced; notes, other plugins, and pinned dashboards cause a new main tab. Selecting the same dashboard preserves its live view. Ctrl/Cmd-click, middle-click, each row's visible new-tab button, and existing dashboard commands request a fresh tab. Main navigation is serialized to keep rapid selections ordered. The mobile right drawer collapses after successful navigation.
 
 The sidebar extends `ReadingView`, participates in global explicit refresh and deferred background update notices, and changes only active-button styling when focus/layout changes. Its read model aggregates canonical `sessions` through today without loading session histories into JavaScript. Planned rows and future sessions do not contribute. Time sums recorded non-negative durations and uses the centralized `hh:mm` formatter. Distinct engagements count only those participating in the selected session set. Database failures affect the summary only; dashboard navigation remains available. Accents are centralized in `events.ts` and do not depend on session color settings.
 

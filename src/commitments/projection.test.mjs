@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {projectCommitments,guessSessionMinutes} from './projection.ts';
+import {parseSchedule,calendarPeriod} from './schedule.ts';
+import {parseCondition} from './conditions.ts';
+
+const today='2026-11-29';
+const period={start:today,end:'2026-12-05',state:'open'};
+const base={start:today,end:null,discontinued:null,weekStart:0,schedule:parseSchedule('weekly'),scopes:[],successor:null,inherit:false,inherited:0,inheritedDays:0,plannedStart:null,plannedEnd:null,color:null,emoji:null,notes:null,streakEnabled:null};
+const owners=[{id:1,name:'Math',type:'course'},{id:2,name:'Algebra',type:'course'}];
+const opts={from:today,through:period.end,today,now:480,earliest:480,latest:1080};
+function def(id,name,condition,scopeIds,extra={}){
+  return {...base,id,name,condition:parseCondition(condition),scopeIds,outcomes:[period],...extra};
+}
+function fact(date,start,end,name='Algebra'){
+  return {id:'fact-'+date,startMinutes:start,endMinutes:end,durationMinutes:end-start,date,engagementName:name,title:name,engagementType:'course',kind:'timed',sessionType:'study'};
+}
+test('annual anniversary is not an annual aggregate, including leap dates',()=>{
+  const life={start:'2024-01-01',end:null};
+  assert.deepEqual(calendarPeriod(parseSchedule('yearly on 02-29'),'2024-02-29',1,life),{start:'2024-02-29',end:'2024-02-29'});
+  assert.equal(calendarPeriod(parseSchedule('yearly on 02-29'),'2025-02-28',1,life),null);
+  assert.deepEqual(calendarPeriod(parseSchedule('yearly'),'2026-11-29',1,life),{start:'2026-01-01',end:'2026-12-31'});
+  assert.throws(()=>parseSchedule('yearly on 02-30'));
+});
+test('shared child projections satisfy overlapping parent duration without doubling, avoid staged data, and stay deterministic',()=>{
+  const defs=[def(1,'Math','sessions.duration >= 4h',[1,2]),def(2,'Algebra','sessions.duration >= 4h',[2])];
+  const facts=[fact(today,480,540)];
+  const result=projectCommitments(defs,owners,facts,opts);
+  assert.deepEqual(result,projectCommitments(defs,owners,facts,opts));
+  assert.equal(result.events.reduce((s,e)=>s+e.durationMinutes,0),180);
+  assert.ok(result.events.every(e=>e.planningSource==='commitment'&&e.engagementName==='Algebra'&&(e.date!==today||e.startMinutes>=540)));
+  assert.equal(result.warnings.length,0);
+});
+test('count estimates sample prior duration and use bounded fallback without history',()=>{
+  const d=def(1,'Math','sessions.count >= 3',[2]);
+  const result=projectCommitments([d],owners,[fact('2026-11-28',480,500)],opts);
+  assert.equal(result.events.length,3);
+  assert.ok(result.events.every(e=>e.durationMinutes===20));
+  for(let i=0;i<100;i++){const value=guessSessionMinutes([],String(i));assert.ok(value>=10&&value<=120);}
+});
+test('fixed projections may overlap each other but are replaced by actual or staged activity; untimed reminders remain',()=>{
+  const single={start:today,end:today,state:'open'};
+  const fixed={schedule:parseSchedule('once'),outcomes:[single],plannedStart:'09:00',plannedEnd:'10:00'};
+  const defs=[def(1,'Meeting','manual',[1],fixed),def(2,'Call','manual',[2],fixed),def(3,'Birthday','manual',[2],{schedule:parseSchedule('once'),outcomes:[single]})];
+  const result=projectCommitments(defs,owners,[],opts);
+  assert.equal(result.events.length,2);
+  assert.deepEqual(result.reminders[today],['Birthday']);
+  const replaced=projectCommitments(defs,owners,[fact(today,555,570)],opts);
+  assert.equal(replaced.events.length,0);
+});
+test('overflow is explicitly reported without covering real activity',()=>{
+  const d=def(1,'Heavy','sessions.duration >= 8h',[2],{outcomes:[{start:today,end:today,state:'open'}]});
+  const result=projectCommitments([d],owners,[fact(today,480,540)],{...opts,latest:600});
+  assert.ok(result.overflowMinutes>0);
+  assert.ok(result.events.every(e=>e.date===today&&e.startMinutes>=540&&e.endMinutes<=600));
+});

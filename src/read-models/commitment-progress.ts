@@ -1,0 +1,113 @@
+import type { Database } from 'sql.js';
+import { queryRows } from './sql.ts';
+import { queryCommitmentOccurrences } from './commitment-occurrences.ts';
+import { evaluate, rate, type Evidence } from '../commitments/evaluation.ts';
+import { compareValue } from '../commitments/conditions.ts';
+import { sessionMeasure } from '../commitments/projection.ts';
+import { parseConfirmations } from '../commitments/manual.ts';
+import { dailyFormSections, entryLines, findEhForm } from '../forms/form-document.ts';
+import { querySessions } from './calendar.ts';
+import { reviewDailyNote, type DailyInspection } from '../logger/daily-note.ts';
+import { inputTimeMinutes } from '../domain/time.ts';
+import { normalizeValuationUnit } from '../domain/valuation.ts';
+import type { PendingDailySources } from '../pending-daily-sources.ts';
+import { addIsoDays } from '../domain/date.ts';
+
+export interface ProvisionalProgress { evidence: Evidence[]; passed: boolean; draft: boolean; warning?: string }
+export type CommitmentRecord = Omit<ReturnType<typeof queryCommitmentOccurrences>[number],'outcomes'> & {
+  scopeNames: string[];
+  heatmapOutcomes?: Array<ReturnType<typeof queryCommitmentOccurrences>[number]['outcomes'][number] & { selected:boolean }>;
+  outcomes: Array<ReturnType<typeof queryCommitmentOccurrences>[number]['outcomes'][number] & { progress?: ProvisionalProgress }>;
+};
+const FACT_COLUMNS: Record<string,string> = {'nutrition.calories':'calories','nutrition.protein':'protein_g',
+  'nutrition.carbs':'carbs_g','nutrition.fat':'fat_g','nutrition.salt':'salt_g','nutrition.fiber':'fiber_g','nutrition.cholesterol':'cholesterol_mg'};
+
+/** Closed outcomes are never evaluated by this read model. Only open
+ * occurrences receive a provisional observation; future staged rows do not
+ * constitute progress before their date. */
+export function queryCommitmentPortfolio(db:Database,from:string,through:string,today:string,pending:PendingDailySources= new Map(),reference='USD',includeHistory=false):CommitmentRecord[] {
+  const historyFrom=addIsoDays(through,-384);
+  const records=queryCommitmentOccurrences(db,includeHistory&&historyFrom<from?historyFrom:from,through,today)
+    .map(record=>({...record,heatmapOutcomes:includeHistory?record.outcomes.filter(o=>o.end>=historyFrom).map(o=>({...o,selected:o.start<=through&&o.end>=from})):undefined,
+      outcomes:record.outcomes.filter(o=>o.start<=through&&o.end>=from)}));
+  if(!records.length)return [];
+  const names=new Map(queryRows(db,'SELECT id,name FROM engagements').map(row=>[Number(row.id),String(row.name)]));
+  const ids=new Map([...names].map(([id,name])=>[name,id]));
+  const open=records.flatMap(r=>r.outcomes.filter(o=>o.state==='open'));
+  const earliest=open.map(o=>o.start).sort()[0]??today;
+  const imported=new Set(queryRows(db,'SELECT DISTINCT note_date FROM imported_notes WHERE note_date BETWEEN ? AND ?',[earliest,today]).map(row=>String(row.note_date)));
+  const draft=new Map<string,{review:DailyInspection|null;confirmations:ReturnType<typeof parseConfirmations>}>();
+  for(const [date,text] of pending) {
+    if(!text||date<earliest||date>today||imported.has(date))continue;
+    try {
+      const form=findEhForm(text,'daily');
+      if(!form)continue;
+      const sections=dailyFormSections(form.body,[]);
+      const confirmations=parseConfirmations(db,entryLines(sections.get('commitments')?.content??''),date,()=>{});
+      const review=reviewDailyNote(db,{noteDate:date,todayDate:today,fileName:date+'.md',filePath:date+'.md',
+        sourceText:text,nutritionThresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0},valuationReferenceUnit:reference});
+      draft.set(date,{review,confirmations});
+    } catch { /* A malformed/unavailable form never counts as evidence. */ }
+  }
+  const events=open.length?querySessions(db,earliest,today,today,true,pending).events:[];
+  const activity=events.flatMap(event=>{
+    const engagement=ids.get(event.engagementName);
+    return engagement==null||(!imported.has(event.date)&&!draft.has(event.date))?[]:
+      [{date:event.date,engagement,start:event.startMinutes,end:event.endMinutes}];
+  });
+  return records.map(record=>({...record,scopeNames:record.scopeIds.map(id=>names.get(id)??'#'+id),outcomes:record.outcomes.map(outcome=>{
+    if(outcome.state!=='open')return outcome;
+    try {
+      const canonical=evaluate(db,record,outcome,reference);
+      let hasDraft=false;
+      const evidence=canonical.evidence.map(item=>{
+        const p=item.predicate;
+        let value=item.value;
+        const inWindow=(time:string)=>{const n=inputTimeMinutes(time);return n!=null&&(!('window' in p)||!p.window||n>=p.window.start&&n<p.window.end);};
+        if(p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days'){
+          value=sessionMeasure(activity,new Set(record.scopeIds),outcome,p);
+          hasDraft||=activity.some(a=>draft.has(a.date)&&a.date>=outcome.start&&a.date<=outcome.end&&record.scopeIds.includes(a.engagement));
+        }else for(const [date,entry] of draft){
+          if(date<outcome.start||date>outcome.end)continue;
+          const review=entry.review?.preview;
+          if(p.kind==='manual'){
+            const count=entry.confirmations.filter(c=>c.id===record.id&&inWindow(c.time)).length;
+            value+=count;hasDraft||=count>0;
+          }else if(p.kind==='medication'&&review?.health){
+            const count=review.health.intakes.filter(i=>(p.catalogId!=null?i.medicationId===p.catalogId:i.name.toLowerCase()===p.name.toLowerCase())&&inWindow(i.time)).length;
+            value+=count;hasDraft||=count>0;
+          }else if(p.kind==='money'&&review){
+            for(const row of review.transactions){
+              if(row.engagement_id==null||!record.scopeIds.includes(row.engagement_id)||typeof row.amount!=='number'||!row.currency||row.currency==='Unspecified')continue;
+              if(p.direction==='outflow'&&row.amount>0||p.direction==='inflow'&&row.amount<0)continue;
+              const currency=normalizeValuationUnit(row.currency);
+              const conversion=(unit:string)=>unit===normalizeValuationUnit(reference)?1:
+                review.valuationRates.find(r=>normalizeValuationUnit(r.unit)===unit)?.value??rate(db,unit,date,reference,date);
+              try {
+                value+=(p.direction==='outflow'?-row.amount:row.amount)*(currency===p.currency?1:conversion(currency)/conversion(p.currency));
+                hasDraft=true;
+              }catch { /* Missing conversion cannot become evidence. */ }
+            }
+          }else if(p.kind==='fact'&&review){
+            const column=FACT_COLUMNS[p.field]??p.field.slice(6);
+            if(p.field.startsWith('nutrition.')&&!['nutrition.calories','nutrition.protein'].includes(p.field)){
+              const values=review.meals.map(row=>(row as unknown as Record<string,unknown>)[column]).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
+              value+=values.reduce((s,v)=>s+v,0);hasDraft||=values.length>0;
+            }else{
+              const observed=review.daily_metrics[column];
+              if(typeof observed==='number'&&Number.isFinite(observed)){value+=observed;hasDraft=true;}
+            }
+          }
+        }
+        return {...item,value,passed:p.kind==='manual'?value>0:
+          (p.compare==='>='||p.compare==='>')?compareValue(value,p.compare,p.target):item.passed&&compareValue(value,p.compare,p.target)};
+      });
+      let i=0;
+      const walk=(node:typeof record.condition):boolean=>{
+        if('left' in node){const l=walk(node.left),r=walk(node.right);return node.kind==='and'?l&&r:l||r;}
+        return evidence[i++]?.passed??false;
+      };
+      return {...outcome,progress:{evidence,passed:walk(record.condition),draft:hasDraft}};
+    } catch(error){return {...outcome,progress:{evidence:[],passed:false,draft:false,warning:String(error)}};}
+  })}));
+}

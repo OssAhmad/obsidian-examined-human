@@ -8,7 +8,7 @@ import { closingPeriod, daysInPeriod, type Period } from './schedule.ts';
 import { compareValue, type Condition, type Predicate } from './conditions.ts';
 import { definitions, hasCommitmentSchema, type CommitmentDefinition } from './definitions.ts';
 import { captureInitialInheritance, updateStreak } from './streaks.ts';
-interface Evidence {
+export interface Evidence {
   predicate: Predicate;
   value: number;
   passed: boolean;
@@ -25,9 +25,9 @@ export interface CommitmentEvaluation {
   expectedDays: number;
   previousPassed?: boolean;
 }
-function rate(db: Database, unit: string, date: string, reference: string, closing: string): number {
+export function rate(db: Database, unit: string, date: string, reference: string, closing: string): number {
   const key = normalizeValuationUnit(unit);
-  if (key === reference)
+  if (key === normalizeValuationUnit(reference))
     return 1;
   // Prefer observation-date rates. A newly supplied closing-date observation
   // can explicitly fill missing coverage for this evaluation.
@@ -167,7 +167,7 @@ function inWindow(raw: string, window: {
   const minute = inputTimeMinutes(raw);
   return minute !== null && minute >= window.start && minute < window.end;
 }
-function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string): CommitmentEvaluation {
+export function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string): CommitmentEvaluation {
   const imported = new Set(queryRows(db, 'SELECT DISTINCT note_date FROM imported_notes WHERE note_date BETWEEN ? AND ?', [period.start, period.end]).map(r => String(r.note_date)));
   const ids = new Set(engagementScopeIds(db, def.scopes)), evidence: Evidence[] = [];
   function walk(node: Condition): boolean {

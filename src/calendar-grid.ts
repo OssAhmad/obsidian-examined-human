@@ -10,7 +10,8 @@ const HEADER_HEIGHT = 58;
 /** Shared fixed-range Calendar surface, independent of viewport/navigation. */
 export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: moment.Moment, rangeEnd: moment.Moment,
   eventsByDate: Map<string, CalendarEvent[]>, dayStates: Record<string, CalendarDayState>,
-  dayWidth: number, pxPerMinute: number, sessionColors: Record<string, string>, openDailyLog: (date: string) => Promise<void>): HTMLElement {
+  dayWidth: number, pxPerMinute: number, sessionColors: Record<string, string>, openDailyLog: (date: string) => Promise<void>,
+  reminders: Record<string,string[]> = {}): HTMLElement {
     const days: moment.Moment[] = [];
     for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, 'day'); day.add(1, 'day'))
       days.push(day.clone());
@@ -21,7 +22,7 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
     grid.style.setProperty('--examined-human-day-width', `${dayWidth}px`);
     grid.style.setProperty('--examined-human-px-per-minute', `${pxPerMinute}px`);
     grid.style.gridTemplateColumns = `${GUTTER_WIDTH}px repeat(${days.length}, ${dayWidth}px)`;
-    grid.style.gridTemplateRows = `${HEADER_HEIGHT}px ${1440 * pxPerMinute}px`;
+    grid.style.gridTemplateRows = `${Object.keys(reminders).length?HEADER_HEIGHT+40:HEADER_HEIGHT}px ${1440 * pxPerMinute}px`;
 
     const corner = grid.createDiv({ cls: 'examined-human-grid-corner' });
     corner.setText('Time');
@@ -37,7 +38,7 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
         cls: [
           'examined-human-day-header',
           `examined-human-day-header--${relation}`,
-          dayState?.overdue || dayState?.pendingReview ? 'examined-human-day-header--awaiting' : '',
+          dayState?.overdue ? 'examined-human-day-header--awaiting' : '',
         ].filter(Boolean).join(' '),
       });
       dayHeader.style.setProperty('--examined-human-grid-column', String(index + 2));
@@ -56,6 +57,8 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       dayHeader.createSpan({ cls: 'examined-human-day-weekday', text: day.format('ddd') });
       dayHeader.createSpan({ cls: 'examined-human-day-date', text: day.format('MMM D') });
       if (dayState?.pendingReview) dayHeader.createSpan({ cls: 'examined-human-day-pending', text: 'Unimported' });
+      const items=reminders[date]??[];
+      if(items.length) dayHeader.createSpan({cls:'eh-calendar-reminders',text:items.join(' · '),attr:{title:items.join('\n')}});
     }
 
     const hourGutter = grid.createDiv({ cls: 'examined-human-hour-gutter' });
@@ -72,7 +75,7 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
         cls: [
           'examined-human-day-column',
           `examined-human-day-column--${relation}`,
-          dayStates[date]?.overdue || dayStates[date]?.pendingReview ? 'examined-human-day-column--awaiting' : '',
+          dayStates[date]?.overdue ? 'examined-human-day-column--awaiting' : '',
         ].filter(Boolean).join(' '),
       });
       column.style.setProperty('--examined-human-grid-column', String(index + 2));
@@ -80,7 +83,7 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
 
       const events = eventsByDate.get(date) ?? [];
-      const visualPositions = events.some(event => event.planningSource === 'appointment')
+      const visualPositions = events.some(event => event.planningSource === 'appointment' || event.planningSource === 'commitment')
         ? null : layoutVisualStack(events, pxPerMinute);
       for (const positioned of layoutOverlappingEvents(events)) {
         const vertical = visualPositions?.get(positioned.event.id) ?? {

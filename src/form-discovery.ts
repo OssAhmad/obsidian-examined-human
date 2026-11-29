@@ -72,9 +72,9 @@ function formDates(kind: EhFormKind, formText: string): Pick<CachedEhForm, 'date
 }
 
 /** Extract every complete EH form from a single Markdown file. */
-export function formsInText(file: Pick<TFile, 'name' | 'path'>, sourceText: string): DiscoveredEhForm[] {
+export function formsInText(file: Pick<TFile, 'name' | 'path'>, sourceText: string, kinds?: readonly EhFormKind[]): DiscoveredEhForm[] {
   try {
-    return findAllEhForms(sourceText).map((form) => ({
+    return findAllEhForms(sourceText,kinds).map((form) => ({
       kind: form.kind,
       ...formDates(form.kind, form.text),
       fileName: file.name,
@@ -141,6 +141,7 @@ export async function discoverEhForms(
   mode: FormDiscoveryMode,
   journalFolder: string,
   existingCache: FormDiscoveryCache,
+  kinds?: readonly EhFormKind[],
 ): Promise<FormDiscoveryResult> {
   const candidates = app.vault.getMarkdownFiles().filter((file) => shouldDiscoverEhFormFile(
     discoveryStatus(app, file),
@@ -156,13 +157,13 @@ export async function discoverEhForms(
     const cached = existingCache.entries[file.path];
     if (cached && cached.mtime === file.stat.mtime && cached.size === file.stat.size) {
       entries[file.path] = cached;
-      forms.push(...restore(file, cached));
+      forms.push(...restore(file, cached).filter(form=>!kinds||kinds.includes(form.kind)));
       reusedFileCount += 1;
       continue;
     }
     let discovered: DiscoveredEhForm[];
     try {
-      discovered = formsInText(file, await app.vault.cachedRead(file));
+      discovered = formsInText(file, await app.vault.cachedRead(file),kinds);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(message.startsWith(`${file.path}:`) ? message : `${file.path}: ${message}`);

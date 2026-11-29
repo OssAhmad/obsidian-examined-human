@@ -8,6 +8,9 @@ export type Schedule = {
 } | {
   kind: 'weekdays';
   days: number[];
+} | {
+  kind: 'anniversary';
+  monthDay: string;
 };
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export function weekday(date: string): number { return new Date(date + 'T00:00:00Z').getUTCDay(); }
@@ -23,6 +26,12 @@ export function parseWeekday(raw: string): number {
 }
 export function parseSchedule(raw: string): Schedule {
   const value = raw.trim().toLowerCase();
+  const anniversary = /^yearly on (\d{2}-\d{2})$/.exec(value);
+  if (anniversary) {
+    // Leap-day anniversaries occur only in leap years; no invented substitute date.
+    requireIsoDate('2000-' + anniversary[1], 'Annual date');
+    return { kind: 'anniversary', monthDay: anniversary[1] };
+  }
   const kinds = ['once', 'daily', 'weekly', 'monthly', 'seasonal', 'yearly'] as const;
   const kind = kinds.find(candidate => candidate === value);
   if (kind)
@@ -32,7 +41,7 @@ export function parseSchedule(raw: string): Schedule {
     if (days.length)
       return { kind: 'weekdays', days };
   }
-  throw new Error('Use once, daily, every Mon, Wed, Fri, weekly, monthly, seasonal or yearly.');
+  throw new Error('Use once, daily, every Mon, Wed, Fri, weekly, monthly, seasonal, yearly or yearly on MM-DD.');
 }
 export function parseLifetime(raw: string): {
   start: string;
@@ -57,6 +66,8 @@ export function calendarPeriod(schedule: Schedule, date: string, first: number, 
     const end = lifetime.end ?? lifetime.start;
     return date >= lifetime.start && date <= end ? { start: lifetime.start, end } : null;
   }
+  if (schedule.kind === 'anniversary')
+    return date.slice(5) === schedule.monthDay ? { start: date, end: date } : null;
   if (schedule.kind === 'weekdays' && !schedule.days.includes(weekday(date)))
     return null;
   if (schedule.kind === 'daily' || schedule.kind === 'weekdays')

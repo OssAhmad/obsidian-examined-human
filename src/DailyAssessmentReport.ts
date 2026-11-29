@@ -14,6 +14,11 @@ import { layoutOverlappingEvents } from './overlap.ts';
 import { layoutVisualStack } from './visual-stack.ts';
 import { createSessionElement } from './session-element.ts';
 import { unresolvedReferencesFromErrors, type UnresolvedReference } from './unresolved-references.ts';
+import type { DailyEntryActions } from './daily-entry-ui.ts';
+import type { CommitmentEvaluation } from './commitments/evaluation.ts';
+import type { CommitmentRecord } from './read-models/commitment-progress.ts';
+import { renderOutcome } from './commitments/presentation.ts';
+import { hasManualCondition } from './commitments/definitions.ts';
 
 const DAY_PX_PER_MINUTE = 0.8;
 
@@ -45,6 +50,8 @@ export interface DailyAssessmentReport {
     valuationAmount: number | null;
   }>;
   exercises: DailyReportExercise[];
+  commitmentResults?: CommitmentEvaluation[];
+  commitmentRecords?: CommitmentRecord[];
 }
 
 export interface DailyAssessmentReportRenderOptions {
@@ -55,6 +62,7 @@ export interface DailyAssessmentReportRenderOptions {
   initialScrollHour: number;
   valuationLabel: string;
   onResolveReference?: (reference: UnresolvedReference) => void;
+  entryActions?: DailyEntryActions;
 }
 
 function numberFromRecord(record: Record<string, string | number | null>, key: string): number | null {
@@ -164,6 +172,7 @@ export function reportFromInspection(inspection: DailyInspection): DailyAssessme
     })),
     transactions: previewTransactions(inspection.preview.transactions),
     exercises: previewExercises(inspection.preview.exercises),
+    commitmentResults: inspection.commitmentResults,
   };
 }
 
@@ -268,7 +277,6 @@ function renderMetrics(container: HTMLElement, metrics: DailyMetricsRecord | nul
     ['Calories', metrics?.calories == null ? '—' : `${decimal(metrics.calories)} kcal`],
     ['Protein', metrics?.proteinG == null ? '—' : `${decimal(metrics.proteinG)} g`],
     ['Fasted', flag(metrics?.fasted ?? null)],
-    ['Dieted', flag(metrics?.dieted ?? null)],
     ['Studied', flag(metrics?.studied ?? null)],
     ['Worked', flag(metrics?.worked ?? null)],
     ['Exercised', flag(metrics?.exercised ?? null)],
@@ -289,8 +297,10 @@ function renderTimeline(
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Day timeline' });
+  const edit=options.entryActions;
+  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Stage session'}}).addEventListener('click',()=>edit.open('Sessions'));
   heading.createSpan({ text: `${events.length} session${events.length === 1 ? '' : 's'}`, cls: 'examined-human-daily-section-meta' });
-  if (events.length === 0) {
+  if (events.length === 0 && !edit) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No sessions are available for this date.' });
     return;
   }
@@ -300,6 +310,22 @@ function renderTimeline(
   grid.style.setProperty('--examined-human-px-per-minute', `${DAY_PX_PER_MINUTE}px`);
   const gutter = grid.createDiv({ cls: 'examined-human-daily-time-gutter' });
   const column = grid.createDiv({ cls: 'examined-human-day-column examined-human-daily-session-column' });
+  if(edit){
+    const minute=(event:PointerEvent)=>Math.max(0,Math.min(1440,Math.round((event.clientY-column.getBoundingClientRect().top)/DAY_PX_PER_MINUTE/5)*5));
+    let selection:{minute:number;x:number;y:number;pointer:string}|null=null;
+    column.addEventListener('pointerdown',event=>{
+      if((event.target as HTMLElement).closest('button'))return;
+      selection={minute:minute(event),x:event.clientX,y:event.clientY,pointer:event.pointerType};
+    });
+    column.addEventListener('pointercancel',()=>{selection=null;});
+    column.addEventListener('pointerup',event=>{
+      const start=selection;selection=null;if(!start||(event.target as HTMLElement).closest('button'))return;
+      const finish=minute(event);
+      if(start.pointer==='touch'&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>12)return;
+      if(Math.abs(finish-start.minute)>=10&&start.pointer!=='touch')edit.open('Sessions',{start:Math.min(start.minute,finish),end:Math.max(start.minute,finish)});
+      else edit.open('Sessions',{start:Math.min(1435,start.minute)});
+    });
+  }
   column.style.backgroundSize = `100% ${60 * DAY_PX_PER_MINUTE}px, 100% ${30 * DAY_PX_PER_MINUTE}px`;
   for (let hour = 0; hour < 24; hour += 1) {
     const label = gutter.createDiv({ cls: 'examined-human-hour-label', text: `${String(hour).padStart(2, '0')}:00` });
@@ -314,7 +340,11 @@ function renderTimeline(
     };
     column.appendChild(createSessionElement(
       app, positioned.event, positioned.column, positioned.columnCount, vertical,
-      DAY_PX_PER_MINUTE, options.sessionColors,
+      DAY_PX_PER_MINUTE, options.sessionColors,edit?(event)=>{
+        const ordinal=Number(/^inspection:(\d+)$/.exec(event.id)?.[1]);
+        if(Number.isSafeInteger(ordinal)&&ordinal>0)edit.open('Sessions',{ordinal});
+        else edit.open('Sessions',{choose:true});
+      }:undefined,
     ));
   }
   window.requestAnimationFrame(() => {
@@ -358,10 +388,11 @@ function renderTimeBreakdown(container: HTMLElement, events: CalendarEvent[], op
   render();
 }
 
-function renderFoods(container: HTMLElement, foods: DailyMealRecord[]): void {
+function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:DailyEntryActions): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Foods consumed' });
+  if(edit)for(const meal of ['Breakfast','Lunch','Dinner','Snacks'] as const)heading.createEl('button',{text:'＋ '+meal}).addEventListener('click',()=>edit.open(meal));
   heading.createSpan({ text: `${foods.length} row${foods.length === 1 ? '' : 's'}`, cls: 'examined-human-daily-section-meta' });
   if (foods.length === 0) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No foods recorded.' });
@@ -376,6 +407,8 @@ function renderFoods(container: HTMLElement, foods: DailyMealRecord[]): void {
   const body = table.createEl('tbody');
   for (const food of foods) {
     const row = body.createEl('tr');
+    const section=(['Breakfast','Lunch','Dinner','Snacks'] as const).find(name=>name.toLowerCase()===food.mealType?.toLowerCase());
+    if(edit&&section){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open(section,{name:food.food,amount:food.amountG??undefined}));}
     row.createEl('td', { text: food.mealType ?? '—' });
     row.createEl('td', { text: food.food });
     for (const value of [food.amountG, food.calories, food.proteinG, food.carbsG, food.fatG, food.saltG, food.fiberG, food.cholesterolMg]) {
@@ -397,10 +430,12 @@ function renderFinance(
   container: HTMLElement,
   transactions: DailyAssessmentReport['transactions'],
   valuationLabel: string,
+  edit?:DailyEntryActions,
 ): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Finance' });
+  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Stage transaction'}}).addEventListener('click',()=>edit.open('Transactions'));
   heading.createSpan({ text: `${transactions.length} transaction${transactions.length === 1 ? '' : 's'}`, cls: 'examined-human-daily-section-meta' });
   if (transactions.length === 0) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No transactions recorded.' });
@@ -413,6 +448,7 @@ function renderFinance(
   const body = table.createEl('tbody');
   for (const transaction of transactions) {
     const row = body.createEl('tr');
+    if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Transactions',{ordinal:transaction.id}));}
     row.createEl('td', { text: transaction.accountName });
     row.createEl('td', { text: decimal(transaction.amount) });
     row.createEl('td', { text: transaction.currency });
@@ -438,10 +474,11 @@ function renderFinance(
   net.createEl('th', { text: missing ? '%$% error' : `${decimal(netAmount)} ${valuationLabel}`, attr: { colspan: '3' } });
 }
 
-function renderExercises(container: HTMLElement, exercises: DailyReportExercise[]): void {
+function renderExercises(container: HTMLElement, exercises: DailyReportExercise[],edit?:DailyEntryActions): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Exercise details' });
+  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Stage exercise'}}).addEventListener('click',()=>edit.open('Exercise Details'));
   heading.createSpan({ text: String(exercises.length), cls: 'examined-human-daily-section-meta' });
   if (exercises.length === 0) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No exercise details recorded.' });
@@ -451,6 +488,7 @@ function renderExercises(container: HTMLElement, exercises: DailyReportExercise[
   for (const exercise of exercises) {
     const card = grid.createDiv({ cls: 'examined-human-daily-exercise-card' });
     card.createEl('h4', { text: exercise.name });
+    if(edit)card.createEl('button',{text:'Edit sets / delete'}).addEventListener('click',()=>edit.open('Exercise Details',{name:exercise.name}));
     if (exercise.category) card.createDiv({ cls: 'examined-human-exercise-category', text: exercise.category });
     if (exercise.sets.length > 0) {
       const table = card.createEl('table', { cls: 'examined-human-exercise-table' });
@@ -495,9 +533,10 @@ export function renderDailyAssessmentReport(
   report: DailyAssessmentReport,
   options: DailyAssessmentReportRenderOptions,
 ): boolean {
-  if (report.errors.length > 0) {
+  const blockers=report.errors.length>0;
+  if (blockers) {
     renderBlockers(container, report, options);
-    return false;
+    if(!options.entryActions)return false;
   }
   renderMessages(container, 'Assessment warnings', report.warnings, 'is-warning');
   renderMetrics(container, report.metrics);
@@ -510,16 +549,53 @@ export function renderDailyAssessmentReport(
   const details = columns.createDiv({ cls: 'examined-human-daily-report-details' });
   renderTimeBreakdown(details, report.events, options);
   const fullWidth = reportLayout.createDiv({ cls: 'examined-human-daily-report-full-width' });
-  renderFoods(fullWidth, report.foods);
-  renderFinance(fullWidth, report.transactions, options.valuationLabel);
-  renderExercises(fullWidth, report.exercises);
-  if (report.health) {
+  const edit=options.entryActions;
+  renderFoods(fullWidth, report.foods,edit);
+  renderFinance(fullWidth, report.transactions, options.valuationLabel,edit);
+  renderExercises(fullWidth, report.exercises,edit);
+  if (report.health||edit) {
     const panel = fullWidth.createEl('section', { cls: 'examined-human-daily-panel' });
     panel.createEl('h3', { text: 'Medication and symptoms' });
-    panel.createEl('p', { text: `Medication: ${report.health.medicationState}; Symptoms: ${report.health.symptomsState}` });
-    for (const i of report.health.intakes) panel.createEl('p', { text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });
-    for (const s of report.health.occurrences) panel.createEl('p', { text: `${s.time} | ${s.name} | ${s.notes}` });
+    if(edit)for(const name of ['Medication','Symptoms'] as const)panel.createEl('button',{text:'＋ '+name}).addEventListener('click',()=>edit.open(name));
+    if(report.health){
+      panel.createEl('p', { text: `Medication: ${report.health.medicationState}; Symptoms: ${report.health.symptomsState}` });
+      for (const i of report.health.intakes){const row=panel.createEl('p', { text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Medication',{name:i.name}));}}
+      for (const s of report.health.occurrences){const row=panel.createEl('p', { text: `${s.time} | ${s.name} | ${s.notes}` });if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Symptoms',{name:s.name}));}}
+    }
+  }
+  if(report.commitmentResults?.length||report.commitmentRecords?.length){
+    const panel=fullWidth.createEl('section',{cls:'examined-human-daily-panel'});
+    panel.createEl('h3',{text:report.commitmentResults?'Commitment import evaluations':'Commitments'});
+    const results=report.commitmentResults??[];
+    const groups=[{label:'Daily and date-specific closing results',items:results.filter(r=>r.period.start===r.period.end)},
+      {label:'Longer-period closing results',items:results.filter(r=>r.period.start!==r.period.end)}];
+    for(const group of groups){
+      if(!group.items.length)continue;
+      panel.createEl('h4',{text:group.label});
+      for(const result of group.items){
+      const row=panel.createDiv({cls:`eh-commitment-row is-${result.passed?'passed':'failed'}`});
+      row.createEl('strong',{text:`${result.passed?'✓':'✕'} ${result.name} · ${result.period.start}–${result.period.end}`});
+      if(result.previousPassed!==undefined)row.createDiv({text:`Previous: ${result.previousPassed?'passed':'failed'} → Proposed: ${result.passed?'passed':'failed'}`});
+      row.createDiv({cls:'eh-commitment-muted',text:`${result.importedDays}/${result.expectedDays} imported days`});
+      for(const e of result.evidence){const p=e.predicate;const display=(value:number)=>p.kind==='duration'?formatMinutesAsClock(value):String(value);
+        row.createDiv({text:`${p.kind}: ${display(e.value)}${'target' in p?' / '+p.compare+' '+display(p.target):''}`});}
+      const definition=report.commitmentRecords?.find(record=>record.id===result.commitmentId);
+      if(edit&&definition&&report.date>=definition.start&&hasManualCondition(definition.condition))
+        row.createEl('button',{text:'Record or edit manual confirmation'}).addEventListener('click',()=>edit.manual(definition.id,definition.name));
+      }
+    }
+    for(const record of report.commitmentRecords??[])for(const outcome of record.outcomes){
+      if(report.imported&&outcome.end!==report.date)continue;
+      if(results.some(r=>r.commitmentId===record.id&&r.period.end===outcome.end))continue;
+      renderOutcome(panel,record,outcome,{onManual:edit&&report.date>=record.start&&hasManualCondition(record.condition)&&!report.imported?()=>edit.manual(record.id,record.name):undefined});
+    }
+  }
+  if(edit){
+    const details=fullWidth.createEl('details',{cls:'examined-human-daily-panel'});
+    details.createEl('summary',{text:'Inspect or repair staged source rows'});
+    for(const section of ['Sessions','Breakfast','Lunch','Dinner','Snacks','Transactions','Exercise Details','Medication','Symptoms','Commitments'] as const)
+      details.createEl('button',{text:section}).addEventListener('click',()=>edit.open(section,{choose:true}));
   }
   renderNotes(fullWidth, report);
-  return true;
+  return !blockers;
 }

@@ -6,6 +6,7 @@ import type { LoggerService } from './logger/service.ts';
 import type { ExaminedHumanSettings } from './settings.ts';
 import type { ReadingServices } from './refresh/reading-view.ts';
 import type { DashboardViewType } from './dashboard-navigation.ts';
+import type { AnalysisQuery, AnalysisResult } from './analytics/types.ts';
 
 /**
  * Stable service boundary supplied to views and staging workflows.
@@ -25,6 +26,7 @@ export interface ExaminedHumanPluginServices extends ReadingServices {
   discoverFormsWithNotice(): Promise<void>;
   syncTodayPlanningFromDailyForm(): Promise<void>;
   openDailyLog(date: string): Promise<void>;
+  runAnalysis(query: AnalysisQuery): Promise<AnalysisResult>;
   markImportedEhFormFileIfComplete(file: TFile): Promise<boolean>;
   removeImportedFormAfterImport(
     file: TFile,
@@ -38,7 +40,7 @@ export type DashboardServices = Pick<
   'database' | 'logger' | 'refreshViews' | 'saveSettings' | 'settings' | 'watchSourceUpdates'
 >;
 
-export type DashboardNavigationServices = DashboardServices & Pick<ExaminedHumanPluginServices, 'knownForms'> & {
+export type DashboardNavigationServices = DashboardServices & Pick<ExaminedHumanPluginServices, 'knownForms'|'openDailyLog'|'runAnalysis'|'app'|'discoverFormsWithNotice'> & {
   openDashboard(type: DashboardViewType, newTab?: boolean): Promise<void>;
 };
 

@@ -63,18 +63,18 @@ test('partial Daily review uses valid rows and leaves strict inspection and impo
   } finally { db.close(); }
 });
 
-test('Calendar keeps overdue valid rows and preserves future policy and imported-date precedence', () => {
+test('Calendar keeps overdue and future valid staged rows with imported-date precedence', () => {
   const db = fixture();
   try {
     const future = '2026-11-16';
     const pending = new Map([[date, daily()], [future, daily(future)]]);
     const read = () => querySessions(db, date, future, today, true, pending);
-    assert.deepEqual(read().events.map(row => [row.date, row.durationMinutes, row.pendingReview]), [[date, 480, true]]);
+    assert.deepEqual(read().events.map(row => [row.date, row.durationMinutes, row.pendingReview]), [[date, 480, true],[future,480,true]]);
     assert.equal(read().dayStates[date].overdue, true);
     db.run("INSERT INTO imported_notes (note_date, file_name, file_path) VALUES (?, 'day.md', 'day.md')", [date]);
-    assert.equal(read().events.length, 0, 'an imported date with zero sessions stays empty');
+    assert.deepEqual(read().events.map(row=>row.date),[future], 'an imported date with zero sessions stays empty');
     db.run("INSERT INTO sessions (engagement_id,date,start_time,end_time,duration_minutes) VALUES (1,?, '10:00','11:00',60)", [date]);
-    assert.deepEqual(read().events.map(row => [row.durationMinutes, row.sourceKind]), [[60, 'actual']]);
+    assert.deepEqual(read().events.map(row => [row.durationMinutes, row.sourceKind]), [[60, 'actual'],[480,'planned']]);
   } finally { db.close(); }
 });
 

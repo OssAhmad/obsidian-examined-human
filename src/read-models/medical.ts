@@ -26,20 +26,36 @@ export interface MedicalDashboardItem {
   key: string; kind: 'report'; reportId: number;
   date: string; title: string; sourcePath: string;
 }
-export function queryMedicalDashboardPage(db: Database, page: number) {
+export function queryMedicalDashboardPage(db: Database, page: number, from?: string | null, through?: string) {
   if (!hasMedicalSchema(db)) return { needsMigration: true, total: 0, items: [] as MedicalDashboardItem[] };
   const sources = `SELECT 'report:' || r.id AS key, 'report' AS kind, r.id AS report_id,
       COALESCE(i.reported, i.performed, NULLIF(r.report_timestamp, ''), '') AS date,
       COALESCE(r.title, 'Medical report') AS title, i.source_file_path AS path
     FROM medical_report_imports i JOIN reports r ON r.id=i.report_id
 `;
-  const total = Number(queryRows(db, `SELECT COUNT(*) AS n FROM (${sources})`)[0].n);
+  const predicate = 'WHERE (? IS NULL OR substr(date,1,10)>=?) AND (? IS NULL OR substr(date,1,10)<=?)';
+  const params=[from??null,from??null,through??null,through??null];
+  const total = Number(queryRows(db, `SELECT COUNT(*) AS n FROM (${sources}) ${predicate}`, params)[0].n);
   const offset = Math.max(0, Math.floor(page)) * 50;
-  const items = queryRows(db, `SELECT * FROM (${sources}) ORDER BY date DESC, kind, key LIMIT 50 OFFSET ?`, [offset]).map(r => ({
+  const items = queryRows(db, `SELECT * FROM (${sources}) ${predicate} ORDER BY date DESC, kind, key LIMIT 50 OFFSET ?`, [...params,offset]).map(r => ({
     key: String(r.key), kind: 'report' as const, reportId: Number(r.report_id),
     date: String(r.date), title: String(r.title), sourcePath: String(r.path),
   }));
   return { needsMigration: false, total, items };
+}
+/** Counts of recorded observations, not recommendations or inferred adherence. */
+export function queryHealthObservations(db: Database, from: string | null, through: string) {
+  if (!hasMedicalSchema(db)) return null;
+  const params=[from,from,through];
+  const predicate='WHERE (? IS NULL OR e.date>=?) AND e.date<=?';
+  const medication=queryRows(db,`SELECT m.name,COUNT(*) AS count FROM medication_intakes e JOIN medications m ON m.id=e.medication_id
+    ${predicate} GROUP BY m.id ORDER BY count DESC,m.name`,params);
+  const symptoms=queryRows(db,`SELECT s.name,COUNT(*) AS count FROM symptom_entries e JOIN symptoms s ON s.id=e.symptom_id
+    ${predicate} GROUP BY s.id ORDER BY count DESC,s.name`,params);
+  const days=Number(queryRows(db,`SELECT COUNT(*) AS n FROM daily_health e ${predicate} AND
+    (medication_state<>'unrecorded' OR symptoms_state<>'unrecorded')`,params)[0].n);
+  const map=(rows:typeof medication)=>rows.map(r=>({name:String(r.name),count:Number(r.count)}));
+  return {days,medication:map(medication),symptoms:map(symptoms)};
 }
 export type HealthCatalogKind = 'measurement' | 'procedure' | 'medication' | 'symptom';
 export interface HealthCatalogEntry {

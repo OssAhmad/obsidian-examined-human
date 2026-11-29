@@ -3,6 +3,8 @@ import type { DailyInspection } from './logger/daily-note.ts';
 import { renderDailyAssessmentReport, reportFromInspection } from './DailyAssessmentReport.ts';
 import type { UnresolvedReference } from './unresolved-references.ts';
 import { renderDailyReplacementWarning } from './DailyReplacementWarning.ts';
+import type { DailyEntryActions } from './daily-entry-ui.ts';
+import type { CommitmentRecord } from './read-models/commitment-progress.ts';
 
 export interface DailyImportConfirmationOptions {
   title: string;
@@ -16,6 +18,8 @@ export interface DailyImportConfirmationOptions {
   canConfirm?: boolean;
   blockedReason?: string;
   onResolveReference?: (reference: UnresolvedReference) => void;
+  entryActions?:DailyEntryActions;
+  commitmentRecords?:CommitmentRecord[];
 }
 
 export function confirmDailyImport(app: App, options: DailyImportConfirmationOptions): Promise<boolean> {
@@ -42,11 +46,18 @@ class DailyImportConfirmationModal extends Modal {
     const replacement = this.options.inspection.replacement;
     if (replacement) renderDailyReplacementWarning(this.contentEl, replacement);
     const report = reportFromInspection(this.options.inspection);
+    report.commitmentRecords=this.options.commitmentRecords;
+    const edit=this.options.entryActions;
     const rendered = renderDailyAssessmentReport(this.app, this.contentEl, report, {
       dayColumnWidth: this.options.dayColumnWidth,
       sessionColors: this.options.sessionColors,
       initialScrollHour: this.options.initialScrollHour,
       valuationLabel: this.options.valuationLabel,
+      entryActions:edit?{
+        open:(section,options)=>{this.finish(false);edit.open(section,options);},
+        manual:(id,name)=>{this.finish(false);edit.manual(id,name);},
+        create:()=>{this.finish(false);edit.create();},
+      }:undefined,
       onResolveReference: this.options.onResolveReference
         ? (reference) => {
           this.finish(false);

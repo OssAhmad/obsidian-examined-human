@@ -18,12 +18,13 @@ export function createSessionElement(
   vertical: VisualEventPosition,
   pxPerMinute: number,
   sessionColors: Record<string, string>,
+  onSelect?: (event: CalendarEvent) => void,
 ): HTMLElement {
   const element = createEl('button');
   element.className = [
     'examined-human-event',
     event.dataWarning ? 'examined-human-event--warning' : '',
-    event.pendingReview ? 'examined-human-event--pending-review' : '',
+    event.planningSource === 'commitment' ? 'examined-human-event--projection' : '',
     event.planningSource === 'appointment' ? 'examined-human-event--appointment' : '',
     vertical.stacked ? 'examined-human-event--stacked' : '',
   ].filter(Boolean).join(' ');
@@ -32,8 +33,9 @@ export function createSessionElement(
   element.style.height = `${vertical.durationMinutes * pxPerMinute}px`;
   element.style.left = `calc(${overlapColumn * 100 / overlapCount}% + 2px)`;
   element.style.width = `calc(${100 / overlapCount}% - 4px)`;
-  element.style.setProperty('--examined-human-event-color', colorForSession(event, sessionColors));
-  const plannedSourceLabel = event.planningSource === 'appointment' ? 'appointment'
+  element.style.setProperty('--examined-human-event-color', event.projectionColor || colorForSession(event, sessionColors));
+  const plannedSourceLabel = event.planningSource === 'commitment' ? 'virtual commitment projection'
+    : event.planningSource === 'appointment' ? 'appointment'
     : event.pendingReview ? 'unimported Daily Form session' : event.planningSource === 'weekly-plan'
     ? 'imported weekly plan session'
     : 'planned journal session';
@@ -54,7 +56,8 @@ export function createSessionElement(
     `${formatTimeOfDay(event.startMinutes)}–${formatTimeOfDay(event.endMinutes)} · ${formatMinutesAsClock(event.durationMinutes)}`,
   ];
   if (event.sourceKind === 'planned') {
-    tooltipLines.push(event.planningSource === 'appointment' ? 'Source: engagement appointment'
+    tooltipLines.push(event.planningSource === 'commitment' ? 'Source: virtual commitment projection (not a session)'
+      : event.planningSource === 'appointment' ? 'Source: engagement appointment'
       : event.pendingReview ? 'Source: unimported Daily Form'
       : event.planningSource === 'weekly-plan' ? 'Source: imported Weekly Form' : 'Source: planned journal note');
   }
@@ -79,6 +82,6 @@ export function createSessionElement(
   if (footerText && shouldShowSessionTypeFooter(renderedHeightPx, vertical.stacked)) {
     element.createSpan({ cls: 'examined-human-event-type', text: footerText });
   }
-  element.addEventListener('click', () => new SessionDetailsModal(app, event).open());
+  element.addEventListener('click', () => onSelect ? onSelect(event) : new SessionDetailsModal(app, event).open());
   return element;
 }

@@ -52,6 +52,8 @@ export function moment(value) {
     isValid: () => Number.isFinite(date.getTime()),
     year: () => date.getUTCFullYear(),
     month: () => date.getUTCMonth(),
+      hours: () => date.getUTCHours(),
+      minutes: () => date.getUTCMinutes(),
   };
   return result;
 }

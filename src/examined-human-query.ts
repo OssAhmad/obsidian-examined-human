@@ -12,6 +12,8 @@ import type {
 } from './events.ts';
 import { parseDatabaseTime, titleForEngagement } from './events.ts';
 import { normalizeValuationUnit } from './domain/valuation.ts';
+import { hasEngagementHierarchy, engagementScopeIds } from './domain/engagement-hierarchy.ts';
+import { addIsoDays } from './domain/date.ts';
 import { engagementNetFlow } from './read-models/engagement-net-flow.ts';
 import {
   eventSignal,
@@ -649,7 +651,7 @@ export function queryEngagementDashboard(
   requestedEngagementId: number | null,
   startDate: string | null,
   endDate: string,
-  options: { referenceUnit?: string; allTime?: boolean } = {},
+  options: { referenceUnit?: string; allTime?: boolean; recursive?: boolean } = {},
 ): EngagementDashboardQueryResult {
   validateSchema(db);
   validateEngagementDashboardSchema(db);
@@ -663,6 +665,7 @@ export function queryEngagementDashboard(
            e.target_date,
            e.completion_date,
            e.notes,
+           ${hasEngagementHierarchy(db)?"e.parent_id,e.color,e.emoji,e.linked_note_path,":""}
            COUNT(s.id) AS session_count,
            COALESCE(SUM(CASE
              WHEN s.duration_minutes IS NOT NULL AND s.duration_minutes >= 0 THEN s.duration_minutes
@@ -725,6 +728,7 @@ export function queryEngagementDashboard(
     firstSessionDate: nullableText(row.first_session_date),
     lastSessionDate: nullableText(row.last_session_date),
     milestoneCount: Number(row.milestone_count ?? 0),
+    ...(hasEngagementHierarchy(db)?{parentId:row.parent_id==null?null:Number(row.parent_id),color:nullableText(row.color),emoji:nullableText(row.emoji),linkedNotePath:nullableText(row.linked_note_path)}:{}),
   }));
   const selectedEngagement = engagements.find((engagement) => engagement.id === requestedEngagementId)
     ?? engagements[0]
@@ -763,6 +767,8 @@ export function queryEngagementDashboard(
   }
 
   const engagementId = selectedEngagement.id;
+  const scopeIds=options.recursive ? engagementScopeIds(db,[{id:engagementId,recursive:true}]) : [engagementId];
+  const placeholders=scopeIds.map(()=>"?").join(",");
   const dailyActivity = rows(db, `
     SELECT s.date,
            COUNT(*) AS session_count,
@@ -771,12 +777,12 @@ export function queryEngagementDashboard(
              ELSE 0
            END), 0) AS total_minutes
     FROM sessions AS s
-    WHERE s.engagement_id = ?
+    WHERE s.engagement_id IN (${placeholders})
       AND (? IS NULL OR s.date >= ?)
       AND s.date <= ?
     GROUP BY s.date
     ORDER BY s.date
-  `, [engagementId, startDate, startDate, endDate]).map((row): EngagementActivityRecord => ({
+  `, [...scopeIds, startDate, startDate, endDate]).map((row): EngagementActivityRecord => ({
     date: String(row.date),
     sessionCount: Number(row.session_count ?? 0),
     totalMinutes: Number(row.total_minutes ?? 0),
@@ -791,12 +797,12 @@ export function queryEngagementDashboard(
            END), 0) AS total_minutes
     FROM sessions AS s
     JOIN session_types AS st ON st.id = s.session_type_id
-    WHERE s.engagement_id = ?
+    WHERE s.engagement_id IN (${placeholders})
       AND (? IS NULL OR s.date >= ?)
       AND s.date <= ?
     GROUP BY st.id, st.code
     ORDER BY total_minutes DESC, st.code COLLATE NOCASE
-  `, [engagementId, startDate, startDate, endDate]).map((row): EngagementSessionTypeRecord => ({
+  `, [...scopeIds, startDate, startDate, endDate]).map((row): EngagementSessionTypeRecord => ({
     sessionType: nullableText(row.session_type) ?? '',
     sessionCount: Number(row.session_count ?? 0),
     totalMinutes: Number(row.total_minutes ?? 0),
@@ -820,9 +826,9 @@ export function queryEngagementDashboard(
     FROM engagement_milestones AS milestone
     LEFT JOIN sessions AS owner ON owner.id = milestone.session_id
     LEFT JOIN engagement_measurements AS measurement ON measurement.milestone_id = milestone.id
-    WHERE milestone.engagement_id = ?
+    WHERE milestone.engagement_id IN (${placeholders})
     ORDER BY COALESCE(milestone.date, owner.date) DESC, milestone.id DESC, measurement.id
-  `, [engagementId]);
+  `, scopeIds);
   const milestoneMap = new Map<number, EngagementMilestoneRecord>();
   for (const row of milestoneRows) {
     const milestoneId = Number(row.id);
@@ -861,12 +867,12 @@ export function queryEngagementDashboard(
            COALESCE(SUM(transaction_row.amount), 0) AS net
     FROM transactions AS transaction_row
     JOIN accounts AS account ON account.id = transaction_row.account_id
-    WHERE TRIM(CAST(transaction_row.category AS TEXT)) = CAST(? AS TEXT)
+    WHERE TRIM(CAST(transaction_row.category AS TEXT)) IN (${scopeIds.map(()=> "CAST(? AS TEXT)").join(",")})
       AND (? IS NULL OR transaction_row.date >= ?)
       AND transaction_row.date <= ?
     GROUP BY COALESCE(NULLIF(TRIM(account.currency), ''), 'Unspecified')
     ORDER BY currency COLLATE NOCASE
-  `, [engagementId, startDate, startDate, endDate]).map((row): EngagementTransactionTotalRecord => ({
+  `, [...scopeIds, startDate, startDate, endDate]).map((row): EngagementTransactionTotalRecord => ({
     currency: String(row.currency),
     transactionCount: Number(row.transaction_count ?? 0),
     inflow: Number(row.inflow ?? 0),
@@ -884,11 +890,11 @@ export function queryEngagementDashboard(
            transaction_row.description
     FROM transactions AS transaction_row
     JOIN accounts AS account ON account.id = transaction_row.account_id
-    WHERE TRIM(CAST(transaction_row.category AS TEXT)) = CAST(? AS TEXT)
+    WHERE TRIM(CAST(transaction_row.category AS TEXT)) IN (${scopeIds.map(()=> "CAST(? AS TEXT)").join(",")})
       AND (? IS NULL OR transaction_row.date >= ?)
       AND transaction_row.date <= ?
     ORDER BY transaction_row.date DESC, transaction_row.id DESC
-  `, [engagementId, startDate, startDate, endDate]).map((row): EngagementTransactionRecord => ({
+  `, [...scopeIds, startDate, startDate, endDate]).map((row): EngagementTransactionRecord => ({
     id: Number(row.id),
     date: String(row.date),
     amount: Number(row.amount),
@@ -904,15 +910,18 @@ export function queryEngagementDashboard(
            s.end_time,
            s.duration_minutes,
            st.code AS session_type,
-           s.notes
+           s.notes,
+           e.name AS engagement_name
     FROM sessions AS s
+    JOIN engagements AS e ON e.id=s.engagement_id
     LEFT JOIN session_types AS st ON st.id = s.session_type_id
-    WHERE s.engagement_id = ?
+    WHERE s.engagement_id IN (${placeholders})
       AND (? IS NULL OR s.date >= ?)
       AND s.date <= ?
     ORDER BY s.date, s.start_time, s.id
-  `, [engagementId, startDate, startDate, endDate]).map((row): EngagementRecentSessionRecord => ({
+  `, [...scopeIds, startDate, startDate, endDate]).map((row): EngagementRecentSessionRecord => ({
     id: Number(row.id),
+    ...(options.recursive?{engagementName:String(row.engagement_name)}:{}),
     date: String(row.date),
     startTime: nullableText(row.start_time),
     endTime: nullableText(row.end_time),
@@ -921,12 +930,39 @@ export function queryEngagementDashboard(
     notes: nullableText(row.notes),
   }));
 
+  const historyFrom=addIsoDays(endDate,-384);
+  const intervals=rows(db,`SELECT date,start_time,end_time,duration_minutes FROM sessions
+    WHERE engagement_id IN (${placeholders}) AND date BETWEEN ? AND ? ORDER BY date,start_time`,[...scopeIds,historyFrom,endDate]);
+  const historyMap=new Map<string,{date:string;sessionCount:number;totalMinutes:number;right:number}>();
+  for(const row of intervals){
+    const date=String(row.date),day=historyMap.get(date)??{date,sessionCount:0,totalMinutes:0,right:0};
+    day.sessionCount++;
+    const start=parseDatabaseTime(String(row.start_time??'')),finish=parseDatabaseTime(String(row.end_time??''));
+    if(options.recursive&&start!=null&&finish!=null&&finish>start){day.totalMinutes+=Math.max(0,finish-Math.max(day.right,start));day.right=Math.max(day.right,finish);}
+    else if(!options.recursive)day.totalMinutes+=Math.max(0,Number(row.duration_minutes??0));
+    historyMap.set(date,day);
+  }
+  if(options.recursive){
+    const grouped=new Map<string,{right:number;minutes:number}>();
+    for(const session of sessions){
+      const day=grouped.get(session.date)??{right:0,minutes:0};
+      const start=parseDatabaseTime(session.startTime??''),finish=parseDatabaseTime(session.endTime??'');
+      if(start!=null&&finish!=null&&finish>start){day.minutes+=Math.max(0,finish-Math.max(day.right,start));day.right=Math.max(day.right,finish);}
+      grouped.set(session.date,day);
+    }
+    for(const day of dailyActivity)day.totalMinutes=grouped.get(day.date)?.minutes??0;
+    selectedEngagement.totalMinutes=dailyActivity.reduce((sum,day)=>sum+day.totalMinutes,0);
+    selectedEngagement.sessionCount=sessions.length;
+  }
+  const heatmapActivity=[...historyMap.values()].map(({date,sessionCount,totalMinutes})=>({date,sessionCount,totalMinutes}));
+  const heatmapByDate=new Map([...dailyActivity,...heatmapActivity].map(day=>[day.date,day]));
   return {
     startDate,
     endDate,
     engagements,
     selectedEngagement,
     dailyActivity,
+    heatmapActivity:[...heatmapByDate.values()].sort((a,b)=>a.date.localeCompare(b.date)),
     sessionTypes,
     milestones: [...milestoneMap.values()],
     transactionTotals,
@@ -1114,7 +1150,7 @@ export function queryFinancialDashboard(
     };
   });
 
-  const activePlanRow = rows(db, `
+  const activePlanRow = valuationOptions.includeLegacyBudget===false?undefined:rows(db, `
     SELECT id, period_start, period_end, source_file_name, source_file_path, source_checksum
     FROM budget_plans
     WHERE period_start <= ? AND period_end >= ?
@@ -1435,7 +1471,7 @@ export function querySessions(
   if (includePlanning) {
     const storedDates = new Set(sourceRows.map(row => String(row.date)));
     for (const [date, text] of pendingSources ?? []) {
-      if (date < startDate || date > endDate || date > todayDate || importedDates.has(date)) continue;
+      if (date < startDate || date > endDate || importedDates.has(date)) continue;
       if (!storedDates.has(date) && text != null) events.push(...reviewDailySessions(db, date, text));
       if (!storedDates.has(date)) dayStates[date] = {
         source: 'planned', lifecycleState: 'pending-review', overdue: date < todayDate,

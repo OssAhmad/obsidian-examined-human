@@ -57,12 +57,13 @@ export function findEhForm(sourceText: string, kind: EhFormKind): EhFormBlock | 
   return blockFromHeading(sourceText, kind, heading);
 }
 
-export function findAllEhForms(sourceText: string): EhFormBlock[] {
+export function findAllEhForms(sourceText: string, kinds?: readonly EhFormKind[]): EhFormBlock[] {
   const forms: EhFormBlock[] = [];
   ANY_FORM_HEADING.lastIndex = 0;
   let heading: RegExpExecArray | null;
   while ((heading = ANY_FORM_HEADING.exec(sourceText)) != null) {
     const kind = heading[1].toLowerCase() as EhFormKind;
+    if(kinds&&!kinds.includes(kind))continue;
     const form = blockFromHeading(sourceText, kind, heading);
     forms.push(form);
     ANY_FORM_HEADING.lastIndex = form.endEnd;

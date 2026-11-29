@@ -4,6 +4,7 @@ import type { FormDiscoveryCache, FormDiscoveryMode } from './form-discovery.ts'
 import { DEFAULT_JOURNAL_FOLDER, normalizeJournalFolder } from './journal-folder.ts';
 import { confirmWeeklyAction } from './WeeklyActionConfirmationModal.ts';
 import type ExaminedHumanPlugin from './main.ts';
+import { SidebarConfigurationModal } from './sidebar/config-modal.ts';
 import { ReleaseNotesModal } from './ReleaseNotesModal.ts';
 
 export interface ExaminedHumanSettings {
@@ -16,6 +17,9 @@ export interface ExaminedHumanSettings {
   minimumProteinG: number;
   sleepDayBoundaryHour: number;
   firstDayOfWeek: number;
+  projectionStartHour: number;
+  projectionEndHour: number;
+  sidebarConfiguration: string;
   backupRetentionLimit: number;
   dismissedWarningKeys: string[];
   initialScrollHour: number;
@@ -37,10 +41,13 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   formDiscoveryMode: 'tagged-vault',
   formDiscoveryCache: { version: 1, entries: {} },
   mealCalorieLimitKcal: 0,
-  dailyCalorieLimitKcal: 1850,
+  dailyCalorieLimitKcal: 0,
   minimumProteinG: 0,
   sleepDayBoundaryHour: 21,
   firstDayOfWeek: 1,
+  projectionStartHour: 7,
+  projectionEndHour: 22,
+  sidebarConfiguration: '',
   backupRetentionLimit: 0,
   dismissedWarningKeys: [],
   initialScrollHour: 7,
@@ -121,10 +128,6 @@ function wholeNumber(minimum: number, maximum?: number): (value: number) => stri
   };
 }
 
-function nonNegativeNumber(value: number): string | void {
-  if (!Number.isFinite(value) || value < 0) return 'Enter zero or a positive number.';
-}
-
 function scalarString(value: unknown, fallback = ''): string {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
     ? String(value)
@@ -194,6 +197,12 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           definition('first-day-of-week','First day of week','Default for new weekly commitments and week navigation. Existing commitments retain their own setting.',{
             control:{type:'dropdown',key:'firstDayOfWeek',defaultValue:'1',options:{'1':'Monday','2':'Tuesday','3':'Wednesday','4':'Thursday','5':'Friday','6':'Saturday','0':'Sunday'}},
           }),
+          definition('projection-start','Earliest projected start','Automatic commitment blocks will start no earlier than this hour.',{
+            control:{type:'number',key:'projectionStartHour',min:0,max:23,step:1,validate:wholeNumber(0,23)},
+          }),
+          definition('projection-end','Latest projected end','Automatic commitment blocks end by this hour; 24 means midnight.',{
+            control:{type:'number',key:'projectionEndHour',min:1,max:24,step:1,validate:wholeNumber(1,24)},
+          }),
           definition(
             'backup-retention-limit',
             'Backup retention limit',
@@ -238,18 +247,11 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
             'After a successful Daily import, remove the exact validated Daily Form block from its source note. Note cleanup has no separate backup.',
             { control: { type: 'toggle', key: 'removeFormAfterDailyImport' } },
           ),
-          definition(
-            'remove-weekly-form-after-import',
-            'Remove Weekly Form after import',
-            'After a successful Weekly import, remove the exact validated Weekly Form block from its source note. Note cleanup has no separate backup.',
-            { control: { type: 'toggle', key: 'removeFormAfterWeeklyImport' } },
-          ),
-          definition(
-            'remove-budget-form-after-import',
-            'Remove Budget Form after import',
-            'After a successful Budget import, remove the exact validated Budget Form block from its source note. Note cleanup has no separate backup.',
-            { control: { type: 'toggle', key: 'removeFormAfterBudgetImport' } },
-          ),
+        ]),
+        group('sidebar-configuration','Sidebar','Customize the sidebar only if you want advanced controls.',[
+          definition('configure-sidebar','Configure sidebar (YAML)','Validate, preview, reset or copy the sidebar configuration.',{
+            action:()=>new SidebarConfigurationModal(this.app,this.plugin).open(),
+          }),
         ]),
         group('general-tools', 'Tools and maintenance', 'Open administrative tools and maintain the official database schema.', [
           definition('medical-dashboard', 'Open Medical Dashboard', 'Browse imported EH Medical Forms.',
@@ -270,29 +272,11 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           ),
         ]),
       ]),
-      page('nutrition', 'Nutrition', 'Configure automatic daily nutrition evaluation.', [
-        definition(
-          'meal-calorie-limit',
-          'Meal calorie limit',
-          'Calories above this limit make Breakfast, Lunch, or Dinner leisure. Snacks never count directly. Use 0 to disable.',
-          { control: { type: 'number', key: 'mealCalorieLimitKcal', min: 0, step: 1, validate: nonNegativeNumber } },
-        ),
-        definition(
-          'daily-calorie-limit',
-          'Daily calorie limit',
-          'The complete daily total includes snacks. Exceeding a positive limit participates in automatic dieted evaluation. Use 0 to disable.',
-          { control: { type: 'number', key: 'dailyCalorieLimitKcal', min: 0, step: 1, validate: nonNegativeNumber } },
-        ),
-        definition(
-          'minimum-daily-protein',
-          'Minimum daily protein',
-          'A positive gram target participates in automatic dieted evaluation. Use 0 to ignore protein.',
-          { control: { type: 'number', key: 'minimumProteinG', min: 0, step: 0.1, validate: nonNegativeNumber } },
-        ),
+      page('nutrition', 'Nutrition', 'Review recorded nutrition observations.', [
         definition(
           'open-nutrition-dashboard',
           'Open Nutrition Dashboard',
-          'Review calorie, protein, diet, and leisure-meal history.',
+          'Review neutral nutritional observations and trends.',
           { action: () => this.plugin.activateNutritionDashboardView() },
         ),
       ]),
@@ -312,7 +296,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
         definition(
           'open-financial-dashboard',
           'Open Financial Dashboard',
-          'Review accounts, transactions, budgets, valuations, and net flow.',
+          'Review accounts, transactions, valuations, and net flow.',
           { action: () => this.plugin.activateFinancialDashboardView() },
         ),
       ]),
@@ -381,6 +365,12 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       case 'sleepDayBoundaryHour': this.plugin.settings.sleepDayBoundaryHour = Number(value); break;
       case 'firstDayOfWeek': this.plugin.settings.firstDayOfWeek = Number(value); break;
       case 'defaultDashboardDays': this.plugin.settings.defaultDashboardDays = Number(value); break;
+      case 'projectionStartHour':
+        if(Number(value)>=this.plugin.settings.projectionEndHour)throw new Error('The earliest projected start must precede the latest end.');
+        this.plugin.settings.projectionStartHour = Number(value); break;
+      case 'projectionEndHour':
+        if(Number(value)<=this.plugin.settings.projectionStartHour)throw new Error('The latest projected end must follow the earliest start.');
+        this.plugin.settings.projectionEndHour = Number(value); break;
       case 'mealCalorieLimitKcal': this.plugin.settings.mealCalorieLimitKcal = Number(value); break;
       case 'dailyCalorieLimitKcal': this.plugin.settings.dailyCalorieLimitKcal = Number(value); break;
       case 'minimumProteinG': this.plugin.settings.minimumProteinG = Number(value); break;
@@ -399,7 +389,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       default: throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
-    if (['sleepDayBoundaryHour', 'firstDayOfWeek', 'valuationUnitLabel', 'valuationReferenceUnit', 'dayColumnWidth', 'mobileDayColumnWidth'].includes(key)) {
+    if (['sleepDayBoundaryHour', 'firstDayOfWeek', 'projectionStartHour', 'projectionEndHour', 'valuationUnitLabel', 'valuationReferenceUnit', 'dayColumnWidth', 'mobileDayColumnWidth'].includes(key)) {
       await this.plugin.refreshViews();
     }
   }
@@ -553,7 +543,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
             title: 'Update to schema v1',
             explanation: 'Apply all missing Schema v1 updates, including engagement hierarchy, commitments, streak preferences, Medical Forms, and Daily health.',
             confirmLabel: 'Back up and update',
-            dryRunOutput: `Current SQLite schema marker: v${preview.currentSchemaVersion}\nTarget official schema marker: v${preview.targetSchemaVersion}\nFood Dictionary needed: ${preview.needsFoodDictionary ? 'yes' : 'already present'}\nFinance foundation needed: ${preview.needsFinanceFoundation ? 'yes' : 'already present'}\nMutable dated budgets needed: ${preview.needsMutableBudgets ? 'yes' : 'already present'}\nValuation history needed: ${preview.needsValuationHistory ? 'yes' : 'already present'}\nOptional canonical session types needed: ${preview.needsOptionalSessionTypes ? 'yes' : 'already present'}\nMedical Forms and Daily health needed: ${preview.needsMedicalFoundation ? 'yes' : 'already present'}\nSingle-owner medical records needed: ${preview.needsSingleOwnerMedical ? 'yes' : 'already present'}\nEngagement hierarchy and commitments needed: \nCommitment streak preference needed: ${preview.needsCommitments ? 'yes' : 'already present'}`,
+            dryRunOutput: `Current SQLite schema marker: v${preview.currentSchemaVersion}\nTarget official schema marker: v${preview.targetSchemaVersion}\nFood Dictionary needed: ${preview.needsFoodDictionary ? 'yes' : 'already present'}\nFinance foundation needed: ${preview.needsFinanceFoundation ? 'yes' : 'already present'}\nMutable dated budgets needed: ${preview.needsMutableBudgets ? 'yes' : 'already present'}\nValuation history needed: ${preview.needsValuationHistory ? 'yes' : 'already present'}\nOptional canonical session types needed: ${preview.needsOptionalSessionTypes ? 'yes' : 'already present'}\nMedical Forms and Daily health needed: ${preview.needsMedicalFoundation ? 'yes' : 'already present'}\nSingle-owner medical records needed: ${preview.needsSingleOwnerMedical ? 'yes' : 'already present'}\nEngagement hierarchy and commitments needed: ${preview.needsCommitments ? 'yes' : 'already present'}\nCommitment streak preference needed: ${preview.needsStreakPreference ? 'yes' : 'already present'}`,
             warning: 'A backup, transaction, integrity checks, and post-write verification run before the updated database becomes the source of truth.',
           });
           if (!confirmed) return;

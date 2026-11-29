@@ -8,7 +8,6 @@ export const STOA_ICON_SVG = '<path d="M12 32 50 12 88 32H12ZM17 39h66M12 88h76M
 export const DASHBOARDS = [
   { viewType: 'examined-human', label: 'Calendar', icon: 'calendar-clock', color: 'calendar' },
   { viewType: 'examined-human-daily-assessment', label: 'Daily Assessment', icon: 'sun', color: 'daily' },
-  { viewType: 'examined-human-weekly-assessment', label: 'Weekly Assessment', icon: 'calendar-range', color: 'weekly' },
   { viewType: COMMITMENTS_VIEW_TYPE, label: 'Commitments', icon: 'list-checks', color: 'commitments' },
   { viewType: 'examined-human-engagement-dashboard', label: 'Engagements', icon: 'target', color: 'engagements' },
   { viewType: 'examined-human-financial-dashboard', label: 'Finance', icon: 'wallet', color: 'finance' },

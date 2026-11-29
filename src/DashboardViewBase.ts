@@ -1,6 +1,8 @@
 import { ReadingView } from './refresh/reading-view.ts';
 import { moment, WorkspaceLeaf } from 'obsidian';
 import type { DashboardServices } from './plugin-services.ts';
+import { renderPeriodControl } from './dashboard-range.ts';
+import { resolveDateRange } from './analytics/spec.ts';
 
 
 export type DashboardRangeKey = 'days' | 'all';
@@ -227,6 +229,7 @@ export function renderDashboardTrend(container: HTMLElement, records: DashboardT
 export abstract class DashboardViewBase<T, TServices extends DashboardServices = DashboardServices> extends ReadingView {
   protected result: T | null = null;
   protected selectedRange: DashboardRangeKey = 'days';
+  private period:string|null=null;
   protected startDate: string | null = null;
   protected endDate = '';
   /**
@@ -245,10 +248,12 @@ export abstract class DashboardViewBase<T, TServices extends DashboardServices =
   protected abstract loadDashboard(startDate: string | null, endDate: string): Promise<T>;
   protected abstract renderDashboard(result: T): void;
 
-  protected scrollContext(): string { return `${this.selectedRange}:${this.endDateOverride}`; }
+  protected scrollContext(): string { return `${this.period??this.selectedRange}:${this.endDateOverride}`; }
 
   async onOpen(): Promise<void> {
     this.startReadingUpdates();
+    const stored:unknown=this.app.loadLocalStorage?.('eh-dashboard-range:'+this.dashboardTitle());
+    if(typeof stored==='string')this.period=stored;
     this.contentEl.addClass('examined-human-domain-view');
     await this.refresh();
   }
@@ -262,6 +267,10 @@ export abstract class DashboardViewBase<T, TServices extends DashboardServices =
     const generation = ++this.renderGeneration;
     this.endDate = this.endDateOverride ?? moment().format('YYYY-MM-DD');
     this.startDate = dashboardRangeStart(this.selectedRange, this.endDate, this.plugin.settings.defaultDashboardDays);
+    if(this.period){
+      try{const dates=resolveDateRange(this.period,this.endDate,this.plugin.settings.firstDayOfWeek);this.startDate=dates?.from??null;this.endDate=dates?.to??this.endDate;}
+      catch{this.period=null;}
+    }
     this.contentEl.empty();
     this.contentEl.addClass('examined-human-domain-view');
     this.contentEl.createDiv({ cls: 'examined-human-loading', text: `Loading ${this.dashboardTitle()}…` });
@@ -290,40 +299,9 @@ export abstract class DashboardViewBase<T, TServices extends DashboardServices =
     identity.createEl('h2', { text: `Examined Human — ${this.dashboardTitle()}` });
     identity.createDiv({ cls: 'examined-human-toolbar-status', text: subtitle });
     const controls = toolbar.createDiv({ cls: 'examined-human-domain-toolbar-controls' });
-    const range = controls.createEl('select', {
-      cls: 'dropdown',
-      attr: { 'aria-label': `${this.dashboardTitle()} date range` },
+    this.period=renderPeriodControl(controls,this.app,this.dashboardTitle(),this.period??'past-'+this.plugin.settings.defaultDashboardDays+'-days',value=>{
+      this.period=value;this.endDateOverride=null;void this.refresh();
     });
-    const options: Array<[DashboardRangeKey, string]> = [
-      ['days', `Last ${this.plugin.settings.defaultDashboardDays} days`],
-      ['all', 'All time'],
-    ];
-    for (const [value, label] of options) {
-      const option = range.createEl('option', { value, text: label });
-      option.selected = value === this.selectedRange;
-    }
-    range.addEventListener('change', () => {
-      this.selectedRange = range.value as DashboardRangeKey;
-      void this.refresh();
-    });
-    if (this.selectedRange === 'days') {
-      const days = controls.createEl('input', {
-        type: 'number',
-        cls: 'examined-human-dashboard-days-input',
-        attr: { min: '1', step: '1', inputmode: 'numeric', 'aria-label': 'Number of dashboard days' },
-      });
-      days.value = String(this.plugin.settings.defaultDashboardDays);
-      days.addEventListener('change', () => {
-        const parsed = Number(days.value);
-        if (!Number.isSafeInteger(parsed) || parsed < 1) {
-          days.value = String(this.plugin.settings.defaultDashboardDays);
-          return;
-        }
-        this.plugin.settings.defaultDashboardDays = parsed;
-        void this.plugin.saveSettings();
-        void this.refresh();
-      });
-    }
     buildExtraControls?.(controls);
     controls.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Refresh' })
       .addEventListener('click', () => { void this.plugin.refreshViews(); });

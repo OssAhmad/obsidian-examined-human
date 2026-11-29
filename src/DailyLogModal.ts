@@ -4,6 +4,7 @@ import { renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
 import { loadDailyReport } from './assessment-loaders.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
 import { captureScrollState, restoreScrollState } from './refresh/scroll-state.ts';
+import { makeDailyEntryActions } from './daily-entry-ui.ts';
 
 /** The calendar's read-only day report, presented over the unchanged calendar. */
 export class DailyLogModal extends Modal {
@@ -47,14 +48,17 @@ export class DailyLogModal extends Modal {
     try {
       const today = moment().format('YYYY-MM-DD');
       const settings = this.plugin.settings;
-      const { report, sourcePath } = await loadDailyReport(this.app, this.plugin, this.date, today);
+      const { report, sourcePath, displayedSource, parsedPreview } = await loadDailyReport(this.app, this.plugin, this.date, today);
       this.sourcePath = sourcePath;
       if (this.closed || generation !== this.generation) return;
       this.renderHeader();
+      const editing=!report.imported?makeDailyEntryActions(this.plugin,this.date,sourcePath??undefined,()=>this.refresh(),displayedSource):undefined;
+      if(editing&&!sourcePath)this.contentEl.createEl('button',{text:'Create Daily Form'}).addEventListener('click',editing.create);
       renderDailyAssessmentReport(this.app, this.contentEl, report, {
         dayColumnWidth: settings.dayColumnWidth, sessionColors: settings.sessionColors,
         initialScrollHour: settings.initialScrollHour, valuationLabel: settings.valuationUnitLabel,
         timeGrouping: this.timeGrouping, onTimeGroupingChange: grouping => { this.timeGrouping = grouping; },
+        entryActions:sourcePath&&parsedPreview?editing:undefined,
       });
     } catch (error) {
       if (this.closed || generation !== this.generation) return;

@@ -7,6 +7,8 @@ import type { SessionQueryResult } from './read-models/calendar.ts';
 import { readPendingDailySources } from './pending-daily-sources.ts';
 import { GUTTER_WIDTH, renderCalendarGrid } from './calendar-grid.ts';
 import { DASHBOARD_WARNING_KEYS } from './warning-preferences.ts';
+import { addIsoDays } from './domain/date.ts';
+import { formatMinutesAsClock } from './events.ts';
 
 export const EXAMINED_HUMAN_CALENDAR_VIEW_TYPE = 'examined-human';
 
@@ -37,6 +39,7 @@ export class TimelineView extends ReadingView {
   private scrollTimer: number | null = null;
   private resizeTimer: number | null = null;
   private warningNoticeShown = false;
+  private showProjections = true;
 
   constructor(leaf: WorkspaceLeaf, private plugin: TimelineServices) {
     super(leaf, plugin);
@@ -57,14 +60,14 @@ export class TimelineView extends ReadingView {
   protected sourceNotePath(): string[] {
     const start = this.rangeStart.format('YYYY-MM-DD');
     const end = this.rangeEnd.format('YYYY-MM-DD');
-    const today = moment().format('YYYY-MM-DD');
     return this.plugin.knownForms().filter(form => form.kind === 'daily' && form.date
-      && form.date >= start && form.date <= end && form.date <= today).map(form => form.filePath);
+      && form.date >= addIsoDays(start,-366) && form.date <= addIsoDays(end,366)).map(form => form.filePath);
   }
 
   protected scrollContext(): string { return `${this.getViewType()}:${this.rangeStart.format('YYYY-MM-DD')}`; }
 
   async onOpen(): Promise<void> {
+    this.showProjections = this.app.loadLocalStorage?.('eh-calendar-projections') !== false;
     this.startReadingUpdates();
     this.contentEl.addClass('examined-human-view');
     await this.plugin.syncTodayPlanningFromDailyForm();
@@ -121,10 +124,15 @@ export class TimelineView extends ReadingView {
       const start = this.rangeStart.format('YYYY-MM-DD');
       const end = this.rangeEnd.format('YYYY-MM-DD');
       const today = moment().format('YYYY-MM-DD');
-      const pending = await readPendingDailySources(this.app, this.plugin.knownForms(), start, end < today ? end : today);
+      const pending = await readPendingDailySources(this.app, this.plugin.knownForms(),
+        this.showProjections?addIsoDays(start < today ? start : today,-366):start,
+        this.showProjections?addIsoDays(end,366):end);
+      const now=moment();
+      const earliest=(this.plugin.settings.projectionStartHour??7)*60,latest=(this.plugin.settings.projectionEndHour??22)*60;
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
         start, end, today, true, pending,
+        this.showProjections ? {now:now.hours()*60+now.minutes(),earliest,latest:latest>earliest?latest:1440} : undefined,
       );
     } catch (error) {
       if (generation !== this.renderGeneration) return;
@@ -136,14 +144,19 @@ export class TimelineView extends ReadingView {
     loading.remove();
 
     const eventsByDate = new Map<string, CalendarEvent[]>();
-    for (const event of result.events) {
+    for (const event of [...result.events,...(result.projection?.events??[])]) {
       const dayEvents = eventsByDate.get(event.date) ?? [];
       dayEvents.push(event);
       eventsByDate.set(event.date, dayEvents);
     }
 
     this.renderWarnings(result.issues.map((issue) => issue.message));
-    this.renderGrid(eventsByDate, result.dayStates);
+    if(result.projection?.overflowMinutes || result.projection?.warnings.length) {
+      const warning=this.contentEl.createDiv({cls:'eh-projection-overload',text:
+        `${formatMinutesAsClock(result.projection.overflowMinutes)} overlapping projected workload`});
+      for(const issue of result.projection.warnings)warning.createDiv({text:issue});
+    }
+    this.renderGrid(eventsByDate, result.dayStates,result.projection?.reminders);
     if (this.statusEl) {
       const dayCount = this.rangeEnd.diff(this.rangeStart, 'days') + 1;
       const overdueCount = Object.values(result.dayStates).filter((state) => state.overdue).length;
@@ -177,6 +190,12 @@ export class TimelineView extends ReadingView {
       .addEventListener('click', () => { void this.goToToday(); });
     actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button', attr: { 'aria-label': 'Refresh database' } })
       .addEventListener('click', () => { void this.plugin.refreshViews(); });
+    const projection = actions.createEl('button', {text:this.showProjections?'Hide projections':'Show projections',attr:{'aria-pressed':String(this.showProjections)}});
+    projection.addEventListener('click',()=>{
+      this.showProjections=!this.showProjections;
+      this.app.saveLocalStorage?.('eh-calendar-projections',this.showProjections);
+      void this.renderCalendar({viewport:this.captureViewport()});
+    });
     actions.createEl('button', { text: '−', cls: 'examined-human-toolbar-button examined-human-zoom-button', attr: { 'aria-label': 'Zoom out' } })
       .addEventListener('click', () => { void this.changeZoom(-1); });
     actions.createEl('button', { text: '+', cls: 'examined-human-toolbar-button examined-human-zoom-button', attr: { 'aria-label': 'Zoom in' } })
@@ -209,9 +228,10 @@ export class TimelineView extends ReadingView {
   private renderGrid(
     eventsByDate: Map<string, CalendarEvent[]>,
     dayStates: Record<string, CalendarDayState>,
+    reminders?: Record<string,string[]>,
   ): void {
     const scroll = renderCalendarGrid(this.contentEl, this.app, this.rangeStart, this.rangeEnd, eventsByDate, dayStates,
-      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date));
+      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date),reminders);
     this.scrollEl = scroll;
     scroll.addEventListener('scroll', () => this.scheduleEdgeCheck(), { passive: true });
   }

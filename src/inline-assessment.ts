@@ -91,21 +91,21 @@ export class InlineAssessment extends InlineReading {
       if (spec.kind === 'weekly') {
         const date = spec.date;
         const index = await this.plugin.database.weeklyPlanIndex(settings.databasePath);
-        const items = await buildWeeklyNoteList(app, index, today, this.plugin.knownForms());
+        const items = await buildWeeklyNoteList(app, index, today, []);
         const item = items.find(candidate => candidate.weekStartDate <= date && date <= candidate.weekEndDate);
         const start = item?.weekStartDate ?? startOfWeek(date,settings.firstDayOfWeek);
         const end = item?.weekEndDate ?? addIsoDays(start, 6);
         this.paths = paths(start, end);
-        const { report, finance } = await loadWeeklyReport(app, this.plugin, start, end, today, item);
+        const { report, finance } = await loadWeeklyReport(app, this.plugin, start, end, today, item,true);
         return () => {
           this.title.setText(`Weekly Assessment · ${formatWeekRange(start, end)}`);
           if (report) renderWeeklyAssessment(this.content, report, finance);
-          else this.content.createEl('p', { text: 'No valid Weekly Form was found for this period.' });
+          else this.content.createEl('p', { text: 'No previously imported Weekly report was found. Use Commitments or eh-analysis for new reports.' });
         };
       }
       if (spec.kind === 'calendar') {
         this.paths = paths(spec.date, spec.end);
-        const pending = await readPendingDailySources(app, this.plugin.knownForms(), spec.date, spec.end < today ? spec.end : today);
+        const pending = await readPendingDailySources(app, this.plugin.knownForms(), spec.date, spec.end);
         const result = await this.plugin.database.sessionsBetween(settings.databasePath, spec.date, spec.end, today, true, pending);
         return () => {
           this.title.setText(`Calendar · ${spec.date} – ${spec.end}`);

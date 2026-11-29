@@ -6,7 +6,7 @@ import { calendarPeriod, closingPeriod, daysInPeriod, parseLifetime } from './sc
 import { ensureSchema, definitions, resolveCommitment, createCommitment, discontinueCommitment, type CommitmentDefinition } from './definitions.ts';
 export function updateStreak(db: Database, def: CommitmentDefinition, through: string): void {
   const rows = queryRows(db, 'SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? ORDER BY period_end', [def.id]);
-  if (def.schedule.kind === 'once')
+  if (def.schedule.kind === 'once' || def.schedule.kind === 'anniversary')
     return;
   let local = 0, longest = 0, last: string | null = null, continuousFromStart = true;
   for (const row of rows) {
@@ -43,7 +43,7 @@ export function updateStreak(db: Database, def: CommitmentDefinition, through: s
 /** Convert using the actual calendar duration represented by the successful
  * predecessor periods, never by duplicating historical results. */
 function inheritedDays(db: Database, def: CommitmentDefinition, transition: string): number {
-  if (def.schedule.kind === 'once' || (def.end && def.end < addIsoDays(transition, -1)))
+  if (def.schedule.kind === 'once' || def.schedule.kind === 'anniversary' || (def.end && def.end < addIsoDays(transition, -1)))
     return 0;
   const rows = queryRows(db, 'SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? AND period_end<? ORDER BY period_end DESC', [def.id, transition]);
   if (!rows.length)
@@ -73,6 +73,7 @@ function inheritedDays(db: Database, def: CommitmentDefinition, transition: stri
   return days;
 }
 function convertDays(days: number, successor: CommitmentDefinition, transition: string): number {
+  if (successor.schedule.kind === 'once' || successor.schedule.kind === 'anniversary') return 0;
   let count = 0, date = addIsoDays(transition, -1);
   // Count whole target periods ending before the transition; partial units
   // remain represented by the predecessor's history rather than rounded up.
@@ -82,8 +83,6 @@ function convertDays(days: number, successor: CommitmentDefinition, transition: 
       date = addIsoDays(date, -1);
       continue;
     }
-    if (successor.schedule.kind === 'once')
-      return 0;
     const length = daysInPeriod(period);
     if (length > days)
       break;

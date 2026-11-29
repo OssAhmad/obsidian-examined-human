@@ -3,6 +3,7 @@ import { App, normalizePath, TFile, TFolder } from 'obsidian';
 import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
+import { applyDailyRowEdit, type DailyRowEdit } from './daily-row-edit.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
 import { getSqlJs } from '../sql-runtime.ts';
@@ -626,6 +627,21 @@ export class LoggerService {
 
   stageFinanceEntry(preview: FinanceEntryStagePreview): Promise<FinanceEntryStagePreview> {
     return this.stageNotePreview(preview);
+  }
+
+  stageDailyRow(request:{databasePath:string;filePath:string;noteDate:string;sourceText:string;edit:DailyRowEdit}):Promise<void>{
+    return this.enqueue(async()=>{
+      await this.inspectDatabase(request.databasePath,db=>{
+        if(queryRows(db,'SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1',[request.noteDate]).length)
+          throw new Error('Imported days are read-only here. Use the complete confirmed Daily reimport workflow.');
+      });
+      const updated=applyDailyRowEdit(request.sourceText,request.noteDate,request.edit);
+      const file=this.requireFile(request.filePath,'Daily Note');
+      await this.app.vault.process(file,current=>{
+        if(current!==request.sourceText)throw new Error('The Daily Form changed while editing. Refresh and retry; nothing was written.');
+        return updated;
+      });
+    });
   }
 
   previewValuationRateStage(request: ValuationRateStageRequest): Promise<ValuationRateStagePreview> {

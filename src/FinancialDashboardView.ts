@@ -10,7 +10,6 @@ import {
   type DashboardLineRecord,
 } from './DashboardViewBase.ts';
 import type { FinancialDashboardServices } from './plugin-services.ts';
-import { budgetNoteCandidates, readBudgetNote, type BudgetNoteListItem } from './budget-note-index.ts';
 import { buildDailyNoteList, type DailyNoteListItem } from './daily-note-index.ts';
 import { confirmWeeklyAction } from './WeeklyActionConfirmationModal.ts';
 import type {
@@ -36,10 +35,6 @@ function sampledBalanceHistory(records: FinancialBalanceHistoryRecord[]): Financ
 }
 
 function formattedEntryAmount(value: number): string { return value > 0 ? `+${value}` : String(value); }
-
-function chooseBudgetNote(app: App, candidates: BudgetNoteListItem[]): Promise<BudgetNoteListItem | null> {
-  return new Promise((resolve) => new BudgetNotePickerModal(app, candidates, resolve).open());
-}
 
 function chooseBalanceEntry(app: App, account: FinancialAccountRecord, kind: BalanceEntryInput['kind']): Promise<BalanceEntryInput | null> {
   return new Promise((resolve) => new BalanceEntryModal(app, account, kind, resolve).open());
@@ -71,21 +66,6 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
     if (this.selectedAccountId == null) this.displayMode = 'valuation';
     const accounts = [...result.accounts].sort((left, right) => left.accountName.localeCompare(right.accountName));
     this.renderToolbar(`${this.periodLabel()} · Ledger balances through ${formatDashboardDate(result.endDate)}`, (controls) => {
-      const asOf = controls.createEl('input', {
-        type: 'date',
-        cls: 'examined-human-dashboard-date-input',
-        attr: { 'aria-label': 'Financial dashboard as-of date' },
-      });
-      asOf.value = result.endDate;
-      asOf.addEventListener('change', () => {
-        const candidate = asOf.value;
-        if (!moment(candidate, 'YYYY-MM-DD', true).isValid()) {
-          asOf.value = result.endDate;
-          return;
-        }
-        this.endDateOverride = candidate;
-        void this.refresh();
-      });
       const accountSelect = controls.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Financial account' } });
       accountSelect.createEl('option', { value: 'all', text: 'All accounts' }).selected = this.selectedAccountId == null;
       for (const account of accounts) {
@@ -109,52 +89,12 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
         this.contentEl.empty();
         this.renderDashboard(result);
       });
-      controls.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Import Budget Form' })
-        .addEventListener('click', () => { void this.importBudgetForm(); });
     });
 
     const panels = this.contentEl.createDiv({ cls: 'examined-human-domain-panel-grid examined-human-finance-stack' });
     this.renderValuation(panels, result);
     this.renderAccountExplorer(panels, result);
-    this.renderBudget(panels, result);
     this.renderRecentTransactions(panels, result);
-  }
-
-  private renderBudget(container: HTMLElement, result: FinancialDashboardQueryResult): void {
-    const panel = createDashboardPanel(container, 'Budget for selected date', 'The imported Budget Form whose period contains the selected date. Reimport the same period to update it.', true);
-    const plan = result.activeBudget;
-    if (!plan) {
-      panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No Budget Form has been imported yet. Keep one anywhere in the vault, then use Import Budget Form.' });
-      return;
-    }
-    panel.createEl('p', { text: `${formatDashboardDate(plan.periodStart)} – ${formatDashboardDate(plan.periodEnd)} · ${plan.sourceFileName}` });
-    const targets = plan.targets;
-    const targetList = panel.createDiv({ cls: 'examined-human-domain-bars' });
-    if (targets.length === 0) targetList.createDiv({ cls: 'examined-human-domain-empty', text: 'No budget targets for the selected currency.' });
-    for (const target of targets) {
-      const row = targetList.createDiv({ cls: 'examined-human-domain-bar-row' });
-      const heading = row.createDiv({ cls: 'examined-human-domain-bar-heading' });
-      heading.createSpan({ text: target.engagementName });
-      heading.createEl('strong', { text: formatDashboardAmount(target.amount, target.currency) });
-      row.createDiv({ cls: `examined-human-domain-bar-detail ${target.actualAmount >= 0 ? 'is-positive' : 'is-negative'}`,
-        text: `Actual ${formatDashboardAmount(target.actualAmount, target.currency)} · variance ${formatDashboardAmount(target.variance, target.currency)}` });
-    }
-    const expected = plan.expectedMovements;
-    if (expected.length > 0) {
-      const details = panel.createEl('details');
-      details.createEl('summary', { text: `Expected movements (${expected.filter((movement) => !movement.isMatched).length} unmatched)` });
-      const table = details.createEl('table', { cls: 'examined-human-domain-table' });
-      const head = table.createEl('thead').createEl('tr');
-      for (const label of ['Due', 'Account', 'Engagement', 'Description', 'Expected', 'Status']) head.createEl('th', { text: label });
-      const body = table.createEl('tbody');
-      for (const movement of expected) {
-        const row = body.createEl('tr');
-        row.createEl('td', { text: formatDashboardDate(movement.dueDate) }); row.createEl('td', { text: movement.accountName });
-        row.createEl('td', { text: movement.engagementName }); row.createEl('td', { text: movement.description ?? '—' });
-        row.createEl('td', { cls: movement.amount >= 0 ? 'is-positive' : 'is-negative', text: formatDashboardAmount(movement.amount, movement.currency) });
-        row.createEl('td', { text: movement.isMatched ? 'Matched' : 'Expected' });
-      }
-    }
   }
 
   private renderValuation(container: HTMLElement, result: FinancialDashboardQueryResult): void {
@@ -284,33 +224,6 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
     }
   }
 
-  private async importBudgetForm(): Promise<void> {
-    try {
-      const choice = await chooseBudgetNote(this.app, budgetNoteCandidates(this.app)); if (!choice) return;
-      const candidate = await readBudgetNote(this.app, choice);
-      const request = { databasePath: this.plugin.settings.databasePath, fileName: candidate.fileName, filePath: candidate.filePath, sourceText: candidate.sourceText };
-      const preview = await this.plugin.logger.inspectBudget(request);
-      const confirmed = await confirmWeeklyAction(this.app, {
-        title: 'Import Budget Form',
-        explanation: preview.updatedExistingBudget
-          ? `This updates the stored budget with the same start and end dates.${this.plugin.settings.removeFormAfterBudgetImport ? ' After import, the exact Budget Form will be removed from its source note.' : ' The source note remains untouched.'}`
-          : `This adds a dated Budget Form to the database.${this.plugin.settings.removeFormAfterBudgetImport ? ' After import, the exact Budget Form will be removed from its source note.' : ''}`,
-        confirmLabel: preview.updatedExistingBudget ? 'Update budget' : 'Import budget',
-        dryRunOutput: `Source: ${candidate.filePath}\nPeriod: ${preview.periodStart} through ${preview.periodEnd}\nBudget targets: ${preview.targetCount}\nExpected movements: ${preview.expectedMovementCount}`,
-        warning: this.plugin.settings.removeFormAfterBudgetImport
-          ? 'After confirmation, the exact imported Budget Form will be removed from this note. Expected movements remain planning records only.'
-          : 'Nothing has changed yet. Expected movements are planning records only and never create transactions or reminders.',
-      });
-      if (!confirmed) return;
-      const file = this.app.vault.getAbstractFileByPath(candidate.filePath);
-      if (!(file instanceof TFile)) throw new Error(`Budget note was not found: ${candidate.filePath}`);
-      const result = await this.plugin.logger.importBudget(request);
-      const cleanup = await this.plugin.removeImportedFormAfterImport(file, 'budget', candidate.sourceText);
-      new Notice(`Imported Budget Form for ${result.periodStart} through ${result.periodEnd}.${cleanup === 'removed' ? ' Source form removed.' : ''} ${result.backupPath ? `Backup: ${result.backupPath}` : ''}`, 10_000);
-      await this.plugin.refreshViews();
-    } catch (error) { new Notice(`Budget Form was not imported: ${error instanceof Error ? error.message : String(error)}`, 12_000); }
-  }
-
   private async stageBalanceEntry(account: FinancialAccountRecord, kind: BalanceEntryInput['kind']): Promise<void> {
     try {
       const entry = await chooseBalanceEntry(this.app, account, kind); if (!entry) return;
@@ -340,29 +253,6 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
       new Notice(`Staged ${kind === 'opening' ? 'opening balance' : 'reconciliation'} in ${target.fileName}. Import that Daily Note to update the ledger.`, 10_000);
     } catch (error) { new Notice(`Financial entry was not staged: ${error instanceof Error ? error.message : String(error)}`, 12_000); }
   }
-}
-
-class BudgetNotePickerModal extends Modal {
-  constructor(app: App, private candidates: BudgetNoteListItem[], private resolveChoice: (candidate: BudgetNoteListItem | null) => void) { super(app); }
-  onOpen(): void {
-    this.contentEl.createEl('h2', { text: 'Choose EH Budget Form' });
-    if (this.candidates.length === 0) { this.contentEl.createEl('p', { text: 'This vault has no Markdown notes.' }); this.contentEl.createEl('button', { text: 'Close' }).addEventListener('click', () => { this.resolveChoice(null); this.close(); }); return; }
-    this.contentEl.createEl('p', { text: 'Type part of a filename or path. Only the note you choose is read and checked for an EH Budget Form.' });
-    const select = this.contentEl.createEl('select');
-    const query = this.contentEl.createEl('input', { type: 'text', placeholder: 'Example: 2026-09-05 or September budget' });
-    const renderCandidates = (): void => {
-      const needle = query.value.trim().toLocaleLowerCase();
-      const matches = this.candidates.filter((candidate) => candidate.filePath.toLocaleLowerCase().includes(needle)).slice(0, 100);
-      select.empty();
-      for (const candidate of matches) select.createEl('option', { value: candidate.filePath, text: candidate.filePath });
-    };
-    query.addEventListener('input', renderCandidates);
-    renderCandidates();
-    const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
-    actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => { this.resolveChoice(null); this.close(); });
-    actions.createEl('button', { cls: 'mod-cta', text: 'Preview budget' }).addEventListener('click', () => { this.resolveChoice(this.candidates.find((candidate) => candidate.filePath === select.value) ?? null); this.close(); });
-  }
-  onClose(): void { this.contentEl.empty(); }
 }
 
 class BalanceEntryModal extends Modal {

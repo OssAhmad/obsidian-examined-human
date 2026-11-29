@@ -1,8 +1,10 @@
-import { WorkspaceLeaf } from 'obsidian';
+import { moment, WorkspaceLeaf } from 'obsidian';
 import { ReadingView } from './refresh/reading-view.ts';
 import type { DashboardServices } from './plugin-services.ts';
 import type { MedicalDashboardItem } from './read-models/medical.ts';
 import { recordsTable } from './MedicalForms.ts';
+import { renderPeriodControl } from './dashboard-range.ts';
+import { resolveDateRange } from './analytics/spec.ts';
 
 // Keep the saved workspace type so an existing records tab upgrades in place.
 export const MEDICAL_DASHBOARD_VIEW_TYPE = 'examined-human-records';
@@ -12,6 +14,7 @@ export class MedicalDashboardView extends ReadingView {
   private selectedKey: string | null = null;
   private selectedItem: MedicalDashboardItem | null = null;
   private generation = 0;
+  private range='all-time';
 
   constructor(leaf: WorkspaceLeaf, private plugin: DashboardServices) { super(leaf, plugin); }
   getViewType(): string { return MEDICAL_DASHBOARD_VIEW_TYPE; }
@@ -29,11 +32,16 @@ export class MedicalDashboardView extends ReadingView {
   protected async refreshContent(): Promise<void> {
     const generation = ++this.generation;
     try {
-      let index = await this.plugin.database.medicalDashboardPage(this.plugin.settings.databasePath, this.page);
+      const today=moment().format('YYYY-MM-DD');
+      const saved:unknown=this.app.loadLocalStorage?.('eh-dashboard-range:medical');
+      if(typeof saved==='string')this.range=saved;
+      const scope=resolveDateRange(this.range,today,this.plugin.settings.firstDayOfWeek);
+      const from=scope?.from??null,through=scope?.to??today;
+      let index = await this.plugin.database.medicalDashboardPage(this.plugin.settings.databasePath, this.page,from,scope?.to);
       if (generation !== this.generation) return;
       if (!index.items.length && this.page > 0 && index.total > 0) {
         this.page = Math.floor((index.total - 1) / 50);
-        index = await this.plugin.database.medicalDashboardPage(this.plugin.settings.databasePath, this.page);
+        index = await this.plugin.database.medicalDashboardPage(this.plugin.settings.databasePath, this.page,from,scope?.to);
         if (generation !== this.generation) return;
       }
       this.selectedItem = index.items.find(item => item.key === this.selectedKey) ?? index.items[0] ?? null;
@@ -46,11 +54,22 @@ export class MedicalDashboardView extends ReadingView {
       this.contentEl.empty();
       const toolbar = this.contentEl.createDiv({ cls: 'examined-human-medical-toolbar' });
       toolbar.createEl('h2', { text: 'Medical Dashboard' });
+      this.range=renderPeriodControl(toolbar,this.app,'medical',this.range,value=>{this.range=value;this.page=0;this.selectedKey=null;void this.refresh();});
       toolbar.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' })
         .addEventListener('click', () => { void this.plugin.refreshViews(); });
       if (index.needsMigration) {
         this.contentEl.createEl('p', { text: 'Enable medical records in Settings → Examined Human → General → Tools and maintenance → Update to schema v1.' });
         return;
+      }
+      const observations=await this.plugin.database.healthObservations(this.plugin.settings.databasePath,from,through).catch(()=>null);
+      if(generation!==this.generation)return;
+      if(observations){
+        const summary=this.contentEl.createEl('details',{cls:'eh-portfolio-card'});
+        summary.createEl('summary',{text:`Daily observations · ${observations.days} recorded days`});
+        summary.createEl('h4',{text:'Recorded medication entries'});
+        recordsTable(summary,['Medication','Entries'],observations.medication.map(r=>[r.name,String(r.count)]));
+        summary.createEl('h4',{text:'Recorded symptom entries'});
+        recordsTable(summary,['Symptom','Entries'],observations.symptoms.map(r=>[r.name,String(r.count)]));
       }
 
       const layout = this.contentEl.createDiv({ cls: 'examined-human-medical-layout' });

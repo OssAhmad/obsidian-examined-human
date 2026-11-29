@@ -1,8 +1,14 @@
 import { App, Modal } from 'obsidian';
 
 // A versioned ID shows these notes once for this release.
-export const RELEASE_NOTES_ID = '0.9.8';
+export const RELEASE_NOTES_ID = '0.9.9-native-preview';
 export const RELEASE_NOTES = [
+  'This is the 0.9.9 native UI preview. Weekly Assessment and active Weekly/Budget Form imports are retired. Your historical plans, notes and database tables are retained; use Commitments and read-only inline analytics instead.',
+  'Commitments now have a portfolio, foldable default sidebar agenda, provisional progress and stored closing-date outcomes. Annual anniversaries are distinct from annual aggregate targets.',
+  'The Calendar can display valid draft sessions and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.',
+  'Edit unimported daily sessions, foods, transactions, exercise details and health entries through the shared Daily assessment staging controls. These write reviewable Markdown only; historical imports still need explicit confirmation.',
+  'Finance and Nutrition show general recorded facts rather than prescribed budget and diet workflows. The Medical Dashboard adds a common period selector and recorded observation counts.',
+  'Use Settings to configure projection hours, the first weekday, or advanced YAML sidebar sections. Update the database to schema v1 only through the reviewed, backup-protected Settings action.',
   'Click a Calendar date heading to open its Daily Log in a pop-up over the Calendar, including medication and symptoms, using the shared assessment report. Import controls stay in Daily Assessment.',
   'Fixed medical updates for older report tables with a separate person_id foreign key. Reports and linked measurements are preserved.',
   'Daily Assessment puts only the scrollable time summary beside the day timeline; food, finance, medical entries, and notes are full width below.',
@@ -21,7 +27,7 @@ export class ReleaseNotesModal extends Modal {
     this.modalEl.addClass('examined-human-release-notes-modal');
     this.contentEl.empty();
     this.contentEl.createEl('h2', { text: 'What’s new in Examined Human' });
-    this.contentEl.createEl('p', { text: 'Version 0.9.8 — Medical Forms and Daily Logs' });
+    this.contentEl.createEl('p', { text: '0.9.9 development preview — native dashboards and commitments' });
     const list = this.contentEl.createEl('ul');
     RELEASE_NOTES.forEach(text => { list.createEl('li', { text }); });
     this.contentEl.createDiv({ cls: 'examined-human-modal-actions' }).createEl('button', { text: 'Close', cls: 'mod-cta' }).addEventListener('click', () => this.close());

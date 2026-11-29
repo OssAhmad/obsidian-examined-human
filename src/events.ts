@@ -124,6 +124,7 @@ export interface CalendarEvent {
   sessionType: string;
   engagementName: string;
   engagementType: string;
+  engagementColor?:string|null;
   title: string;
   kind: 'timed';
   startMinutes: number;
@@ -131,7 +132,8 @@ export interface CalendarEvent {
   durationMinutes: number;
   notes: string | null;
   sourceKind?: 'actual' | 'planned';
-  planningSource?: 'daily-note' | 'weekly-plan' | 'appointment';
+  planningSource?: 'daily-note' | 'weekly-plan' | 'appointment' | 'commitment';
+  projectionColor?: string;
   pendingReview?: boolean;
   timeEstimated?: boolean;
   planningWarnings?: string[];
@@ -214,9 +216,10 @@ export function sessionFooterText(event: CalendarEvent): string {
   return parts.join(', ');
 }
 
-export function colorForSession(event: Pick<CalendarEvent, 'sessionType' | 'engagementType'>, colors: Record<string, string>): string {
+export function colorForSession(event: Pick<CalendarEvent, 'sessionType' | 'engagementType'|'engagementColor'>, colors: Record<string, string>): string {
   const sessionType = event.sessionType.trim().toLowerCase();
   if (sessionType === 'chor') return UNKNOWN_TYPE_COLOR;
+  if(!sessionType&&event.engagementColor&&/^#[0-9a-f]{6}$/i.test(event.engagementColor))return event.engagementColor;
   const engagementType = event.engagementType.trim().toLowerCase();
   return colors[sessionType || engagementType] ?? UNKNOWN_TYPE_COLOR;
 }

@@ -29,6 +29,13 @@ export interface DateRange { from: string; to: string }
 export function resolveDateRange(range: string, today: string, firstDay = 1): DateRange | null {
   requireIsoDate(today, 'Today');
   const value = range.trim().toLowerCase();
+  const absolute=/^(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?$/.exec(value);
+  if(absolute){
+    const from=absolute[1],to=absolute[2]??from;
+    requireIsoDate(from,'Range start');requireIsoDate(to,'Range end');
+    if(from>to)throw new Error('Range start follows range end.');
+    return {from,to};
+  }
   if (value === 'all-time' || value === 'all') return null;
   if (value === 'today') return { from: today, to: today };
   if (value === 'yesterday') {

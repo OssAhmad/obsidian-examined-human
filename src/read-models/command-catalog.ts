@@ -29,6 +29,7 @@ export interface CommandCatalog {
   accounts: CommandAccountRecord[];
   engagementTypes: string[];
   engagementStatuses: string[];
+  sessionTypes?: string[];
 }
 
 export interface CommandEngagementRecord {
@@ -188,5 +189,6 @@ export function queryCommandCatalog(db: Database): CommandCatalog {
       })),
     engagementTypes: taxonomy('engagement_types'),
     engagementStatuses: taxonomy('engagement_statuses'),
+    sessionTypes: taxonomy('session_types'),
   };
 }
