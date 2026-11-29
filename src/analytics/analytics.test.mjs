@@ -3,7 +3,8 @@ import test from 'node:test';
 import { createSchemaV1Database } from '../../test-support/database.mjs';
 import { parseAnalysis, resolveDateRange } from './spec.ts';
 import { runAnalysisQuery } from './query.ts';
-import { categoricalData, hierarchyData, matrixData } from './data-model.ts';
+import { categoricalData, hierarchyData, matrixData, metricColumns } from './data-model.ts';
+import { colorKeys, mappedColor, rowColorResolver, hexAlpha } from './appearance.ts';
 
 const today = '2026-11-29';
 const spec = (source) => parseAnalysis(source, today, 6);
@@ -53,4 +54,27 @@ test('render models preserve nulls, distinguish series, and validate chart, heat
   const tree={columns:['id','parent_id','name'],rows:[[1,null,'Math'],[2,1,'Algebra']],truncated:false};
   assert.deepEqual(hierarchyData(tree,spec('render: tree\n---\nSELECT 1')).edges,[{source:'1',target:'2'}]);
   assert.throws(()=>hierarchyData({...tree,rows:[[1,2,'A'],[2,1,'B']]},spec('render: tree\n---\nSELECT 1')),/cycle/);
+});
+
+test('metric cards infer an unambiguous text label and numeric value, but explicit roles win',()=>{
+  const pair={columns:['label','minutes'],rows:[['Logged work',539]],truncated:false};
+  assert.deepEqual(metricColumns(pair,{}),{label:0,value:1});
+  assert.deepEqual(metricColumns({...pair,rows:[['No records',null]]},{}),{label:0,value:1});
+  assert.deepEqual(metricColumns(pair,{value:'label'}),{label:null,value:0});
+  assert.deepEqual(metricColumns({columns:['minutes','label'],rows:[[539,'Logged work']],truncated:false},{label:'label'}),{label:1,value:0});
+  assert.deepEqual(metricColumns({columns:['first','second'],rows:[[42,99]],truncated:false},{}),{label:null,value:0});
+});
+
+test('inline presentation colors are checked hex values, with SQL row color overriding label mappings and defaults',()=>{
+  const options=spec('render: commitments\nlabel: name\nstatus: status\ncolor: "#123456"\nbackground: "#202A36"\ntext_color: "#E6EDF3"\ncolor_column: tint\ncolors:\n  passed: "#22C55E"\n  Failed: "#EF4444"\n---\nSELECT 1');
+  const result={columns:['name','status','tint'],rows:[['A','Passed',null],['B','Failed','#ABCDEF'],['C','Open',null]],truncated:false};
+  const resolver=rowColorResolver(result,options);
+  assert.deepEqual(result.rows.map(row=>resolver(row,colorKeys(row,result,options))),['#22C55E','#ABCDEF','#123456']);
+  assert.equal(mappedColor(options,['FAILED']),'#EF4444');
+  assert.equal(options.background,'#202A36');assert.equal(options.text_color,'#E6EDF3');
+  assert.equal(hexAlpha('#123456',0.5),'rgba(18,52,86,0.5)');
+  assert.throws(()=>spec('color: red\n---\nSELECT 1'),/quoted #RRGGBB/);
+  assert.throws(()=>spec('colors:\n  passed: "url(bad)"\n---\nSELECT 1'),/quoted #RRGGBB/);
+  assert.throws(()=>rowColorResolver({...result,rows:[['A','Passed','red']]},options),/quoted #RRGGBB/);
+  assert.throws(()=>rowColorResolver(result,{...options,color_column:'unknown'}),/valid color column/i);
 });

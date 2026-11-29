@@ -72,6 +72,9 @@ export class DailyAssessmentView extends ReadingView {
 
   protected scrollContext(): string { return this.selectedDate ?? ''; }
   protected sourceNotePath(): string | null { return this.selectedItem?.filePath ?? null; }
+  draftSourceChanged(path: string): void {
+    if (this.sourceNotePath() === path) this.markDataUpdated('Daily Form changed');
+  }
 
   async onOpen(): Promise<void> {
     this.startReadingUpdates();
@@ -311,7 +314,7 @@ export class DailyAssessmentView extends ReadingView {
     }
     if (this.inspection) {
       badge.addClass(this.inspection.ready ? 'is-ready' : 'is-blocked');
-      badge.setText(this.inspection.ready ? 'Ready for confirmation' : 'Needs attention');
+      badge.setText(this.inspection.ready ? item.date>=moment().format('YYYY-MM-DD')?'Valid draft · assessment only':'Ready for confirmation' : 'Needs attention');
       this.renderCompleteness(section, this.inspection);
       this.renderUnresolvedReferences(section);
       if (this.inspection.warnings.length > 0) {

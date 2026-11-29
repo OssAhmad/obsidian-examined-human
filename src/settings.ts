@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
+import { App, moment, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { DEFAULT_SESSION_COLORS, ENGAGEMENT_TYPES, SESSION_TYPES } from './events.ts';
 import type { FormDiscoveryCache, FormDiscoveryMode } from './form-discovery.ts';
 import { DEFAULT_JOURNAL_FOLDER, normalizeJournalFolder } from './journal-folder.ts';
@@ -6,6 +6,7 @@ import { confirmWeeklyAction } from './WeeklyActionConfirmationModal.ts';
 import type ExaminedHumanPlugin from './main.ts';
 import { SidebarConfigurationModal } from './sidebar/config-modal.ts';
 import { ReleaseNotesModal } from './ReleaseNotesModal.ts';
+import { isIsoDate } from './domain/date.ts';
 
 export interface ExaminedHumanSettings {
   databasePath: string;
@@ -17,6 +18,7 @@ export interface ExaminedHumanSettings {
   minimumProteinG: number;
   sleepDayBoundaryHour: number;
   firstDayOfWeek: number;
+  birthday: string;
   projectionStartHour: number;
   projectionEndHour: number;
   sidebarConfiguration: string;
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   minimumProteinG: 0,
   sleepDayBoundaryHour: 21,
   firstDayOfWeek: 1,
+  birthday: '',
   projectionStartHour: 7,
   projectionEndHour: 22,
   sidebarConfiguration: '',
@@ -196,6 +199,9 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           ),
           definition('first-day-of-week','First day of week','Default for new weekly commitments and week navigation. Existing commitments retain their own setting.',{
             control:{type:'dropdown',key:'firstDayOfWeek',defaultValue:'1',options:{'1':'Monday','2':'Tuesday','3':'Wednesday','4':'Thursday','5':'Friday','6':'Saturday','0':'Sunday'}},
+          }),
+          definition('birthday','Birthday (optional)','Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.',{
+            control:{type:'text',key:'birthday',placeholder:'YYYY-MM-DD',validate:(value:string)=>!value.trim()||isIsoDate(value.trim())&&value.trim()<=moment().format('YYYY-MM-DD')?undefined:'Enter a valid past or current date.'},
           }),
           definition('projection-start','Earliest projected start','Automatic commitment blocks will start no earlier than this hour.',{
             control:{type:'number',key:'projectionStartHour',min:0,max:23,step:1,validate:wholeNumber(0,23)},
@@ -364,6 +370,11 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       case 'backupRetentionLimit': this.plugin.settings.backupRetentionLimit = Number(value); break;
       case 'sleepDayBoundaryHour': this.plugin.settings.sleepDayBoundaryHour = Number(value); break;
       case 'firstDayOfWeek': this.plugin.settings.firstDayOfWeek = Number(value); break;
+      case 'birthday': {
+        const date=String(value).trim();
+        if(date&&(!isIsoDate(date)||date>moment().format('YYYY-MM-DD')))throw new Error('Enter a valid birthday in YYYY-MM-DD format.');
+        this.plugin.settings.birthday=date;break;
+      }
       case 'defaultDashboardDays': this.plugin.settings.defaultDashboardDays = Number(value); break;
       case 'projectionStartHour':
         if(Number(value)>=this.plugin.settings.projectionEndHour)throw new Error('The earliest projected start must precede the latest end.');
@@ -389,7 +400,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       default: throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
-    if (['sleepDayBoundaryHour', 'firstDayOfWeek', 'projectionStartHour', 'projectionEndHour', 'valuationUnitLabel', 'valuationReferenceUnit', 'dayColumnWidth', 'mobileDayColumnWidth'].includes(key)) {
+    if (['sleepDayBoundaryHour', 'firstDayOfWeek', 'birthday', 'projectionStartHour', 'projectionEndHour', 'valuationUnitLabel', 'valuationReferenceUnit', 'dayColumnWidth', 'mobileDayColumnWidth'].includes(key)) {
       await this.plugin.refreshViews();
     }
   }

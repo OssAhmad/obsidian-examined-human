@@ -7,6 +7,7 @@ import type { ExaminedHumanSettings } from './settings.ts';
 import type { ReadingServices } from './refresh/reading-view.ts';
 import type { DashboardViewType } from './dashboard-navigation.ts';
 import type { AnalysisQuery, AnalysisResult } from './analytics/types.ts';
+export interface DraftCommitmentChange { date:string; sourcePath:string; commitmentId?:number }
 
 /**
  * Stable service boundary supplied to views and staging workflows.
@@ -22,6 +23,7 @@ export interface ExaminedHumanPluginServices extends ReadingServices {
   readonly logger: LoggerService;
   saveSettings(): Promise<void>;
   refreshViews(): Promise<void>;
+  refreshDraftViews(change:DraftCommitmentChange): Promise<void>;
   knownForms(): FormDiscoveryResult['forms'];
   discoverFormsWithNotice(): Promise<void>;
   syncTodayPlanningFromDailyForm(): Promise<void>;
@@ -37,7 +39,7 @@ export interface ExaminedHumanPluginServices extends ReadingServices {
 
 export type DashboardServices = Pick<
   ExaminedHumanPluginServices,
-  'database' | 'logger' | 'refreshViews' | 'saveSettings' | 'settings' | 'watchSourceUpdates'
+  'database' | 'logger' | 'refreshViews' | 'refreshDraftViews' | 'saveSettings' | 'settings' | 'watchSourceUpdates'
 >;
 
 export type DashboardNavigationServices = DashboardServices & Pick<ExaminedHumanPluginServices, 'knownForms'|'openDailyLog'|'runAnalysis'|'app'|'discoverFormsWithNotice'> & {

@@ -13,7 +13,7 @@ import { normalizeValuationUnit } from '../domain/valuation.ts';
 import type { PendingDailySources } from '../pending-daily-sources.ts';
 import { addIsoDays } from '../domain/date.ts';
 
-export interface ProvisionalProgress { evidence: Evidence[]; passed: boolean; draft: boolean; warning?: string }
+export interface ProvisionalProgress { evidence: Evidence[]; passed: boolean; draft: boolean; warning?: string; manualDates?:string[] }
 export type CommitmentRecord = Omit<ReturnType<typeof queryCommitmentOccurrences>[number],'outcomes'> & {
   scopeNames: string[];
   heatmapOutcomes?: Array<ReturnType<typeof queryCommitmentOccurrences>[number]['outcomes'][number] & { selected:boolean }>;
@@ -25,9 +25,9 @@ const FACT_COLUMNS: Record<string,string> = {'nutrition.calories':'calories','nu
 /** Closed outcomes are never evaluated by this read model. Only open
  * occurrences receive a provisional observation; future staged rows do not
  * constitute progress before their date. */
-export function queryCommitmentPortfolio(db:Database,from:string,through:string,today:string,pending:PendingDailySources= new Map(),reference='USD',includeHistory=false):CommitmentRecord[] {
+export function queryCommitmentPortfolio(db:Database,from:string,through:string,today:string,pending:PendingDailySources= new Map(),reference='USD',includeHistory=false,commitmentId?:number):CommitmentRecord[] {
   const historyFrom=addIsoDays(through,-384);
-  const records=queryCommitmentOccurrences(db,includeHistory&&historyFrom<from?historyFrom:from,through,today)
+  const records=queryCommitmentOccurrences(db,includeHistory&&historyFrom<from?historyFrom:from,through,today,undefined,commitmentId)
     .map(record=>({...record,heatmapOutcomes:includeHistory?record.outcomes.filter(o=>o.end>=historyFrom).map(o=>({...o,selected:o.start<=through&&o.end>=from})):undefined,
       outcomes:record.outcomes.filter(o=>o.start<=through&&o.end>=from)}));
   if(!records.length)return [];
@@ -107,7 +107,8 @@ export function queryCommitmentPortfolio(db:Database,from:string,through:string,
         if('left' in node){const l=walk(node.left),r=walk(node.right);return node.kind==='and'?l&&r:l||r;}
         return evidence[i++]?.passed??false;
       };
-      return {...outcome,progress:{evidence,passed:walk(record.condition),draft:hasDraft}};
+      const manualDates=[...draft].filter(([date,entry])=>date>=outcome.start&&date<=outcome.end&&entry.confirmations.some(c=>c.id===record.id)).map(([date])=>date);
+      return {...outcome,progress:{evidence,passed:walk(record.condition),draft:hasDraft,manualDates}};
     } catch(error){return {...outcome,progress:{evidence:[],passed:false,draft:false,warning:String(error)}};}
   })}));
 }

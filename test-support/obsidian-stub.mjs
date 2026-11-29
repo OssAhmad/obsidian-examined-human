@@ -42,7 +42,7 @@ export const Platform = { isDesktopApp: true };
 export function moment(value) {
   const date = new Date(`${value ?? '2026-08-22'}T00:00:00Z`);
   const result = {
-    format: () => date.toISOString().slice(0, 10),
+    format: (pattern) => pattern === 'HH:mm' ? date.toISOString().slice(11, 16) : date.toISOString().slice(0, 10),
     clone: () => moment(result.format()),
     startOf: () => result,
     add: (amount) => { date.setUTCDate(date.getUTCDate() + amount); return result; },

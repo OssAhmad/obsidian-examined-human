@@ -1,8 +1,12 @@
 import '../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-const {encodeExerciseSets}=await import('./daily-entry-ui.ts');
+const {encodeExerciseSets,recordManualConfirmation}=await import('./daily-entry-ui.ts');
+const {TFile}=await import('../test-support/obsidian-stub.mjs');
 import {parseExerciseSets} from './logger/daily-note.ts';
+import {applyDailyRowEdit,minimalDailyForm,stagedDailyRows} from './logger/daily-row-edit.ts';
+import {parseCondition} from './commitments/conditions.ts';
+import {manualTimeAllowed} from './commitments/manual-interaction.ts';
 
 test('individual graphical exercise sets encode to the existing strict row grammar',()=>{
   const encoded=encodeExerciseSets([['20','6','',''],['','8','',''],['','','30','5'],['','','','']]);
@@ -10,4 +14,33 @@ test('individual graphical exercise sets encode to the existing strict row gramm
   assert.deepEqual(parseExerciseSets(encoded).map(s=>[s.weight,s.reps,s.duration_minutes,s.distance]),[[20,6,null,null],[null,8,null,null],[null,null,30,5]]);
   assert.throws(()=>encodeExerciseSets([['20','6','30','']]),/not both/);
   assert.throws(()=>encodeExerciseSets([['','','10',''],['','','','5']]),/cannot be expressed separately/);
+});
+
+test('same-day manual confirmation toggles the exact Markdown row with draft-only refresh',async()=>{
+  const date='2026-08-22',file=new TFile('Journal/'+date+'.md');
+  let source=minimalDailyForm(date),refreshes=0;
+  const plugin={app:{vault:{getAbstractFileByPath:()=>file,read:async()=>source}},
+    knownForms:()=>[{kind:'daily',date,filePath:file.path}],
+    settings:{databasePath:'EH.db'},
+    logger:{async stageDailyRow(request){
+      assert.equal(request.sourceText,source);
+      assert.equal(request.noteDate,date);
+      source=applyDailyRowEdit(request.sourceText,date,request.edit);
+    }},
+    async refreshDraftViews(change){assert.deepEqual(change,{date,sourcePath:file.path,commitmentId:7});refreshes++;},
+    async refreshViews(){assert.fail('Manual checkbox must not invoke the planning sync path');}};
+  await recordManualConfirmation(plugin,date,7,'Manual demo',undefined,undefined,parseCondition('manual'));
+  assert.deepEqual(stagedDailyRows(source,date,'Commitments').map(row=>row.text),['#7 | 00:00']);
+  await recordManualConfirmation(plugin,date,7,'Manual demo',undefined,undefined,parseCondition('manual'));
+  assert.deepEqual(stagedDailyRows(source,date,'Commitments'),[]);
+  assert.equal(refreshes,2);
+});
+
+test('manual time windows are half-open and mixed conditions do not change them',()=>{
+  const condition=parseCondition('manual @ 06:00-09:00 AND sessions.duration >= 20m');
+  assert.equal(manualTimeAllowed(condition,'06:00'),true);
+  assert.equal(manualTimeAllowed(condition,'08:59'),true);
+  assert.equal(manualTimeAllowed(condition,'09:00'),false);
+  assert.equal(manualTimeAllowed(condition,'12:00'),false);
+  assert.equal(manualTimeAllowed(parseCondition('manual'),'12:00'),true);
 });

@@ -41,6 +41,13 @@ export class DailyLogModal extends Modal {
     return this.refreshing;
   }
 
+  draftSourceChanged(path: string): void {
+    if (this.sourcePath !== path) return;
+    this.updateVersion++;
+    this.pendingMessage = 'Daily Form changed';
+    this.renderNotice();
+  }
+
   private async refreshContent(): Promise<void> {
     const generation = ++this.generation;
     const version = this.updateVersion;
@@ -52,7 +59,7 @@ export class DailyLogModal extends Modal {
       this.sourcePath = sourcePath;
       if (this.closed || generation !== this.generation) return;
       this.renderHeader();
-      const editing=!report.imported?makeDailyEntryActions(this.plugin,this.date,sourcePath??undefined,()=>this.refresh(),displayedSource):undefined;
+      const editing=!report.imported?makeDailyEntryActions(this.plugin,this.date,sourcePath??undefined,()=>this.refresh(),displayedSource,()=>{}):undefined;
       if(editing&&!sourcePath)this.contentEl.createEl('button',{text:'Create Daily Form'}).addEventListener('click',editing.create);
       renderDailyAssessmentReport(this.app, this.contentEl, report, {
         dayColumnWidth: settings.dayColumnWidth, sessionColors: settings.sessionColors,

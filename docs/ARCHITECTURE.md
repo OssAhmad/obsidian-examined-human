@@ -46,6 +46,9 @@ Treat these as part of the plugin contract unless a deliberate product decision 
 - Native Weekly and Budget commands, dashboard navigation, settings and active discovery are retired. Keep old tables, test fixtures, legacy parsers, and shipped historical templates for existing data and read-only SQL/weekly reports. Do not delete or auto-convert historical records.
 - Before release, exercise the native surfaces in WaxVault on desktop and phone (staging dialogs, touch scrolling, fold state, projections, and refresh/scroll retention). The follow-up inline UI pass is deliberately separate.
 
+- `heatmap/calendar.ts`, `heatmap/render.ts`, and `read-models/heatmap.ts`: shared annual (whole civil year) and lifetime (5,200 consecutive weeks) calendar grids. Day year choices come from import receipts; optional birthday is local configuration only. Engagement durations preserve direct/recursive semantics. Commitment cell states come from persisted outcomes and scheduled closing-date eligibility, never historical fact reevaluation. Lazy heatmap data queries are bounded by the grid.
+- Manual check toggles stage or remove exact same-day confirmation rows via LoggerService. One targeted, read-only portfolio query reads the freshly staged note and patches existing outcome cards in place; the heatmaps, sidebar fold state and other view DOM remain intact. The draft-only update excludes Calendar's legacy planning synchronization; historical results are not created or updated by a click.
+
 ## Runtime data flow
 
 ```text

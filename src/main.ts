@@ -38,8 +38,10 @@ import { DashboardSidebarView } from './DashboardSidebarView.ts';
 import { CommitmentsView } from './CommitmentsView.ts';
 import { InlineAssessment } from './inline-assessment.ts';
 import { makeDailyEntryActions } from './daily-entry-ui.ts';
-import { loadCommitmentPortfolio } from './commitments/presentation.ts';
+import { loadCommitmentPortfolio, patchRenderedCommitments } from './commitments/presentation.ts';
+import type { DraftCommitmentChange } from './plugin-services.ts';
 import { AnalyticsClient } from './analytics/client.ts';
+import { isIsoDate } from './domain/date.ts';
 import { InlineAnalysis } from './analytics/inline-analysis.ts';
 import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './dashboard-navigation.ts';
 
@@ -291,6 +293,7 @@ export default class ExaminedHumanPlugin extends Plugin {
         3650,
       ),
       firstDayOfWeek: boundedInteger(stored?.firstDayOfWeek,1,0,6),
+      birthday: typeof stored?.birthday==='string'&&isIsoDate(stored.birthday)&&stored.birthday<=moment().format('YYYY-MM-DD')?stored.birthday:'',
       mealCalorieLimitKcal:0,
       dailyCalorieLimitKcal:0,
       minimumProteinG:0,
@@ -647,6 +650,31 @@ export default class ExaminedHumanPlugin extends Plugin {
       await this.refreshPromise;
     } finally {
       this.refreshPromise = null;
+    }
+  }
+
+  /** Manual confirmation edits are Markdown-only; do not invoke the Calendar's
+   * legacy planning synchronization or the persistent writer on a check. */
+  async refreshDraftViews(change:DraftCommitmentChange):Promise<void>{
+    try{
+      const today=moment().format('YYYY-MM-DD');
+      const records=await loadCommitmentPortfolio(this.app,this,change.date,change.date,today,false,change.commitmentId,change);
+      const types=[DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
+      for(const leaf of types.flatMap(type=>this.app.workspace.getLeavesOfType(type))){
+        const view=leaf.view;
+        if(view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof DailyAssessmentView||view instanceof EngagementDashboardView){
+          patchRenderedCommitments(view.contentEl,records);
+          // A historical import preview or other source-row action retains its
+          // exact snapshot. Never silently bypass its stale-source guard.
+          if(view instanceof DailyAssessmentView)view.draftSourceChanged(change.sourcePath);
+        }
+      }
+      if(this.dailyLogModal){
+        patchRenderedCommitments(this.dailyLogModal.contentEl,records);
+        this.dailyLogModal.draftSourceChanged(change.sourcePath);
+      }
+    }catch(error){
+      new Notice('Confirmation was staged, but its display could not be updated. Refresh the report. '+String(error),6000);
     }
   }
 

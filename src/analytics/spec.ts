@@ -19,6 +19,11 @@ export interface AnalysisSpec extends AnalysisQuery {
   status?: string;
   format?: 'duration' | 'number' | 'text';
   unit?: string;
+  color?: string;
+  background?: string;
+  text_color?: string;
+  colors?: Record<string,string>;
+  color_column?: string;
   height: number;
   from?: string;
   to?: string;
@@ -73,6 +78,11 @@ function mapping(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+export function requireHexColor(value:unknown,label:string):string{
+  if(typeof value!=='string'||!/^#[0-9a-f]{6}$/i.test(value.trim()))throw new Error(`${label} must be a quoted #RRGGBB color.`);
+  return value.trim();
+}
+
 export function parseAnalysis(source: string, today: string, firstDay = 1): AnalysisSpec {
   if (source.length > 65_536) throw new Error('Analysis block is too large.');
   let sql = source.trim();
@@ -85,7 +95,7 @@ export function parseAnalysis(source: string, today: string, firstDay = 1): Anal
     options = mapping(parse(source.slice(0, separator.index), { maxAliasCount: 0 }) as unknown, 'Analysis options');
     sql = source.slice(separator.index + separator[0].length).trim();
   }
-  const allowed = new Set(['render','title','x','y','series','label','value','target','id','parent','status','format','unit','height','range','from','to','params']);
+  const allowed = new Set(['render','title','x','y','series','label','value','target','id','parent','status','format','unit','height','range','from','to','params','color','background','text_color','colors','color_column']);
   for (const key of Object.keys(options)) if (!allowed.has(key)) throw new Error(`Unknown analysis option: ${key}`);
   const string = (key: string): string | undefined => {
     const v = options[key];
@@ -124,6 +134,15 @@ export function parseAnalysis(source: string, today: string, firstDay = 1): Anal
   if (typeof height !== 'number' || !Number.isFinite(height) || height < 120 || height > 800) throw new Error('height must be 120–800 px.');
   const spec: AnalysisSpec = { sql, params, render: render as RendererKind, height, from, to,
     format: format as AnalysisSpec['format'] };
-  for (const key of ['title','x','y','series','label','value','target','id','parent','status','unit'] as const) spec[key] = string(key);
+  for (const key of ['title','x','y','series','label','value','target','id','parent','status','unit','color_column'] as const) spec[key] = string(key);
+  for(const key of ['color','background','text_color'] as const)if(options[key]!=null)spec[key]=requireHexColor(options[key],key);
+  if(options.colors!=null){
+    const entries=Object.entries(mapping(options.colors,'colors'));
+    if(entries.length>200)throw new Error('colors supports at most 200 entries.');
+    spec.colors=Object.fromEntries(entries.map(([key,value])=>{
+      if(!key.trim()||key.length>500)throw new Error('Color keys must be nonempty labels of at most 500 characters.');
+      return [key,requireHexColor(value,'colors.'+key)];
+    }));
+  }
   return spec;
 }

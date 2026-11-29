@@ -9028,6 +9028,10 @@ function mapping(value, label) {
   }
   return value;
 }
+function requireHexColor(value, label) {
+  if (typeof value !== "string" || !/^#[0-9a-f]{6}$/i.test(value.trim())) throw new Error(`${label} must be a quoted #RRGGBB color.`);
+  return value.trim();
+}
 function parseAnalysis(source, today, firstDay = 1) {
   var _a, _b;
   if (source.length > 65536) throw new Error("Analysis block is too large.");
@@ -9039,7 +9043,7 @@ function parseAnalysis(source, today, firstDay = 1) {
     options2 = mapping(parse(source.slice(0, separator.index), { maxAliasCount: 0 }), "Analysis options");
     sql = source.slice(separator.index + separator[0].length).trim();
   }
-  const allowed = /* @__PURE__ */ new Set(["render", "title", "x", "y", "series", "label", "value", "target", "id", "parent", "status", "format", "unit", "height", "range", "from", "to", "params"]);
+  const allowed = /* @__PURE__ */ new Set(["render", "title", "x", "y", "series", "label", "value", "target", "id", "parent", "status", "format", "unit", "height", "range", "from", "to", "params", "color", "background", "text_color", "colors", "color_column"]);
   for (const key of Object.keys(options2)) if (!allowed.has(key)) throw new Error(`Unknown analysis option: ${key}`);
   const string4 = (key) => {
     const v = options2[key];
@@ -9085,7 +9089,16 @@ function parseAnalysis(source, today, firstDay = 1) {
     to: to2,
     format
   };
-  for (const key of ["title", "x", "y", "series", "label", "value", "target", "id", "parent", "status", "unit"]) spec[key] = string4(key);
+  for (const key of ["title", "x", "y", "series", "label", "value", "target", "id", "parent", "status", "unit", "color_column"]) spec[key] = string4(key);
+  for (const key of ["color", "background", "text_color"]) if (options2[key] != null) spec[key] = requireHexColor(options2[key], key);
+  if (options2.colors != null) {
+    const entries3 = Object.entries(mapping(options2.colors, "colors"));
+    if (entries3.length > 200) throw new Error("colors supports at most 200 entries.");
+    spec.colors = Object.fromEntries(entries3.map(([key, value]) => {
+      if (!key.trim() || key.length > 500) throw new Error("Color keys must be nonempty labels of at most 500 characters.");
+      return [key, requireHexColor(value, "colors." + key)];
+    }));
+  }
   return spec;
 }
 
@@ -9286,7 +9299,7 @@ var ReleaseNotesModal = class extends import_obsidian4.Modal {
 };
 
 // src/main.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 
 // src/read-models/sql.ts
 function queryRows(db, sql, params = []) {
@@ -15972,7 +15985,7 @@ function hasUncheckpointedWal(size3) {
 }
 
 // src/read-models/commitment-occurrences.ts
-function queryCommitmentOccurrences(db, from2, through, today, engagementId) {
+function queryCommitmentOccurrences(db, from2, through, today, engagementId, commitmentId) {
   requireIsoDate(from2, "First date");
   requireIsoDate(through, "Last date");
   requireIsoDate(today, "Today");
@@ -15980,9 +15993,9 @@ function queryCommitmentOccurrences(db, from2, through, today, engagementId) {
     throw new Error("Use a valid date range of at most ten years.");
   if (!hasCommitmentSchema(db))
     return [];
-  const rows3 = queryRows(db, "SELECT * FROM commitment_results WHERE period_start<=? AND period_end>=?", [through, from2]);
+  const rows3 = queryRows(db, "SELECT * FROM commitment_results WHERE period_start<=? AND period_end>=? AND (? IS NULL OR commitment_id=?)", [through, from2, commitmentId != null ? commitmentId : null, commitmentId != null ? commitmentId : null]);
   const resultByKey = new Map(rows3.map((r) => [`${String(r.commitment_id)}:${String(r.period_start)}:${String(r.period_end)}`, r]));
-  return definitions(db).filter((def) => engagementId === void 0 || engagementScopeIds(db, def.scopes).includes(engagementId)).map((def) => {
+  return definitions(db).filter((def) => (commitmentId === void 0 || def.id === commitmentId) && (engagementId === void 0 || engagementScopeIds(db, def.scopes).includes(engagementId))).map((def) => {
     var _a, _b;
     const periods = /* @__PURE__ */ new Map();
     for (let date = from2; date <= through; date = addIsoDays(date, 1)) {
@@ -16315,10 +16328,10 @@ var FACT_COLUMNS = {
   "nutrition.fiber": "fiber_g",
   "nutrition.cholesterol": "cholesterol_mg"
 };
-function queryCommitmentPortfolio(db, from2, through, today, pending = /* @__PURE__ */ new Map(), reference = "USD", includeHistory = false) {
+function queryCommitmentPortfolio(db, from2, through, today, pending = /* @__PURE__ */ new Map(), reference = "USD", includeHistory = false, commitmentId) {
   var _a, _b, _c;
   const historyFrom = addIsoDays(through, -384);
-  const records = queryCommitmentOccurrences(db, includeHistory && historyFrom < from2 ? historyFrom : from2, through, today).map((record) => ({
+  const records = queryCommitmentOccurrences(db, includeHistory && historyFrom < from2 ? historyFrom : from2, through, today, void 0, commitmentId).map((record) => ({
     ...record,
     heatmapOutcomes: includeHistory ? record.outcomes.filter((o) => o.end >= historyFrom).map((o) => ({ ...o, selected: o.start <= through && o.end >= from2 })) : void 0,
     outcomes: record.outcomes.filter((o) => o.start <= through && o.end >= from2)
@@ -16427,11 +16440,140 @@ function queryCommitmentPortfolio(db, from2, through, today, pending = /* @__PUR
         }
         return (_b2 = (_a2 = evidence[i++]) == null ? void 0 : _a2.passed) != null ? _b2 : false;
       };
-      return { ...outcome, progress: { evidence, passed: walk(record.condition), draft: hasDraft } };
+      const manualDates = [...draft].filter(([date, entry]) => date >= outcome.start && date <= outcome.end && entry.confirmations.some((c) => c.id === record.id)).map(([date]) => date);
+      return { ...outcome, progress: { evidence, passed: walk(record.condition), draft: hasDraft, manualDates } };
     } catch (error3) {
       return { ...outcome, progress: { evidence: [], passed: false, draft: false, warning: String(error3) } };
     }
   }) }));
+}
+
+// src/heatmap/calendar.ts
+var LIFE_WEEKS = 52 * 100;
+var DAY_MS = 864e5;
+function yearRange(year) {
+  const value = String(year).padStart(4, "0");
+  const from2 = value + "-01-01", through = value + "-12-31";
+  requireIsoDate(from2, "Year");
+  return { from: from2, through, mode: "day" };
+}
+function lifeRange(anchor, firstDay, birthday) {
+  const week = startOfWeek(anchor, firstDay);
+  let from2 = addIsoDays(week, -7 * (LIFE_WEEKS - 1));
+  if (birthday && isIsoDate(birthday)) {
+    const origin = startOfWeek(birthday, firstDay);
+    const offset = Math.floor((Date.parse(week) - Date.parse(origin)) / DAY_MS / 7 / LIFE_WEEKS);
+    from2 = addIsoDays(origin, offset * LIFE_WEEKS * 7);
+  }
+  return { from: from2, through: addIsoDays(from2, LIFE_WEEKS * 7 - 1), mode: "week" };
+}
+function initialHeatmapYear(today, selectedEnd) {
+  return Number(selectedEnd.slice(0, 4)) || Number(today.slice(0, 4));
+}
+function heatmapGrid(range, firstDay) {
+  const count = Math.round((Date.parse(range.through) - Date.parse(range.from)) / DAY_MS) + 1;
+  if (count < 1 || count > LIFE_WEEKS * 7) throw new Error("Heatmap range is outside the supported bounds.");
+  const padding = range.mode === "day" ? (weekday(range.from) - firstDay + 7) % 7 : 0;
+  const step3 = range.mode === "day" ? 1 : 7;
+  const cells = [];
+  for (let offset = 0; offset < count; offset += step3) {
+    const n = offset / step3 + padding;
+    cells.push({
+      start: addIsoDays(range.from, offset),
+      end: addIsoDays(range.from, Math.min(count - 1, offset + step3 - 1)),
+      row: range.mode === "day" ? n % 7 : Math.floor(n / 52),
+      column: range.mode === "day" ? Math.floor(n / 7) : n % 52
+    });
+  }
+  return {
+    range,
+    rows: range.mode === "day" ? 7 : Math.ceil(cells.length / 52),
+    columns: range.mode === "day" ? Math.ceil((count + padding) / 7) : 52,
+    cells
+  };
+}
+function intersectsRange(cell, from2, through) {
+  return (!from2 || cell.end >= from2) && cell.start <= through;
+}
+function containsDate(cell, date) {
+  return !!date && cell.start <= date && cell.end >= date;
+}
+
+// src/read-models/heatmap.ts
+function importedHeatmapYears(db) {
+  if (!hasTableColumns(db, "imported_notes", ["note_date"])) return [];
+  return queryRows(db, "SELECT DISTINCT substr(note_date,1,4) AS year FROM imported_notes ORDER BY year").map((r) => Number(r.year)).filter((y2) => Number.isInteger(y2) && y2 >= 1 && y2 <= 9999);
+}
+function queryEngagementHeatmap(db, id2, recursive, range, firstDay) {
+  var _a, _b, _c, _d;
+  const grid = heatmapGrid(range, firstDay);
+  const ids = engagementScopeIds(db, [{ id: id2, recursive }]);
+  const byDate = /* @__PURE__ */ new Map();
+  if (ids.length) {
+    const placeholders = ids.map(() => "?").join(",");
+    for (const row of queryRows(db, `SELECT date,start_time,end_time,duration_minutes FROM sessions
+      WHERE engagement_id IN (${placeholders}) AND date BETWEEN ? AND ? ORDER BY date,start_time,id`, [...ids, range.from, range.through])) {
+      const date = String(row.date), total = (_a = byDate.get(date)) != null ? _a : { minutes: 0, right: 0, observed: true };
+      if (recursive) {
+        const start = parseDatabaseTime(String((_b = row.start_time) != null ? _b : "")), end = parseDatabaseTime(String((_c = row.end_time) != null ? _c : ""));
+        if (start != null && end != null && end > start) {
+          total.minutes += Math.max(0, end - Math.max(start, total.right));
+          total.right = Math.max(total.right, end);
+        }
+      } else total.minutes += Math.max(0, Number((_d = row.duration_minutes) != null ? _d : 0));
+      byDate.set(date, total);
+    }
+  }
+  return { years: importedHeatmapYears(db), values: grid.cells.map((cell) => {
+    let minutes = 0, observed = false;
+    for (let date = cell.start; date <= cell.end; date = addIsoDays(date, 1)) {
+      const value = byDate.get(date);
+      if (value) {
+        minutes += value.minutes;
+        observed = true;
+      }
+    }
+    return { minutes, observed };
+  }) };
+}
+function queryCommitmentHeatmap(db, def, range, firstDay, today) {
+  const grid = heatmapGrid(range, firstDay);
+  const stored = new Map(queryRows(
+    db,
+    "SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? AND period_start<=? AND period_end>=?",
+    [def.id, range.through, range.from]
+  ).map((row) => [String(row.period_start) + ":" + String(row.period_end), Number(row.passed) === 1]));
+  const states = /* @__PURE__ */ new Map();
+  function occurrence(date) {
+    if (date < def.start || def.end && date > def.end || def.discontinued && date >= def.discontinued) return null;
+    const period = calendarPeriod(def.schedule, date, def.weekStart, def);
+    if (!period || !closingPeriod(def.schedule, period.end, def.weekStart, def.start, def.end, def.discontinued)) return null;
+    const key = period.start + ":" + period.end;
+    const known = states.get(key);
+    if (known) return known;
+    const persisted = stored.get(key);
+    const value = persisted !== void 0 ? { state: persisted ? "passed" : "failed", missing: false } : period.end < today ? { state: "failed", missing: true } : { state: "open", missing: false };
+    states.set(key, value);
+    return value;
+  }
+  return { years: importedHeatmapYears(db), values: grid.cells.map((cell) => {
+    var _a;
+    let passed = 0, failed = 0, open = 0, missing = 0, deadline = false;
+    for (let date = cell.start; date <= cell.end; date = addIsoDays(date, 1)) {
+      const inLifetime = date >= def.start && (!def.end || date <= def.end) && (!def.discontinued || date < def.discontinued);
+      if (inLifetime && (def.schedule.kind === "anniversary" ? date.slice(5) === def.schedule.monthDay : def.schedule.kind === "once" ? date <= ((_a = def.end) != null ? _a : def.start) : def.end !== null)) deadline = true;
+      const value = occurrence(date);
+      if (!value) continue;
+      if (value.state === "passed") passed++;
+      else if (value.state === "failed") {
+        failed++;
+        if (value.missing) missing++;
+      } else open++;
+    }
+    const state = failed ? "failed" : open ? "open" : passed ? "passed" : "empty";
+    const description = state === "empty" ? "No scheduled occurrence" : state === "open" ? "Incomplete or upcoming" : state === "passed" ? "Passed" : missing ? "Failed \xB7 closing date not imported" : "Failed";
+    return { state, description: description + (deadline ? " \xB7 Scheduled date or bounded period" : ""), deadline };
+  }) };
 }
 
 // src/examined-human-database.ts
@@ -16496,8 +16638,14 @@ var ExaminedHumanDatabase = class {
   commitments(databasePath, from2, through, today, engagementId) {
     return this.withDatabase(databasePath, (db) => queryCommitmentOccurrences(db, from2, through, today, engagementId));
   }
-  commitmentPortfolio(databasePath, from2, through, today, pending, reference = "USD", includeHistory = false) {
-    return this.withDatabase(databasePath, (db) => queryCommitmentPortfolio(db, from2, through, today, pending, reference, includeHistory));
+  commitmentPortfolio(databasePath, from2, through, today, pending, reference = "USD", includeHistory = false, commitmentId) {
+    return this.withDatabase(databasePath, (db) => queryCommitmentPortfolio(db, from2, through, today, pending, reference, includeHistory, commitmentId));
+  }
+  engagementHeatmap(databasePath, id2, recursive, range, firstDay) {
+    return this.withDatabase(databasePath, (db) => queryEngagementHeatmap(db, id2, recursive, range, firstDay));
+  }
+  commitmentHeatmap(databasePath, definition2, range, firstDay, today) {
+    return this.withDatabase(databasePath, (db) => queryCommitmentHeatmap(db, definition2, range, firstDay, today));
   }
   engagementScope(databasePath, engagementId, recursive, start, end) {
     return this.withDatabase(databasePath, (db) => queryEngagementScope(db, engagementId, recursive, start, end));
@@ -16591,7 +16739,7 @@ var ExaminedHumanDatabase = class {
 };
 
 // src/DailyAssessmentView.ts
-var import_obsidian15 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 
 // src/daily-note-index.ts
 async function buildDailyNoteList(_app, index2, todayDate, discoveredForms = [], includeOlderPending = false) {
@@ -16701,10 +16849,10 @@ var MealImportConfirmationModal = class extends import_obsidian5.Modal {
 };
 
 // src/DailyImportConfirmationModal.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 
 // src/DailyAssessmentReport.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 
 // src/daily-time.ts
 function dailyTimeTotals(events, grouping) {
@@ -17182,6 +17330,9 @@ function unresolvedReferencesFromErrors(errors) {
   return [...found.values()].sort((left, right) => left.kind.localeCompare(right.kind) || left.rawName.localeCompare(right.rawName));
 }
 
+// src/commitments/presentation.ts
+var import_obsidian9 = require("obsidian");
+
 // src/pending-daily-sources.ts
 var import_obsidian7 = require("obsidian");
 async function readPendingDailySources(app, forms, startDate, endDate) {
@@ -17201,10 +17352,444 @@ async function readPendingDailySources(app, forms, startDate, endDate) {
   })));
 }
 
+// src/DashboardViewBase.ts
+var import_obsidian8 = require("obsidian");
+function dashboardRangeStart(range, endDate, days) {
+  const end = (0, import_obsidian8.moment)(endDate, "YYYY-MM-DD", true);
+  if (range === "days") return end.clone().subtract(Math.max(1, days) - 1, "days").format("YYYY-MM-DD");
+  return null;
+}
+function formatDashboardDate(value) {
+  if (!value) return "\u2014";
+  const parsed = (0, import_obsidian8.moment)(value, "YYYY-MM-DD", true);
+  return parsed.isValid() ? parsed.format("MMM D, YYYY") : value;
+}
+function formatDashboardDuration(totalMinutes) {
+  const minutes = Math.max(0, Math.round(totalMinutes));
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+function formatDashboardNumber(value, maximumFractionDigits = 1) {
+  return new Intl.NumberFormat(void 0, { maximumFractionDigits }).format(value);
+}
+function formatDashboardAmount(value, currency2) {
+  const maximumFractionDigits = value !== 0 && Math.abs(value) < 0.01 ? 8 : 2;
+  return `${formatDashboardNumber(value, maximumFractionDigits)} ${currency2}`;
+}
+function humanizeDashboardCode(value) {
+  if (!value) return "Unspecified";
+  return value.split("_").join(" ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+function createDashboardMetric(container2, label, value, detail, tone) {
+  const card = container2.createDiv({ cls: `examined-human-domain-metric${tone ? ` is-${tone}` : ""}` });
+  card.createDiv({ cls: "examined-human-domain-metric-label", text: label });
+  card.createDiv({ cls: "examined-human-domain-metric-value", text: value });
+  card.createDiv({ cls: "examined-human-domain-metric-detail", text: detail });
+  return card;
+}
+function createDashboardPanel(container2, title, subtitle, wide = false) {
+  const panel2 = container2.createEl("section", { cls: `examined-human-domain-panel${wide ? " is-wide" : ""}` });
+  const header = panel2.createDiv({ cls: "examined-human-domain-panel-header" });
+  header.createEl("h3", { text: title });
+  header.createDiv({ cls: "examined-human-domain-panel-subtitle", text: subtitle });
+  return panel2;
+}
+function renderDashboardBars(container2, records) {
+  if (records.length === 0) {
+    container2.createDiv({ cls: "examined-human-domain-empty", text: "No data was recorded in this period." });
+    return;
+  }
+  const max5 = Math.max(...records.map((record) => Math.abs(record.value)), 1);
+  const list = container2.createDiv({ cls: "examined-human-domain-bars" });
+  for (const record of records) {
+    const row = list.createDiv({ cls: "examined-human-domain-bar-row" });
+    const heading = row.createDiv({ cls: "examined-human-domain-bar-heading" });
+    heading.createSpan({ text: record.label });
+    heading.createEl("strong", { text: record.displayValue });
+    const track = row.createDiv({ cls: "examined-human-domain-bar-track" });
+    const fill2 = track.createDiv({ cls: "examined-human-domain-bar-fill" });
+    fill2.style.width = `${Math.max(2, Math.abs(record.value) / max5 * 100)}%`;
+    if (record.detail) row.createDiv({ cls: "examined-human-domain-bar-detail", text: record.detail });
+  }
+}
+function svgElement(parent4, name, attributes = {}) {
+  return parent4.createSvg(name, { attr: attributes });
+}
+function renderDashboardLine(container2, records, ariaLabel) {
+  const values = records.map((record) => record.value).filter((value) => value != null && Number.isFinite(value));
+  if (values.length === 0) {
+    container2.createDiv({ cls: "examined-human-domain-empty", text: "No valued balance history is available in this period." });
+    return;
+  }
+  const width2 = 760;
+  const height2 = 250;
+  const padding = { top: 18, right: 18, bottom: 38, left: 68 };
+  const plotWidth = width2 - padding.left - padding.right;
+  const plotHeight = height2 - padding.top - padding.bottom;
+  let minimum = Math.min(...values);
+  let maximum = Math.max(...values);
+  if (minimum === maximum) {
+    const breathingRoom = Math.max(Math.abs(minimum) * 0.05, 1);
+    minimum -= breathingRoom;
+    maximum += breathingRoom;
+  }
+  const x2 = (index2) => padding.left + (records.length === 1 ? plotWidth / 2 : index2 / (records.length - 1) * plotWidth);
+  const y2 = (value) => padding.top + (maximum - value) / (maximum - minimum) * plotHeight;
+  const svg = svgElement(container2, "svg", {
+    class: "examined-human-domain-line-chart",
+    viewBox: `0 0 ${width2} ${height2}`,
+    role: "img",
+    "aria-label": ariaLabel
+  });
+  svgElement(svg, "line", {
+    class: "examined-human-domain-line-axis",
+    x1: String(padding.left),
+    y1: String(padding.top + plotHeight),
+    x2: String(width2 - padding.right),
+    y2: String(padding.top + plotHeight)
+  });
+  if (minimum <= 0 && maximum >= 0) {
+    svgElement(svg, "line", {
+      class: "examined-human-domain-line-zero",
+      x1: String(padding.left),
+      y1: String(y2(0)),
+      x2: String(width2 - padding.right),
+      y2: String(y2(0))
+    });
+  }
+  let segment = [];
+  const flushSegment = () => {
+    if (segment.length === 0) return;
+    svgElement(svg, "polyline", {
+      class: "examined-human-domain-line-series",
+      points: segment.join(" ")
+    });
+    segment = [];
+  };
+  records.forEach((record, index2) => {
+    if (record.value == null || !Number.isFinite(record.value)) {
+      flushSegment();
+      return;
+    }
+    segment.push(`${x2(index2)},${y2(record.value)}`);
+  });
+  flushSegment();
+  records.forEach((record, index2) => {
+    if (record.value == null || !Number.isFinite(record.value)) return;
+    const point = svgElement(svg, "circle", {
+      class: "examined-human-domain-line-point",
+      cx: String(x2(index2)),
+      cy: String(y2(record.value)),
+      r: records.length <= 60 ? "3.2" : "2.2",
+      tabindex: "0",
+      "aria-label": `${record.ariaLabel}: ${record.displayValue}`
+    });
+    const title = svgElement(point, "title");
+    title.textContent = `${record.ariaLabel}: ${record.displayValue}`;
+  });
+  const axisLabels = [
+    { x: padding.left - 8, y: padding.top + 4, text: formatDashboardNumber(maximum, 2), anchor: "end" },
+    { x: padding.left - 8, y: padding.top + plotHeight, text: formatDashboardNumber(minimum, 2), anchor: "end" }
+  ];
+  const dateIndexes = [.../* @__PURE__ */ new Set([0, Math.floor((records.length - 1) / 2), records.length - 1])];
+  for (const index2 of dateIndexes) {
+    axisLabels.push({
+      x: x2(index2),
+      y: height2 - 12,
+      text: records[index2].label,
+      anchor: index2 === 0 ? "start" : index2 === records.length - 1 ? "end" : "middle"
+    });
+  }
+  for (const label of axisLabels) {
+    const text2 = svgElement(svg, "text", {
+      class: "examined-human-domain-line-label",
+      x: String(label.x),
+      y: String(label.y),
+      "text-anchor": label.anchor
+    });
+    text2.textContent = label.text;
+  }
+}
+function renderDashboardTrend(container2, records) {
+  if (records.length === 0) {
+    container2.createDiv({ cls: "examined-human-domain-empty", text: "No trend data was recorded in this period." });
+    return;
+  }
+  const max5 = Math.max(...records.map((record) => record.value), 1);
+  const chart2 = container2.createEl("ol", { cls: "examined-human-domain-trend" });
+  for (const record of records) {
+    const item = chart2.createEl("li", {
+      cls: "examined-human-domain-trend-item",
+      attr: { "aria-label": `${record.ariaLabel}: ${record.displayValue}`, title: `${record.ariaLabel}: ${record.displayValue}` }
+    });
+    item.createDiv({
+      cls: "examined-human-domain-trend-value",
+      text: record.displayValue,
+      attr: { style: `--examined-human-domain-height:${Math.max(4, record.value / max5 * 100)}%` }
+    });
+    item.createDiv({ cls: "examined-human-domain-trend-label", text: record.label });
+  }
+}
+var DashboardViewBase = class extends ReadingView {
+  constructor(leaf, plugin) {
+    super(leaf, plugin);
+    this.plugin = plugin;
+    this.result = null;
+    this.selectedRange = "days";
+    this.period = null;
+    this.startDate = null;
+    this.endDate = "";
+    /**
+     * Most dashboards use today as their right-hand boundary. A dashboard that
+     * presents historical "as of" facts can opt into a fixed boundary without
+     * changing the shared range semantics.
+     */
+    this.endDateOverride = null;
+    this.renderGeneration = 0;
+  }
+  scrollContext() {
+    var _a;
+    return `${(_a = this.period) != null ? _a : this.selectedRange}:${this.endDateOverride}`;
+  }
+  async onOpen() {
+    var _a, _b;
+    this.startReadingUpdates();
+    const stored = (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-dashboard-range:" + this.dashboardTitle());
+    if (typeof stored === "string") this.period = stored;
+    this.contentEl.addClass("examined-human-domain-view");
+    await this.refresh();
+  }
+  async onClose() {
+    this.stopReadingUpdates();
+    this.contentEl.empty();
+  }
+  async refreshContent() {
+    var _a, _b, _c;
+    const generation = ++this.renderGeneration;
+    this.endDate = (_a = this.endDateOverride) != null ? _a : (0, import_obsidian8.moment)().format("YYYY-MM-DD");
+    this.startDate = dashboardRangeStart(this.selectedRange, this.endDate, this.plugin.settings.defaultDashboardDays);
+    if (this.period) {
+      try {
+        const dates = resolveDateRange(this.period, this.endDate, this.plugin.settings.firstDayOfWeek);
+        this.startDate = (_b = dates == null ? void 0 : dates.from) != null ? _b : null;
+        this.endDate = (_c = dates == null ? void 0 : dates.to) != null ? _c : this.endDate;
+      } catch (e) {
+        this.period = null;
+      }
+    }
+    this.contentEl.empty();
+    this.contentEl.addClass("examined-human-domain-view");
+    this.contentEl.createDiv({ cls: "examined-human-loading", text: `Loading ${this.dashboardTitle()}\u2026` });
+    try {
+      const result = await this.loadDashboard(this.startDate, this.endDate);
+      if (generation !== this.renderGeneration) return;
+      this.result = result;
+      this.contentEl.empty();
+      this.renderDashboard(result);
+    } catch (error3) {
+      if (generation !== this.renderGeneration) return;
+      this.result = null;
+      this.contentEl.empty();
+      this.renderToolbar("Source-backed personal analytics");
+      const message = error3 instanceof Error ? error3.message : String(error3);
+      const panel2 = this.contentEl.createDiv({ cls: "examined-human-error" });
+      panel2.createEl("strong", { text: `${this.dashboardTitle()} could not load.` });
+      panel2.createDiv({ text: message });
+      panel2.createDiv({ text: `Configured database: ${this.plugin.settings.databasePath || "(not set)"}` });
+    }
+  }
+  renderToolbar(subtitle, buildExtraControls) {
+    var _a;
+    const toolbar = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-domain-toolbar" });
+    const identity3 = toolbar.createDiv({ cls: "examined-human-toolbar-identity" });
+    identity3.createEl("h2", { text: `Examined Human \u2014 ${this.dashboardTitle()}` });
+    identity3.createDiv({ cls: "examined-human-toolbar-status", text: subtitle });
+    const controls = toolbar.createDiv({ cls: "examined-human-domain-toolbar-controls" });
+    this.period = renderPeriodControl(controls, this.app, this.dashboardTitle(), (_a = this.period) != null ? _a : "past-" + this.plugin.settings.defaultDashboardDays + "-days", (value) => {
+      this.period = value;
+      this.endDateOverride = null;
+      void this.refresh();
+    });
+    buildExtraControls == null ? void 0 : buildExtraControls(controls);
+    controls.createEl("button", { cls: "examined-human-toolbar-button", text: "Refresh" }).addEventListener("click", () => {
+      void this.plugin.refreshViews();
+    });
+  }
+  periodLabel() {
+    if (this.startDate == null) return `All recorded history through ${formatDashboardDate(this.endDate)}`;
+    return `${formatDashboardDate(this.startDate)} \u2013 ${formatDashboardDate(this.endDate)}`;
+  }
+};
+
+// src/heatmap/render.ts
+function renderSharedHeatmap(host, options2) {
+  var _a, _b, _c, _d;
+  const toolbar = host.createDiv({ cls: "eh-shared-heatmap-toolbar" });
+  const mode = toolbar.createEl("select", { attr: { "aria-label": "Heatmap time grouping" } });
+  mode.createEl("option", { text: "Day", value: "day" });
+  mode.createEl("option", { text: "Week", value: "week" });
+  const saved = (_b = (_a = options2.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-heatmap-mode:" + options2.key);
+  mode.value = saved === "week" ? "week" : "day";
+  const earlier = toolbar.createEl("button", { text: "\u2039", cls: "eh-text-control", attr: { "aria-label": "Earlier heatmap period" } });
+  const yearSelect = toolbar.createEl("select", { attr: { "aria-label": "Heatmap year" } });
+  const later = toolbar.createEl("button", { text: "\u203A", cls: "eh-text-control", attr: { "aria-label": "Later heatmap period" } });
+  const caption = toolbar.createSpan({ cls: "eh-commitment-muted" });
+  const scroller = host.createDiv({ cls: "eh-shared-heatmap-scroll" });
+  scroller.dataset.ehScrollKey = "heatmap:" + options2.key;
+  const details = host.createDiv({ cls: "eh-heatmap-details", attr: { "aria-live": "polite" } });
+  const currentYear = Number(options2.today.slice(0, 4));
+  const anchorYear = initialHeatmapYear(options2.today, options2.through);
+  const chosen = (_d = (_c = options2.app).loadLocalStorage) == null ? void 0 : _d.call(_c, "eh-heatmap-year:" + options2.key + ":" + anchorYear);
+  let year = typeof chosen === "number" && Number.isInteger(chosen) && chosen >= 1 && chosen <= 9999 ? chosen : anchorYear;
+  let years = [.../* @__PURE__ */ new Set([currentYear, year, anchorYear])].sort((a, b) => a - b);
+  let lifeAnchor = options2.through;
+  let revision = 0, activeScrollKey = null;
+  scroller.addEventListener("scroll", () => {
+    var _a2, _b2;
+    if (activeScrollKey) (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, activeScrollKey, scroller.scrollTop);
+  });
+  const rememberYear = () => {
+    var _a2, _b2;
+    return (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, "eh-heatmap-year:" + options2.key + ":" + anchorYear, year);
+  };
+  const updateYearOptions = () => {
+    yearSelect.empty();
+    for (const value of years) yearSelect.createEl("option", { text: String(value), value: String(value) });
+    yearSelect.value = String(year);
+  };
+  updateYearOptions();
+  const draw2 = async () => {
+    var _a2, _b2, _c2, _d2, _e, _f, _g, _h, _i, _j, _k;
+    const ticket = ++revision;
+    const grouping = mode.value === "week" ? "week" : "day";
+    const range = grouping === "day" ? yearRange(year) : lifeRange(lifeAnchor, options2.firstDay, options2.birthday);
+    yearSelect.hidden = grouping === "week";
+    const days = heatmapGrid(range, options2.firstDay);
+    earlier.disabled = grouping === "day" ? years.indexOf(year) === 0 : false;
+    later.disabled = grouping === "day" ? years.indexOf(year) === years.length - 1 : false;
+    caption.setText(grouping === "day" ? `${year} \xB7 ${days.cells.length} days` : `${formatDashboardDate(range.from)} \u2013 ${formatDashboardDate(range.through)} \xB7 100 \xD7 52 weeks`);
+    activeScrollKey = null;
+    scroller.toggleClass("is-life", grouping === "week");
+    scroller.empty();
+    details.setText("Select a square to inspect its date and records.");
+    scroller.createDiv({ text: "Loading heatmap\u2026", cls: "eh-commitment-muted" });
+    try {
+      const data4 = await options2.load(range);
+      if (ticket !== revision) return;
+      years = [.../* @__PURE__ */ new Set([...years, ...data4.years, currentYear, year])].sort((a, b) => a - b);
+      updateYearOptions();
+      earlier.disabled = grouping === "day" && years.indexOf(year) === 0;
+      later.disabled = grouping === "day" && years.indexOf(year) === years.length - 1;
+      scroller.empty();
+      const body = scroller.createDiv({ cls: "eh-shared-heatmap-body" });
+      if (grouping === "day") {
+        const labels = body.createDiv({ cls: "eh-heatmap-day-labels" });
+        for (let i = 0; i < 7; i++) labels.createSpan({ text: WEEKDAYS[(options2.firstDay + i) % 7] });
+      }
+      const grid = body.createDiv({ cls: `eh-shared-heatmap ${grouping === "week" ? "is-life" : "is-year"}`, attr: { "aria-label": grouping === "day" ? "Year of daily activity" : "100 years of weekly activity" } });
+      grid.style.setProperty("--eh-heatmap-columns", String(days.columns));
+      grid.style.setProperty("--eh-heatmap-color", (_a2 = options2.color) != null ? _a2 : "var(--interactive-accent)");
+      const active = data4.values.map((x2) => {
+        var _a3;
+        return (_a3 = x2.minutes) != null ? _a3 : 0;
+      }).filter((n) => n > 0).sort((a, b) => a - b);
+      const scale2 = (_b2 = active[Math.ceil(active.length * 0.95) - 1]) != null ? _b2 : 1;
+      let current;
+      for (const [index2, cell] of days.cells.entries()) {
+        const value = (_c2 = data4.values[index2]) != null ? _c2 : {};
+        const dateLabel = cell.start === cell.end ? formatDashboardDate(cell.start) : `${formatDashboardDate(cell.start)} \u2013 ${formatDashboardDate(cell.end)}`;
+        const description = (_e = value.description) != null ? _e : value.observed ? `${formatMinutesAsClock((_d2 = value.minutes) != null ? _d2 : 0)} logged` : `No records for this ${grouping}`;
+        const markerLabels = [];
+        if (containsDate(cell, (_f = options2.markers) == null ? void 0 : _f.start)) markerLabels.push("Started");
+        if (containsDate(cell, (_g = options2.markers) == null ? void 0 : _g.target)) markerLabels.push("Target date");
+        if (containsDate(cell, (_h = options2.markers) == null ? void 0 : _h.complete)) markerLabels.push("Completed");
+        const label = `${dateLabel} \xB7 ${description}${markerLabels.length ? " \xB7 " + markerLabels.join(", ") : ""}`;
+        const square = grid.createEl("button", { cls: "eh-shared-heatmap-cell", attr: { type: "button", "aria-label": label } });
+        square.style.gridRow = String(cell.row + 1);
+        square.style.gridColumn = String(cell.column + 1);
+        if (intersectsRange(cell, options2.from, options2.through)) square.addClass("is-period");
+        if (containsDate(cell, options2.today)) {
+          square.addClass("is-current");
+          current = square;
+        }
+        if (markerLabels.includes("Started") || markerLabels.includes("Target date")) square.addClass("is-milestone-start");
+        if (markerLabels.includes("Completed")) square.addClass("is-milestone-complete");
+        if (value.deadline) square.addClass("is-deadline");
+        if (value.state) square.addClass("is-" + value.state);
+        else {
+          const minutes = (_i = value.minutes) != null ? _i : 0;
+          const intensity = minutes > 0 ? Math.max(8, 100 * Math.min(1, (minutes / scale2) ** 1.65)) : 0;
+          square.style.setProperty("--eh-heatmap-intensity", intensity + "%");
+        }
+        square.addEventListener("click", () => {
+          var _a3;
+          details.setText(label);
+          (_a3 = grid.querySelector(".is-inspected")) == null ? void 0 : _a3.classList.remove("is-inspected");
+          square.addClass("is-inspected");
+        });
+      }
+      if (grouping === "week") {
+        const key = "eh-heatmap-scroll:" + options2.key + ":" + range.from;
+        const previous = (_k = (_j = options2.app).loadLocalStorage) == null ? void 0 : _k.call(_j, key);
+        window.requestAnimationFrame(() => {
+          if (ticket !== revision || !scroller.isConnected) return;
+          if (typeof previous === "number" && Number.isFinite(previous)) scroller.scrollTop = previous;
+          else if (current == null ? void 0 : current.isConnected) scroller.scrollTop = Math.max(0, current.offsetTop - scroller.clientHeight / 2);
+          activeScrollKey = key;
+        });
+      }
+    } catch (error3) {
+      if (ticket === revision) {
+        scroller.empty();
+        scroller.createDiv({ cls: "eh-inline-status", text: "Heatmap unavailable: " + String(error3) });
+      }
+    }
+  };
+  const shift2 = (direction) => {
+    if (mode.value === "day") {
+      const candidate = years[years.indexOf(year) + direction];
+      if (candidate !== void 0) {
+        year = candidate;
+        yearSelect.value = String(year);
+        rememberYear();
+      }
+    } else lifeAnchor = addIsoDays(lifeAnchor, direction * LIFE_WEEKS * 7);
+    void draw2();
+  };
+  earlier.addEventListener("click", () => shift2(-1));
+  later.addEventListener("click", () => shift2(1));
+  yearSelect.addEventListener("change", () => {
+    year = Number(yearSelect.value);
+    rememberYear();
+    void draw2();
+  });
+  mode.addEventListener("change", () => {
+    var _a2, _b2;
+    (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, "eh-heatmap-mode:" + options2.key, mode.value);
+    lifeAnchor = options2.through;
+    void draw2();
+  });
+  void draw2();
+}
+
 // src/commitments/presentation.ts
-async function loadCommitmentPortfolio(app, plugin, from2, through, today, includeHistory = false) {
-  const pending = await readPendingDailySources(app, plugin.knownForms(), addIsoDays(from2 < today ? from2 : today, -366), today);
-  return plugin.database.commitmentPortfolio(plugin.settings.databasePath, from2, through, today, pending, plugin.settings.valuationReferenceUnit, includeHistory);
+function commitmentScopeLabel(record) {
+  return record.scopes.map((scope) => {
+    var _a;
+    const name = (_a = record.scopeNames[record.scopeIds.indexOf(scope.id)]) != null ? _a : "#" + scope.id;
+    return name + (scope.recursive ? " + descendants" : "");
+  }).join(", ");
+}
+async function loadCommitmentPortfolio(app, plugin, from2, through, today, includeHistory = false, commitmentId, fresh) {
+  const forms = plugin.knownForms();
+  const pending = new Map(await readPendingDailySources(app, forms, addIsoDays(from2 < today ? from2 : today, -366), today));
+  if (fresh) {
+    const file = app.vault.getAbstractFileByPath(fresh.sourcePath);
+    const matches33 = forms.filter((form) => form.kind === "daily" && form.date === fresh.date);
+    if (file instanceof import_obsidian9.TFile && matches33.length <= 1 && (!matches33.length || matches33[0].filePath === fresh.sourcePath))
+      pending.set(fresh.date, await app.vault.read(file));
+    else pending.set(fresh.date, null);
+  }
+  return plugin.database.commitmentPortfolio(plugin.settings.databasePath, from2, through, today, pending, plugin.settings.valuationReferenceUnit, includeHistory, commitmentId);
 }
 function outcomeEvidence(outcome) {
   var _a;
@@ -17212,54 +17797,131 @@ function outcomeEvidence(outcome) {
   const stored = outcome.evidence;
   return (_a = stored == null ? void 0 : stored.predicates) != null ? _a : [];
 }
-function renderOutcome(parent4, record, outcome, options2 = {}) {
-  var _a, _b, _c;
-  const passed = outcome.state === "passed" || outcome.state === "open" && ((_a = outcome.progress) == null ? void 0 : _a.passed);
-  const state = passed ? "passed" : outcome.state;
-  const row = parent4.createDiv({ cls: `eh-commitment-row is-${state}` });
-  if (record.color) row.style.setProperty("--eh-commitment-color", record.color);
-  const head = row.createDiv({ cls: "eh-check-heading" });
-  const title = head.createSpan({ text: `${passed ? "\u2713" : state === "failed" ? "\u2715" : state === "upcoming" ? "\u25F7" : "\u25CB"} ${record.emoji ? record.emoji + " " : ""}${record.name}` });
-  title.setAttribute("title", record.scopeNames.join(", "));
-  if ((_b = outcome.progress) == null ? void 0 : _b.draft) head.createSpan({ cls: "eh-commitment-muted", text: "Draft" });
-  if (outcome.state === "upcoming" || outcome.end !== outcome.start) head.createSpan({ cls: "eh-commitment-muted", text: outcome.end });
-  for (const item of outcomeEvidence(outcome)) {
-    if (item.predicate.kind === "manual") continue;
-    const p2 = item.predicate;
-    const display = (n) => p2.kind === "duration" ? formatMinutesAsClock(n) : new Intl.NumberFormat(void 0, { maximumFractionDigits: 2 }).format(n);
-    const line = row.createDiv({ cls: "eh-check-heading" });
-    if (!options2.compact || p2.kind === "money" || p2.kind === "fact" || p2.kind === "medication" || p2.kind === "milestone") line.createSpan({
-      text: p2.kind === "money" ? p2.direction + " " + p2.currency : p2.kind === "fact" ? p2.field : p2.kind === "medication" || p2.kind === "milestone" ? p2.name : p2.kind
-    });
-    line.createSpan({ text: `${display(item.value)} / ${p2.compare} ${display(p2.target)}` });
-    if ((p2.kind === "duration" || p2.kind === "count" || p2.kind === "distinct_days") && p2.target > 0) {
-      const track = row.createDiv({ cls: "eh-commitment-progress" });
-      track.createDiv({ cls: "eh-commitment-progress-fill" }).style.width = `${Math.max(0, Math.min(100, item.value / p2.target * 100))}%`;
-    }
-  }
-  if ((_c = outcome.progress) == null ? void 0 : _c.warning) row.createDiv({ cls: "eh-commitment-muted", text: outcome.progress.warning });
-  if (outcome.state === "failed" && !outcome.recorded) row.createDiv({ cls: "eh-commitment-muted", text: "Closing date not imported" });
-  if (options2.onManual) row.createEl("button", { text: "Record manual confirmation" }).addEventListener("click", options2.onManual);
+function displayEvidence(item) {
+  const p2 = item.predicate;
+  if (p2.kind === "manual") return item.passed ? "Manual confirmed" : "Manual not confirmed";
+  const display = (n) => p2.kind === "duration" ? formatMinutesAsClock(n) : new Intl.NumberFormat(void 0, { maximumFractionDigits: 2 }).format(n);
+  return `${display(item.value)} / ${display(p2.target)}`;
 }
-function renderCommitmentDetails(parent4, record) {
-  var _a;
-  parent4.createDiv({ cls: "eh-commitment-muted", text: `${record.schedule.kind === "anniversary" ? "Yearly on " + record.schedule.monthDay : record.schedule.kind} \xB7 ${record.scopeNames.join(", ")} \xB7 ${record.domains.join(", ")}` });
+var outcomeHandles = /* @__PURE__ */ new WeakMap();
+function patchRenderedCommitments(root, records) {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  let patched = 0;
+  for (const row of Array.from(root.querySelectorAll(".eh-commitment-row"))) {
+    const handle = outcomeHandles.get(row);
+    if (!handle) continue;
+    const record = byId.get(handle.id);
+    if (!record) continue;
+    const outcome = record.outcomes.find((o) => o.start === handle.start && o.end === handle.end);
+    if (!outcome) continue;
+    handle.update(record, outcome);
+    patched++;
+  }
+  return patched;
+}
+function renderOutcome(parent4, record, outcome, options2 = {}) {
+  const row = parent4.createDiv({ cls: "eh-commitment-row" });
+  const head = row.createDiv({ cls: "eh-check-heading" });
+  const identity3 = head.createDiv({ cls: "eh-check-identity" });
+  const glyph = options2.onManual ? identity3.createEl("button", { cls: "eh-check-toggle eh-text-control", attr: { type: "button" } }) : identity3.createSpan({ cls: "eh-check-symbol" });
+  const title = identity3.createSpan();
+  const metadata = head.createDiv({ cls: "eh-check-meta" });
+  const evidenceHost = row.createDiv({ cls: "eh-check-evidence" });
+  let previousState = "", previousSymbol = "", animationTimer;
+  if (options2.onManual) {
+    const button = glyph;
+    button.addEventListener("click", () => {
+      var _a;
+      if (button.disabled) return;
+      button.disabled = true;
+      button.addClass("is-staging");
+      void Promise.resolve((_a = options2.onManual) == null ? void 0 : _a.call(options2)).finally(() => {
+        button.disabled = false;
+        button.removeClass("is-staging");
+      });
+    });
+  }
+  const update = (current, value) => {
+    var _a, _b, _c, _d, _e;
+    const passed = value.state === "passed" || value.state === "open" && ((_a = value.progress) == null ? void 0 : _a.passed);
+    const state = passed ? "passed" : value.state;
+    if (current.color) row.style.setProperty("--eh-commitment-color", current.color);
+    if (previousState !== state) {
+      if (previousState) row.removeClass("is-" + previousState);
+      row.addClass("is-" + state);
+      previousState = state;
+    }
+    const checked = !!options2.manualDate && ((_c = (_b = value.progress) == null ? void 0 : _b.manualDates) == null ? void 0 : _c.includes(options2.manualDate));
+    const symbol = passed ? "\u2713" : state === "failed" ? "\u2715" : state === "upcoming" ? "\u25F7" : checked ? "\u25C9" : "\u25CB";
+    if (symbol !== previousSymbol) {
+      glyph.setText(symbol);
+      if (previousSymbol) {
+        glyph.removeClass("eh-check-animated");
+        if (animationTimer !== void 0) window.clearTimeout(animationTimer);
+        glyph.addClass("eh-check-animated");
+        animationTimer = window.setTimeout(() => glyph.removeClass("eh-check-animated"), 240);
+      }
+      previousSymbol = symbol;
+    }
+    if (options2.onManual) {
+      glyph.setAttribute("aria-label", checked ? "Remove manual confirmation" : "Record manual confirmation");
+      glyph.setAttribute("aria-pressed", String(!!checked));
+    }
+    title.setText(`${current.emoji ? current.emoji + " " : ""}${current.name}`);
+    title.setAttribute("aria-label", current.name + " \xB7 " + current.scopeNames.join(", "));
+    metadata.empty();
+    if ((_d = value.progress) == null ? void 0 : _d.draft) metadata.createSpan({ cls: "eh-commitment-muted", text: "Draft" });
+    if (value.state === "upcoming" || value.end !== value.start) metadata.createSpan({ cls: "eh-commitment-muted", text: value.end });
+    evidenceHost.empty();
+    for (const item of outcomeEvidence(value)) {
+      if (item.predicate.kind === "manual") continue;
+      const p2 = item.predicate;
+      const line = evidenceHost.createDiv({ cls: "eh-check-heading" });
+      if (!options2.compact || p2.kind === "money" || p2.kind === "fact" || p2.kind === "medication" || p2.kind === "milestone") line.createSpan({
+        text: p2.kind === "money" ? p2.direction + " " + p2.currency : p2.kind === "fact" ? p2.field : p2.kind === "medication" || p2.kind === "milestone" ? p2.name : p2.kind
+      });
+      line.createSpan({ text: displayEvidence(item) });
+      if ((p2.kind === "duration" || p2.kind === "count" || p2.kind === "distinct_days") && p2.target > 0) {
+        const track = evidenceHost.createDiv({ cls: "eh-commitment-progress" });
+        track.createDiv({ cls: "eh-commitment-progress-fill" }).style.width = `${Math.max(0, Math.min(100, item.value / p2.target * 100))}%`;
+      }
+    }
+    if ((_e = value.progress) == null ? void 0 : _e.warning) evidenceHost.createDiv({ cls: "eh-commitment-muted", text: value.progress.warning });
+    if (value.state === "failed" && !value.recorded) evidenceHost.createDiv({ cls: "eh-commitment-muted", text: "Closing date not imported" });
+  };
+  outcomeHandles.set(row, { id: record.id, start: outcome.start, end: outcome.end, update });
+  update(record, outcome);
+}
+function renderCommitmentDetails(parent4, record, context) {
+  var _a, _b;
+  parent4.createDiv({ cls: "eh-commitment-muted", text: `${record.schedule.kind === "anniversary" ? "Yearly on " + record.schedule.monthDay : record.schedule.kind} \xB7 ${commitmentScopeLabel(record)} \xB7 ${record.domains.join(", ")}` });
   if (record.notes) parent4.createEl("p", { text: record.notes });
   if (record.streakEligible) parent4.createDiv({ text: `Current streak: ${record.streak.continuous} \xB7 Longest: ${record.streak.longest}` });
   else parent4.createDiv({ text: `${record.outcomes.filter((o) => o.state === "passed").length} passed \xB7 ${record.outcomes.filter((o) => o.state === "failed").length} failed in selected period` });
-  const heatmap = parent4.createDiv({ cls: "eh-commitment-history" + (["daily", "weekdays"].includes(record.schedule.kind) ? "" : " is-aggregate") });
-  if (record.color) heatmap.style.setProperty("--eh-commitment-color", record.color);
-  for (const outcome of (_a = record.heatmapOutcomes) != null ? _a : record.outcomes) {
-    const square = heatmap.createSpan({ cls: `eh-commitment-square is-${outcome.state}`, attr: { title: `${outcome.start}\u2013${outcome.end}: ${outcome.state}`, "aria-label": `${outcome.end}: ${outcome.state}` } });
-    square.setAttribute("role", "img");
-    if ("selected" in outcome && outcome.selected) square.addClass("is-selected-period");
-  }
+  const heatmap = parent4.createDiv({ cls: "eh-commitment-heatmap-panel" });
+  const settings = context.services.settings;
+  renderSharedHeatmap(heatmap, {
+    app: context.app,
+    key: "commitment:" + record.id,
+    today: context.today,
+    from: (_a = context.from) != null ? _a : record.start,
+    through: context.through,
+    color: (_b = record.color) != null ? _b : "var(--color-green)",
+    firstDay: settings.firstDayOfWeek,
+    birthday: settings.birthday,
+    load: (range) => context.services.database.commitmentHeatmap(settings.databasePath, record, range, settings.firstDayOfWeek, context.today)
+  });
   const history = parent4.createEl("details");
   history.createEl("summary", { text: "Occurrence history and evidence" });
   history.addEventListener("toggle", () => {
     if (!history.open || history.children.length > 1) return;
-    const list = history.createDiv({ cls: "eh-analysis-table-scroll" });
-    for (const outcome of [...record.outcomes].reverse()) renderOutcome(list, record, outcome);
+    const list = history.createDiv({ cls: "eh-occurrence-history" });
+    for (const outcome of [...record.outcomes].reverse()) {
+      const row = list.createDiv({ cls: "eh-occurrence-line is-" + outcome.state });
+      const dates = outcome.start === outcome.end ? formatDashboardDate(outcome.start) : `${formatDashboardDate(outcome.start)} \u2013 ${formatDashboardDate(outcome.end)}`;
+      row.createSpan({ text: `${outcome.state === "passed" ? "\u2713" : outcome.state === "failed" ? "\u2715" : "\u25CB"} ${dates}` });
+      row.createSpan({ text: outcomeEvidence(outcome).map(displayEvidence).join(" \xB7 ") || (!outcome.recorded && outcome.state === "failed" ? "Closing date not imported" : outcome.state), cls: "eh-commitment-muted" });
+    }
   });
 }
 
@@ -17452,7 +18114,7 @@ function renderBlockers(container2, report, options2) {
   renderMessages(section, "Validation errors", report.errors, "is-error");
   const copy3 = section.createEl("button", { text: "Copy errors", cls: "examined-human-toolbar-button" });
   copy3.addEventListener("click", () => {
-    void navigator.clipboard.writeText(report.errors.join("\n\n")).then(() => new import_obsidian8.Notice("Copied validation errors."));
+    void navigator.clipboard.writeText(report.errors.join("\n\n")).then(() => new import_obsidian10.Notice("Copied validation errors."));
   });
 }
 function renderMetrics(container2, metrics) {
@@ -17804,17 +18466,19 @@ function renderDailyAssessmentReport(app, container2, report, options2) {
         for (const e of result.evidence) {
           const p2 = e.predicate;
           const display = (value) => p2.kind === "duration" ? formatMinutesAsClock(value) : String(value);
-          row.createDiv({ text: `${p2.kind}: ${display(e.value)}${"target" in p2 ? " / " + p2.compare + " " + display(p2.target) : ""}` });
+          row.createDiv({ text: `${p2.kind}: ${display(e.value)}${"target" in p2 ? " / " + display(p2.target) : ""}` });
         }
         const definition2 = (_d = report.commitmentRecords) == null ? void 0 : _d.find((record) => record.id === result.commitmentId);
         if (edit && definition2 && report.date >= definition2.start && hasManualCondition(definition2.condition))
-          row.createEl("button", { text: "Record or edit manual confirmation" }).addEventListener("click", () => edit.manual(definition2.id, definition2.name));
+          row.createEl("button", { cls: "eh-check-toggle eh-text-control", text: "\u25CB", attr: { "aria-label": "Record or edit manual confirmation" } }).addEventListener("click", () => {
+            void edit.manual(definition2.id, definition2.name, definition2.condition);
+          });
       }
     }
     for (const record of (_e = report.commitmentRecords) != null ? _e : []) for (const outcome of record.outcomes) {
       if (report.imported && outcome.end !== report.date) continue;
       if (results.some((r) => r.commitmentId === record.id && r.period.end === outcome.end)) continue;
-      renderOutcome(panel2, record, outcome, { onManual: edit && report.date >= record.start && hasManualCondition(record.condition) && !report.imported ? () => edit.manual(record.id, record.name) : void 0 });
+      renderOutcome(panel2, record, outcome, { manualDate: report.date, onManual: edit && report.date >= record.start && hasManualCondition(record.condition) && !report.imported ? () => edit.manual(record.id, record.name, record.condition) : void 0 });
     }
   }
   if (edit) {
@@ -17880,7 +18544,7 @@ function confirmDailyImport(app, options2) {
     new DailyImportConfirmationModal(app, options2, resolve3).open();
   });
 }
-var DailyImportConfirmationModal = class extends import_obsidian9.Modal {
+var DailyImportConfirmationModal = class extends import_obsidian11.Modal {
   constructor(app, options2, resolveChoice) {
     super(app);
     this.options = options2;
@@ -17906,9 +18570,9 @@ var DailyImportConfirmationModal = class extends import_obsidian9.Modal {
           this.finish(false);
           edit.open(section, options2);
         },
-        manual: (id2, name) => {
+        manual: (id2, name, condition) => {
           this.finish(false);
-          edit.manual(id2, name);
+          return edit.manual(id2, name, condition);
         },
         create: () => {
           this.finish(false);
@@ -17968,7 +18632,7 @@ var DailyImportConfirmationModal = class extends import_obsidian9.Modal {
 };
 
 // src/logger/service.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 
 // src/logger/note-staging.ts
 function stageDailyFormSection(options2) {
@@ -19490,7 +20154,7 @@ var LoggerService = class {
   }
   requireFile(path, label) {
     const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian10.TFile)) throw new Error(`${label} was not found inside the vault: ${path}`);
+    if (!(file instanceof import_obsidian12.TFile)) throw new Error(`${label} was not found inside the vault: ${path}`);
     return file;
   }
   async createBackup(databasePath, bytes, label = "meals") {
@@ -19499,9 +20163,9 @@ var LoggerService = class {
     const dot = fileName.lastIndexOf(".");
     const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
     const extension3 = dot > 0 ? fileName.slice(dot) : ".db";
-    const backupDirectory = (0, import_obsidian10.normalizePath)(backupDirectoryForDatabase(databasePath));
+    const backupDirectory = (0, import_obsidian12.normalizePath)(backupDirectoryForDatabase(databasePath));
     await this.ensureFolder(backupDirectory);
-    const backupPath = (0, import_obsidian10.normalizePath)(
+    const backupPath = (0, import_obsidian12.normalizePath)(
       `${backupDirectory}/${stem}.before-${label}-${backupTimestamp()}${extension3}`
     );
     if (await this.app.vault.adapter.exists(backupPath)) {
@@ -19516,7 +20180,7 @@ var LoggerService = class {
     if (limit3 === 0) return { backupsPruned: 0, backupRetentionWarning: null };
     let backupsPruned = 0;
     try {
-      const backupDirectory = (0, import_obsidian10.normalizePath)(backupDirectoryForDatabase(databasePath));
+      const backupDirectory = (0, import_obsidian12.normalizePath)(backupDirectoryForDatabase(databasePath));
       const listing = await this.app.vault.adapter.list(backupDirectory);
       const removals = pluginBackupRetentionPlan(databasePath, listing.files, limit3, protectedPath);
       for (const path of removals) {
@@ -19539,7 +20203,7 @@ var LoggerService = class {
       indexedType: (candidate) => {
         const existing = this.app.vault.getAbstractFileByPath(candidate);
         if (!existing) return null;
-        return existing instanceof import_obsidian10.TFolder ? "folder" : "file";
+        return existing instanceof import_obsidian12.TFolder ? "folder" : "file";
       },
       persistedType: async (candidate) => {
         var _a;
@@ -19570,20 +20234,20 @@ var LoggerService = class {
 };
 
 // src/CommandForms.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian15 = require("obsidian");
 
 // src/command-staging.ts
-var import_obsidian12 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 
 // src/AdminEventStageModal.ts
-var import_obsidian11 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 function chooseAdminEventStageTarget(app, targets) {
   return new Promise((resolve3) => new AdminEventStageTargetModal(app, targets, resolve3).open());
 }
 function confirmAdminEventStage(app, preview) {
   return new Promise((resolve3) => new AdminEventStageConfirmationModal(app, preview, resolve3).open());
 }
-var AdminEventStageTargetModal = class extends import_obsidian11.Modal {
+var AdminEventStageTargetModal = class extends import_obsidian13.Modal {
   constructor(app, targets, resolve3) {
     super(app);
     this.targets = targets;
@@ -19619,7 +20283,7 @@ var AdminEventStageTargetModal = class extends import_obsidian11.Modal {
     this.contentEl.empty();
   }
 };
-var AdminEventStageConfirmationModal = class extends import_obsidian11.Modal {
+var AdminEventStageConfirmationModal = class extends import_obsidian13.Modal {
   constructor(app, preview, resolve3) {
     super(app);
     this.preview = preview;
@@ -19654,7 +20318,7 @@ var AdminEventStageConfirmationModal = class extends import_obsidian11.Modal {
 // src/command-staging.ts
 async function chooseUnimportedDailyNote(plugin, preferredTarget, latestDate) {
   if (preferredTarget && preferredTarget.status !== "imported" && (!latestDate || preferredTarget.date <= latestDate)) return preferredTarget;
-  const today = (0, import_obsidian12.moment)().format("YYYY-MM-DD");
+  const today = (0, import_obsidian14.moment)().format("YYYY-MM-DD");
   const index2 = await plugin.database.dailyNoteIndex(plugin.settings.databasePath);
   const candidates = (await buildDailyNoteList(
     plugin.app,
@@ -19663,7 +20327,7 @@ async function chooseUnimportedDailyNote(plugin, preferredTarget, latestDate) {
     plugin.knownForms()
   )).filter((item) => item.status !== "imported" && (!latestDate || item.date <= latestDate));
   if (candidates.length === 0) {
-    new import_obsidian12.Notice(latestDate ? `Use an unimported EH Daily Form dated ${latestDate} or earlier.` : "There are no unimported EH Daily Notes available to receive this command.");
+    new import_obsidian14.Notice(latestDate ? `Use an unimported EH Daily Form dated ${latestDate} or earlier.` : "There are no unimported EH Daily Notes available to receive this command.");
     return null;
   }
   if (candidates.length === 1) return candidates[0];
@@ -19675,7 +20339,7 @@ async function stageAdminCommands(options2) {
   const target2 = await chooseUnimportedDailyNote(options2.plugin, options2.preferredTarget, options2.latestTargetDate);
   if (!target2) return null;
   const file = options2.plugin.app.vault.getAbstractFileByPath(target2.filePath);
-  if (!(file instanceof import_obsidian12.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
+  if (!(file instanceof import_obsidian14.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
   const preview = await options2.plugin.logger.previewAdminEventStage({
     noteDate: target2.date,
     fileName: target2.fileName,
@@ -19685,7 +20349,7 @@ async function stageAdminCommands(options2) {
   });
   if (!await confirmAdminEventStage(options2.plugin.app, preview)) return null;
   await options2.plugin.logger.stageAdminEvent(preview);
-  new import_obsidian12.Notice(`${commands.length === 1 ? "Command staged" : `${commands.length} commands staged`} in ${target2.fileName}.`, 8e3);
+  new import_obsidian14.Notice(`${commands.length === 1 ? "Command staged" : `${commands.length} commands staged`} in ${target2.fileName}.`, 8e3);
   return target2;
 }
 
@@ -19722,7 +20386,7 @@ function collectionFor(catalog, kind) {
 function openReferenceRepair(app, options2) {
   new ReferenceRepairModal(app, options2).open();
 }
-var ReferenceRepairModal = class extends import_obsidian13.Modal {
+var ReferenceRepairModal = class extends import_obsidian15.Modal {
   constructor(app, options2) {
     var _a, _b, _c, _d;
     super(app);
@@ -19783,23 +20447,23 @@ var ReferenceRepairModal = class extends import_obsidian13.Modal {
     });
   }
   renderCreateFields(kindLabel) {
-    new import_obsidian13.Setting(this.contentEl).setName(`Canonical ${kindLabel} name`).setDesc("This is the name EH stores as the source of truth.").addText((text2) => text2.setValue(this.canonicalName).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName(`Canonical ${kindLabel} name`).setDesc("This is the name EH stores as the source of truth.").addText((text2) => text2.setValue(this.canonicalName).onChange((value) => {
       this.canonicalName = value;
     }));
-    new import_obsidian13.Setting(this.contentEl).setName(`Also keep \u201C${this.options.reference.rawName}\u201D as an alias`).setDesc("Recommended when today\u2019s wording differs from the canonical name.").addToggle((toggle) => toggle.setValue(this.includeRawAlias).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName(`Also keep \u201C${this.options.reference.rawName}\u201D as an alias`).setDesc("Recommended when today\u2019s wording differs from the canonical name.").addToggle((toggle) => toggle.setValue(this.includeRawAlias).onChange((value) => {
       this.includeRawAlias = value;
     }));
     if (this.options.reference.kind === "food") this.renderFoodFields();
     if (this.options.reference.kind === "engagement") this.renderEngagementFields();
     if (this.options.reference.kind === "exercise") {
-      new import_obsidian13.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
+      new import_obsidian15.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
         this.category = value;
       }));
     }
     if (this.options.reference.kind === "account") this.renderAccountFields();
   }
   renderFoodFields() {
-    new import_obsidian13.Setting(this.contentEl).setName("Food category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Food category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
       this.category = value;
     }));
     const fields2 = [
@@ -19812,7 +20476,7 @@ var ReferenceRepairModal = class extends import_obsidian13.Modal {
       ["cholesterol", "Cholesterol per 100 g", false, "mg, optional"]
     ];
     for (const [key, name, , description] of fields2) {
-      new import_obsidian13.Setting(this.contentEl).setName(name).setDesc(description).addText((text2) => {
+      new import_obsidian15.Setting(this.contentEl).setName(name).setDesc(description).addText((text2) => {
         text2.inputEl.type = "number";
         text2.inputEl.min = "0";
         text2.inputEl.step = "any";
@@ -19821,32 +20485,32 @@ var ReferenceRepairModal = class extends import_obsidian13.Modal {
         });
       });
     }
-    new import_obsidian13.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
   }
   renderEngagementFields() {
-    new import_obsidian13.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementTypes) dropdown.addOption(value, value);
       return dropdown.setValue(this.engagementType).onChange((value) => {
         this.engagementType = value;
       });
     });
-    new import_obsidian13.Setting(this.contentEl).setName("Initial status").addDropdown((dropdown) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Initial status").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementStatuses) dropdown.addOption(value, value);
       return dropdown.setValue(this.engagementStatus).onChange((value) => {
         this.engagementStatus = value;
       });
     });
-    new import_obsidian13.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
   }
   renderAccountFields() {
-    new import_obsidian13.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.accountType).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.accountType).onChange((value) => {
       this.accountType = value;
     }));
-    new import_obsidian13.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
       this.currency = value;
     }));
   }
@@ -19859,7 +20523,7 @@ var ReferenceRepairModal = class extends import_obsidian13.Modal {
       });
       return;
     }
-    new import_obsidian13.Setting(this.contentEl).setName(`Existing ${kindLabel}`).setDesc(`EH will stage \u201C${this.options.reference.rawName}\u201D as an alias of the selected canonical record.`).addDropdown((dropdown) => {
+    new import_obsidian15.Setting(this.contentEl).setName(`Existing ${kindLabel}`).setDesc(`EH will stage \u201C${this.options.reference.rawName}\u201D as an alias of the selected canonical record.`).addDropdown((dropdown) => {
       for (const choice of choices) dropdown.addOption(choice.name, choice.name);
       return dropdown.setValue(this.selectedExistingName).onChange((value) => {
         this.selectedExistingName = value;
@@ -19916,7 +20580,7 @@ var ReferenceRepairModal = class extends import_obsidian13.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian13.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian15.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -19928,7 +20592,7 @@ var ReferenceRepairModal = class extends import_obsidian13.Modal {
 function openFoodEditor(app, options2) {
   new FoodEditorModal(app, options2).open();
 }
-var FoodEditorModal = class extends import_obsidian13.Modal {
+var FoodEditorModal = class extends import_obsidian15.Modal {
   constructor(app, options2) {
     var _a, _b;
     super(app);
@@ -19962,7 +20626,7 @@ var FoodEditorModal = class extends import_obsidian13.Modal {
     this.modalEl.addClass("examined-human-command-modal");
     this.contentEl.createEl("h2", { text: this.food ? `Edit food \u2014 ${this.food.name}` : "Create food" });
     const textField = (name, initial, assign5, description) => {
-      new import_obsidian13.Setting(this.contentEl).setName(name).setDesc(description != null ? description : "").addText((text2) => text2.setValue(initial).onChange(assign5));
+      new import_obsidian15.Setting(this.contentEl).setName(name).setDesc(description != null ? description : "").addText((text2) => text2.setValue(initial).onChange(assign5));
     };
     textField("Canonical food name", this.name, (value) => {
       this.name = value;
@@ -19980,7 +20644,7 @@ var FoodEditorModal = class extends import_obsidian13.Modal {
       ["Cholesterol per 100 g", "cholesterol", false, "mg, optional"]
     ];
     for (const [label, key, , description] of numeric2) {
-      new import_obsidian13.Setting(this.contentEl).setName(label).setDesc(description).addText((text2) => {
+      new import_obsidian15.Setting(this.contentEl).setName(label).setDesc(description).addText((text2) => {
         text2.inputEl.type = "number";
         text2.inputEl.min = "0";
         text2.inputEl.step = "any";
@@ -19989,11 +20653,11 @@ var FoodEditorModal = class extends import_obsidian13.Modal {
         });
       });
     }
-    new import_obsidian13.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
     if (!this.food) {
-      new import_obsidian13.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings to store with this new canonical food.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
+      new import_obsidian15.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings to store with this new canonical food.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
         this.aliases = value;
       }));
     }
@@ -20038,7 +20702,7 @@ var FoodEditorModal = class extends import_obsidian13.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian13.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian15.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -20050,7 +20714,7 @@ var FoodEditorModal = class extends import_obsidian13.Modal {
 function openEntityEditor(app, options2) {
   new EntityEditorModal(app, options2).open();
 }
-var EntityEditorModal = class extends import_obsidian13.Modal {
+var EntityEditorModal = class extends import_obsidian15.Modal {
   constructor(app, options2) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     super(app);
@@ -20095,13 +20759,13 @@ var EntityEditorModal = class extends import_obsidian13.Modal {
     this.modalEl.addClass("examined-human-command-modal");
     const label = this.options.kind === "engagement" ? "Engagement" : this.options.kind === "exercise" ? "Exercise" : "Account";
     this.contentEl.createEl("h2", { text: this.options.entity ? `Edit ${label}` : `Create ${label}` });
-    new import_obsidian13.Setting(this.contentEl).setName(`Canonical ${label} name`).addText((text2) => text2.setValue(this.name).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName(`Canonical ${label} name`).addText((text2) => text2.setValue(this.name).onChange((value) => {
       this.name = value;
     }));
     if (this.options.kind === "engagement") this.renderEngagement();
     if (this.options.kind === "exercise") this.renderExercise();
     if (this.options.kind === "account") this.renderAccount();
-    new import_obsidian13.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings. Existing aliases remain; this adds the listed aliases.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings. Existing aliases remain; this adds the listed aliases.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
       this.aliases = value;
     }));
     const actions = this.contentEl.createDiv({ cls: "examined-human-modal-actions" });
@@ -20112,13 +20776,13 @@ var EntityEditorModal = class extends import_obsidian13.Modal {
     });
   }
   renderEngagement() {
-    new import_obsidian13.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementTypes) dropdown.addOption(value, value);
       return dropdown.setValue(this.type).onChange((value) => {
         this.type = value;
       });
     });
-    new import_obsidian13.Setting(this.contentEl).setName("Status").addDropdown((dropdown) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Status").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementStatuses) dropdown.addOption(value, value);
       return dropdown.setValue(this.status).onChange((value) => {
         this.status = value;
@@ -20135,28 +20799,28 @@ var EntityEditorModal = class extends import_obsidian13.Modal {
         this.completionDate = next;
       }, this.completionDate]
     ]) {
-      new import_obsidian13.Setting(this.contentEl).setName(name).addText((text2) => {
+      new import_obsidian15.Setting(this.contentEl).setName(name).addText((text2) => {
         text2.inputEl.type = "date";
         return text2.setValue(value).onChange(assign5);
       });
     }
-    new import_obsidian13.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
   }
   renderExercise() {
-    new import_obsidian13.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
       this.category = value;
     }));
   }
   renderAccount() {
-    new import_obsidian13.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.type).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.type).onChange((value) => {
       this.type = value;
     }));
-    new import_obsidian13.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
       this.currency = value;
     }));
-    new import_obsidian13.Setting(this.contentEl).setName("Address (optional)").addText((text2) => text2.setValue(this.address).onChange((value) => {
+    new import_obsidian15.Setting(this.contentEl).setName("Address (optional)").addText((text2) => text2.setValue(this.address).onChange((value) => {
       this.address = value;
     }));
   }
@@ -20205,7 +20869,7 @@ var EntityEditorModal = class extends import_obsidian13.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian13.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian15.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -20216,7 +20880,31 @@ var EntityEditorModal = class extends import_obsidian13.Modal {
 };
 
 // src/daily-entry-ui.ts
-var import_obsidian14 = require("obsidian");
+var import_obsidian16 = require("obsidian");
+
+// src/commitments/manual-interaction.ts
+function manualWindows(condition) {
+  if ("left" in condition) return [...manualWindows(condition.left), ...manualWindows(condition.right)];
+  return condition.kind === "manual" ? [condition.window] : [];
+}
+function manualTimeAllowed(condition, time2) {
+  const minute = inputTimeMinutes(time2);
+  return minute != null && manualWindows(condition).some((window3) => !window3 || minute >= window3.start && minute < window3.end);
+}
+function matchingConfirmationRows(rows3, id2, name) {
+  return rows3.filter((row) => {
+    try {
+      const parts = splitQuotedFields(row.text, "|");
+      if (parts.length !== 2) return false;
+      const selector = decodeSelector(parts[0]);
+      return selector === "#" + id2 || selector.toLowerCase() === name.toLowerCase();
+    } catch (e) {
+      return false;
+    }
+  });
+}
+
+// src/daily-entry-ui.ts
 var clock = (n) => formatMinutesAsClock(Math.min(1439, Math.max(0, Math.round(n))));
 async function targetFor(plugin, date, preferredPath) {
   const candidates = plugin.knownForms().filter((form) => form.kind === "daily" && form.date === date);
@@ -20224,7 +20912,7 @@ async function targetFor(plugin, date, preferredPath) {
   if (preferredPath) paths.add(preferredPath);
   if (paths.size !== 1) throw new Error(paths.size ? "Multiple Daily Forms declare this date. Resolve the duplicates first." : "Create a Daily Form for this date first.");
   const file = plugin.app.vault.getAbstractFileByPath([...paths][0]);
-  if (!(file instanceof import_obsidian14.TFile)) throw new Error("Daily Form file not found.");
+  if (!(file instanceof import_obsidian16.TFile)) throw new Error("Daily Form file not found.");
   return { file, text: await plugin.app.vault.read(file) };
 }
 async function createDailyForm(plugin, date) {
@@ -20232,13 +20920,13 @@ async function createDailyForm(plugin, date) {
   if (index2.importedNotes.some((n) => n.date === date)) throw new Error("An imported date cannot receive a new partial Daily Form.");
   if (plugin.knownForms().some((f) => f.kind === "daily" && f.date === date)) throw new Error("A Daily Form already exists for this date.");
   const folder = plugin.settings.journalFolder.trim();
-  if (folder && !(plugin.app.vault.getAbstractFileByPath(folder) instanceof import_obsidian14.TFolder)) throw new Error("The configured Journal folder does not exist. Create it or select a different folder in EH Settings.");
-  const path = (0, import_obsidian14.normalizePath)((folder ? folder + "/" : "") + date + ".md");
+  if (folder && !(plugin.app.vault.getAbstractFileByPath(folder) instanceof import_obsidian16.TFolder)) throw new Error("The configured Journal folder does not exist. Create it or select a different folder in EH Settings.");
+  const path = (0, import_obsidian16.normalizePath)((folder ? folder + "/" : "") + date + ".md");
   if (plugin.app.vault.getAbstractFileByPath(path)) throw new Error("A note already exists at " + path + ". Add the EH Daily Form there using your template; it will not be overwritten.");
   await plugin.app.vault.create(path, minimalDailyForm(date));
   await plugin.discoverFormsWithNotice();
   await plugin.refreshViews();
-  new import_obsidian14.Notice("Created " + path);
+  new import_obsidian16.Notice("Created " + path);
 }
 function optionsFor(catalog, foods, section) {
   var _a;
@@ -20389,7 +21077,7 @@ function suggestionField(host, field, initial) {
   if (initial && !selected(initial)) warning.setText("This value is not in the database. Resolve through Command Center or Admin Events before import.");
   return input;
 }
-var DailyRowModal = class _DailyRowModal extends import_obsidian14.Modal {
+var DailyRowModal = class _DailyRowModal extends import_obsidian16.Modal {
   constructor(app, plugin, date, target2, section, fields2, options2, row, chooseRows) {
     super(app);
     this.plugin = plugin;
@@ -20432,13 +21120,23 @@ var DailyRowModal = class _DailyRowModal extends import_obsidian14.Modal {
       }
       return suggestionField(box, field, (_b2 = initial[i]) != null ? _b2 : "");
     });
-    const rawLabel = this.contentEl.createEl("label", { text: "Edit raw Markdown row instead" });
+    const rawLabel = this.contentEl.createEl("label", { cls: "eh-entry-raw-toggle" });
     const rawToggle = rawLabel.createEl("input", { type: "checkbox" });
-    const rawInput = this.contentEl.createEl("textarea", { value: (_b = (_a = this.row) == null ? void 0 : _a.text.trim()) != null ? _b : "", attr: { "aria-label": "Raw row" } });
+    rawLabel.createSpan({ text: "Edit raw Markdown row instead" });
+    const rawInput = this.contentEl.createEl("textarea", { cls: "eh-entry-raw-editor", value: (_b = (_a = this.row) == null ? void 0 : _a.text.trim()) != null ? _b : "", attr: { "aria-label": "Raw row" } });
     rawToggle.checked = !!this.row && ((raw == null ? void 0 : raw.length) !== this.fields.length || (sets == null ? void 0 : sets.valid) === false);
     rawInput.hidden = !rawToggle.checked;
     box.hidden = rawToggle.checked;
     rawToggle.addEventListener("change", () => {
+      if (rawToggle.checked && !rawInput.value.trim()) {
+        try {
+          rawInput.value = serialize(this.section, inputs.map((input, index2) => {
+            var _a2, _b2;
+            return (_b2 = input == null ? void 0 : input.value.trim()) != null ? _b2 : index2 === 1 ? (_a2 = sets == null ? void 0 : sets.read()) != null ? _a2 : "" : "";
+          }));
+        } catch (e) {
+        }
+      }
       rawInput.hidden = !rawToggle.checked;
       box.hidden = rawToggle.checked;
     });
@@ -20457,8 +21155,9 @@ var DailyRowModal = class _DailyRowModal extends import_obsidian14.Modal {
           edit: { section: this.section, row: this.row, line }
         });
         this.close();
-        new import_obsidian14.Notice(line === null ? "Staged row removed" : "Saved to " + this.target.file.name);
-        await this.plugin.refreshViews();
+        new import_obsidian16.Notice(line === null ? "Staged row removed" : "Saved to " + this.target.file.name);
+        if (this.section === "Commitments") await this.plugin.refreshDraftViews({ date: this.date, sourcePath: this.target.file.path, commitmentId: this.options.commitmentId });
+        else await this.plugin.refreshViews();
         await ((_b2 = (_a2 = this.options).onSaved) == null ? void 0 : _b2.call(_a2));
       } catch (e) {
         error3.setText(String(e));
@@ -20511,41 +21210,56 @@ async function openDailyEntryEditor(plugin, date, section, options2 = {}) {
     if (chooseRows && !chooseRows.length) throw new Error("No staged rows in this section.");
     new DailyRowModal(plugin.app, plugin, date, target2, section, fields2, options2, row, chooseRows).open();
   } catch (error3) {
-    new import_obsidian14.Notice(String(error3), 8e3);
+    new import_obsidian16.Notice(String(error3), 8e3);
   }
 }
-function makeDailyEntryActions(plugin, date, preferredPath, onSaved, expectedSource) {
+function makeDailyEntryActions(plugin, date, preferredPath, onSaved, expectedSource, onManualSaved = onSaved) {
   return {
     open: (section, options2 = {}) => {
       void openDailyEntryEditor(plugin, date, section, { ...options2, preferredPath, onSaved, expectedSource });
     },
     create: () => {
-      void createDailyForm(plugin, date).catch((e) => new import_obsidian14.Notice(String(e), 8e3));
+      void createDailyForm(plugin, date).catch((e) => new import_obsidian16.Notice(String(e), 8e3));
     },
-    manual: (id2, name) => {
-      void recordManualConfirmation(plugin, date, id2, name, preferredPath, onSaved);
-    }
+    manual: (id2, name, condition) => recordManualConfirmation(plugin, date, id2, name, preferredPath, onManualSaved, condition)
   };
 }
-async function recordManualConfirmation(plugin, date, id2, name, preferredPath, onSaved) {
+var manualActions = /* @__PURE__ */ new WeakMap();
+async function recordManualConfirmation(plugin, date, id2, name, preferredPath, onSaved, condition) {
+  var _a;
+  const prior = (_a = manualActions.get(plugin)) != null ? _a : Promise.resolve();
+  const next = prior.then(() => performManualConfirmation(plugin, date, id2, name, preferredPath, onSaved, condition));
+  manualActions.set(plugin, next);
+  try {
+    await next;
+  } finally {
+    if (manualActions.get(plugin) === next) manualActions.delete(plugin);
+  }
+}
+async function performManualConfirmation(plugin, date, id2, name, preferredPath, onSaved, condition) {
   try {
     const target2 = await targetFor(plugin, date, preferredPath);
     const rows3 = stagedDailyRows(target2.text, date, "Commitments");
-    const matching2 = rows3.filter((row) => {
-      var _a;
-      try {
-        const first2 = (_a = splitQuotedFields(row.text, "|")[0]) == null ? void 0 : _a.trim().replace(/^"|"$/g, "");
-        return first2 === "#" + id2 || (first2 == null ? void 0 : first2.toLowerCase()) === name.toLowerCase();
-      } catch (e) {
-        return false;
-      }
-    });
-    if (date !== (0, import_obsidian14.moment)().format("YYYY-MM-DD") || matching2.length) {
-      const fields2 = [{ label: "Commitment", value: "#" + id2 }, { label: "Confirmation time (HH:mm)", value: "" }];
-      new DailyRowModal(plugin.app, plugin, date, target2, "Commitments", fields2, { onSaved }, matching2.length === 1 ? matching2[0] : void 0, matching2.length > 1 ? matching2 : void 0).open();
+    const matching2 = matchingConfirmationRows(rows3, id2, name);
+    const today = (0, import_obsidian16.moment)().format("YYYY-MM-DD"), time2 = (0, import_obsidian16.moment)().format("HH:mm");
+    if (date === today && matching2.length === 1) {
+      await plugin.logger.stageDailyRow({
+        databasePath: plugin.settings.databasePath,
+        filePath: target2.file.path,
+        noteDate: date,
+        sourceText: target2.text,
+        edit: { section: "Commitments", row: matching2[0], line: null }
+      });
+      await plugin.refreshDraftViews({ date, sourcePath: target2.file.path, commitmentId: id2 });
+      await (onSaved == null ? void 0 : onSaved());
       return;
     }
-    const time2 = (0, import_obsidian14.moment)().format("HH:mm");
+    if (date !== today || matching2.length > 1 || condition && !manualTimeAllowed(condition, time2)) {
+      const fields2 = [{ label: "Commitment", value: "#" + id2 }, { label: "Confirmation time (HH:mm)", value: "" }];
+      if (date === today && !matching2.length) new import_obsidian16.Notice("Enter the actual confirmation time. The rule will determine whether it passes.");
+      new DailyRowModal(plugin.app, plugin, date, target2, "Commitments", fields2, { onSaved, commitmentId: id2 }, matching2.length === 1 ? matching2[0] : void 0, matching2.length > 1 ? matching2 : void 0).open();
+      return;
+    }
     await plugin.logger.stageDailyRow({
       databasePath: plugin.settings.databasePath,
       filePath: target2.file.path,
@@ -20553,11 +21267,10 @@ async function recordManualConfirmation(plugin, date, id2, name, preferredPath, 
       sourceText: target2.text,
       edit: { section: "Commitments", line: "#" + id2 + " | " + time2 }
     });
-    await plugin.refreshViews();
-    new import_obsidian14.Notice("Confirmation staged in " + target2.file.name);
+    await plugin.refreshDraftViews({ date, sourcePath: target2.file.path, commitmentId: id2 });
     await (onSaved == null ? void 0 : onSaved());
   } catch (e) {
-    new import_obsidian14.Notice(String(e), 8e3);
+    new import_obsidian16.Notice(String(e), 8e3);
   }
 }
 
@@ -20611,6 +21324,9 @@ var DailyAssessmentView = class extends ReadingView {
     var _a, _b;
     return (_b = (_a = this.selectedItem) == null ? void 0 : _a.filePath) != null ? _b : null;
   }
+  draftSourceChanged(path) {
+    if (this.sourceNotePath() === path) this.markDataUpdated("Daily Form changed");
+  }
   async onOpen() {
     this.startReadingUpdates();
     this.contentEl.addClass("examined-human-daily-view");
@@ -20628,7 +21344,7 @@ var DailyAssessmentView = class extends ReadingView {
     this.contentEl.addClass("examined-human-daily-view");
     this.contentEl.createDiv({ cls: "examined-human-loading", text: "Loading Daily Assessment\u2026" });
     try {
-      const today = (0, import_obsidian15.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian17.moment)().format("YYYY-MM-DD");
       const index2 = await this.plugin.database.dailyNoteIndex(this.plugin.settings.databasePath);
       const items = await buildDailyNoteList(this.app, index2, today, this.plugin.knownForms(), true);
       if (generation !== this.renderGeneration) return;
@@ -20671,7 +21387,7 @@ var DailyAssessmentView = class extends ReadingView {
       this.standaloneMealInspection = null;
       if (this.selectedItem && this.selectedItem.status !== "imported") {
         const noteFile = this.app.vault.getAbstractFileByPath(this.selectedItem.filePath);
-        if (noteFile instanceof import_obsidian15.TFile) {
+        if (noteFile instanceof import_obsidian17.TFile) {
           const sourceText = await this.app.vault.read(noteFile);
           this.displayedSource = sourceText;
           const thresholds = {
@@ -20766,7 +21482,7 @@ var DailyAssessmentView = class extends ReadingView {
     identity3.createEl("h2", { text: this.getDisplayText() });
     identity3.createDiv({
       cls: "examined-human-toolbar-status",
-      text: this.selectedItem ? `${(0, import_obsidian15.moment)(this.selectedItem.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}` : "Review journal data and safely import historical notes"
+      text: this.selectedItem ? `${(0, import_obsidian17.moment)(this.selectedItem.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}` : "Review journal data and safely import historical notes"
     });
     const actions = header.createDiv({ cls: "examined-human-toolbar-actions" });
     const dateInput = actions.createEl("input", { type: "date", value: (_a = this.selectedDate) != null ? _a : "", attr: { "aria-label": "Daily Assessment date" } });
@@ -20833,8 +21549,8 @@ var DailyAssessmentView = class extends ReadingView {
         ].join(" "),
         attr: { "aria-label": `${item.date}, ${this.statusLabel(item)}` }
       });
-      button.createSpan({ cls: "examined-human-daily-date-primary", text: (0, import_obsidian15.moment)(item.date, "YYYY-MM-DD").format("MMM D, YYYY") });
-      button.createSpan({ cls: "examined-human-daily-date-secondary", text: (0, import_obsidian15.moment)(item.date, "YYYY-MM-DD").format("dddd") });
+      button.createSpan({ cls: "examined-human-daily-date-primary", text: (0, import_obsidian17.moment)(item.date, "YYYY-MM-DD").format("MMM D, YYYY") });
+      button.createSpan({ cls: "examined-human-daily-date-secondary", text: (0, import_obsidian17.moment)(item.date, "YYYY-MM-DD").format("dddd") });
       button.addEventListener("click", () => {
         if (item.date === this.selectedDate) return;
         this.selectedDate = item.date;
@@ -20859,7 +21575,7 @@ var DailyAssessmentView = class extends ReadingView {
     }
     if (this.inspection) {
       badge.addClass(this.inspection.ready ? "is-ready" : "is-blocked");
-      badge.setText(this.inspection.ready ? "Ready for confirmation" : "Needs attention");
+      badge.setText(this.inspection.ready ? item.date >= (0, import_obsidian17.moment)().format("YYYY-MM-DD") ? "Valid draft \xB7 assessment only" : "Ready for confirmation" : "Needs attention");
       this.renderCompleteness(section, this.inspection);
       this.renderUnresolvedReferences(section);
       if (this.inspection.warnings.length > 0) {
@@ -20920,7 +21636,7 @@ var DailyAssessmentView = class extends ReadingView {
         onStaged: async () => this.refresh()
       });
     } catch (error3) {
-      new import_obsidian15.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian17.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -21041,7 +21757,7 @@ var DailyAssessmentView = class extends ReadingView {
     const header = block.createDiv({ cls: "examined-human-daily-output-header" });
     header.createEl("strong", { text: label });
     header.createEl("button", { text: "Copy", cls: "examined-human-toolbar-button" }).addEventListener("click", () => {
-      void navigator.clipboard.writeText(output2).then(() => new import_obsidian15.Notice("Copied logger output."));
+      void navigator.clipboard.writeText(output2).then(() => new import_obsidian17.Notice("Copied logger output."));
     });
     const textarea = block.createEl("textarea", { cls: "examined-human-daily-output", attr: { readonly: "true", rows: "7" } });
     textarea.value = output2;
@@ -21052,12 +21768,12 @@ var DailyAssessmentView = class extends ReadingView {
     const item = this.selectedItem;
     if (!item || item.status === "imported") return;
     if (item.status === "needs-import" && ((_b = (_a = this.assessment) == null ? void 0 : _a.mealImport) == null ? void 0 : _b.lifecycleState) === "finalized") {
-      new import_obsidian15.Notice(`Meals for historical date ${item.date} were already imported.`, 8e3);
+      new import_obsidian17.Notice(`Meals for historical date ${item.date} were already imported.`, 8e3);
       return;
     }
     const noteFile = this.app.vault.getAbstractFileByPath(item.filePath);
-    if (!(noteFile instanceof import_obsidian15.TFile)) {
-      new import_obsidian15.Notice(`Daily Note not found: ${item.filePath}`, 8e3);
+    if (!(noteFile instanceof import_obsidian17.TFile)) {
+      new import_obsidian17.Notice(`Daily Note not found: ${item.filePath}`, 8e3);
       return;
     }
     try {
@@ -21074,7 +21790,7 @@ var DailyAssessmentView = class extends ReadingView {
       this.mealInspection = inspection;
       if (!inspection.ready) {
         this.renderDashboard();
-        new import_obsidian15.Notice("Meals validation failed. Review the blockers before importing.", 1e4);
+        new import_obsidian17.Notice("Meals validation failed. Review the blockers before importing.", 1e4);
         return;
       }
       const confirmed = await confirmMealImport(this.app, {
@@ -21087,7 +21803,7 @@ var DailyAssessmentView = class extends ReadingView {
       const result = await this.plugin.logger.importMeals({
         databasePath: this.plugin.settings.databasePath,
         noteDate: item.date,
-        todayDate: (0, import_obsidian15.moment)().format("YYYY-MM-DD"),
+        todayDate: (0, import_obsidian17.moment)().format("YYYY-MM-DD"),
         sourceFilePath: item.filePath,
         sourceText,
         inspection
@@ -21098,14 +21814,14 @@ var DailyAssessmentView = class extends ReadingView {
         ...backupMutationOutput(result)
       ].join("\n");
       await this.refresh();
-      new import_obsidian15.Notice(
+      new import_obsidian17.Notice(
         `${result.replaced ? "Meals replaced" : "Meals imported"} for ${item.date}. ${result.backupPath ? "Backup created." : "No backup was needed for this ephemeral write."}`,
         8e3
       );
     } catch (error3) {
       this.loggerOutput = error3 instanceof Error ? error3.message : String(error3);
       this.renderDashboard();
-      new import_obsidian15.Notice("Native Meals import did not complete. No unverified write was kept.", 1e4);
+      new import_obsidian17.Notice("Native Meals import did not complete. No unverified write was kept.", 1e4);
     }
   }
   async handleImport() {
@@ -21113,8 +21829,8 @@ var DailyAssessmentView = class extends ReadingView {
     if (this.readOnly) return;
     const item = this.selectedItem;
     if (!item) return;
-    if (item.date >= (0, import_obsidian15.moment)().format("YYYY-MM-DD")) {
-      new import_obsidian15.Notice("Today and future Daily Forms cannot be imported. Wait until the date has ended.", 1e4);
+    if (item.date >= (0, import_obsidian17.moment)().format("YYYY-MM-DD")) {
+      new import_obsidian17.Notice("Today and future Daily Forms cannot be imported. Wait until the date has ended.", 1e4);
       return;
     }
     (_a = this.actionButton) == null ? void 0 : _a.setText("Validating\u2026");
@@ -21122,13 +21838,13 @@ var DailyAssessmentView = class extends ReadingView {
     if (activeButton) activeButton.disabled = true;
     try {
       const noteFile = this.app.vault.getAbstractFileByPath(item.filePath);
-      if (!(noteFile instanceof import_obsidian15.TFile)) throw new Error(`Daily Note not found: ${item.filePath}`);
+      if (!(noteFile instanceof import_obsidian17.TFile)) throw new Error(`Daily Note not found: ${item.filePath}`);
       const sourceText = await this.app.vault.read(noteFile);
       const request = {
         databasePath: this.plugin.settings.databasePath,
         replaceExisting: true,
         noteDate: item.date,
-        todayDate: (0, import_obsidian15.moment)().format("YYYY-MM-DD"),
+        todayDate: (0, import_obsidian17.moment)().format("YYYY-MM-DD"),
         fileName: item.fileName,
         filePath: item.filePath,
         sourceText,
@@ -21146,7 +21862,7 @@ var DailyAssessmentView = class extends ReadingView {
       if (!inspection.ready) {
         this.loggerOutput = inspection.errors.join("\n\n");
         this.renderDashboard();
-        new import_obsidian15.Notice("Failed. Look at the errors in the assessment.", 1e4);
+        new import_obsidian17.Notice("Failed. Look at the errors in the assessment.", 1e4);
         return;
       }
       const confirmed = await confirmDailyImport(this.app, {
@@ -21172,12 +21888,12 @@ var DailyAssessmentView = class extends ReadingView {
       ].filter(Boolean).join("\n");
       await this.plugin.refreshViews();
       const imported = ((_c = this.selectedItem) == null ? void 0 : _c.status) === "imported";
-      if (imported) new import_obsidian15.Notice(result.replaced ? "Day replaced successfully." : "Imported successfully.", 8e3);
-      else new import_obsidian15.Notice("Failed. Look at the errors in the assessment.", 1e4);
+      if (imported) new import_obsidian17.Notice(result.replaced ? "Day replaced successfully." : "Imported successfully.", 8e3);
+      else new import_obsidian17.Notice("Failed. Look at the errors in the assessment.", 1e4);
     } catch (error3) {
       this.loggerOutput = error3 instanceof Error ? error3.message : String(error3);
       this.renderDashboard();
-      new import_obsidian15.Notice("EH Logger could not complete the requested action.", 1e4);
+      new import_obsidian17.Notice("EH Logger could not complete the requested action.", 1e4);
     } finally {
       if (activeButton == null ? void 0 : activeButton.isConnected) {
         activeButton.disabled = false;
@@ -21199,10 +21915,10 @@ var DailyAssessmentView = class extends ReadingView {
 };
 
 // src/DailyLogModal.ts
-var import_obsidian17 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 
 // src/assessment-loaders.ts
-var import_obsidian16 = require("obsidian");
+var import_obsidian18 = require("obsidian");
 async function loadDailyReport(app, plugin, date, today) {
   const settings = plugin.settings;
   const assessment = await plugin.database.dailyAssessment(
@@ -21220,7 +21936,7 @@ async function loadDailyReport(app, plugin, date, today) {
   if (!assessment.imported) {
     if (sources.length > 1) throw new Error(`Two EH Daily Forms declare ${date}.`);
     const file = sourcePath ? app.vault.getAbstractFileByPath(sourcePath) : null;
-    if (file instanceof import_obsidian16.TFile) {
+    if (file instanceof import_obsidian18.TFile) {
       const request = {
         databasePath: settings.databasePath,
         noteDate: date,
@@ -21259,7 +21975,7 @@ async function loadDailyReport(app, plugin, date, today) {
 }
 async function loadWeeklyReport(app, plugin, start, end, today, item, historicalOnly = false) {
   const file = !historicalOnly && (item == null ? void 0 : item.status) === "pending" ? app.vault.getAbstractFileByPath(item.filePath) : null;
-  const pendingPlan = file instanceof import_obsidian16.TFile ? { text: await app.vault.cachedRead(file), fileName: file.name } : void 0;
+  const pendingPlan = file instanceof import_obsidian18.TFile ? { text: await app.vault.cachedRead(file), fileName: file.name } : void 0;
   const pendingDays = historicalOnly ? /* @__PURE__ */ new Map() : await readPendingDailySources(app, plugin.knownForms(), start, end < today ? end : today);
   const settings = plugin.settings;
   const report = await plugin.database.weeklyReview(settings.databasePath, {
@@ -21279,7 +21995,7 @@ async function loadWeeklyReport(app, plugin, start, end, today, item, historical
 }
 
 // src/DailyLogModal.ts
-var DailyLogModal = class extends import_obsidian17.Modal {
+var DailyLogModal = class extends import_obsidian19.Modal {
   constructor(app, plugin, date, dismissed) {
     super(app);
     this.plugin = plugin;
@@ -21314,18 +22030,25 @@ var DailyLogModal = class extends import_obsidian17.Modal {
     });
     return this.refreshing;
   }
+  draftSourceChanged(path) {
+    if (this.sourcePath !== path) return;
+    this.updateVersion++;
+    this.pendingMessage = "Daily Form changed";
+    this.renderNotice();
+  }
   async refreshContent() {
     const generation = ++this.generation;
     const version4 = this.updateVersion;
     const scroll = captureScrollState(this.contentEl);
     try {
-      const today = (0, import_obsidian17.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian19.moment)().format("YYYY-MM-DD");
       const settings = this.plugin.settings;
       const { report, sourcePath, displayedSource, parsedPreview } = await loadDailyReport(this.app, this.plugin, this.date, today);
       this.sourcePath = sourcePath;
       if (this.closed || generation !== this.generation) return;
       this.renderHeader();
-      const editing = !report.imported ? makeDailyEntryActions(this.plugin, this.date, sourcePath != null ? sourcePath : void 0, () => this.refresh(), displayedSource) : void 0;
+      const editing = !report.imported ? makeDailyEntryActions(this.plugin, this.date, sourcePath != null ? sourcePath : void 0, () => this.refresh(), displayedSource, () => {
+      }) : void 0;
       if (editing && !sourcePath) this.contentEl.createEl("button", { text: "Create Daily Form" }).addEventListener("click", editing.create);
       renderDailyAssessmentReport(this.app, this.contentEl, report, {
         dayColumnWidth: settings.dayColumnWidth,
@@ -21356,7 +22079,7 @@ var DailyLogModal = class extends import_obsidian17.Modal {
   renderHeader() {
     this.contentEl.empty();
     const header = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-daily-toolbar" });
-    header.createEl("h2", { text: `Daily Log \u2014 ${(0, import_obsidian17.moment)(this.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")}` });
+    header.createEl("h2", { text: `Daily Log \u2014 ${(0, import_obsidian19.moment)(this.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")}` });
     header.createEl("button", { text: "Refresh", cls: "examined-human-toolbar-button" }).addEventListener("click", () => {
       void this.plugin.refreshViews();
     });
@@ -21381,16 +22104,16 @@ var DailyLogModal = class extends import_obsidian17.Modal {
 };
 
 // src/CommandCenterView.ts
-var import_obsidian20 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 
 // src/WeeklyActionConfirmationModal.ts
-var import_obsidian18 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 function confirmWeeklyAction(app, options2) {
   return new Promise((resolve3) => {
     new WeeklyActionConfirmationModal(app, options2, resolve3).open();
   });
 }
-var WeeklyActionConfirmationModal = class extends import_obsidian18.Modal {
+var WeeklyActionConfirmationModal = class extends import_obsidian20.Modal {
   constructor(app, options2, resolveChoice) {
     super(app);
     this.options = options2;
@@ -21434,7 +22157,7 @@ var WeeklyActionConfirmationModal = class extends import_obsidian18.Modal {
 };
 
 // src/HealthCommandForms.ts
-var import_obsidian19 = require("obsidian");
+var import_obsidian21 = require("obsidian");
 var HEALTH_CATALOG_LABELS = {
   measurement: "Measurements",
   symptom: "Symptoms",
@@ -21466,7 +22189,7 @@ function healthCatalogCommand(kind, input, priorName) {
 function openHealthEditor(app, options2) {
   new HealthCommandModal(app, options2).open();
 }
-var HealthCommandModal = class extends import_obsidian19.Modal {
+var HealthCommandModal = class extends import_obsidian21.Modal {
   constructor(app, options2) {
     var _a, _b, _c, _d, _e, _f, _g;
     super(app);
@@ -21488,24 +22211,24 @@ var HealthCommandModal = class extends import_obsidian19.Modal {
     const { kind, entry } = this.options;
     this.contentEl.createEl("h2", { text: `${entry ? "Edit" : "Add"} ${kind}` });
     this.contentEl.createEl("p", { text: "Review the command and stage it in an unimported Daily Form. The normal Daily import applies the change." });
-    new import_obsidian19.Setting(this.contentEl).setName("Canonical name").setDesc("Required. Use the name that identifies this record.").addText((text2) => {
+    new import_obsidian21.Setting(this.contentEl).setName("Canonical name").setDesc("Required. Use the name that identifies this record.").addText((text2) => {
       text2.setValue(this.fields.name).onChange((value) => {
         this.fields.name = value;
       });
     });
     if (kind === "measurement") {
-      new import_obsidian19.Setting(this.contentEl).setName("Value type").setDesc("Numbers include limits such as <5; qualitative results and written findings remain text.").addDropdown((dropdown) => dropdown.addOptions({ number: "Number or numeric limit", qualitative: "Qualitative result", text: "Written finding" }).setValue(this.fields.valueType).onChange((value) => {
+      new import_obsidian21.Setting(this.contentEl).setName("Value type").setDesc("Numbers include limits such as <5; qualitative results and written findings remain text.").addDropdown((dropdown) => dropdown.addOptions({ number: "Number or numeric limit", qualitative: "Qualitative result", text: "Written finding" }).setValue(this.fields.valueType).onChange((value) => {
         this.fields.valueType = value;
         if (value !== "number") this.fields.unit = "";
         this.render();
       }));
     }
     if (kind === "medication" || kind === "measurement" && this.fields.valueType === "number") {
-      new import_obsidian19.Setting(this.contentEl).setName(kind === "medication" ? "Dose unit" : "Measurement unit").setDesc(kind === "medication" ? "Required, for example tablet, mL, or mg. Include product strength and formulation in its name when needed." : "Required, for example mg/dL, mmHg, or %. Keep the source unit.").addText((text2) => text2.setValue(this.fields.unit).onChange((value) => {
+      new import_obsidian21.Setting(this.contentEl).setName(kind === "medication" ? "Dose unit" : "Measurement unit").setDesc(kind === "medication" ? "Required, for example tablet, mL, or mg. Include product strength and formulation in its name when needed." : "Required, for example mg/dL, mmHg, or %. Keep the source unit.").addText((text2) => text2.setValue(this.fields.unit).onChange((value) => {
         this.fields.unit = value;
       }));
     }
-    new import_obsidian19.Setting(this.contentEl).setName("Aliases (optional)").setDesc("One alternative spelling per line. This command replaces the alias list with the entries shown here.").addTextArea((text2) => {
+    new import_obsidian21.Setting(this.contentEl).setName("Aliases (optional)").setDesc("One alternative spelling per line. This command replaces the alias list with the entries shown here.").addTextArea((text2) => {
       text2.inputEl.rows = 3;
       text2.setValue(this.fields.aliases.join("\n")).onChange((value) => {
         this.fields.aliases = value.split(/\r?\n/).map((alias) => alias.trim()).filter(Boolean);
@@ -21529,7 +22252,7 @@ var HealthCommandModal = class extends import_obsidian19.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian19.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -21612,7 +22335,7 @@ var CommandCenterView = class extends ReadingView {
         this.finance = await this.plugin.database.financialDashboard(
           this.plugin.settings.databasePath,
           null,
-          (0, import_obsidian20.moment)().format("YYYY-MM-DD"),
+          (0, import_obsidian22.moment)().format("YYYY-MM-DD"),
           { label: this.plugin.settings.valuationUnitLabel, referenceUnit: this.plugin.settings.valuationReferenceUnit }
         );
       } catch (e) {
@@ -22103,11 +22826,11 @@ var CommandCenterView = class extends ReadingView {
       const staged = await stageAdminCommands({ plugin: this.plugin, commands });
       if (staged) await this.refresh();
     } catch (error3) {
-      new import_obsidian20.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
 };
-var FoodDeleteModal = class extends import_obsidian20.Modal {
+var FoodDeleteModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, food, onStaged) {
     super(app);
     this.plugin = plugin;
@@ -22133,14 +22856,14 @@ var FoodDeleteModal = class extends import_obsidian20.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian20.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var FoodAliasMoveModal = class extends import_obsidian20.Modal {
+var FoodAliasMoveModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, source, alias, foods, onStaged) {
     var _a, _b;
     super(app);
@@ -22154,7 +22877,7 @@ var FoodAliasMoveModal = class extends import_obsidian20.Modal {
   onOpen() {
     this.modalEl.addClass("examined-human-command-modal");
     this.contentEl.createEl("h2", { text: `Move alias \u201C${this.alias}\u201D` });
-    new import_obsidian20.Setting(this.contentEl).setName("Destination food").addDropdown((dropdown) => {
+    new import_obsidian22.Setting(this.contentEl).setName("Destination food").addDropdown((dropdown) => {
       for (const food of this.foods.filter((food2) => food2.id !== this.source.id)) dropdown.addOption(food.name, food.name);
       return dropdown.setValue(this.destination).onChange((value) => {
         this.destination = value;
@@ -22177,14 +22900,14 @@ var FoodAliasMoveModal = class extends import_obsidian20.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian20.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var ValuationRateStageModal = class extends import_obsidian20.Modal {
+var ValuationRateStageModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, onStaged) {
     super(app);
     this.plugin = plugin;
@@ -22216,7 +22939,7 @@ var ValuationRateStageModal = class extends import_obsidian20.Modal {
       const target2 = await chooseUnimportedDailyNote(this.plugin, null);
       if (!target2) return;
       const file = this.app.vault.getAbstractFileByPath(target2.filePath);
-      if (!(file instanceof import_obsidian20.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
+      if (!(file instanceof import_obsidian22.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
       const preview = await this.plugin.logger.previewValuationRateStage({
         noteDate: target2.date,
         fileName: target2.fileName,
@@ -22233,18 +22956,18 @@ var ValuationRateStageModal = class extends import_obsidian20.Modal {
       });
       if (!confirmed) return;
       await this.plugin.logger.stageValuationRates(preview);
-      new import_obsidian20.Notice(`Valuation Rates staged in ${target2.fileName}.`, 8e3);
+      new import_obsidian22.Notice(`Valuation Rates staged in ${target2.fileName}.`, 8e3);
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian20.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var EntityAliasMoveModal = class extends import_obsidian20.Modal {
+var EntityAliasMoveModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, kind, sourceName, alias, names2, onStaged) {
     var _a;
     super(app);
@@ -22263,7 +22986,7 @@ var EntityAliasMoveModal = class extends import_obsidian20.Modal {
       this.contentEl.createDiv({ text: "Create another canonical record before moving this alias." });
       return;
     }
-    new import_obsidian20.Setting(this.contentEl).setName(`Destination ${this.kind}`).addDropdown((dropdown) => {
+    new import_obsidian22.Setting(this.contentEl).setName(`Destination ${this.kind}`).addDropdown((dropdown) => {
       for (const name of this.names) dropdown.addOption(name, name);
       return dropdown.setValue(this.destination).onChange((value) => {
         this.destination = value;
@@ -22286,7 +23009,7 @@ var EntityAliasMoveModal = class extends import_obsidian20.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian20.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
@@ -22295,7 +23018,7 @@ var EntityAliasMoveModal = class extends import_obsidian20.Modal {
 };
 
 // src/EngagementDashboardView.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 
 // src/engagement-search.ts
 function engagementMatchesSearch(name, aliases, query) {
@@ -22305,7 +23028,7 @@ function engagementMatchesSearch(name, aliases, query) {
 }
 
 // src/dismissible-warning.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 function renderDismissibleWarning(container2, plugin, key, message, className) {
   if (plugin.settings.dismissedWarningKeys.includes(key)) return null;
   const warning = container2.createDiv({
@@ -22331,7 +23054,7 @@ function renderDismissibleWarning(container2, plugin, key, message, className) {
     cls: "clickable-icon examined-human-dismissible-warning-close",
     attr: { "aria-label": "Close warning", title: "Close warning" }
   });
-  (0, import_obsidian21.setIcon)(close, "x");
+  (0, import_obsidian23.setIcon)(close, "x");
   close.addEventListener("click", () => warning.remove());
   return warning;
 }
@@ -22351,303 +23074,7 @@ function sanitizeDismissedWarningKeys(value) {
 }
 
 // src/engagement-panels.ts
-var import_obsidian23 = require("obsidian");
-
-// src/DashboardViewBase.ts
-var import_obsidian22 = require("obsidian");
-function dashboardRangeStart(range, endDate, days) {
-  const end = (0, import_obsidian22.moment)(endDate, "YYYY-MM-DD", true);
-  if (range === "days") return end.clone().subtract(Math.max(1, days) - 1, "days").format("YYYY-MM-DD");
-  return null;
-}
-function formatDashboardDate(value) {
-  if (!value) return "\u2014";
-  const parsed = (0, import_obsidian22.moment)(value, "YYYY-MM-DD", true);
-  return parsed.isValid() ? parsed.format("MMM D, YYYY") : value;
-}
-function formatDashboardDuration(totalMinutes) {
-  const minutes = Math.max(0, Math.round(totalMinutes));
-  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-}
-function formatDashboardNumber(value, maximumFractionDigits = 1) {
-  return new Intl.NumberFormat(void 0, { maximumFractionDigits }).format(value);
-}
-function formatDashboardAmount(value, currency2) {
-  const maximumFractionDigits = value !== 0 && Math.abs(value) < 0.01 ? 8 : 2;
-  return `${formatDashboardNumber(value, maximumFractionDigits)} ${currency2}`;
-}
-function humanizeDashboardCode(value) {
-  if (!value) return "Unspecified";
-  return value.split("_").join(" ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
-}
-function createDashboardMetric(container2, label, value, detail, tone) {
-  const card = container2.createDiv({ cls: `examined-human-domain-metric${tone ? ` is-${tone}` : ""}` });
-  card.createDiv({ cls: "examined-human-domain-metric-label", text: label });
-  card.createDiv({ cls: "examined-human-domain-metric-value", text: value });
-  card.createDiv({ cls: "examined-human-domain-metric-detail", text: detail });
-  return card;
-}
-function createDashboardPanel(container2, title, subtitle, wide = false) {
-  const panel2 = container2.createEl("section", { cls: `examined-human-domain-panel${wide ? " is-wide" : ""}` });
-  const header = panel2.createDiv({ cls: "examined-human-domain-panel-header" });
-  header.createEl("h3", { text: title });
-  header.createDiv({ cls: "examined-human-domain-panel-subtitle", text: subtitle });
-  return panel2;
-}
-function renderDashboardBars(container2, records) {
-  if (records.length === 0) {
-    container2.createDiv({ cls: "examined-human-domain-empty", text: "No data was recorded in this period." });
-    return;
-  }
-  const max5 = Math.max(...records.map((record) => Math.abs(record.value)), 1);
-  const list = container2.createDiv({ cls: "examined-human-domain-bars" });
-  for (const record of records) {
-    const row = list.createDiv({ cls: "examined-human-domain-bar-row" });
-    const heading = row.createDiv({ cls: "examined-human-domain-bar-heading" });
-    heading.createSpan({ text: record.label });
-    heading.createEl("strong", { text: record.displayValue });
-    const track = row.createDiv({ cls: "examined-human-domain-bar-track" });
-    const fill2 = track.createDiv({ cls: "examined-human-domain-bar-fill" });
-    fill2.style.width = `${Math.max(2, Math.abs(record.value) / max5 * 100)}%`;
-    if (record.detail) row.createDiv({ cls: "examined-human-domain-bar-detail", text: record.detail });
-  }
-}
-function svgElement(parent4, name, attributes = {}) {
-  return parent4.createSvg(name, { attr: attributes });
-}
-function renderDashboardLine(container2, records, ariaLabel) {
-  const values = records.map((record) => record.value).filter((value) => value != null && Number.isFinite(value));
-  if (values.length === 0) {
-    container2.createDiv({ cls: "examined-human-domain-empty", text: "No valued balance history is available in this period." });
-    return;
-  }
-  const width2 = 760;
-  const height2 = 250;
-  const padding = { top: 18, right: 18, bottom: 38, left: 68 };
-  const plotWidth = width2 - padding.left - padding.right;
-  const plotHeight = height2 - padding.top - padding.bottom;
-  let minimum = Math.min(...values);
-  let maximum = Math.max(...values);
-  if (minimum === maximum) {
-    const breathingRoom = Math.max(Math.abs(minimum) * 0.05, 1);
-    minimum -= breathingRoom;
-    maximum += breathingRoom;
-  }
-  const x2 = (index2) => padding.left + (records.length === 1 ? plotWidth / 2 : index2 / (records.length - 1) * plotWidth);
-  const y2 = (value) => padding.top + (maximum - value) / (maximum - minimum) * plotHeight;
-  const svg = svgElement(container2, "svg", {
-    class: "examined-human-domain-line-chart",
-    viewBox: `0 0 ${width2} ${height2}`,
-    role: "img",
-    "aria-label": ariaLabel
-  });
-  svgElement(svg, "line", {
-    class: "examined-human-domain-line-axis",
-    x1: String(padding.left),
-    y1: String(padding.top + plotHeight),
-    x2: String(width2 - padding.right),
-    y2: String(padding.top + plotHeight)
-  });
-  if (minimum <= 0 && maximum >= 0) {
-    svgElement(svg, "line", {
-      class: "examined-human-domain-line-zero",
-      x1: String(padding.left),
-      y1: String(y2(0)),
-      x2: String(width2 - padding.right),
-      y2: String(y2(0))
-    });
-  }
-  let segment = [];
-  const flushSegment = () => {
-    if (segment.length === 0) return;
-    svgElement(svg, "polyline", {
-      class: "examined-human-domain-line-series",
-      points: segment.join(" ")
-    });
-    segment = [];
-  };
-  records.forEach((record, index2) => {
-    if (record.value == null || !Number.isFinite(record.value)) {
-      flushSegment();
-      return;
-    }
-    segment.push(`${x2(index2)},${y2(record.value)}`);
-  });
-  flushSegment();
-  records.forEach((record, index2) => {
-    if (record.value == null || !Number.isFinite(record.value)) return;
-    const point = svgElement(svg, "circle", {
-      class: "examined-human-domain-line-point",
-      cx: String(x2(index2)),
-      cy: String(y2(record.value)),
-      r: records.length <= 60 ? "3.2" : "2.2",
-      tabindex: "0",
-      "aria-label": `${record.ariaLabel}: ${record.displayValue}`
-    });
-    const title = svgElement(point, "title");
-    title.textContent = `${record.ariaLabel}: ${record.displayValue}`;
-  });
-  const axisLabels = [
-    { x: padding.left - 8, y: padding.top + 4, text: formatDashboardNumber(maximum, 2), anchor: "end" },
-    { x: padding.left - 8, y: padding.top + plotHeight, text: formatDashboardNumber(minimum, 2), anchor: "end" }
-  ];
-  const dateIndexes = [.../* @__PURE__ */ new Set([0, Math.floor((records.length - 1) / 2), records.length - 1])];
-  for (const index2 of dateIndexes) {
-    axisLabels.push({
-      x: x2(index2),
-      y: height2 - 12,
-      text: records[index2].label,
-      anchor: index2 === 0 ? "start" : index2 === records.length - 1 ? "end" : "middle"
-    });
-  }
-  for (const label of axisLabels) {
-    const text2 = svgElement(svg, "text", {
-      class: "examined-human-domain-line-label",
-      x: String(label.x),
-      y: String(label.y),
-      "text-anchor": label.anchor
-    });
-    text2.textContent = label.text;
-  }
-}
-function renderDashboardTrend(container2, records) {
-  if (records.length === 0) {
-    container2.createDiv({ cls: "examined-human-domain-empty", text: "No trend data was recorded in this period." });
-    return;
-  }
-  const max5 = Math.max(...records.map((record) => record.value), 1);
-  const chart2 = container2.createEl("ol", { cls: "examined-human-domain-trend" });
-  for (const record of records) {
-    const item = chart2.createEl("li", {
-      cls: "examined-human-domain-trend-item",
-      attr: { "aria-label": `${record.ariaLabel}: ${record.displayValue}`, title: `${record.ariaLabel}: ${record.displayValue}` }
-    });
-    item.createDiv({
-      cls: "examined-human-domain-trend-value",
-      text: record.displayValue,
-      attr: { style: `--examined-human-domain-height:${Math.max(4, record.value / max5 * 100)}%` }
-    });
-    item.createDiv({ cls: "examined-human-domain-trend-label", text: record.label });
-  }
-}
-var DashboardViewBase = class extends ReadingView {
-  constructor(leaf, plugin) {
-    super(leaf, plugin);
-    this.plugin = plugin;
-    this.result = null;
-    this.selectedRange = "days";
-    this.period = null;
-    this.startDate = null;
-    this.endDate = "";
-    /**
-     * Most dashboards use today as their right-hand boundary. A dashboard that
-     * presents historical "as of" facts can opt into a fixed boundary without
-     * changing the shared range semantics.
-     */
-    this.endDateOverride = null;
-    this.renderGeneration = 0;
-  }
-  scrollContext() {
-    var _a;
-    return `${(_a = this.period) != null ? _a : this.selectedRange}:${this.endDateOverride}`;
-  }
-  async onOpen() {
-    var _a, _b;
-    this.startReadingUpdates();
-    const stored = (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-dashboard-range:" + this.dashboardTitle());
-    if (typeof stored === "string") this.period = stored;
-    this.contentEl.addClass("examined-human-domain-view");
-    await this.refresh();
-  }
-  async onClose() {
-    this.stopReadingUpdates();
-    this.contentEl.empty();
-  }
-  async refreshContent() {
-    var _a, _b, _c;
-    const generation = ++this.renderGeneration;
-    this.endDate = (_a = this.endDateOverride) != null ? _a : (0, import_obsidian22.moment)().format("YYYY-MM-DD");
-    this.startDate = dashboardRangeStart(this.selectedRange, this.endDate, this.plugin.settings.defaultDashboardDays);
-    if (this.period) {
-      try {
-        const dates = resolveDateRange(this.period, this.endDate, this.plugin.settings.firstDayOfWeek);
-        this.startDate = (_b = dates == null ? void 0 : dates.from) != null ? _b : null;
-        this.endDate = (_c = dates == null ? void 0 : dates.to) != null ? _c : this.endDate;
-      } catch (e) {
-        this.period = null;
-      }
-    }
-    this.contentEl.empty();
-    this.contentEl.addClass("examined-human-domain-view");
-    this.contentEl.createDiv({ cls: "examined-human-loading", text: `Loading ${this.dashboardTitle()}\u2026` });
-    try {
-      const result = await this.loadDashboard(this.startDate, this.endDate);
-      if (generation !== this.renderGeneration) return;
-      this.result = result;
-      this.contentEl.empty();
-      this.renderDashboard(result);
-    } catch (error3) {
-      if (generation !== this.renderGeneration) return;
-      this.result = null;
-      this.contentEl.empty();
-      this.renderToolbar("Source-backed personal analytics");
-      const message = error3 instanceof Error ? error3.message : String(error3);
-      const panel2 = this.contentEl.createDiv({ cls: "examined-human-error" });
-      panel2.createEl("strong", { text: `${this.dashboardTitle()} could not load.` });
-      panel2.createDiv({ text: message });
-      panel2.createDiv({ text: `Configured database: ${this.plugin.settings.databasePath || "(not set)"}` });
-    }
-  }
-  renderToolbar(subtitle, buildExtraControls) {
-    var _a;
-    const toolbar = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-domain-toolbar" });
-    const identity3 = toolbar.createDiv({ cls: "examined-human-toolbar-identity" });
-    identity3.createEl("h2", { text: `Examined Human \u2014 ${this.dashboardTitle()}` });
-    identity3.createDiv({ cls: "examined-human-toolbar-status", text: subtitle });
-    const controls = toolbar.createDiv({ cls: "examined-human-domain-toolbar-controls" });
-    this.period = renderPeriodControl(controls, this.app, this.dashboardTitle(), (_a = this.period) != null ? _a : "past-" + this.plugin.settings.defaultDashboardDays + "-days", (value) => {
-      this.period = value;
-      this.endDateOverride = null;
-      void this.refresh();
-    });
-    buildExtraControls == null ? void 0 : buildExtraControls(controls);
-    controls.createEl("button", { cls: "examined-human-toolbar-button", text: "Refresh" }).addEventListener("click", () => {
-      void this.plugin.refreshViews();
-    });
-  }
-  periodLabel() {
-    if (this.startDate == null) return `All recorded history through ${formatDashboardDate(this.endDate)}`;
-    return `${formatDashboardDate(this.startDate)} \u2013 ${formatDashboardDate(this.endDate)}`;
-  }
-};
-
-// src/engagement-activity.ts
-var WINDOW_DAYS = 55 * 7;
-function engagementHeatmapStart(startDate, firstLoggedDate, end) {
-  var _a;
-  const start = (_a = startDate != null ? startDate : firstLoggedDate) != null ? _a : addIsoDays(end, 1 - WINDOW_DAYS);
-  return !startDate && start < addIsoDays(end, 1 - 730) ? addIsoDays(end, 1 - WINDOW_DAYS) : start;
-}
-function buildEngagementHeatmap(activity, start, end, weekly, firstDayOfWeek = 1) {
-  var _a, _b;
-  const totals = /* @__PURE__ */ new Map();
-  for (const { date, totalMinutes } of activity) {
-    if (date < start || date > end) continue;
-    const key = weekly ? startOfWeek(date, firstDayOfWeek) : date;
-    totals.set(key, ((_a = totals.get(key)) != null ? _a : 0) + totalMinutes);
-  }
-  const cells = [];
-  const step3 = weekly ? 7 : 1;
-  for (let date = weekly ? startOfWeek(start, firstDayOfWeek) : start; date <= end; ) {
-    const last2 = weekly ? addIsoDays(date, 6) : date;
-    cells.push({ date, start: date < start ? start : date, end: last2 > end ? end : last2, minutes: (_b = totals.get(date)) != null ? _b : 0 });
-    if (last2 >= end) break;
-    date = addIsoDays(date, step3);
-  }
-  return cells;
-}
-
-// src/engagement-panels.ts
+var import_obsidian24 = require("obsidian");
 function panel(parent4, title) {
   const section = parent4.createEl("section", { cls: "examined-human-engagement-panel" });
   const heading = section.createDiv({ cls: "examined-human-engagement-section-heading" });
@@ -22660,68 +23087,25 @@ function timeRange(start, end) {
 function signedAmount2(amount, currency2) {
   return `${amount > 0 ? "+" : ""}${formatDashboardAmount(amount, currency2)}`;
 }
-function renderActivityHeatmap(parent4, report, engagement, colors3, firstDayOfWeek = 1) {
+function renderActivityHeatmap(app, parent4, report, engagement, today, services, recursive = false) {
   var _a, _b, _c;
-  const { section, heading } = panel(parent4, "Activity heatmap");
-  const mode = heading.createEl("select", { attr: { "aria-label": "Heatmap time grouping" } });
-  mode.createEl("option", { value: "day", text: "Day" });
-  mode.createEl("option", { value: "week", text: "Week" });
-  const navigation = section.createDiv({ cls: "eh-heatmap-navigation" });
-  const earlier = navigation.createEl("button", { text: "Earlier" });
-  const caption = navigation.createSpan({ cls: "eh-commitment-muted" });
-  const later = navigation.createEl("button", { text: "Later" });
-  const scroller = section.createDiv({ cls: "eh-engagement-heatmap-scroll" });
-  const details = section.createDiv({ cls: "eh-commitment-muted", attr: { "aria-live": "polite" } });
-  const activity = (_a = report.heatmapActivity) != null ? _a : report.dailyActivity;
-  const first2 = engagementHeatmapStart(null, (_c = (_b = activity[0]) == null ? void 0 : _b.date) != null ? _c : engagement.firstSessionDate, report.endDate);
-  const paged = first2 < addIsoDays(report.endDate, -729);
-  const chart2 = section.createDiv({ cls: "eh-commitment-muted", text: "Color intensity is relative to this engagement." });
-  chart2.hidden = !activity.length;
-  let end = report.endDate;
-  let start = first2;
-  const draw2 = () => {
-    var _a2, _b2;
-    start = paged && addIsoDays(end, -384) > first2 ? addIsoDays(end, -384) : first2;
-    earlier.hidden = later.hidden = !paged;
-    earlier.disabled = start === first2;
-    later.disabled = end === report.endDate;
-    caption.setText(`${formatDashboardDate(start)} \u2013 ${formatDashboardDate(end)}`);
-    scroller.empty();
-    details.setText("Select a square to see logged time.");
-    const weekly = mode.value === "week";
-    const grid = scroller.createDiv({ cls: `eh-engagement-heatmap${weekly ? " is-weekly" : ""}` });
-    grid.style.setProperty("--eh-engagement-color", (_a2 = engagement.color) != null ? _a2 : colorForSession({ sessionType: "", engagementType: engagement.type }, colors3));
-    const cells = buildEngagementHeatmap(activity, start, end, weekly, firstDayOfWeek);
-    const active = cells.map((cell) => cell.minutes).filter((minutes) => minutes > 0).sort((a, b) => a - b);
-    const scale2 = (_b2 = active[Math.ceil(active.length * 0.95) - 1]) != null ? _b2 : 1;
-    if (!weekly) {
-      const padding = ((/* @__PURE__ */ new Date(`${start}T00:00:00Z`)).getUTCDay() - firstDayOfWeek + 7) % 7;
-      for (let i = 0; i < padding; i++) grid.createSpan();
-    }
-    for (const cell of cells) {
-      const dates = weekly ? `${formatDashboardDate(cell.start)} \u2013 ${formatDashboardDate(cell.end)}` : formatDashboardDate(cell.date);
-      const label = `${dates} \xB7 ${formatMinutesAsClock(cell.minutes)} logged`;
-      const square = grid.createEl("button", { cls: "eh-engagement-heatmap-cell", attr: { "aria-label": label } });
-      if ((!report.startDate || cell.end >= report.startDate) && cell.start <= report.endDate) square.addClass("is-selected-period");
-      const intensity = cell.minutes > 0 ? Math.max(8, 100 * Math.min(1, (cell.minutes / scale2) ** 1.65)) : 0;
-      square.style.setProperty("--eh-heatmap-intensity", `${intensity}%`);
-      (0, import_obsidian23.setTooltip)(square, label);
-      square.addEventListener("click", () => details.setText(label));
-    }
-  };
-  earlier.addEventListener("click", () => {
-    end = addIsoDays(start, -1);
-    draw2();
+  const { section } = panel(parent4, "Activity heatmap");
+  const settings = services.settings;
+  renderSharedHeatmap(section, {
+    app,
+    key: "engagement:" + engagement.id,
+    today,
+    from: (_b = (_a = report.startDate) != null ? _a : engagement.startDate) != null ? _b : engagement.firstSessionDate,
+    through: report.endDate,
+    firstDay: settings.firstDayOfWeek,
+    birthday: settings.birthday,
+    color: (_c = engagement.color) != null ? _c : colorForSession({ sessionType: "", engagementType: engagement.type }, settings.sessionColors),
+    markers: { start: engagement.startDate, target: engagement.targetDate, complete: engagement.completionDate },
+    load: (range) => services.database.engagementHeatmap(settings.databasePath, engagement.id, recursive, range, settings.firstDayOfWeek)
   });
-  later.addEventListener("click", () => {
-    const next = addIsoDays(end, 385);
-    end = next > report.endDate ? report.endDate : next;
-    draw2();
-  });
-  mode.addEventListener("change", draw2);
-  draw2();
+  section.createDiv({ cls: "eh-commitment-muted", text: "Color intensity is relative to this engagement. Blue: today; white: selected period; green: start/target; red: completed." });
 }
-var MilestoneDetails = class extends import_obsidian23.Modal {
+var MilestoneDetails = class extends import_obsidian24.Modal {
   constructor(app, milestone) {
     super(app);
     this.milestone = milestone;
@@ -22754,6 +23138,7 @@ var MilestoneDetails = class extends import_obsidian23.Modal {
 function renderMilestoneTimeline(app, parent4, report) {
   var _a, _b, _c;
   const { section } = panel(parent4, "Milestones");
+  section.addClass("eh-milestone-panel");
   const groups = /* @__PURE__ */ new Map();
   const undated = [];
   for (const milestone of [...report.milestones].reverse()) {
@@ -22768,7 +23153,7 @@ function renderMilestoneTimeline(app, parent4, report) {
     groups.set(date, group3);
   }
   const tag = (node, milestone) => {
-    const button = node.createEl("button", { text: milestone.name, cls: "eh-milestone-tag" });
+    const button = node.createEl("button", { text: milestone.name, cls: "eh-milestone-tag eh-text-control" });
     button.addEventListener("click", () => new MilestoneDetails(app, milestone).open());
   };
   if (groups.size) {
@@ -22785,11 +23170,12 @@ function renderMilestoneTimeline(app, parent4, report) {
       gap(previous, date);
       const node = track.createDiv({ cls: "eh-milestone-node" });
       node.createEl("button", {
-        cls: "eh-milestone-connector",
+        cls: "eh-milestone-connector eh-text-control",
         attr: { "aria-label": `Open ${milestones2[0].name}` }
       }).addEventListener("click", () => new MilestoneDetails(app, milestones2[0]).open());
-      node.createDiv({ cls: "eh-milestone-date", text: formatDashboardDate(date) });
-      for (const milestone of milestones2) tag(node, milestone);
+      const callout = node.createDiv({ cls: "eh-milestone-callout" });
+      callout.createDiv({ cls: "eh-milestone-date", text: formatDashboardDate(date) });
+      for (const milestone of milestones2) tag(callout, milestone);
       previous = date;
     }
     gap(previous, report.endDate);
@@ -22895,7 +23281,7 @@ function renderSessions(parent4, sessions2) {
   group3.addEventListener("change", draw2);
   draw2();
 }
-function renderEngagementReport(app, parent4, report, engagement, today, services) {
+function renderEngagementReport(app, parent4, report, engagement, today, services, recursive = false) {
   const intro = parent4.createEl("section", { cls: "examined-human-engagement-intro examined-human-engagement-panel" });
   const title = intro.createDiv({ cls: "examined-human-engagement-section-heading" });
   title.createEl("h3", { text: (engagement.emoji ? engagement.emoji + " " : "") + engagement.name });
@@ -22913,7 +23299,7 @@ function renderEngagementReport(app, parent4, report, engagement, today, service
     item.createEl("strong", { text: formatDashboardDate(date) });
   }
   if (engagement.notes) intro.createDiv({ cls: "examined-human-engagement-notes", text: engagement.notes });
-  renderActivityHeatmap(parent4, report, engagement, services.settings.sessionColors, services.settings.firstDayOfWeek);
+  renderActivityHeatmap(app, parent4, report, engagement, today, services, recursive);
   renderMilestoneTimeline(app, parent4, report);
   if (report.unassignedTransactionCount) {
     renderDismissibleWarning(
@@ -22926,7 +23312,6 @@ function renderEngagementReport(app, parent4, report, engagement, today, service
   }
   renderTransactions(parent4, report);
   renderSessions(parent4, report.sessions);
-  void today;
 }
 
 // src/EngagementDashboardView.ts
@@ -22940,6 +23325,7 @@ var EngagementDashboardView = class extends ReadingView {
     this.selectedId = null;
     this.range = "past-30-days";
     this.recursive = true;
+    this.expandedCommitments = /* @__PURE__ */ new Set();
     this.generation = 0;
     this.panel = null;
     this.search = null;
@@ -22972,7 +23358,7 @@ var EngagementDashboardView = class extends ReadingView {
     if (!this.panel) this.mount();
     const panel2 = this.panel;
     const generation = ++this.generation;
-    const today = (0, import_obsidian24.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian25.moment)().format("YYYY-MM-DD");
     let range;
     try {
       range = resolveDateRange(this.range, today, this.plugin.settings.firstDayOfWeek);
@@ -23012,7 +23398,7 @@ var EngagementDashboardView = class extends ReadingView {
           replacement.remove();
           return;
         }
-        this.renderContextualCommitments(replacement, records, engagement);
+        this.renderContextualCommitments(replacement, records, engagement, today, start, end);
       } catch (error3) {
         replacement.createDiv({ cls: "eh-commitment-muted", text: "Commitments unavailable: " + String(error3) });
       }
@@ -23110,7 +23496,7 @@ var EngagementDashboardView = class extends ReadingView {
       current = p2;
     }
     const navigate = (el, e) => {
-      const button = el.createEl("button", { text: [e.emoji, e.name].filter(Boolean).join(" ") });
+      const button = el.createEl("button", { cls: "eh-text-control eh-hierarchy-link", text: [e.emoji, e.name].filter(Boolean).join(" ") });
       if (e.color) button.style.setProperty("color", e.color);
       button.addEventListener("click", () => {
         this.selectedId = e.id;
@@ -23123,7 +23509,7 @@ var EngagementDashboardView = class extends ReadingView {
       trail.createSpan({ text: "\u203A" });
     }
     trail.createEl("strong", { text: [selected.emoji, selected.name].filter(Boolean).join(" ") });
-    if (selected.linkedNotePath) panel2.createEl("button", { text: "Open linked workspace note" }).addEventListener("click", () => {
+    if (selected.linkedNotePath) panel2.createEl("button", { cls: "eh-text-control eh-hierarchy-link", text: "Open linked workspace note" }).addEventListener("click", () => {
       void this.app.workspace.openLinkText(selected.linkedNotePath, "", false);
     });
     const children = (node, host, seen, depth) => {
@@ -23142,7 +23528,7 @@ var EngagementDashboardView = class extends ReadingView {
     };
     children(selected, panel2, /* @__PURE__ */ new Set([selected.id]), 0);
   }
-  renderContextualCommitments(parent4, records, selected) {
+  renderContextualCommitments(parent4, records, selected, today, from2, through) {
     const scope = /* @__PURE__ */ new Set([selected.id]);
     if (this.recursive) {
       let changed = true;
@@ -23162,22 +23548,29 @@ var EngagementDashboardView = class extends ReadingView {
       const details = panel2.createEl("details", { cls: "eh-portfolio-card" });
       details.createEl("summary", { text: record.name + " \xB7 " + record.lifecycle });
       const ongoing = record.outcomes.find((o) => o.state === "open");
-      if (ongoing) renderOutcome(details, record, ongoing);
-      details.addEventListener("toggle", () => {
+      if (ongoing) renderOutcome(details, record, ongoing, { manualDate: today, onManual: today >= record.start && hasManualCondition(record.condition) ? () => recordManualConfirmation(this.plugin, today, record.id, record.name, void 0, void 0, record.condition) : void 0 });
+      const mountDetails = () => {
         if (details.open && !details.dataset.loaded) {
           details.dataset.loaded = "yes";
-          renderCommitmentDetails(details, record);
+          renderCommitmentDetails(details, record, { app: this.app, services: this.plugin, today, from: from2, through });
         }
+      };
+      details.open = this.expandedCommitments.has(record.id);
+      mountDetails();
+      details.addEventListener("toggle", () => {
+        if (details.open) this.expandedCommitments.add(record.id);
+        else this.expandedCommitments.delete(record.id);
+        mountDetails();
       });
     }
   }
   renderReport(parent4, report, engagement, today) {
-    renderEngagementReport(this.app, parent4, report, engagement, today, this.plugin);
+    renderEngagementReport(this.app, parent4, report, engagement, today, this.plugin, this.recursive);
   }
 };
 
 // src/ExerciseDashboardView.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 var EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE = "examined-human-exercise-dashboard";
 var ExerciseDashboardView = class extends DashboardViewBase {
   constructor(leaf, plugin) {
@@ -23233,7 +23626,7 @@ var ExerciseDashboardView = class extends DashboardViewBase {
     const records = result.daily.slice(-20);
     const panel2 = createDashboardPanel(container2, "Workout duration", "Latest 20 training days in the selected period");
     renderDashboardTrend(panel2, records.map((day) => ({
-      label: (0, import_obsidian25.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
+      label: (0, import_obsidian26.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
       value: day.totalMinutes,
       displayValue: formatDashboardDuration(day.totalMinutes),
       ariaLabel: `${formatDashboardDate(day.date)}, ${day.workoutCount} workouts and ${day.setCount} sets`
@@ -23324,14 +23717,14 @@ var ExerciseDashboardView = class extends DashboardViewBase {
         this.plugin.settings.databasePath,
         workout.date,
         workout.date,
-        (0, import_obsidian25.moment)().format("YYYY-MM-DD"),
+        (0, import_obsidian26.moment)().format("YYYY-MM-DD"),
         false
       );
       const event3 = result.events.find((candidate) => candidate.id === String(workout.id));
       if (!event3) throw new Error("The selected workout is no longer available. Refresh the dashboard and try again.");
       new SessionDetailsModal(this.app, event3).open();
     } catch (error3) {
-      new import_obsidian25.Notice(`Could not open workout details: ${error3 instanceof Error ? error3.message : String(error3)}`, 9e3);
+      new import_obsidian26.Notice(`Could not open workout details: ${error3 instanceof Error ? error3.message : String(error3)}`, 9e3);
     } finally {
       button.disabled = false;
     }
@@ -23339,7 +23732,7 @@ var ExerciseDashboardView = class extends DashboardViewBase {
 };
 
 // src/FinancialDashboardView.ts
-var import_obsidian26 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 var EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE = "examined-human-financial-dashboard";
 function sampledBalanceHistory(records) {
   if (records.length <= 120) return records;
@@ -23475,7 +23868,7 @@ var FinancialDashboardView = class extends DashboardViewBase {
     const lineRecords = sampled.map((record) => {
       const value = valued ? record.valuationBalance : record.nativeBalance;
       return {
-        label: (0, import_obsidian26.moment)(record.date, "YYYY-MM-DD", true).format(sampled.length > 120 ? "MMM YYYY" : "MMM D"),
+        label: (0, import_obsidian27.moment)(record.date, "YYYY-MM-DD", true).format(sampled.length > 120 ? "MMM YYYY" : "MMM D"),
         value,
         displayValue: value == null ? "Missing valuation rate" : formatDashboardAmount(value, unit),
         ariaLabel: formatDashboardDate(record.date)
@@ -23562,17 +23955,17 @@ var FinancialDashboardView = class extends DashboardViewBase {
       const amount = kind === "opening" ? entry.actualBalance : entry.actualBalance - account.balance;
       if (!Number.isFinite(amount)) throw new Error("The balance adjustment is not a finite number.");
       if (kind === "reconciliation" && amount === 0) {
-        new import_obsidian26.Notice("The recorded and observed balances already match; no reconciliation entry was staged.");
+        new import_obsidian27.Notice("The recorded and observed balances already match; no reconciliation entry was staged.");
         return;
       }
-      const today = (0, import_obsidian26.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian27.moment)().format("YYYY-MM-DD");
       const index2 = await this.plugin.database.dailyNoteIndex(this.plugin.settings.databasePath);
       const targets = (await buildDailyNoteList(this.app, index2, today, this.plugin.knownForms())).filter((note) => note.status !== "imported" && note.date >= today);
       if (targets.length === 0) throw new Error("Create an unimported current or future Daily Note before staging this entry.");
       const target2 = await chooseDailyNote(this.app, targets);
       if (!target2) return;
       const file = this.app.vault.getAbstractFileByPath(target2.filePath);
-      if (!(file instanceof import_obsidian26.TFile)) throw new Error(`Daily Note was not found: ${target2.filePath}`);
+      if (!(file instanceof import_obsidian27.TFile)) throw new Error(`Daily Note was not found: ${target2.filePath}`);
       const sourceText = await this.app.vault.read(file);
       const marker = kind === "opening" ? "[EH opening balance]" : "[EH reconciliation]";
       const description = entry.reason ? `${marker} ${entry.reason}` : marker;
@@ -23587,13 +23980,13 @@ var FinancialDashboardView = class extends DashboardViewBase {
       });
       if (!confirmed) return;
       await this.plugin.logger.stageFinanceEntry(preview);
-      new import_obsidian26.Notice(`Staged ${kind === "opening" ? "opening balance" : "reconciliation"} in ${target2.fileName}. Import that Daily Note to update the ledger.`, 1e4);
+      new import_obsidian27.Notice(`Staged ${kind === "opening" ? "opening balance" : "reconciliation"} in ${target2.fileName}. Import that Daily Note to update the ledger.`, 1e4);
     } catch (error3) {
-      new import_obsidian26.Notice(`Financial entry was not staged: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      new import_obsidian27.Notice(`Financial entry was not staged: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
     }
   }
 };
-var BalanceEntryModal = class extends import_obsidian26.Modal {
+var BalanceEntryModal = class extends import_obsidian27.Modal {
   constructor(app, account, kind, resolveChoice) {
     super(app);
     this.account = account;
@@ -23616,7 +24009,7 @@ var BalanceEntryModal = class extends import_obsidian26.Modal {
     actions.createEl("button", { cls: "mod-cta", text: "Choose Daily Note" }).addEventListener("click", () => {
       const actualBalance = Number(this.actualInput.value);
       if (!Number.isFinite(actualBalance)) {
-        new import_obsidian26.Notice("Enter a valid observed balance.");
+        new import_obsidian27.Notice("Enter a valid observed balance.");
         return;
       }
       this.resolveChoice({ kind: this.kind, actualBalance, reason: this.reasonInput.value.trim() });
@@ -23627,7 +24020,7 @@ var BalanceEntryModal = class extends import_obsidian26.Modal {
     this.contentEl.empty();
   }
 };
-var FinanceDailyNotePickerModal = class extends import_obsidian26.Modal {
+var FinanceDailyNotePickerModal = class extends import_obsidian27.Modal {
   constructor(app, targets, resolveChoice) {
     super(app);
     this.targets = targets;
@@ -23830,7 +24223,7 @@ function cachedEhForms(app, cache3) {
 }
 
 // src/NutritionDashboardView.ts
-var import_obsidian27 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 var EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE = "examined-human-nutrition-dashboard";
 function average(values) {
   const available = values.filter((value) => value != null && Number.isFinite(value));
@@ -23879,7 +24272,7 @@ var NutritionDashboardView = class extends DashboardViewBase {
     renderDashboardTrend(panel2, records.map((day) => {
       var _a, _b;
       return {
-        label: (0, import_obsidian27.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
+        label: (0, import_obsidian28.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
         value: (_a = day.calories) != null ? _a : 0,
         displayValue: `${formatDashboardNumber((_b = day.calories) != null ? _b : 0, 0)}`,
         ariaLabel: `${formatDashboardDate(day.date)}, calories`
@@ -23892,7 +24285,7 @@ var NutritionDashboardView = class extends DashboardViewBase {
     renderDashboardTrend(panel2, records.map((day) => {
       var _a, _b;
       return {
-        label: (0, import_obsidian27.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
+        label: (0, import_obsidian28.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
         value: (_a = day.proteinG) != null ? _a : 0,
         displayValue: `${formatDashboardNumber((_b = day.proteinG) != null ? _b : 0, 0)} g`,
         ariaLabel: `${formatDashboardDate(day.date)}, protein`
@@ -23938,10 +24331,10 @@ var NutritionDashboardView = class extends DashboardViewBase {
 };
 
 // src/TimelineView.ts
-var import_obsidian29 = require("obsidian");
+var import_obsidian30 = require("obsidian");
 
 // src/calendar-grid.ts
-var import_obsidian28 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 var GUTTER_WIDTH = 68;
 var HEADER_HEIGHT = 58;
 function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, dayStates, dayWidth, pxPerMinute, sessionColors, openDailyLog, reminders = {}) {
@@ -23957,7 +24350,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
   grid.style.gridTemplateRows = `${Object.keys(reminders).length ? HEADER_HEIGHT + 40 : HEADER_HEIGHT}px ${1440 * pxPerMinute}px`;
   const corner = grid.createDiv({ cls: "examined-human-grid-corner" });
   corner.setText("Time");
-  const today = (0, import_obsidian28.moment)().format("YYYY-MM-DD");
+  const today = (0, import_obsidian29.moment)().format("YYYY-MM-DD");
   for (let index2 = 0; index2 < days.length; index2++) {
     const day = days[index2];
     const date = day.format("YYYY-MM-DD");
@@ -23973,7 +24366,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
     });
     dayHeader.style.setProperty("--examined-human-grid-column", String(index2 + 2));
     dayHeader.addEventListener("click", () => {
-      void openDailyLog(date).catch((error3) => new import_obsidian28.Notice(`Could not open daily log: ${String(error3)}`));
+      void openDailyLog(date).catch((error3) => new import_obsidian29.Notice(`Could not open daily log: ${String(error3)}`));
     });
     if (dayState) {
       dayHeader.setAttribute(
@@ -24026,7 +24419,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
       column.appendChild(eventElement);
     }
     if (relation === "today") {
-      const now = (0, import_obsidian28.moment)();
+      const now = (0, import_obsidian29.moment)();
       const nowLine = column.createDiv({ cls: "examined-human-now-line" });
       nowLine.style.top = `${(now.hours() * 60 + now.minutes()) * pxPerMinute}px`;
     }
@@ -24044,8 +24437,8 @@ var TimelineView = class extends ReadingView {
   constructor(leaf, plugin) {
     super(leaf, plugin);
     this.plugin = plugin;
-    this.rangeStart = (0, import_obsidian29.moment)().startOf("day").subtract(INITIAL_DAYS_EACH_SIDE, "days");
-    this.rangeEnd = (0, import_obsidian29.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
+    this.rangeStart = (0, import_obsidian30.moment)().startOf("day").subtract(INITIAL_DAYS_EACH_SIDE, "days");
+    this.rangeEnd = (0, import_obsidian30.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
     this.zoomIndex = 2;
     this.scrollEl = null;
     this.statusEl = null;
@@ -24082,14 +24475,14 @@ var TimelineView = class extends ReadingView {
     await this.plugin.syncTodayPlanningFromDailyForm();
     await this.renderCalendar({
       viewport: {
-        centerDate: (0, import_obsidian29.moment)().format("YYYY-MM-DD"),
+        centerDate: (0, import_obsidian30.moment)().format("YYYY-MM-DD"),
         scrollMinute: this.plugin.settings.initialScrollHour * 60
       }
     });
     const viewWindow = this.contentEl.ownerDocument.defaultView;
     if (viewWindow) {
       this.registerDomEvent(viewWindow, "resize", () => {
-        if (!import_obsidian29.Platform.isMobile) return;
+        if (!import_obsidian30.Platform.isMobile) return;
         if (this.resizeTimer != null) window.clearTimeout(this.resizeTimer);
         this.resizeTimer = window.setTimeout(() => {
           void this.refresh();
@@ -24111,7 +24504,7 @@ var TimelineView = class extends ReadingView {
     return BASE_PX_PER_MINUTE * ZOOM_LEVELS[this.zoomIndex];
   }
   get dayWidth() {
-    if (import_obsidian29.Platform.isMobile) {
+    if (import_obsidian30.Platform.isMobile) {
       return this.plugin.settings.mobileDayColumnWidth;
     }
     return this.plugin.settings.dayColumnWidth;
@@ -24128,14 +24521,14 @@ var TimelineView = class extends ReadingView {
     try {
       const start = this.rangeStart.format("YYYY-MM-DD");
       const end = this.rangeEnd.format("YYYY-MM-DD");
-      const today = (0, import_obsidian29.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian30.moment)().format("YYYY-MM-DD");
       const pending = await readPendingDailySources(
         this.app,
         this.plugin.knownForms(),
         this.showProjections ? addIsoDays(start < today ? start : today, -366) : start,
         this.showProjections ? addIsoDays(end, 366) : end
       );
-      const now = (0, import_obsidian29.moment)();
+      const now = (0, import_obsidian30.moment)();
       const earliest = ((_b = this.plugin.settings.projectionStartHour) != null ? _b : 7) * 60, latest = ((_c = this.plugin.settings.projectionEndHour) != null ? _c : 22) * 60;
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
@@ -24177,8 +24570,8 @@ var TimelineView = class extends ReadingView {
     window.requestAnimationFrame(() => {
       var _a2, _b2, _c2;
       if (generation !== this.renderGeneration || !this.scrollEl) return;
-      const centerDate = (_a2 = viewport2 == null ? void 0 : viewport2.centerDate) != null ? _a2 : (0, import_obsidian29.moment)().format("YYYY-MM-DD");
-      const centerIndex = (0, import_obsidian29.moment)(centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
+      const centerDate = (_a2 = viewport2 == null ? void 0 : viewport2.centerDate) != null ? _a2 : (0, import_obsidian30.moment)().format("YYYY-MM-DD");
+      const centerIndex = (0, import_obsidian30.moment)(centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
       const desiredLeft = GUTTER_WIDTH + (centerIndex + ((_b2 = viewport2 == null ? void 0 : viewport2.dayFraction) != null ? _b2 : 0.5)) * this.dayWidth - this.scrollEl.clientWidth / 2;
       this.scrollEl.scrollLeft = Math.max(0, desiredLeft);
       this.scrollEl.scrollTop = Math.max(0, ((_c2 = viewport2 == null ? void 0 : viewport2.scrollMinute) != null ? _c2 : this.plugin.settings.initialScrollHour * 60) * this.pxPerMinute);
@@ -24228,7 +24621,7 @@ var TimelineView = class extends ReadingView {
     warning.setAttribute("title", messages.join("\n"));
     if (chorMessages.length > 0 && !this.warningNoticeShown) {
       this.warningNoticeShown = true;
-      new import_obsidian29.Notice(`Examined Human found ${chorMessages.length} session${chorMessages.length === 1 ? "" : "s"} with type "chor". Correct the data in EH.db.`, 1e4);
+      new import_obsidian30.Notice(`Examined Human found ${chorMessages.length} session${chorMessages.length === 1 ? "" : "s"} with type "chor". Correct the data in EH.db.`, 1e4);
     }
   }
   renderGrid(eventsByDate, dayStates, reminders) {
@@ -24267,7 +24660,7 @@ var TimelineView = class extends ReadingView {
     };
   }
   async goToToday() {
-    const today = (0, import_obsidian29.moment)().startOf("day");
+    const today = (0, import_obsidian30.moment)().startOf("day");
     this.rangeStart = today.clone().subtract(INITIAL_DAYS_EACH_SIDE, "days");
     this.rangeEnd = today.clone().add(INITIAL_DAYS_EACH_SIDE, "days");
     await this.renderCalendar({
@@ -24307,10 +24700,10 @@ var TimelineView = class extends ReadingView {
 };
 
 // src/settings.ts
-var import_obsidian31 = require("obsidian");
+var import_obsidian32 = require("obsidian");
 
 // src/sidebar/config-modal.ts
-var import_obsidian30 = require("obsidian");
+var import_obsidian31 = require("obsidian");
 
 // src/sidebar/config.ts
 var DEFAULT_SIDEBAR_CONFIGURATION = `version: 1
@@ -24403,7 +24796,7 @@ function parseSidebarConfiguration(source, today, firstDay) {
 }
 
 // src/sidebar/config-modal.ts
-var SidebarConfigurationModal = class extends import_obsidian30.Modal {
+var SidebarConfigurationModal = class extends import_obsidian31.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -24415,7 +24808,7 @@ var SidebarConfigurationModal = class extends import_obsidian30.Modal {
     const status = this.contentEl.createDiv({ cls: "eh-inline-status" });
     const preview = this.contentEl.createDiv();
     const validate = () => {
-      const sections2 = parseSidebarConfiguration(input.value, (0, import_obsidian30.moment)().format("YYYY-MM-DD"), this.plugin.settings.firstDayOfWeek);
+      const sections2 = parseSidebarConfiguration(input.value, (0, import_obsidian31.moment)().format("YYYY-MM-DD"), this.plugin.settings.firstDayOfWeek);
       preview.empty();
       for (const section of sections2) {
         const fold = preview.createEl("details");
@@ -24439,7 +24832,7 @@ var SidebarConfigurationModal = class extends import_obsidian30.Modal {
       validate();
     });
     actions.createEl("button", { text: "Copy YAML" }).addEventListener("click", () => {
-      void navigator.clipboard.writeText(input.value).then(() => new import_obsidian30.Notice("Copied sidebar configuration")).catch((e) => status.setText(String(e)));
+      void navigator.clipboard.writeText(input.value).then(() => new import_obsidian31.Notice("Copied sidebar configuration")).catch((e) => status.setText(String(e)));
     });
     actions.createEl("button", { text: "Apply", cls: "mod-cta" }).addEventListener("click", () => {
       try {
@@ -24464,6 +24857,7 @@ var DEFAULT_SETTINGS = {
   minimumProteinG: 0,
   sleepDayBoundaryHour: 21,
   firstDayOfWeek: 1,
+  birthday: "",
   projectionStartHour: 7,
   projectionEndHour: 22,
   sidebarConfiguration: "",
@@ -24501,7 +24895,7 @@ function scalarString(value, fallback = "") {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : fallback;
 }
 var COLOR_TYPES = [.../* @__PURE__ */ new Set([...SESSION_TYPES, ...ENGAGEMENT_TYPES])];
-var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
+var ExaminedHumanSettingTab = class extends import_obsidian32.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -24562,6 +24956,9 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
           ),
           definition("first-day-of-week", "First day of week", "Default for new weekly commitments and week navigation. Existing commitments retain their own setting.", {
             control: { type: "dropdown", key: "firstDayOfWeek", defaultValue: "1", options: { "1": "Monday", "2": "Tuesday", "3": "Wednesday", "4": "Thursday", "5": "Friday", "6": "Saturday", "0": "Sunday" } }
+          }),
+          definition("birthday", "Birthday (optional)", "Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.", {
+            control: { type: "text", key: "birthday", placeholder: "YYYY-MM-DD", validate: (value) => !value.trim() || isIsoDate(value.trim()) && value.trim() <= (0, import_obsidian32.moment)().format("YYYY-MM-DD") ? void 0 : "Enter a valid past or current date." }
           }),
           definition("projection-start", "Earliest projected start", "Automatic commitment blocks will start no earlier than this hour.", {
             control: { type: "number", key: "projectionStartHour", min: 0, max: 23, step: 1, validate: wholeNumber(0, 23) }
@@ -24754,6 +25151,12 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
       case "firstDayOfWeek":
         this.plugin.settings.firstDayOfWeek = Number(value);
         break;
+      case "birthday": {
+        const date = String(value).trim();
+        if (date && (!isIsoDate(date) || date > (0, import_obsidian32.moment)().format("YYYY-MM-DD"))) throw new Error("Enter a valid birthday in YYYY-MM-DD format.");
+        this.plugin.settings.birthday = date;
+        break;
+      }
       case "defaultDashboardDays":
         this.plugin.settings.defaultDashboardDays = Number(value);
         break;
@@ -24802,7 +25205,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
         throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
-    if (["sleepDayBoundaryHour", "firstDayOfWeek", "projectionStartHour", "projectionEndHour", "valuationUnitLabel", "valuationReferenceUnit", "dayColumnWidth", "mobileDayColumnWidth"].includes(key)) {
+    if (["sleepDayBoundaryHour", "firstDayOfWeek", "birthday", "projectionStartHour", "projectionEndHour", "valuationUnitLabel", "valuationReferenceUnit", "dayColumnWidth", "mobileDayColumnWidth"].includes(key)) {
       await this.plugin.refreshViews();
     }
   }
@@ -24813,12 +25216,12 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
   renderLegacyDefinition(item) {
     var _a;
     if (item.type === "page" || item.type === "group") {
-      new import_obsidian31.Setting(this.containerEl).setName(item.name).setHeading();
+      new import_obsidian32.Setting(this.containerEl).setName(item.name).setHeading();
       if (item.description) this.containerEl.createEl("p", { text: item.description, cls: "setting-item-description" });
       for (const child of (_a = item.items) != null ? _a : []) this.renderLegacyDefinition(child);
       return;
     }
-    const setting = new import_obsidian31.Setting(this.containerEl).setName(item.name).setDesc(item.description);
+    const setting = new import_obsidian32.Setting(this.containerEl).setName(item.name).setDesc(item.description);
     if (item.render) {
       item.render(setting);
       return;
@@ -24880,7 +25283,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
         try {
           await this.setControlValue(control.key, value);
         } catch (caught) {
-          new import_obsidian31.Notice(caught instanceof Error ? caught.message : String(caught), 8e3);
+          new import_obsidian32.Notice(caught instanceof Error ? caught.message : String(caught), 8e3);
         }
       });
     });
@@ -24893,9 +25296,9 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
       try {
         const result = await this.plugin.database.inspect(this.plugin.settings.databasePath);
         const range = result.firstDate && result.lastDate ? `${result.firstDate} to ${result.lastDate}` : "no dated sessions";
-        new import_obsidian31.Notice(`Examined Human database OK: ${result.sessionCount} sessions across ${result.distinctDays} days (${range}).`, 8e3);
+        new import_obsidian32.Notice(`Examined Human database OK: ${result.sessionCount} sessions across ${result.distinctDays} days (${range}).`, 8e3);
       } catch (error3) {
-        new import_obsidian31.Notice(`Examined Human database error: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
+        new import_obsidian32.Notice(`Examined Human database error: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
       } finally {
         button.setDisabled(false);
       }
@@ -24903,10 +25306,10 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
       button.setDisabled(true);
       try {
         const result = await this.plugin.logger.createDatabase(this.plugin.settings.databasePath);
-        new import_obsidian31.Notice(`Created an empty Examined Human Data Schema v${result.schemaVersion} database at ${result.databasePath}.`, 9e3);
+        new import_obsidian32.Notice(`Created an empty Examined Human Data Schema v${result.schemaVersion} database at ${result.databasePath}.`, 9e3);
         await this.plugin.refreshViews();
       } catch (error3) {
-        new import_obsidian31.Notice(`Examined Human database creation failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
+        new import_obsidian32.Notice(`Examined Human database creation failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
       } finally {
         button.setDisabled(false);
       }
@@ -24968,11 +25371,11 @@ Commitment streak preference needed: ${preview.needsStreakPreference ? "yes" : "
           });
           if (!confirmed) return;
           const result = await this.plugin.logger.upgradeToOfficialSchemaV1(databasePath, preview.databaseChecksum);
-          new import_obsidian31.Notice(`Updated ${result.databasePath} to schema v1. ${result.backupPath ? `Backup: ${result.backupPath}` : ""}`, 12e3);
+          new import_obsidian32.Notice(`Updated ${result.databasePath} to schema v1. ${result.backupPath ? `Backup: ${result.backupPath}` : ""}`, 12e3);
           await this.plugin.refreshViews();
           this.updateDeclarativeOrLegacy();
         } catch (error3) {
-          new import_obsidian31.Notice(`Database update was not performed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+          new import_obsidian32.Notice(`Database update was not performed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
         } finally {
           await updateState();
         }
@@ -25050,7 +25453,7 @@ var SourceMonitor = class {
 };
 
 // src/DashboardSidebarView.ts
-var import_obsidian32 = require("obsidian");
+var import_obsidian33 = require("obsidian");
 
 // src/dashboard-navigation.ts
 var DASHBOARD_SIDEBAR_VIEW_TYPE = "examined-human-dashboard-sidebar";
@@ -70072,6 +70475,20 @@ function numeric(value, role) {
   if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${role} must contain numeric SQL values or NULL.`);
   return value;
 }
+function metricColumns(result, spec) {
+  var _a;
+  const isText = (i) => result.rows.some((row) => typeof row[i] === "string") && result.rows.every((row) => row[i] == null || typeof row[i] === "string");
+  const isNumber2 = (i) => result.rows.every((row) => row[i] == null || typeof row[i] === "number");
+  if (spec.label !== void 0) {
+    const label = columnIndex(result, spec.label, 0, "label");
+    if (spec.value !== void 0) return { label, value: columnIndex(result, spec.value, 0, "value") };
+    const others = result.columns.map((_, i) => i).filter((i) => i !== label);
+    const numeric2 = others.filter(isNumber2);
+    return { label, value: columnIndex(result, void 0, numeric2.length === 1 ? numeric2[0] : (_a = others[0]) != null ? _a : result.columns.length, "value") };
+  }
+  const value = spec.value !== void 0 ? columnIndex(result, spec.value, 0, "value") : result.columns.length === 2 && isText(0) && isNumber2(1) ? 1 : columnIndex(result, void 0, 0, "value");
+  return { label: result.columns.length === 2 && value === 1 && isText(0) ? 0 : null, value };
+}
 function categoricalData(result, spec) {
   var _a, _b;
   const x2 = columnIndex(result, spec.x, 0, "x");
@@ -70148,6 +70565,41 @@ function hierarchyData(result, spec) {
   };
 }
 
+// src/analytics/appearance.ts
+function mappedColor(spec, keys) {
+  if (spec.colors) {
+    for (const key of keys) {
+      if (key == null) continue;
+      if (Object.prototype.hasOwnProperty.call(spec.colors, key)) return spec.colors[key];
+      const matched = Object.keys(spec.colors).find((name) => name.toLowerCase() === key.toLowerCase());
+      if (matched !== void 0) return spec.colors[matched];
+    }
+  }
+  return void 0;
+}
+function rowColorResolver(result, spec) {
+  var _a;
+  const index2 = spec.color_column ? columnIndex(result, spec.color_column, 0, "color") : null;
+  if (index2 !== null) {
+    for (const row of result.rows) if (row[index2] != null) requireHexColor(row[index2], (_a = spec.color_column) != null ? _a : "color column");
+  }
+  return (row, keys) => {
+    var _a2, _b;
+    const explicit = index2 === null ? void 0 : row == null ? void 0 : row[index2];
+    return explicit != null ? requireHexColor(explicit, (_a2 = spec.color_column) != null ? _a2 : "color column") : (_b = mappedColor(spec, keys)) != null ? _b : spec.color;
+  };
+}
+function colorKeys(row, result, spec) {
+  const indexes = [spec.status, spec.label].flatMap((name) => name === void 0 ? [] : [result.columns.indexOf(name)]).filter((index2) => index2 >= 0);
+  indexes.push(0);
+  return [...new Set(indexes)].flatMap((index2) => row[index2] == null ? [] : [String(row[index2])]);
+}
+function hexAlpha(color2, alpha2) {
+  const value = requireHexColor(color2, "chart color").slice(1);
+  const r = parseInt(value.slice(0, 2), 16), g = parseInt(value.slice(2, 4), 16), b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha2))})`;
+}
+
 // src/analytics/render.ts
 auto_default.register(MatrixController, MatrixElement);
 var PALETTE = ["#60a5fa", "#34d399", "#f59e0b", "#a78bfa", "#f472b6", "#22d3ee", "#fb7185", "#86efac"];
@@ -70160,6 +70612,7 @@ function formatValue(value, spec) {
   return spec.unit && typeof value === "number" ? `${text2} ${spec.unit}` : text2;
 }
 function table(parent4, result, spec) {
+  const rowColor = rowColorResolver(result, spec);
   const pageSize = 100;
   let page2 = 0;
   const controls = parent4.createDiv({ cls: "eh-analysis-table-controls" });
@@ -70175,6 +70628,11 @@ function table(parent4, result, spec) {
     const body = tableEl.createEl("tbody");
     for (const row of result.rows.slice(page2 * pageSize, (page2 + 1) * pageSize)) {
       const tr = body.createEl("tr");
+      const color2 = rowColor(row, colorKeys(row, result, spec));
+      if (color2) {
+        tr.addClass("eh-analysis-colored-row");
+        tr.style.setProperty("--eh-analysis-row-color", color2);
+      }
       for (const value of row) tr.createEl("td", { text: formatValue(value, spec) });
     }
     status.setText(`${Math.min(result.rows.length, page2 * pageSize + 1)}\u2013${Math.min(result.rows.length, (page2 + 1) * pageSize)} of ${result.rows.length}`);
@@ -70197,20 +70655,29 @@ function table(parent4, result, spec) {
   draw2();
 }
 function cards(parent4, result, spec) {
-  var _a, _b;
+  var _a, _b, _c, _d, _e;
   if (result.rows.length > 100) throw new Error("Metric, progress and commitment lists accept at most 100 rows.");
   const isCommitments = spec.render === "commitments";
-  const metric = isCommitments && !spec.value ? null : columnIndex(result, spec.value, spec.label ? 1 : 0, "value");
-  const label = spec.label || isCommitments ? columnIndex(result, spec.label, 0, "label") : null;
+  const inferred = spec.render === "metric" ? metricColumns(result, spec) : null;
+  const metric = (_a = inferred == null ? void 0 : inferred.value) != null ? _a : isCommitments && !spec.value ? null : columnIndex(result, spec.value, spec.label ? 1 : 0, "value");
+  const label = inferred ? inferred.label : spec.label || isCommitments ? columnIndex(result, spec.label, 0, "label") : null;
   const target2 = spec.target ? columnIndex(result, spec.target, 1, "target") : spec.render === "progress" ? columnIndex(result, void 0, 1, "target") : null;
   const status = spec.status || isCommitments ? columnIndex(result, spec.status, 1, "status") : null;
   if (target2 !== null && metric === null) throw new Error("Progress requires a value column.");
   const list = parent4.createDiv({ cls: "eh-analysis-cards" });
+  const rowColor = rowColorResolver(result, spec);
   for (const row of result.rows) {
     const card = list.createDiv({ cls: "eh-analysis-card" });
-    card.createDiv({ cls: "eh-analysis-card-label", text: label === null ? result.columns[metric] : String((_a = row[label]) != null ? _a : "\u2014") });
+    const caption = label === null ? result.columns[metric] : String((_b = row[label]) != null ? _b : "\u2014");
+    const statusValue = status === null ? "" : String((_c = row[status]) != null ? _c : "");
+    const color2 = (_d = rowColor(row, [statusValue, caption])) != null ? _d : isCommitments ? statusValue.toLowerCase() === "passed" ? "#22C55E" : statusValue.toLowerCase() === "failed" ? "#EF4444" : void 0 : void 0;
+    if (color2) {
+      card.addClass("eh-analysis-colored-card");
+      card.style.setProperty("--eh-analysis-card-color", color2);
+    }
+    card.createDiv({ cls: "eh-analysis-card-label", text: caption });
     if (metric !== null) card.createEl("strong", { text: formatValue(row[metric], spec) });
-    if (status !== null) card.createSpan({ cls: "eh-analysis-status", text: String((_b = row[status]) != null ? _b : "\u2014") });
+    if (status !== null) card.createSpan({ cls: "eh-analysis-status", text: String((_e = row[status]) != null ? _e : "\u2014") });
     if (target2 !== null && metric !== null) {
       const value = numeric(row[metric], "Progress value"), maximum = numeric(row[target2], "Progress target");
       if (value === null || maximum === null || maximum <= 0) {
@@ -70230,27 +70697,29 @@ function chartHost(parent4, spec) {
   return host.createEl("canvas", { attr: { role: "img", "aria-label": (_a = spec.title) != null ? _a : `${spec.render} chart` } });
 }
 function chart(parent4, result, spec) {
-  var _a;
+  var _a, _b, _c;
   const canvas = chartHost(parent4, spec);
-  const color2 = getComputedStyle(parent4).getPropertyValue("--text-normal").trim() || "#888";
+  const color2 = (_a = spec.text_color) != null ? _a : getComputedStyle(parent4).getPropertyValue("--text-normal").trim() || "#888";
+  const rowColor = rowColorResolver(result, spec);
   const format = (value) => formatValue(typeof value === "number" ? value : String(value), spec);
   if (spec.render === "scatter") {
-    const x2 = columnIndex(result, spec.x, 0, "x"), y2 = columnIndex(result, spec.y, 1, "y");
-    const data5 = result.rows.flatMap((row) => {
-      const a = numeric(row[x2], "Scatter x"), b = numeric(row[y2], "Scatter y");
-      return a === null || b === null ? [] : [{ x: a, y: b }];
+    const x3 = columnIndex(result, spec.x, 0, "x"), y3 = columnIndex(result, spec.y, 1, "y");
+    const points = result.rows.flatMap((row) => {
+      var _a2;
+      const a = numeric(row[x3], "Scatter x"), b = numeric(row[y3], "Scatter y");
+      return a === null || b === null ? [] : [{ x: a, y: b, color: (_a2 = rowColor(row, colorKeys(row, result, spec))) != null ? _a2 : PALETTE[0] }];
     });
     const instance2 = new auto_default(canvas, {
       type: "scatter",
-      data: { datasets: [{ label: result.columns[y2], data: data5, backgroundColor: PALETTE[0] }] },
+      data: { datasets: [{ label: result.columns[y3], data: points.map(({ x: x4, y: y4 }) => ({ x: x4, y: y4 })), backgroundColor: points.map((p2) => p2.color) }] },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
         color: color2,
         scales: {
-          x: { title: { display: true, text: result.columns[x2] }, ticks: { color: color2 } },
-          y: { title: { display: true, text: result.columns[y2] }, ticks: { color: color2, callback: format } }
+          x: { title: { display: true, text: result.columns[x3] }, ticks: { color: color2 } },
+          y: { title: { display: true, text: result.columns[y3] }, ticks: { color: color2, callback: format } }
         }
       }
     });
@@ -70260,22 +70729,25 @@ function chart(parent4, result, spec) {
     const { xs, ys, points } = matrixData(result, spec);
     const present = points.flatMap((point) => point.value === null ? [] : [point.value]);
     const min4 = present.length ? Math.min(...present) : 0, max5 = present.length ? Math.max(...present) : 1;
-    const colors3 = points.map((point) => point.value == null ? "rgba(128,128,128,0.12)" : `rgba(59,130,246,${0.2 + 0.8 * (max5 === min4 ? 1 : (point.value - min4) / (max5 - min4))})`);
+    const colors3 = points.map((point, index2) => {
+      var _a2;
+      return point.value == null ? "rgba(128,128,128,0.12)" : hexAlpha((_a2 = rowColor(result.rows[index2], [xs[point.x], ys[point.y]])) != null ? _a2 : "#3B82F6", 0.2 + 0.8 * (max5 === min4 ? 1 : (point.value - min4) / (max5 - min4)));
+    });
     const instance2 = new auto_default(canvas, {
       type: "matrix",
       data: { datasets: [{
-        label: (_a = spec.title) != null ? _a : "Value",
+        label: (_b = spec.title) != null ? _b : "Value",
         data: points,
         backgroundColor: colors3,
         borderColor: "rgba(128,128,128,0.2)",
         borderWidth: 1,
         width: (context) => {
-          var _a2, _b;
-          return ((_b = (_a2 = context.chart.chartArea) == null ? void 0 : _a2.width) != null ? _b : 0) / Math.max(1, xs.length);
+          var _a2, _b2;
+          return ((_b2 = (_a2 = context.chart.chartArea) == null ? void 0 : _a2.width) != null ? _b2 : 0) / Math.max(1, xs.length);
         },
         height: (context) => {
-          var _a2, _b;
-          return ((_b = (_a2 = context.chart.chartArea) == null ? void 0 : _a2.height) != null ? _b : 0) / Math.max(1, ys.length);
+          var _a2, _b2;
+          return ((_b2 = (_a2 = context.chart.chartArea) == null ? void 0 : _a2.height) != null ? _b2 : 0) / Math.max(1, ys.length);
         }
       }] },
       options: {
@@ -70303,15 +70775,25 @@ function chart(parent4, result, spec) {
   }
   const data4 = categoricalData(result, spec);
   const stacked = spec.render === "stacked";
+  const x2 = columnIndex(result, spec.x, 0, "x"), y2 = columnIndex(result, spec.y, 1, "y");
+  const series = spec.series ? columnIndex(result, spec.series, 0, "series") : null;
+  const colorsByPoint = /* @__PURE__ */ new Map();
+  for (const row of result.rows) {
+    const category = String(row[x2]), label = series === null ? result.columns[y2] : String((_c = row[series]) != null ? _c : "Unspecified");
+    const point = rowColor(row, [category, label]);
+    if (point) colorsByPoint.set(JSON.stringify([label, category]), point);
+  }
   const instance = new auto_default(canvas, {
     type: spec.render === "line" ? "line" : "bar",
-    data: { labels: data4.categories, datasets: data4.series.map((s, i) => ({
-      label: s.label,
-      data: s.values,
-      backgroundColor: PALETTE[i % PALETTE.length],
-      borderColor: PALETTE[i % PALETTE.length],
-      pointRadius: 2
-    })) },
+    data: { labels: data4.categories, datasets: data4.series.map((s, i) => {
+      var _a2, _b2;
+      const base = (_b2 = (_a2 = mappedColor(spec, [s.label])) != null ? _a2 : spec.color) != null ? _b2 : PALETTE[i % PALETTE.length];
+      const pointColors = data4.categories.map((category) => {
+        var _a3;
+        return (_a3 = colorsByPoint.get(JSON.stringify([s.label, category]))) != null ? _a3 : base;
+      });
+      return { label: s.label, data: s.values, backgroundColor: pointColors, borderColor: base, pointBackgroundColor: pointColors, pointRadius: 2 };
+    }) },
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -70327,20 +70809,30 @@ function chart(parent4, result, spec) {
   return () => instance.destroy();
 }
 function graph(parent4, result, spec) {
-  var _a;
+  var _a, _b, _c;
   const { nodes: nodes3, edges: edges3 } = hierarchyData(result, spec);
   const host = parent4.createDiv({ cls: "eh-analysis-graph", attr: { role: "img", "aria-label": (_a = spec.title) != null ? _a : "Engagement relationships" } });
   host.style.height = `${spec.height}px`;
-  const color2 = getComputedStyle(parent4).getPropertyValue("--text-normal").trim() || "#888";
+  const color2 = (_b = spec.text_color) != null ? _b : getComputedStyle(parent4).getPropertyValue("--text-normal").trim() || "#888";
+  const rowColor = rowColorResolver(result, spec);
+  const idColumn = columnIndex(result, (_c = spec.id) != null ? _c : "id", 0, "id");
+  const byId = /* @__PURE__ */ new Map();
+  for (const row of result.rows) {
+    const id2 = String(row[idColumn]);
+    if (!byId.has(id2)) byId.set(id2, row);
+  }
   const instance = cytoscape({
     container: host,
     elements: [
-      ...nodes3.map((node) => ({ data: { id: "n:" + node.id, label: node.label } })),
+      ...nodes3.map((node) => {
+        var _a2;
+        return { data: { id: "n:" + node.id, label: node.label, color: (_a2 = rowColor(byId.get(node.id), [node.id, node.label])) != null ? _a2 : PALETTE[0] } };
+      }),
       ...edges3.map((edge, index2) => ({ data: { id: "e:" + index2, source: "n:" + edge.source, target: "n:" + edge.target } }))
     ],
     layout: spec.render === "tree" ? { name: "breadthfirst", directed: true, animate: false, padding: 24 } : { name: "cose", animate: false, padding: 24 },
     style: [
-      { selector: "node", style: { "background-color": PALETTE[0], label: "data(label)", color: color2, "font-size": 11, "text-wrap": "wrap", "text-max-width": "110px" } },
+      { selector: "node", style: { "background-color": "data(color)", label: "data(label)", color: color2, "font-size": 11, "text-wrap": "wrap", "text-max-width": "110px" } },
       { selector: "edge", style: { width: 1, "line-color": "#888", "target-arrow-color": "#888", "target-arrow-shape": "triangle", "curve-style": "bezier" } }
     ],
     minZoom: 0.1,
@@ -70349,6 +70841,10 @@ function graph(parent4, result, spec) {
   return () => instance.destroy();
 }
 function renderAnalysis(parent4, result, spec) {
+  var _a, _b, _c;
+  parent4.style.setProperty("--eh-analysis-accent", (_a = spec.color) != null ? _a : "");
+  parent4.style.setProperty("--eh-analysis-background", (_b = spec.background) != null ? _b : "");
+  parent4.style.setProperty("--eh-analysis-text", (_c = spec.text_color) != null ? _c : "");
   if (!result.rows.length) {
     parent4.createDiv({ cls: "eh-analysis-empty", text: "No rows returned." });
     return noop5;
@@ -70417,14 +70913,14 @@ var DashboardSidebarView = class extends ReadingView {
     this.contentEl.addClass("examined-human-dashboard-sidebar");
     this.dashboardButtons.clear();
     const header = this.contentEl.createDiv({ cls: "eh-navigation-header" });
-    (0, import_obsidian32.setIcon)(header.createSpan({ cls: "eh-navigation-emblem" }), STOA_ICON);
+    (0, import_obsidian33.setIcon)(header.createSpan({ cls: "eh-navigation-emblem" }), STOA_ICON);
     header.createEl("h2", { text: "Examined Human" });
     const refresh = header.createEl("button", { cls: "clickable-icon eh-navigation-refresh", attr: { "aria-label": "Refresh all EH dashboards" } });
-    (0, import_obsidian32.setIcon)(refresh, "refresh-cw");
+    (0, import_obsidian33.setIcon)(refresh, "refresh-cw");
     refresh.addEventListener("click", () => {
-      void this.plugin.refreshViews().catch((e) => new import_obsidian32.Notice(String(e)));
+      void this.plugin.refreshViews().catch((e) => new import_obsidian33.Notice(String(e)));
     });
-    const today = (0, import_obsidian32.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian33.moment)().format("YYYY-MM-DD");
     let sections2;
     try {
       sections2 = parseSidebarConfiguration((_a = this.plugin.settings.sidebarConfiguration) != null ? _a : "", today, this.plugin.settings.firstDayOfWeek);
@@ -70548,9 +71044,7 @@ var DashboardSidebarView = class extends ReadingView {
       for (const outcome of record.outcomes) {
         if (block.upcoming && outcome.start <= today || block.activeOnly && (outcome.start > today || outcome.end < today)) continue;
         count++;
-        renderOutcome(host, record, outcome, { compact: true, onManual: !block.upcoming && outcome.state === "open" && outcome.start <= today && outcome.end >= today && hasManualCondition(record.condition) ? () => {
-          void recordManualConfirmation(this.plugin, today, record.id, record.name);
-        } : void 0 });
+        renderOutcome(host, record, outcome, { compact: true, manualDate: today, onManual: !block.upcoming && outcome.state === "open" && outcome.start <= today && outcome.end >= today && today >= record.start && hasManualCondition(record.condition) ? () => recordManualConfirmation(this.plugin, today, record.id, record.name, void 0, void 0, record.condition) : void 0 });
       }
     }
     if (!count) host.createDiv({ cls: "eh-navigation-muted", text: "No applicable commitments." });
@@ -70561,7 +71055,7 @@ var DashboardSidebarView = class extends ReadingView {
       const row = nav.createDiv({ cls: "eh-navigation-row" });
       row.style.setProperty("--eh-dashboard-color", DASHBOARD_COLORS[dashboard.color]);
       const button = row.createEl("button", { cls: "eh-navigation-dashboard", attr: { title: dashboard.label } });
-      (0, import_obsidian32.setIcon)(button.createSpan({ cls: "eh-navigation-icon" }), dashboard.icon);
+      (0, import_obsidian33.setIcon)(button.createSpan({ cls: "eh-navigation-icon" }), dashboard.icon);
       button.createSpan({ text: dashboard.label, cls: "eh-navigation-label" });
       button.addEventListener("click", (event3) => this.openDashboard(dashboard.viewType, opensDashboardInNewTab(event3)));
       button.addEventListener("auxclick", (event3) => {
@@ -70572,7 +71066,7 @@ var DashboardSidebarView = class extends ReadingView {
       });
       this.dashboardButtons.set(dashboard.viewType, button);
       const newTab = row.createEl("button", { cls: "eh-navigation-new-tab", attr: { "aria-label": `Open ${dashboard.label} in a new tab` } });
-      (0, import_obsidian32.setIcon)(newTab, "arrow-up-right");
+      (0, import_obsidian33.setIcon)(newTab, "arrow-up-right");
       newTab.addEventListener("click", () => this.openDashboard(dashboard.viewType, true));
     }
     this.updateActiveDashboard();
@@ -70591,12 +71085,12 @@ var DashboardSidebarView = class extends ReadingView {
     }
   }
   openDashboard(type, newTab) {
-    void this.plugin.openDashboard(type, newTab).catch((error3) => new import_obsidian32.Notice(String(error3)));
+    void this.plugin.openDashboard(type, newTab).catch((error3) => new import_obsidian33.Notice(String(error3)));
   }
 };
 
 // src/CommitmentsView.ts
-var import_obsidian33 = require("obsidian");
+var import_obsidian34 = require("obsidian");
 var CommitmentsView = class extends ReadingView {
   constructor(leaf, plugin) {
     super(leaf, plugin);
@@ -70607,6 +71101,7 @@ var CommitmentsView = class extends ReadingView {
     this.cadence = "all";
     this.domain = "all";
     this.range = "past-365-days";
+    this.expanded = /* @__PURE__ */ new Set();
   }
   getViewType() {
     return COMMITMENTS_VIEW_TYPE;
@@ -70637,7 +71132,7 @@ var CommitmentsView = class extends ReadingView {
     const header = this.contentEl.createDiv({ cls: "examined-human-toolbar" });
     header.createEl("h2", { text: "Commitments" });
     const controls = header.createDiv({ cls: "examined-human-toolbar-actions" });
-    const today = (0, import_obsidian33.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian34.moment)().format("YYYY-MM-DD");
     const selection = renderPeriodControl(controls, this.app, "commitments", this.range, (value) => {
       this.range = value;
       void this.refresh();
@@ -70671,14 +71166,22 @@ var CommitmentsView = class extends ReadingView {
           const card = list.createEl("details", { cls: "eh-portfolio-card" });
           const summary = card.createEl("summary");
           summary.createSpan({ text: `${(_a2 = record.emoji) != null ? _a2 : ""} ${record.name}`.trim() });
-          summary.createSpan({ cls: "eh-commitment-muted", text: `${record.lifecycle} \xB7 ${record.scopeNames.join(", ")}` });
+          summary.createSpan({ cls: "eh-commitment-muted", text: `${record.lifecycle} \xB7 ${commitmentScopeLabel(record)}` });
           const open = record.outcomes.find((o) => o.state === "open");
-          if (open) renderOutcome(card, record, open, { compact: true });
-          card.addEventListener("toggle", () => {
+          if (open) renderOutcome(card, record, open, { compact: true, manualDate: today, onManual: today >= record.start && hasManualCondition(record.condition) ? () => recordManualConfirmation(this.plugin, today, record.id, record.name, void 0, void 0, record.condition) : void 0 });
+          const mountDetails = () => {
+            var _a3, _b2;
             if (card.open && !card.dataset.loaded) {
               card.dataset.loaded = "yes";
-              renderCommitmentDetails(card, record);
+              renderCommitmentDetails(card, record, { app: this.app, services: this.plugin, today, from: (_a3 = range == null ? void 0 : range.from) != null ? _a3 : null, through: (_b2 = range == null ? void 0 : range.to) != null ? _b2 : today });
             }
+          };
+          card.open = this.expanded.has(record.id);
+          mountDetails();
+          card.addEventListener("toggle", () => {
+            if (card.open) this.expanded.add(record.id);
+            else this.expanded.delete(record.id);
+            mountDetails();
           });
         }
         if (!filtered.length) list.createDiv({ text: "No commitments matching these filters." });
@@ -70710,16 +71213,16 @@ var CommitmentsView = class extends ReadingView {
 };
 
 // src/inline-assessment.ts
-var import_obsidian36 = require("obsidian");
+var import_obsidian37 = require("obsidian");
 
 // src/WeeklyAssessmentReport.ts
-var import_obsidian34 = require("obsidian");
+var import_obsidian35 = require("obsidian");
 function formatDuration(totalMinutes) {
   return formatMinutesAsClock(totalMinutes);
 }
 function formatWeekRange(startDate, endDate) {
-  const start = (0, import_obsidian34.moment)(startDate, "YYYY-MM-DD", true);
-  const end = (0, import_obsidian34.moment)(endDate, "YYYY-MM-DD", true);
+  const start = (0, import_obsidian35.moment)(startDate, "YYYY-MM-DD", true);
+  const end = (0, import_obsidian35.moment)(endDate, "YYYY-MM-DD", true);
   if (!start.isValid() || !end.isValid()) return `${startDate} \u2013 ${endDate}`;
   if (start.year() === end.year() && start.month() === end.month()) {
     return `${start.format("MMM D")}\u2013${end.format("D, YYYY")}`;
@@ -70911,8 +71414,8 @@ async function buildWeeklyNoteList(_app, index2, todayDate, discoveredForms = []
 }
 
 // src/refresh/inline-reading.ts
-var import_obsidian35 = require("obsidian");
-var InlineReading = class extends import_obsidian35.MarkdownRenderChild {
+var import_obsidian36 = require("obsidian");
+var InlineReading = class extends import_obsidian36.MarkdownRenderChild {
   constructor(container2, services) {
     super(container2);
     this.services = services;
@@ -71002,7 +71505,7 @@ var InlineReading = class extends import_obsidian35.MarkdownRenderChild {
 };
 
 // src/inline-assessment.ts
-function parseInlineAssessment(source, firstDayOfWeek = 1, today = (0, import_obsidian36.moment)().format("YYYY-MM-DD")) {
+function parseInlineAssessment(source, firstDayOfWeek = 1, today = (0, import_obsidian37.moment)().format("YYYY-MM-DD")) {
   var _a, _b, _c, _d, _e, _f;
   const calendar = /^calendar\s+([^\r\n]+)$/i.exec(source.trim());
   const commitments = /^commitments\s+([^\r\n]+)$/i.exec(source.trim());
@@ -71058,7 +71561,7 @@ var InlineAssessment = class extends InlineReading {
   render() {
     return this.loadContent(async () => {
       var _a, _b;
-      const today = (0, import_obsidian36.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian37.moment)().format("YYYY-MM-DD");
       const { app, settings } = this.plugin;
       const spec = parseInlineAssessment(this.source, settings.firstDayOfWeek, today);
       const paths = (start, end) => this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date && form.date >= start && form.date <= end || form.kind === "weekly").map((form) => form.filePath);
@@ -71108,11 +71611,11 @@ var InlineAssessment = class extends InlineReading {
           const scroll = renderCalendarGrid(
             host,
             app,
-            (0, import_obsidian36.moment)(spec.date, "YYYY-MM-DD", true),
-            (0, import_obsidian36.moment)(spec.end, "YYYY-MM-DD", true),
+            (0, import_obsidian37.moment)(spec.date, "YYYY-MM-DD", true),
+            (0, import_obsidian37.moment)(spec.end, "YYYY-MM-DD", true),
             days,
             result.dayStates,
-            import_obsidian36.Platform.isMobile ? settings.mobileDayColumnWidth : settings.dayColumnWidth,
+            import_obsidian37.Platform.isMobile ? settings.mobileDayColumnWidth : settings.dayColumnWidth,
             1.15,
             settings.sessionColors,
             (date) => {
@@ -71290,7 +71793,7 @@ var AnalyticsClient = class {
 };
 
 // src/analytics/inline-analysis.ts
-var import_obsidian37 = require("obsidian");
+var import_obsidian38 = require("obsidian");
 var InlineAnalysis = class extends InlineReading {
   constructor(container2, plugin, source, client) {
     super(container2, plugin);
@@ -71301,7 +71804,7 @@ var InlineAnalysis = class extends InlineReading {
   render() {
     return this.loadContent(async () => {
       const { settings } = this.plugin;
-      const spec = parseAnalysis(this.source, (0, import_obsidian37.moment)().format("YYYY-MM-DD"), settings.firstDayOfWeek);
+      const spec = parseAnalysis(this.source, (0, import_obsidian38.moment)().format("YYYY-MM-DD"), settings.firstDayOfWeek);
       const result = await this.client.query(settings.databasePath, spec);
       return () => {
         var _a;
@@ -71332,7 +71835,7 @@ function storedJournalFolder(value) {
 function storedText(value, fallback) {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
-var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
+var ExaminedHumanPlugin = class extends import_obsidian39.Plugin {
   constructor() {
     super(...arguments);
     this.dailyLogModal = null;
@@ -71355,7 +71858,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   async onload() {
     var _a, _b, _c, _d;
     await this.loadSettings();
-    (0, import_obsidian38.addIcon)(STOA_ICON, STOA_ICON_SVG);
+    (0, import_obsidian39.addIcon)(STOA_ICON, STOA_ICON_SVG);
     this.database = new ExaminedHumanDatabase(this.app);
     this.logger = new LoggerService(
       this.app,
@@ -71472,13 +71975,13 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
     (_b = (_a = this.app.workspace).onLayoutReady) == null ? void 0 : _b.call(_a, () => {
       for (const leaf of this.app.workspace.getLeavesOfType("examined-human-weekly-assessment")) void leaf.setViewState({ type: COMMITMENTS_VIEW_TYPE, active: false });
-      void this.discoverForms().catch((error3) => new import_obsidian38.Notice("EH Form discovery: " + String(error3))).then(() => this.ensureDashboardSidebar()).catch((error3) => new import_obsidian38.Notice(`Could not create EH sidebar: ${String(error3)}`));
+      void this.discoverForms().catch((error3) => new import_obsidian39.Notice("EH Form discovery: " + String(error3))).then(() => this.ensureDashboardSidebar()).catch((error3) => new import_obsidian39.Notice(`Could not create EH sidebar: ${String(error3)}`));
     });
     (_d = (_c = this.app.workspace).onLayoutReady) == null ? void 0 : _d.call(_c, () => {
       if (this.settings.lastSeenReleaseNotes === RELEASE_NOTES_ID) return;
       new ReleaseNotesModal(this.app, () => {
         this.settings.lastSeenReleaseNotes = RELEASE_NOTES_ID;
-        void this.saveSettings().catch((error3) => new import_obsidian38.Notice(`Could not save release-note preference: ${String(error3)}`));
+        void this.saveSettings().catch((error3) => new import_obsidian39.Notice(`Could not save release-note preference: ${String(error3)}`));
       }).open();
     });
     this.sourceMonitor = new SourceMonitor({
@@ -71487,7 +71990,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
         if (authoritative) this.database = new ExaminedHumanDatabase(this.app);
         return this.database.contentSignature(this.settings.databasePath);
       },
-      day: () => (0, import_obsidian38.moment)().format("YYYY-MM-DD"),
+      day: () => (0, import_obsidian39.moment)().format("YYYY-MM-DD"),
       changed: (message) => this.notifySourceUpdates(message)
     });
     void this.sourceMonitor.check(true);
@@ -71520,8 +72023,8 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       changedFile(oldPath);
       changedFile(file.path);
-      if (file instanceof import_obsidian38.TFolder || file instanceof import_obsidian38.TFile && file.extension === "md") {
-        void this.logger.followEngagementNoteRename(this.settings.databasePath, oldPath, file.path).catch((error3) => new import_obsidian38.Notice(`EH linked note path was not updated: ${String(error3)}`, 1e4));
+      if (file instanceof import_obsidian39.TFolder || file instanceof import_obsidian39.TFile && file.extension === "md") {
+        void this.logger.followEngagementNoteRename(this.settings.databasePath, oldPath, file.path).catch((error3) => new import_obsidian39.Notice(`EH linked note path was not updated: ${String(error3)}`, 1e4));
       }
     }));
     this.register(() => {
@@ -71587,6 +72090,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
         3650
       ),
       firstDayOfWeek: boundedInteger(stored == null ? void 0 : stored.firstDayOfWeek, 1, 0, 6),
+      birthday: typeof (stored == null ? void 0 : stored.birthday) === "string" && isIsoDate(stored.birthday) && stored.birthday <= (0, import_obsidian39.moment)().format("YYYY-MM-DD") ? stored.birthday : "",
       mealCalorieLimitKcal: 0,
       dailyCalorieLimitKcal: 0,
       minimumProteinG: 0,
@@ -71633,10 +72137,10 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   async discoverFormsWithNotice() {
     try {
       const result = await this.discoverForms();
-      new import_obsidian38.Notice(`Found ${result.forms.length} EH Form${result.forms.length === 1 ? "" : "s"}; scanned ${result.scannedFileCount} changed file${result.scannedFileCount === 1 ? "" : "s"} and reused ${result.reusedFileCount} cached file${result.reusedFileCount === 1 ? "" : "s"}.`, 8e3);
+      new import_obsidian39.Notice(`Found ${result.forms.length} EH Form${result.forms.length === 1 ? "" : "s"}; scanned ${result.scannedFileCount} changed file${result.scannedFileCount === 1 ? "" : "s"} and reused ${result.reusedFileCount} cached file${result.reusedFileCount === 1 ? "" : "s"}.`, 8e3);
       await this.refreshViews();
     } catch (error3) {
-      new import_obsidian38.Notice(`EH Form discovery stopped: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      new import_obsidian39.Notice(`EH Form discovery stopped: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
     }
   }
   async syncTodayPlanningFromDailyForm() {
@@ -71649,7 +72153,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     } catch (error3) {
       const message = error3 instanceof Error ? error3.message : String(error3);
       if (message !== this.lastTodayPlanningSyncError) {
-        new import_obsidian38.Notice(`Today's Daily Form could not be projected: ${message}`, 12e3);
+        new import_obsidian39.Notice(`Today's Daily Form could not be projected: ${message}`, 12e3);
         this.lastTodayPlanningSyncError = message;
       }
     } finally {
@@ -71657,7 +72161,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     }
   }
   async performTodayPlanningSync() {
-    const today = (0, import_obsidian38.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
     const discovery = await this.discoverForms();
     const matches33 = discovery.forms.filter((form) => form.kind === "daily" && form.date === today);
     if (matches33.length > 1) {
@@ -71667,7 +72171,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     if (matches33.length === 1) {
       const discovered = matches33[0];
       const file = this.app.vault.getAbstractFileByPath(discovered.filePath);
-      if (!(file instanceof import_obsidian38.TFile)) throw new Error(`Daily Form was not found: ${discovered.filePath}`);
+      if (!(file instanceof import_obsidian39.TFile)) throw new Error(`Daily Form was not found: ${discovered.filePath}`);
       const sourceText = await this.app.vault.read(file);
       const dailyForms = formsInText(file, sourceText, ["daily"]);
       if (dailyForms.length !== 1 || dailyForms[0].date !== today) {
@@ -71711,7 +72215,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
       await this.saveSettings();
       return true;
     } catch (error3) {
-      new import_obsidian38.Notice(
+      new import_obsidian39.Notice(
         `The form import succeeded, but its EH form status could not be updated: ${error3 instanceof Error ? error3.message : String(error3)}`,
         12e3
       );
@@ -71734,7 +72238,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
       await this.saveSettings();
       return "removed";
     } catch (error3) {
-      new import_obsidian38.Notice(
+      new import_obsidian39.Notice(
         `The form was imported successfully, but its source block was retained: ${error3 instanceof Error ? error3.message : String(error3)}`,
         12e3
       );
@@ -71743,7 +72247,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   }
   async activeForm(kind) {
     const file = this.app.workspace.getActiveFile();
-    if (!(file instanceof import_obsidian38.TFile)) throw new Error("Open a Markdown note that contains the form you want to import.");
+    if (!(file instanceof import_obsidian39.TFile)) throw new Error("Open a Markdown note that contains the form you want to import.");
     const sourceText = await this.app.vault.read(file);
     const matches33 = formsInText(file, sourceText, [kind]);
     if (matches33.length === 0) throw new Error(`The active note contains no EH ${kind === "daily" ? "Daily" : kind === "weekly" ? "Weekly" : "Budget"} Form.`);
@@ -71753,7 +72257,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   async importActiveForm(kind) {
     try {
       const { file, sourceText, form } = await this.activeForm(kind);
-      const today = (0, import_obsidian38.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
       const noteDate = form.date;
       const request = {
         databasePath: this.settings.databasePath,
@@ -71811,17 +72315,17 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
               preferredTarget,
               onStaged: async () => this.importActiveForm("daily")
             });
-          }).catch((error3) => new import_obsidian38.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4));
+          }).catch((error3) => new import_obsidian39.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4));
         }
       });
       if (!confirmed) return;
       const result = await this.logger.importHistoricalDaily({ ...request, expectedDatabaseChecksum: inspection.databaseChecksum });
       await this.markImportedEhFormFileIfComplete(file);
       const cleanup = await this.removeImportedFormAfterImport(file, "daily", sourceText);
-      new import_obsidian38.Notice(`${result.replaced ? "Day replaced successfully." : "Imported successfully."}${cleanup === "removed" ? " Source form removed." : ""}`, 8e3);
+      new import_obsidian39.Notice(`${result.replaced ? "Day replaced successfully." : "Imported successfully."}${cleanup === "removed" ? " Source form removed." : ""}`, 8e3);
       await this.refreshViews();
     } catch (error3) {
-      new import_obsidian38.Notice(`EH Form import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      new import_obsidian39.Notice(`EH Form import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
     }
   }
   async activateView() {
@@ -71872,7 +72376,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   openDashboard(type, newTab = false) {
     const navigation = this.dashboardNavigation.then(async () => {
       await navigateToDashboard(this.app.workspace, type, newTab);
-      if (import_obsidian38.Platform.isMobile) this.app.workspace.rightSplit.collapse();
+      if (import_obsidian39.Platform.isMobile) this.app.workspace.rightSplit.collapse();
     });
     this.dashboardNavigation = navigation.catch(() => {
     });
@@ -71900,7 +72404,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
       const leaf = await this.ensureDashboardSidebar();
       if (leaf) await this.app.workspace.revealLeaf(leaf);
     } catch (error3) {
-      new import_obsidian38.Notice(`Could not open EH sidebar: ${String(error3)}`);
+      new import_obsidian39.Notice(`Could not open EH sidebar: ${String(error3)}`);
     }
   }
   async refreshViews() {
@@ -71913,11 +72417,33 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
       this.refreshPromise = null;
     }
   }
+  /** Manual confirmation edits are Markdown-only; do not invoke the Calendar's
+   * legacy planning synchronization or the persistent writer on a check. */
+  async refreshDraftViews(change) {
+    try {
+      const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
+      const records = await loadCommitmentPortfolio(this.app, this, change.date, change.date, today, false, change.commitmentId, change);
+      const types = [DASHBOARD_SIDEBAR_VIEW_TYPE, COMMITMENTS_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
+      for (const leaf of types.flatMap((type) => this.app.workspace.getLeavesOfType(type))) {
+        const view = leaf.view;
+        if (view instanceof DashboardSidebarView || view instanceof CommitmentsView || view instanceof DailyAssessmentView || view instanceof EngagementDashboardView) {
+          patchRenderedCommitments(view.contentEl, records);
+          if (view instanceof DailyAssessmentView) view.draftSourceChanged(change.sourcePath);
+        }
+      }
+      if (this.dailyLogModal) {
+        patchRenderedCommitments(this.dailyLogModal.contentEl, records);
+        this.dailyLogModal.draftSourceChanged(change.sourcePath);
+      }
+    } catch (error3) {
+      new import_obsidian39.Notice("Confirmation was staged, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
+    }
+  }
   async performAuthoritativeRefresh() {
     var _a, _b;
     if (this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE).length > 0) {
       await this.syncTodayPlanningFromDailyForm();
-    } else await this.discoverForms().catch((error3) => new import_obsidian38.Notice("EH Form discovery: " + String(error3)));
+    } else await this.discoverForms().catch((error3) => new import_obsidian39.Notice("EH Form discovery: " + String(error3)));
     this.database = new ExaminedHumanDatabase(this.app);
     this.analytics.invalidate();
     await ((_a = this.sourceMonitor) == null ? void 0 : _a.acknowledge());

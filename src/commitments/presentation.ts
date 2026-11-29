@@ -2,66 +2,147 @@ import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import type { Evidence } from './evaluation.ts';
 import { formatMinutesAsClock } from '../events.ts';
 import { addIsoDays } from '../domain/date.ts';
-import type { App } from 'obsidian';
+import { TFile, type App } from 'obsidian';
 import type { DashboardServices } from '../plugin-services.ts';
 import { readPendingDailySources } from '../pending-daily-sources.ts';
 import type { ExaminedHumanPluginServices } from '../plugin-services.ts';
+import { renderSharedHeatmap } from '../heatmap/render.ts';
+import { formatDashboardDate } from '../DashboardViewBase.ts';
 
 export type CommitmentOutcome = CommitmentRecord['outcomes'][number];
+export function commitmentScopeLabel(record:CommitmentRecord):string{
+  return record.scopes.map(scope=>{
+    const name=record.scopeNames[record.scopeIds.indexOf(scope.id)]??'#'+scope.id;
+    return name+(scope.recursive?' + descendants':'');
+  }).join(', ');
+}
 export async function loadCommitmentPortfolio(app:App,plugin:DashboardServices & Pick<ExaminedHumanPluginServices,'knownForms'>,
-  from:string,through:string,today:string,includeHistory=false):Promise<CommitmentRecord[]>{
-  const pending=await readPendingDailySources(app,plugin.knownForms(),addIsoDays(from<today?from:today,-366),today);
-  return plugin.database.commitmentPortfolio(plugin.settings.databasePath,from,through,today,pending,plugin.settings.valuationReferenceUnit,includeHistory);
+  from:string,through:string,today:string,includeHistory=false,commitmentId?:number,fresh?:{date:string;sourcePath:string}):Promise<CommitmentRecord[]>{
+  const forms=plugin.knownForms();
+  const pending=new Map(await readPendingDailySources(app,forms,addIsoDays(from<today?from:today,-366),today));
+  if(fresh){
+    const file=app.vault.getAbstractFileByPath(fresh.sourcePath);
+    const matches=forms.filter(form=>form.kind==='daily'&&form.date===fresh.date);
+    // A just-written note may not have reached Obsidian's cachedRead yet.
+    // Retain duplicate-source protection and read the actual staged text.
+    if(file instanceof TFile&&matches.length<=1&&(!matches.length||matches[0].filePath===fresh.sourcePath))
+      pending.set(fresh.date,await app.vault.read(file));
+    else pending.set(fresh.date,null);
+  }
+  return plugin.database.commitmentPortfolio(plugin.settings.databasePath,from,through,today,pending,plugin.settings.valuationReferenceUnit,includeHistory,commitmentId);
 }
 export function outcomeEvidence(outcome:CommitmentOutcome):Evidence[]{
   if(outcome.progress)return outcome.progress.evidence;
   const stored=outcome.evidence as {predicates?:Evidence[]}|null;
   return stored?.predicates??[];
 }
-export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome:CommitmentOutcome,options:{compact?:boolean;onManual?:()=>void}={}):void{
-  const passed=outcome.state==='passed'||outcome.state==='open'&&outcome.progress?.passed;
-  const state=passed?'passed':outcome.state;
-  const row=parent.createDiv({cls:`eh-commitment-row is-${state}`});
-  if(record.color)row.style.setProperty('--eh-commitment-color',record.color);
-  const head=row.createDiv({cls:'eh-check-heading'});
-  const title=head.createSpan({text:`${passed?'✓':state==='failed'?'✕':state==='upcoming'?'◷':'○'} ${record.emoji?record.emoji+' ':''}${record.name}`});
-  title.setAttribute('title',record.scopeNames.join(', '));
-  if(outcome.progress?.draft)head.createSpan({cls:'eh-commitment-muted',text:'Draft'});
-  if(outcome.state==='upcoming'||outcome.end!==outcome.start)head.createSpan({cls:'eh-commitment-muted',text:outcome.end});
-  for(const item of outcomeEvidence(outcome)){
-    if(item.predicate.kind==='manual')continue;
-    const p=item.predicate;
-    const display=(n:number)=>p.kind==='duration'?formatMinutesAsClock(n):new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n);
-    const line=row.createDiv({cls:'eh-check-heading'});
-    if(!options.compact||p.kind==='money'||p.kind==='fact'||p.kind==='medication'||p.kind==='milestone')line.createSpan({
-      text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='fact'?p.field:p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
-    });
-    line.createSpan({text:`${display(item.value)} / ${p.compare} ${display(p.target)}`});
-    if((p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days')&&p.target>0){
-      const track=row.createDiv({cls:'eh-commitment-progress'});
-      track.createDiv({cls:'eh-commitment-progress-fill'}).style.width=`${Math.max(0,Math.min(100,item.value/p.target*100))}%`;
-    }
-  }
-  if(outcome.progress?.warning)row.createDiv({cls:'eh-commitment-muted',text:outcome.progress.warning});
-  if(outcome.state==='failed'&&!outcome.recorded)row.createDiv({cls:'eh-commitment-muted',text:'Closing date not imported'});
-  if(options.onManual)row.createEl('button',{text:'Record manual confirmation'}).addEventListener('click',options.onManual);
+function displayEvidence(item:Evidence):string{
+  const p=item.predicate;
+  if(p.kind==='manual')return item.passed?'Manual confirmed':'Manual not confirmed';
+  const display=(n:number)=>p.kind==='duration'?formatMinutesAsClock(n):new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n);
+  return `${display(item.value)} / ${display(p.target)}`;
 }
-export function renderCommitmentDetails(parent:HTMLElement,record:CommitmentRecord):void{
-  parent.createDiv({cls:'eh-commitment-muted',text:`${record.schedule.kind==='anniversary'?'Yearly on '+record.schedule.monthDay:record.schedule.kind} · ${record.scopeNames.join(', ')} · ${record.domains.join(', ')}`});
+interface OutcomeHandle { id:number; start:string; end:string; update:(record:CommitmentRecord,outcome:CommitmentOutcome)=>void }
+const outcomeHandles=new WeakMap<HTMLElement,OutcomeHandle>();
+
+/** Patch only registered visible cards for the changed occurrence. No view
+ * rebuild, no replacement of the checkbox DOM, and no expensive heatmap redraw. */
+export function patchRenderedCommitments(root:HTMLElement,records:CommitmentRecord[]):number{
+  const byId=new Map(records.map(record=>[record.id,record]));
+  let patched=0;
+  for(const row of Array.from(root.querySelectorAll<HTMLElement>('.eh-commitment-row'))){
+    const handle=outcomeHandles.get(row);if(!handle)continue;
+    const record=byId.get(handle.id);if(!record)continue;
+    const outcome=record.outcomes.find(o=>o.start===handle.start&&o.end===handle.end);
+    if(!outcome)continue;
+    handle.update(record,outcome);patched++;
+  }
+  return patched;
+}
+export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome:CommitmentOutcome,
+  options:{compact?:boolean;onManual?:()=>Promise<void>|void;manualDate?:string}={}):void{
+  const row=parent.createDiv({cls:'eh-commitment-row'});
+  const head=row.createDiv({cls:'eh-check-heading'});
+  const identity=head.createDiv({cls:'eh-check-identity'});
+  const glyph=options.onManual?identity.createEl('button',{cls:'eh-check-toggle eh-text-control',attr:{type:'button'}}):
+    identity.createSpan({cls:'eh-check-symbol'});
+  const title=identity.createSpan();
+  const metadata=head.createDiv({cls:'eh-check-meta'});
+  const evidenceHost=row.createDiv({cls:'eh-check-evidence'});
+  let previousState='',previousSymbol='',animationTimer:number|undefined;
+  if(options.onManual){
+    const button=glyph as HTMLButtonElement;
+    button.addEventListener('click',()=>{
+      if(button.disabled)return;button.disabled=true;button.addClass('is-staging');
+      void Promise.resolve(options.onManual?.()).finally(()=>{button.disabled=false;button.removeClass('is-staging');});
+    });
+  }
+  const update=(current:CommitmentRecord,value:CommitmentOutcome)=>{
+    const passed=value.state==='passed'||value.state==='open'&&value.progress?.passed;
+    const state=passed?'passed':value.state;
+    if(current.color)row.style.setProperty('--eh-commitment-color',current.color);
+    if(previousState!==state){if(previousState)row.removeClass('is-'+previousState);row.addClass('is-'+state);previousState=state;}
+    const checked=!!options.manualDate&&value.progress?.manualDates?.includes(options.manualDate);
+    const symbol=passed?'✓':state==='failed'?'✕':state==='upcoming'?'◷':checked?'◉':'○';
+    if(symbol!==previousSymbol){
+      glyph.setText(symbol);
+      if(previousSymbol){
+        glyph.removeClass('eh-check-animated');
+        if(animationTimer!==undefined)window.clearTimeout(animationTimer);
+        glyph.addClass('eh-check-animated');
+        animationTimer=window.setTimeout(()=>glyph.removeClass('eh-check-animated'),240);
+      }
+      previousSymbol=symbol;
+    }
+    if(options.onManual){
+      glyph.setAttribute('aria-label',checked?'Remove manual confirmation':'Record manual confirmation');
+      glyph.setAttribute('aria-pressed',String(!!checked));
+    }
+    title.setText(`${current.emoji?current.emoji+' ':''}${current.name}`);
+    title.setAttribute('aria-label',current.name+' · '+current.scopeNames.join(', '));
+    metadata.empty();
+    if(value.progress?.draft)metadata.createSpan({cls:'eh-commitment-muted',text:'Draft'});
+    if(value.state==='upcoming'||value.end!==value.start)metadata.createSpan({cls:'eh-commitment-muted',text:value.end});
+    evidenceHost.empty();
+    for(const item of outcomeEvidence(value)){
+      if(item.predicate.kind==='manual')continue;
+      const p=item.predicate;
+      const line=evidenceHost.createDiv({cls:'eh-check-heading'});
+      if(!options.compact||p.kind==='money'||p.kind==='fact'||p.kind==='medication'||p.kind==='milestone')line.createSpan({
+        text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='fact'?p.field:p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
+      });
+      line.createSpan({text:displayEvidence(item)});
+      if((p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days')&&p.target>0){
+        const track=evidenceHost.createDiv({cls:'eh-commitment-progress'});
+        track.createDiv({cls:'eh-commitment-progress-fill'}).style.width=`${Math.max(0,Math.min(100,item.value/p.target*100))}%`;
+      }
+    }
+    if(value.progress?.warning)evidenceHost.createDiv({cls:'eh-commitment-muted',text:value.progress.warning});
+    if(value.state==='failed'&&!value.recorded)evidenceHost.createDiv({cls:'eh-commitment-muted',text:'Closing date not imported'});
+  };
+  outcomeHandles.set(row,{id:record.id,start:outcome.start,end:outcome.end,update});
+  update(record,outcome);
+}
+export interface CommitmentHeatmapContext {app:App;services:DashboardServices;today:string;from:string|null;through:string}
+export function renderCommitmentDetails(parent:HTMLElement,record:CommitmentRecord,context:CommitmentHeatmapContext):void{
+  parent.createDiv({cls:'eh-commitment-muted',text:`${record.schedule.kind==='anniversary'?'Yearly on '+record.schedule.monthDay:record.schedule.kind} · ${commitmentScopeLabel(record)} · ${record.domains.join(', ')}`});
   if(record.notes)parent.createEl('p',{text:record.notes});
   if(record.streakEligible)parent.createDiv({text:`Current streak: ${record.streak.continuous} · Longest: ${record.streak.longest}`});
   else parent.createDiv({text:`${record.outcomes.filter(o=>o.state==='passed').length} passed · ${record.outcomes.filter(o=>o.state==='failed').length} failed in selected period`});
-  const heatmap=parent.createDiv({cls:'eh-commitment-history'+(['daily','weekdays'].includes(record.schedule.kind)?'':' is-aggregate')});
-  if(record.color)heatmap.style.setProperty('--eh-commitment-color',record.color);
-  for(const outcome of record.heatmapOutcomes??record.outcomes){
-    const square=heatmap.createSpan({cls:`eh-commitment-square is-${outcome.state}`,attr:{title:`${outcome.start}–${outcome.end}: ${outcome.state}`,'aria-label':`${outcome.end}: ${outcome.state}`}});
-    square.setAttribute('role','img');
-    if('selected' in outcome&&outcome.selected)square.addClass('is-selected-period');
-  }
+  const heatmap=parent.createDiv({cls:'eh-commitment-heatmap-panel'});
+  const settings=context.services.settings;
+  renderSharedHeatmap(heatmap,{app:context.app,key:'commitment:'+record.id,today:context.today,from:context.from??record.start,through:context.through,
+    color:record.color??'var(--color-green)',firstDay:settings.firstDayOfWeek,birthday:settings.birthday,
+    load:range=>context.services.database.commitmentHeatmap(settings.databasePath,record,range,settings.firstDayOfWeek,context.today)});
   const history=parent.createEl('details');history.createEl('summary',{text:'Occurrence history and evidence'});
   history.addEventListener('toggle',()=>{
     if(!history.open||history.children.length>1)return;
-    const list=history.createDiv({cls:'eh-analysis-table-scroll'});
-    for(const outcome of [...record.outcomes].reverse())renderOutcome(list,record,outcome);
+    const list=history.createDiv({cls:'eh-occurrence-history'});
+    for(const outcome of [...record.outcomes].reverse()){
+      const row=list.createDiv({cls:'eh-occurrence-line is-'+outcome.state});
+      const dates=outcome.start===outcome.end?formatDashboardDate(outcome.start):`${formatDashboardDate(outcome.start)} – ${formatDashboardDate(outcome.end)}`;
+      row.createSpan({text:`${outcome.state==='passed'?'✓':outcome.state==='failed'?'✕':'○'} ${dates}`});
+      row.createSpan({text:outcomeEvidence(outcome).map(displayEvidence).join(' · ')||(!outcome.recorded&&outcome.state==='failed'?'Closing date not imported':outcome.state),cls:'eh-commitment-muted'});
+    }
   });
 }

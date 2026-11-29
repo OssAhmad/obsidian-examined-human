@@ -1,0 +1,135 @@
+import type { App } from 'obsidian';
+import { addIsoDays } from '../domain/date.ts';
+import { formatMinutesAsClock } from '../events.ts';
+import { formatDashboardDate } from '../DashboardViewBase.ts';
+import { WEEKDAYS } from '../commitments/schedule.ts';
+import { heatmapGrid, yearRange, lifeRange, initialHeatmapYear, intersectsRange, containsDate, LIFE_WEEKS, type HeatmapRange, type HeatmapMode } from './calendar.ts';
+import type { HeatmapData } from '../read-models/heatmap.ts';
+
+export interface HeatmapOptions {
+  app:App;
+  key:string;
+  today:string;
+  from:string|null;
+  through:string;
+  firstDay:number;
+  birthday?:string;
+  color?:string;
+  markers?:{start:string|null;target:string|null;complete:string|null};
+  load:(range:HeatmapRange)=>Promise<HeatmapData>;
+}
+export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):void{
+  const toolbar=host.createDiv({cls:'eh-shared-heatmap-toolbar'});
+  const mode=toolbar.createEl('select',{attr:{'aria-label':'Heatmap time grouping'}});
+  mode.createEl('option',{text:'Day',value:'day'});mode.createEl('option',{text:'Week',value:'week'});
+  const saved:unknown=options.app.loadLocalStorage?.('eh-heatmap-mode:'+options.key);
+  mode.value=saved==='week'?'week':'day';
+  const earlier=toolbar.createEl('button',{text:'‹',cls:'eh-text-control',attr:{'aria-label':'Earlier heatmap period'}});
+  const yearSelect=toolbar.createEl('select',{attr:{'aria-label':'Heatmap year'}});
+  const later=toolbar.createEl('button',{text:'›',cls:'eh-text-control',attr:{'aria-label':'Later heatmap period'}});
+  const caption=toolbar.createSpan({cls:'eh-commitment-muted'});
+  const scroller=host.createDiv({cls:'eh-shared-heatmap-scroll'});
+  scroller.dataset.ehScrollKey='heatmap:'+options.key;
+  const details=host.createDiv({cls:'eh-heatmap-details',attr:{'aria-live':'polite'}});
+  const currentYear=Number(options.today.slice(0,4));
+  const anchorYear=initialHeatmapYear(options.today,options.through);
+  const chosen:unknown=options.app.loadLocalStorage?.('eh-heatmap-year:'+options.key+':'+anchorYear);
+  let year=typeof chosen==='number'&&Number.isInteger(chosen)&&chosen>=1&&chosen<=9999?chosen:anchorYear;
+  let years=[...new Set([currentYear,year,anchorYear])].sort((a,b)=>a-b);
+  let lifeAnchor=options.through;
+  let revision=0,activeScrollKey:string|null=null;
+  scroller.addEventListener('scroll',()=>{if(activeScrollKey)options.app.saveLocalStorage?.(activeScrollKey,scroller.scrollTop);});
+  const rememberYear=()=>options.app.saveLocalStorage?.('eh-heatmap-year:'+options.key+':'+anchorYear,year);
+  const updateYearOptions=()=>{
+    yearSelect.empty();
+    for(const value of years)yearSelect.createEl('option',{text:String(value),value:String(value)});
+    yearSelect.value=String(year);
+  };
+  updateYearOptions();
+  const draw=async()=>{
+    const ticket=++revision;
+    const grouping:HeatmapMode=mode.value==='week'?'week':'day';
+    const range=grouping==='day'?yearRange(year):lifeRange(lifeAnchor,options.firstDay,options.birthday);
+    yearSelect.hidden=grouping==='week';
+    const days=heatmapGrid(range,options.firstDay);
+    earlier.disabled=grouping==='day'?years.indexOf(year)===0:false;
+    later.disabled=grouping==='day'?years.indexOf(year)===years.length-1:false;
+    caption.setText(grouping==='day'?`${year} · ${days.cells.length} days`:
+      `${formatDashboardDate(range.from)} – ${formatDashboardDate(range.through)} · 100 × 52 weeks`);
+    activeScrollKey=null;
+    scroller.toggleClass('is-life',grouping==='week');
+    scroller.empty();details.setText('Select a square to inspect its date and records.');
+    scroller.createDiv({text:'Loading heatmap…',cls:'eh-commitment-muted'});
+    try{
+      const data=await options.load(range);
+      if(ticket!==revision)return;
+      years=[...new Set([...years,...data.years,currentYear,year])].sort((a,b)=>a-b);
+      updateYearOptions();
+      earlier.disabled=grouping==='day'&&years.indexOf(year)===0;
+      later.disabled=grouping==='day'&&years.indexOf(year)===years.length-1;
+      scroller.empty();
+      const body=scroller.createDiv({cls:'eh-shared-heatmap-body'});
+      if(grouping==='day'){
+        const labels=body.createDiv({cls:'eh-heatmap-day-labels'});
+        for(let i=0;i<7;i++)labels.createSpan({text:WEEKDAYS[(options.firstDay+i)%7]});
+      }
+      const grid=body.createDiv({cls:`eh-shared-heatmap ${grouping==='week'?'is-life':'is-year'}`,attr:{'aria-label':grouping==='day'?'Year of daily activity':'100 years of weekly activity'}});
+      grid.style.setProperty('--eh-heatmap-columns',String(days.columns));
+      grid.style.setProperty('--eh-heatmap-color',options.color??'var(--interactive-accent)');
+      const active=data.values.map(x=>x.minutes??0).filter(n=>n>0).sort((a,b)=>a-b);
+      const scale=active[Math.ceil(active.length*0.95)-1]??1;
+      let current:HTMLElement|undefined;
+      for(const [index,cell] of days.cells.entries()){
+        const value=data.values[index]??{};
+        const dateLabel=cell.start===cell.end?formatDashboardDate(cell.start):`${formatDashboardDate(cell.start)} – ${formatDashboardDate(cell.end)}`;
+        const description=value.description??(value.observed?`${formatMinutesAsClock(value.minutes??0)} logged`:`No records for this ${grouping}`);
+        const markerLabels:string[]=[];
+        if(containsDate(cell,options.markers?.start))markerLabels.push('Started');
+        if(containsDate(cell,options.markers?.target))markerLabels.push('Target date');
+        if(containsDate(cell,options.markers?.complete))markerLabels.push('Completed');
+        const label=`${dateLabel} · ${description}${markerLabels.length?' · '+markerLabels.join(', '):''}`;
+        const square=grid.createEl('button',{cls:'eh-shared-heatmap-cell',attr:{type:'button','aria-label':label}});
+        square.style.gridRow=String(cell.row+1);square.style.gridColumn=String(cell.column+1);
+        if(intersectsRange(cell,options.from,options.through))square.addClass('is-period');
+        if(containsDate(cell,options.today)){square.addClass('is-current');current=square;}
+        if(markerLabels.includes('Started')||markerLabels.includes('Target date'))square.addClass('is-milestone-start');
+        if(markerLabels.includes('Completed'))square.addClass('is-milestone-complete');
+        if(value.deadline)square.addClass('is-deadline');
+        if(value.state)square.addClass('is-'+value.state);
+        else {
+          const minutes=value.minutes??0;
+          const intensity=minutes>0?Math.max(8,100*Math.min(1,(minutes/scale)**1.65)):0;
+          square.style.setProperty('--eh-heatmap-intensity',intensity+'%');
+        }
+        square.addEventListener('click',()=>{
+          details.setText(label);
+          grid.querySelector('.is-inspected')?.classList.remove('is-inspected');square.addClass('is-inspected');
+        });
+      }
+      if(grouping==='week'){
+        const key='eh-heatmap-scroll:'+options.key+':'+range.from;
+        const previous:unknown=options.app.loadLocalStorage?.(key);
+        window.requestAnimationFrame(()=>{
+          if(ticket!==revision||!scroller.isConnected)return;
+          if(typeof previous==='number'&&Number.isFinite(previous))scroller.scrollTop=previous;
+          else if(current?.isConnected)scroller.scrollTop=Math.max(0,current.offsetTop-scroller.clientHeight/2);
+          activeScrollKey=key;
+        });
+      }
+    }catch(error){if(ticket===revision){scroller.empty();scroller.createDiv({cls:'eh-inline-status',text:'Heatmap unavailable: '+String(error)});}}
+  };
+  const shift=(direction:number)=>{
+    if(mode.value==='day'){
+      const candidate=years[years.indexOf(year)+direction];
+      if(candidate!==undefined){year=candidate;yearSelect.value=String(year);rememberYear();}
+    }else lifeAnchor=addIsoDays(lifeAnchor,direction*LIFE_WEEKS*7);
+    void draw();
+  };
+  earlier.addEventListener('click',()=>shift(-1));later.addEventListener('click',()=>shift(1));
+  yearSelect.addEventListener('change',()=>{year=Number(yearSelect.value);rememberYear();void draw();});
+  mode.addEventListener('change',()=>{
+    options.app.saveLocalStorage?.('eh-heatmap-mode:'+options.key,mode.value);
+    lifeAnchor=options.through;void draw();
+  });
+  void draw();
+}

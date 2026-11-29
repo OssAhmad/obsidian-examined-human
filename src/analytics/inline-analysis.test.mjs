@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
 const { InlineAnalysis } = await import('./inline-analysis.ts');
+const { renderAnalysis } = await import('./render.ts');
+const { parseAnalysis } = await import('./spec.ts');
 
 test('inline SQL blocks render once, retain output on notification, refresh explicitly and dispose subscriptions', async () => {
   globalThis.window = { requestAnimationFrame: fn => fn() };
@@ -35,4 +37,20 @@ test('inline SQL blocks render once, retain output on notification, refresh expl
   assert.match(content.text(),/total\n2/);
   assert.equal(content.scrollTop,80);
   block.onunload(); assert.equal(releases,2);
+});
+
+test('commitment cards and table rows render the configured color accents',()=>{
+  const result={columns:['name','status'],rows:[['Example A','Passed'],['Example B','Failed'],['Example C','Open']],truncated:false};
+  const root=new TestElement();
+  const options=parseAnalysis('render: commitments\ncolors:\n  Passed: "#119955"\n---\nSELECT 1','2026-11-29');
+  renderAnalysis(root,result,options);
+  const cards=root.children[0].children;
+  assert.match(cards[0].className,/eh-analysis-colored-card/);
+  assert.match(cards[1].className,/eh-analysis-colored-card/);
+  assert.doesNotMatch(cards[2].className,/eh-analysis-colored-card/);
+  const table=new TestElement();
+  renderAnalysis(table,result,{...options,render:'table',status:'status'});
+  const rows=table.all().filter(el=>el.tag==='tr');
+  assert.match(rows[1].className,/eh-analysis-colored-row/);
+  assert.doesNotMatch(rows[2].className,/eh-analysis-colored-row/);
 });

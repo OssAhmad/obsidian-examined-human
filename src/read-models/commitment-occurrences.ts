@@ -6,7 +6,7 @@ import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { queryRows } from './sql.ts';
 import { evidenceDomains } from '../commitments/conditions.ts';
 /** Elapsed missing results are failures without an autonomous database write. */
-export function queryCommitmentOccurrences(db: Database, from: string, through: string, today: string, engagementId?: number) {
+export function queryCommitmentOccurrences(db: Database, from: string, through: string, today: string, engagementId?: number, commitmentId?:number) {
   requireIsoDate(from, 'First date');
   requireIsoDate(through, 'Last date');
   requireIsoDate(today, 'Today');
@@ -14,9 +14,9 @@ export function queryCommitmentOccurrences(db: Database, from: string, through: 
     throw new Error('Use a valid date range of at most ten years.');
   if (!hasCommitmentSchema(db))
     return [];
-  const rows = queryRows(db, 'SELECT * FROM commitment_results WHERE period_start<=? AND period_end>=?', [through, from]);
+  const rows = queryRows(db, 'SELECT * FROM commitment_results WHERE period_start<=? AND period_end>=? AND (? IS NULL OR commitment_id=?)', [through, from,commitmentId??null,commitmentId??null]);
   const resultByKey = new Map(rows.map(r => [`${String(r.commitment_id)}:${String(r.period_start)}:${String(r.period_end)}`, r]));
-  return definitions(db).filter(def => engagementId === undefined || engagementScopeIds(db, def.scopes).includes(engagementId)).map(def => {
+  return definitions(db).filter(def => (commitmentId===undefined||def.id===commitmentId)&&(engagementId === undefined || engagementScopeIds(db, def.scopes).includes(engagementId))).map(def => {
     const periods = new Map<string, Period>();
     for (let date = from; date <= through; date = addIsoDays(date, 1)) {
       const period = calendarPeriod(def.schedule, date, def.weekStart, def);

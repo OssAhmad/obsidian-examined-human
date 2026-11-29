@@ -4,7 +4,8 @@ import cytoscape from 'cytoscape';
 import { formatMinutesAsClock } from '../events.ts';
 import type { AnalysisResult, AnalysisValue } from './types.ts';
 import type { AnalysisSpec } from './spec.ts';
-import { categoricalData, columnIndex, hierarchyData, matrixData, numeric } from './data-model.ts';
+import { categoricalData, columnIndex, hierarchyData, matrixData, metricColumns, numeric } from './data-model.ts';
+import { colorKeys, hexAlpha, mappedColor, rowColorResolver } from './appearance.ts';
 
 Chart.register(MatrixController, MatrixElement);
 const PALETTE = ['#60a5fa','#34d399','#f59e0b','#a78bfa','#f472b6','#22d3ee','#fb7185','#86efac'];
@@ -20,6 +21,7 @@ export function formatValue(value: AnalysisValue, spec: Pick<AnalysisSpec, 'form
 }
 
 function table(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec): void {
+  const rowColor=rowColorResolver(result,spec);
   const pageSize = 100;
   let page = 0;
   const controls = parent.createDiv({ cls: 'eh-analysis-table-controls' });
@@ -35,6 +37,8 @@ function table(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
     const body = tableEl.createEl('tbody');
     for (const row of result.rows.slice(page * pageSize, (page + 1) * pageSize)) {
       const tr = body.createEl('tr');
+      const color=rowColor(row,colorKeys(row,result,spec));
+      if(color){tr.addClass('eh-analysis-colored-row');tr.style.setProperty('--eh-analysis-row-color',color);}
       for (const value of row) tr.createEl('td', { text: formatValue(value, spec) });
     }
     status.setText(`${Math.min(result.rows.length, page * pageSize + 1)}–${Math.min(result.rows.length, (page + 1) * pageSize)} of ${result.rows.length}`);
@@ -50,16 +54,22 @@ function table(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
 function cards(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec): void {
   if (result.rows.length > 100) throw new Error('Metric, progress and commitment lists accept at most 100 rows.');
   const isCommitments = spec.render === 'commitments';
-  const metric = isCommitments && !spec.value ? null : columnIndex(result, spec.value, spec.label ? 1 : 0, 'value');
-  const label = spec.label || isCommitments ? columnIndex(result, spec.label, 0, 'label') : null;
+  const inferred=spec.render==='metric'?metricColumns(result,spec):null;
+  const metric = inferred?.value??(isCommitments && !spec.value ? null : columnIndex(result, spec.value, spec.label ? 1 : 0, 'value'));
+  const label = inferred?inferred.label:spec.label || isCommitments ? columnIndex(result, spec.label, 0, 'label') : null;
   const target = spec.target ? columnIndex(result, spec.target, 1, 'target') : spec.render === 'progress'
     ? columnIndex(result, undefined, 1, 'target') : null;
   const status = spec.status || isCommitments ? columnIndex(result, spec.status, 1, 'status') : null;
   if (target !== null && metric === null) throw new Error('Progress requires a value column.');
   const list = parent.createDiv({ cls: 'eh-analysis-cards' });
+  const rowColor=rowColorResolver(result,spec);
   for (const row of result.rows) {
     const card = list.createDiv({ cls: 'eh-analysis-card' });
-    card.createDiv({ cls: 'eh-analysis-card-label', text: label === null ? result.columns[metric!] : String(row[label] ?? '—') });
+    const caption=label === null ? result.columns[metric!] : String(row[label] ?? '—');
+    const statusValue=status===null?'':String(row[status]??'');
+    const color=rowColor(row,[statusValue,caption])??(isCommitments?statusValue.toLowerCase()==='passed'?'#22C55E':statusValue.toLowerCase()==='failed'?'#EF4444':undefined:undefined);
+    if(color){card.addClass('eh-analysis-colored-card');card.style.setProperty('--eh-analysis-card-color',color);}
+    card.createDiv({ cls: 'eh-analysis-card-label', text: caption });
     if (metric !== null) card.createEl('strong', { text: formatValue(row[metric], spec) });
     if (status !== null) card.createSpan({ cls: 'eh-analysis-status', text: String(row[status] ?? '—') });
     if (target !== null && metric !== null) {
@@ -83,15 +93,16 @@ function chartHost(parent: HTMLElement, spec: AnalysisSpec): HTMLCanvasElement {
 
 function chart(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec): DisposeRenderer {
   const canvas = chartHost(parent, spec);
-  const color = getComputedStyle(parent).getPropertyValue('--text-normal').trim() || '#888';
+  const color = spec.text_color??(getComputedStyle(parent).getPropertyValue('--text-normal').trim() || '#888');
+  const rowColor=rowColorResolver(result,spec);
   const format = (value: number | string) => formatValue(typeof value === 'number' ? value : String(value), spec);
   if (spec.render === 'scatter') {
     const x = columnIndex(result, spec.x, 0, 'x'), y = columnIndex(result, spec.y, 1, 'y');
-    const data = result.rows.flatMap(row => {
+    const points = result.rows.flatMap(row => {
       const a = numeric(row[x], 'Scatter x'), b = numeric(row[y], 'Scatter y');
-      return a === null || b === null ? [] : [{ x: a, y: b }];
+      return a === null || b === null ? [] : [{ x: a, y: b,color:rowColor(row,colorKeys(row,result,spec))??PALETTE[0] }];
     });
-    const instance = new Chart(canvas, { type: 'scatter', data: { datasets: [{ label: result.columns[y], data, backgroundColor: PALETTE[0] }] },
+    const instance = new Chart(canvas, { type: 'scatter', data: { datasets: [{ label: result.columns[y], data:points.map(({x,y})=>({x,y})), backgroundColor: points.map(p=>p.color) }] },
       options: { responsive: true, maintainAspectRatio: false, animation: false, color,
         scales: { x: { title: { display: true, text: result.columns[x] }, ticks: { color } },
           y: { title: { display: true, text: result.columns[y] }, ticks: { color, callback: format } } } } });
@@ -101,8 +112,8 @@ function chart(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
     const { xs, ys, points } = matrixData(result, spec);
     const present = points.flatMap(point => point.value === null ? [] : [point.value]);
     const min = present.length ? Math.min(...present) : 0, max = present.length ? Math.max(...present) : 1;
-    const colors = points.map(point => point.value == null ? 'rgba(128,128,128,0.12)' :
-      `rgba(59,130,246,${0.2 + 0.8 * (max === min ? 1 : (point.value - min) / (max - min))})`);
+    const colors = points.map((point,index) => point.value == null ? 'rgba(128,128,128,0.12)' :
+      hexAlpha(rowColor(result.rows[index],[xs[point.x],ys[point.y]])??'#3B82F6',0.2+0.8*(max===min?1:(point.value-min)/(max-min))));
     const instance = new Chart(canvas, { type: 'matrix', data: { datasets: [{ label: spec.title ?? 'Value',
       data: points, backgroundColor: colors, borderColor: 'rgba(128,128,128,0.2)', borderWidth: 1,
       width: context => (context.chart.chartArea?.width ?? 0) / Math.max(1, xs.length),
@@ -118,9 +129,20 @@ function chart(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
   }
   const data = categoricalData(result, spec);
   const stacked = spec.render === 'stacked';
+  const x=columnIndex(result,spec.x,0,'x'),y=columnIndex(result,spec.y,1,'y');
+  const series=spec.series?columnIndex(result,spec.series,0,'series'):null;
+  const colorsByPoint=new Map<string,string>();
+  for(const row of result.rows){
+    const category=String(row[x]),label=series===null?result.columns[y]:String(row[series]??'Unspecified');
+    const point=rowColor(row,[category,label]);
+    if(point)colorsByPoint.set(JSON.stringify([label,category]),point);
+  }
   const instance = new Chart(canvas, { type: spec.render === 'line' ? 'line' : 'bar',
-    data: { labels: data.categories, datasets: data.series.map((s, i) => ({ label: s.label, data: s.values,
-      backgroundColor: PALETTE[i % PALETTE.length], borderColor: PALETTE[i % PALETTE.length], pointRadius: 2 })) },
+    data: { labels: data.categories, datasets: data.series.map((s, i) => {
+      const base=mappedColor(spec,[s.label])??spec.color??PALETTE[i%PALETTE.length];
+      const pointColors=data.categories.map(category=>colorsByPoint.get(JSON.stringify([s.label,category]))??base);
+      return {label:s.label,data:s.values,backgroundColor:pointColors,borderColor:base,pointBackgroundColor:pointColors,pointRadius:2};
+    }) },
     options: { responsive: true, maintainAspectRatio: false, animation: false, color,
       scales: { x: { stacked, ticks: { color } }, y: { stacked, ticks: { color, callback: format } } },
       plugins: { tooltip: { callbacks: { label: item => `${item.dataset.label ?? ''}: ${formatValue(item.parsed.y, spec)}` } } } } });
@@ -131,16 +153,20 @@ function graph(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
   const { nodes, edges } = hierarchyData(result, spec);
   const host = parent.createDiv({ cls: 'eh-analysis-graph', attr: { role: 'img', 'aria-label': spec.title ?? 'Engagement relationships' } });
   host.style.height = `${spec.height}px`;
-  const color = getComputedStyle(parent).getPropertyValue('--text-normal').trim() || '#888';
+  const color = spec.text_color??(getComputedStyle(parent).getPropertyValue('--text-normal').trim() || '#888');
+  const rowColor=rowColorResolver(result,spec);
+  const idColumn=columnIndex(result,spec.id??'id',0,'id');
+  const byId=new Map<string,AnalysisValue[]>();
+  for(const row of result.rows){const id=String(row[idColumn]);if(!byId.has(id))byId.set(id,row);}
   const instance = cytoscape({ container: host,
     elements: [
-      ...nodes.map(node => ({ data: { id: 'n:' + node.id, label: node.label } })),
+      ...nodes.map(node => ({ data: { id: 'n:' + node.id, label: node.label, color:rowColor(byId.get(node.id),[node.id,node.label])??PALETTE[0] } })),
       ...edges.map((edge, index) => ({ data: { id: 'e:' + index, source: 'n:' + edge.source, target: 'n:' + edge.target } })),
     ],
     layout: spec.render === 'tree' ? { name: 'breadthfirst', directed: true, animate: false, padding: 24 }
       : { name: 'cose', animate: false, padding: 24 },
     style: [
-      { selector: 'node', style: { 'background-color': PALETTE[0], label: 'data(label)', color, 'font-size': 11, 'text-wrap': 'wrap', 'text-max-width': '110px' } },
+      { selector: 'node', style: { 'background-color': 'data(color)', label: 'data(label)', color, 'font-size': 11, 'text-wrap': 'wrap', 'text-max-width': '110px' } },
       { selector: 'edge', style: { width: 1, 'line-color': '#888', 'target-arrow-color': '#888', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier' } },
     ], minZoom: 0.1, maxZoom: 4,
   });
@@ -150,6 +176,9 @@ function graph(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
 /** Rendering has no SQL access. A bounded table alternative remains available
  * to keyboard/screen-reader users for graphical outputs. */
 export function renderAnalysis(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec): DisposeRenderer {
+  parent.style.setProperty('--eh-analysis-accent',spec.color??'');
+  parent.style.setProperty('--eh-analysis-background',spec.background??'');
+  parent.style.setProperty('--eh-analysis-text',spec.text_color??'');
   if (!result.rows.length) {
     parent.createDiv({ cls: 'eh-analysis-empty', text: 'No rows returned.' });
     return noop;

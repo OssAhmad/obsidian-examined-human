@@ -4,6 +4,7 @@ import {createSchemaV1Database} from '../../test-support/database.mjs';
 import {createCommitment,evaluateClosingCommitments} from '../commitments/domain.ts';
 import {minimalDailyForm,applyDailyRowEdit} from '../logger/daily-row-edit.ts';
 import {queryCommitmentPortfolio} from './commitment-progress.ts';
+import {queryRows} from './sql.ts';
 const today='2026-11-29', yesterday='2026-11-28';
 test('portfolio only uses valid open-draft rows and leaves stored closing results unchanged',()=>{
   const db=createSchemaV1Database();
@@ -24,5 +25,23 @@ test('portfolio only uses valid open-draft rows and leaves stored closing result
     assert.equal(record.outcomes[1].progress?.passed,true);
     assert.equal(record.outcomes[1].progress?.draft,true);
     assert.equal(record.heatmapOutcomes.length,2);
+  }finally{db.close();}
+});
+
+test('manual confirmation in the current draft resolves compound conditions without storing results',()=>{
+  const db=createSchemaV1Database();
+  try{
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 1,'Math',id FROM engagement_types WHERE code='course'");
+    const id=createCommitment(db,['Mixed','2026-11-29..','Math','daily','manual @ 09:00-11:00 AND sessions.duration >= 30m']);
+    createCommitment(db,['Other','2026-11-29..','Math','daily','manual']);
+    let note=applyDailyRowEdit(minimalDailyForm(today),today,{section:'Commitments',line:'#'+id+' | 09:30'});
+    const progress=()=>queryCommitmentPortfolio(db,today,today,today,new Map([[today,note]]))[0].outcomes[0].progress;
+    assert.equal(progress().passed,false);assert.deepEqual(progress().manualDates,[today]);
+    note=applyDailyRowEdit(note,today,{section:'Sessions',line:'09:00-09:45 | study | Math |'});
+    assert.equal(progress().passed,true);assert.equal(progress().draft,true);
+    const targeted=queryCommitmentPortfolio(db,today,today,today,new Map([[today,note]]),'USD',false,id);
+    assert.deepEqual(targeted.map(r=>r.id),[id]);assert.equal(targeted[0].outcomes[0].progress.passed,true);
+    assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM commitment_results')[0].n,0);
+    assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM commitment_confirmations')[0].n,0);
   }finally{db.close();}
 });

@@ -3771,3 +3771,183 @@
 @media (max-width: 600px) {
   .eh-entry-set-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+/* Shared calendar-year and lifetime heatmaps. The color fill is independent of
+   the soft period/date glows, so intensities remain legible. */
+.eh-text-control,
+.eh-text-control:not(:disabled):not(.mod-cta):hover {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+.eh-hierarchy-link {
+  color: var(--text-normal);
+  text-align: start;
+  text-decoration: none;
+  padding: 4px 6px;
+  height: auto;
+  white-space: normal;
+  min-width: 0;
+}
+.eh-hierarchy-link:hover { text-decoration: underline; }
+.eh-local-tree summary { cursor: pointer; }
+.eh-check-identity { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.eh-check-toggle, .eh-check-symbol {
+  color: inherit;
+  font-size: 15px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex: 0 0 22px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 50%;
+}
+.eh-check-toggle:hover { background: var(--background-modifier-hover) !important; }
+.eh-check-toggle:focus-visible, .eh-hierarchy-link:focus-visible {
+  outline: 1px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+.eh-check-toggle:disabled { opacity: .65; }
+.eh-entry-raw-toggle { display:flex; align-items:center; gap:8px; margin-block: 12px 6px; font-size: var(--font-ui-small); }
+.eh-entry-raw-editor {
+  display:block; box-sizing:border-box; width:100%; min-width:0; max-width:100%;
+  height:150px; min-height:100px; max-height:45vh; resize:vertical; font-family: var(--font-monospace);
+}
+.eh-entry-raw-editor[hidden] { display:none; }
+.eh-shared-heatmap-toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-block: 4px 9px; }
+.eh-shared-heatmap-scroll { overflow: auto; width:100%; max-width:100%; padding:4px; box-sizing:border-box; }
+.eh-shared-heatmap-scroll.is-life { max-height: min(420px,50vh); overflow-y:auto; }
+.eh-shared-heatmap-body { display:flex; align-items:stretch; width:100%; min-width:0; gap:5px; }
+.eh-heatmap-day-labels { flex:0 0 27px; display:grid; grid-template-rows:repeat(7,minmax(0,1fr)); gap:3px; font-size: var(--font-ui-smaller); color:var(--text-muted); }
+.eh-heatmap-day-labels span { display:flex; align-items:center; }
+.eh-shared-heatmap {
+  display:grid; flex:1; min-width:0; position:relative;
+  grid-template-columns:repeat(var(--eh-heatmap-columns),minmax(6px,1fr));
+  gap:3px; align-content:start;
+}
+.eh-shared-heatmap.is-year { grid-template-rows:repeat(7,auto); }
+.eh-shared-heatmap.is-life { grid-template-columns:repeat(52,minmax(7px,1fr)); }
+.eh-shared-heatmap .eh-shared-heatmap-cell {
+  --eh-selected-glow: transparent;
+  --eh-date-glow: transparent;
+  --eh-heatmap-intensity: 0%;
+  display:block; box-sizing:border-box; padding:0; margin:0; min-width:0; min-height:0; width:100%; height:auto;
+  aspect-ratio:1; border:0; border-radius:2px;
+  background:color-mix(in srgb,var(--eh-heatmap-color) var(--eh-heatmap-intensity),var(--background-modifier-border));
+  box-shadow:inset 0 0 0 1px var(--eh-selected-glow), inset 0 0 3px var(--eh-date-glow), 0 0 3px var(--eh-date-glow);
+  cursor:pointer;
+}
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-period { --eh-selected-glow:color-mix(in srgb,var(--text-normal) 20%,transparent); }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-milestone-start { --eh-date-glow:color-mix(in srgb,var(--color-green) 76%,transparent); }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-milestone-complete { --eh-date-glow:color-mix(in srgb,var(--color-red) 80%,transparent); }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-current { --eh-date-glow:color-mix(in srgb,var(--color-blue) 85%,transparent); --eh-selected-glow:color-mix(in srgb,var(--color-blue) 65%,transparent); }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-passed { --eh-heatmap-intensity:95%; }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-failed { background:color-mix(in srgb,var(--color-red) 50%,var(--background-modifier-border)); }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-open { background:var(--background-modifier-border); }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-empty { background:color-mix(in srgb,var(--background-modifier-border) 55%,var(--background-primary)); }
+.eh-shared-heatmap .eh-shared-heatmap-cell:hover,
+.eh-shared-heatmap .eh-shared-heatmap-cell:focus-visible,
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-inspected { outline:1px solid color-mix(in srgb,var(--interactive-accent) 74%,transparent); outline-offset:1px; }
+.eh-heatmap-details { font-size:var(--font-ui-small); color:var(--text-muted); margin:7px 0 3px; min-height:1.4em; }
+.eh-commitment-heatmap-panel { margin-block:10px; }
+.eh-occurrence-history { max-height:250px; overflow-y:auto; margin-top:4px; }
+.eh-occurrence-line { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:3px 10px; padding:4px 7px; border-bottom:1px solid var(--background-modifier-border); font-size:var(--font-ui-small); }
+.eh-occurrence-line.is-passed > span:first-child { color:var(--color-green); }
+.eh-occurrence-line.is-failed > span:first-child { color:var(--text-error); }
+@media (max-width:600px) {
+  .eh-shared-heatmap { gap:2px; }
+  .eh-heatmap-day-labels { gap:2px; flex-basis:22px; font-size:9px; }
+  .eh-entry-raw-editor { height:120px; }
+  .eh-shared-heatmap-scroll.is-life { max-height:40vh; }
+}
+
+/* Obsidian themes can apply higher-specificity button defaults. These are
+   deliberately scoped to text navigation and the actual checkbox glyph. */
+.eh-text-control, .eh-text-control:not(:disabled):not(.mod-cta):hover {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.eh-check-toggle { color: inherit !important; }
+.eh-dashboard-custom-range[hidden], .eh-dashboard-custom-range input[hidden],
+.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] { display: none !important; }
+.eh-shared-heatmap .eh-shared-heatmap-cell {
+  box-shadow: inset 0 0 3px 1px var(--eh-selected-glow),
+              inset 0 0 3px var(--eh-date-glow), 0 0 3px var(--eh-date-glow);
+}
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-period {
+  --eh-selected-glow: rgba(255,255,255,.09);
+}
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-current {
+  --eh-selected-glow: transparent;
+  outline: 1px solid color-mix(in srgb,var(--color-blue) 65%,transparent);
+  outline-offset: 0;
+}
+.modal-container .modal .modal-content textarea.eh-entry-raw-editor {
+  /* Some Obsidian themes force an 18rem modal textarea with !important. */
+  height:150px !important;
+  min-height:100px;
+  width:100%;
+}
+
+/* The manual glyph stays in the same DOM node during a confirmation. */
+.eh-check-meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.eh-check-toggle.is-staging { opacity:.55; }
+.eh-check-toggle.eh-check-animated { animation:eh-confirmation-pop 220ms ease-out; }
+@keyframes eh-confirmation-pop {
+  0% { transform:scale(.72); opacity:.55; }
+  65% { transform:scale(1.25); opacity:1; }
+  100% { transform:scale(1); opacity:1; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .eh-check-toggle.eh-check-animated { animation:none; }
+}
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-deadline:not(.is-current) {
+  --eh-date-glow:color-mix(in srgb,var(--color-red) 76%,transparent);
+}
+
+/* A long intrinsic timeline must not expand the report's grid or card. */
+.examined-human-engagement-report,
+.eh-engagement-content > .examined-human-engagement-report { min-width:0; max-width:100%; box-sizing:border-box; }
+.examined-human-engagement-panel { min-width:0; max-width:100%; box-sizing:border-box; }
+.eh-milestone-panel { min-width:0; max-width:100%; overflow:hidden; }
+.eh-milestone-scroll {
+  width:100%; min-width:0; max-width:100%; box-sizing:border-box;
+  overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain;
+}
+.eh-milestone-track { width:max-content; min-width:100%; }
+.eh-milestone-node {
+  flex:0 0 140px; min-width:0; padding:0; padding-top:15px;
+  border-inline-start:0; display:block;
+}
+.eh-milestone-node::before {
+  width:16px; height:30px; top:-15px; inset-inline-start:0;
+  background:none; border-inline-start:1px solid var(--interactive-accent);
+  border-bottom:1px solid var(--interactive-accent);
+  border-end-start-radius:8px; box-sizing:border-box;
+}
+.eh-milestone-callout { margin-inline-start:19px; min-width:0; display:grid; gap:2px; }
+.eh-milestone-tag.eh-text-control {
+  color:var(--text-accent); text-align:start; padding:2px 0; min-height:22px;
+  min-width:0; white-space:normal; margin:0; height:auto; overflow-wrap:anywhere;
+}
+.eh-milestone-tag:hover { text-decoration:underline; }
+.eh-milestone-connector:focus-visible, .eh-milestone-tag:focus-visible {
+  outline:1px solid var(--interactive-accent); outline-offset:2px;
+}
+
+/* Optional, local presentation colors; absence of an option retains the theme. */
+.eh-inline-content { color:var(--eh-analysis-text,var(--text-normal)); }
+.eh-analysis-card { background:var(--eh-analysis-background,transparent); }
+.eh-analysis-colored-card { border-inline-start:3px solid var(--eh-analysis-card-color); }
+.eh-analysis-colored-card strong,
+.eh-analysis-colored-card .eh-analysis-status { color:var(--eh-analysis-card-color); }
+.eh-analysis-card progress { accent-color:var(--eh-analysis-card-color,var(--interactive-accent)); }
+.eh-analysis-card-label, .eh-analysis-status { color:var(--eh-analysis-text,var(--text-muted)); }
+.eh-analysis-table th { background:var(--eh-analysis-background,var(--background-primary)); color:var(--eh-analysis-text,var(--text-normal)); }
+.eh-analysis-table td { background:var(--eh-analysis-background,transparent); color:var(--eh-analysis-text,var(--text-normal)); }
+.eh-analysis-colored-row td { background:color-mix(in srgb,var(--eh-analysis-row-color) 12%,var(--eh-analysis-background,var(--background-primary))); }
+.eh-analysis-colored-row td:first-child { border-inline-start:3px solid var(--eh-analysis-row-color); }
+.eh-analysis-chart, .eh-analysis-graph { background:var(--eh-analysis-background,transparent); }

@@ -2,10 +2,12 @@ import { moment, WorkspaceLeaf } from 'obsidian';
 import { COMMITMENTS_VIEW_TYPE } from './dashboard-navigation.ts';
 import type { CommandServices } from './plugin-services.ts';
 import { ReadingView } from './refresh/reading-view.ts';
-import { loadCommitmentPortfolio, renderCommitmentDetails, renderOutcome } from './commitments/presentation.ts';
+import { loadCommitmentPortfolio, renderCommitmentDetails, renderOutcome, commitmentScopeLabel } from './commitments/presentation.ts';
 import { addIsoDays } from './domain/date.ts';
 import { resolveDateRange } from './analytics/spec.ts';
 import { renderPeriodControl } from './dashboard-range.ts';
+import { hasManualCondition } from './commitments/definitions.ts';
+import { recordManualConfirmation } from './daily-entry-ui.ts';
 
 export class CommitmentsView extends ReadingView {
   private generation=0;
@@ -14,6 +16,7 @@ export class CommitmentsView extends ReadingView {
   private cadence='all';
   private domain='all';
   private range='past-365-days';
+  private expanded=new Set<number>();
   constructor(leaf: WorkspaceLeaf, private plugin: CommandServices) { super(leaf, plugin); }
   getViewType(): string { return COMMITMENTS_VIEW_TYPE; }
   getDisplayText(): string { return 'Examined Human — Commitments'; }
@@ -51,10 +54,13 @@ export class CommitmentsView extends ReadingView {
           const card=list.createEl('details',{cls:'eh-portfolio-card'});
           const summary=card.createEl('summary');
           summary.createSpan({text:`${record.emoji??''} ${record.name}`.trim()});
-          summary.createSpan({cls:'eh-commitment-muted',text:`${record.lifecycle} · ${record.scopeNames.join(', ')}`});
+          summary.createSpan({cls:'eh-commitment-muted',text:`${record.lifecycle} · ${commitmentScopeLabel(record)}`});
           const open=record.outcomes.find(o=>o.state==='open');
-          if(open)renderOutcome(card,record,open,{compact:true});
-          card.addEventListener('toggle',()=>{if(card.open&&!card.dataset.loaded){card.dataset.loaded='yes';renderCommitmentDetails(card,record);}});
+          if(open)renderOutcome(card,record,open,{compact:true,manualDate:today,onManual:today>=record.start&&hasManualCondition(record.condition)?
+            ()=>recordManualConfirmation(this.plugin,today,record.id,record.name,undefined,undefined,record.condition):undefined});
+          const mountDetails=()=>{if(card.open&&!card.dataset.loaded){card.dataset.loaded='yes';renderCommitmentDetails(card,record,{app:this.app,services:this.plugin,today,from:range?.from??null,through:range?.to??today});}};
+          card.open=this.expanded.has(record.id);mountDetails();
+          card.addEventListener('toggle',()=>{if(card.open)this.expanded.add(record.id);else this.expanded.delete(record.id);mountDetails();});
         }
         if(!filtered.length)list.createDiv({text:'No commitments matching these filters.'});
       };

@@ -147,8 +147,8 @@ export class DashboardSidebarView extends ReadingView {
       for(const outcome of record.outcomes){
         if(block.upcoming&&outcome.start<=today||block.activeOnly&&(outcome.start>today||outcome.end<today))continue;
         count++;
-        renderOutcome(host,record,outcome,{compact:true,onManual:!block.upcoming&&outcome.state==='open'&&outcome.start<=today&&outcome.end>=today&&hasManualCondition(record.condition)?
-          ()=>{void recordManualConfirmation(this.plugin,today,record.id,record.name);}:undefined});
+        renderOutcome(host,record,outcome,{compact:true,manualDate:today,onManual:!block.upcoming&&outcome.state==='open'&&outcome.start<=today&&outcome.end>=today&&today>=record.start&&hasManualCondition(record.condition)?
+          ()=>recordManualConfirmation(this.plugin,today,record.id,record.name,undefined,undefined,record.condition):undefined});
       }
     }
     if(!count)host.createDiv({cls:'eh-navigation-muted',text:'No applicable commitments.'});

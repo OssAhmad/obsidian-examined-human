@@ -91,6 +91,25 @@ WHERE engagement_id = :engagement_id AND date BETWEEN :from AND :to;
 
 Column-role options name an SQL output column (use AS aliases for descriptive or duplicate column names). SQL row order determines categorical order. Missing numerical values remain NULL rather than becoming zero.
 
+### Optional presentation colors
+
+Use quoted six-digit hex colors (for example `"#22C55E"`) in YAML. No SQL or schema changes are needed. `color` is a default accent, `background` sets the card/table/chart background, and `text_color` overrides text and chart labels. `colors` maps a displayed status, category, series, card label or graph node ID/label to an accent. `color_column` optionally names a SQL output column containing a hex color per row; a NULL falls back to the mapping, then the default accent, then the renderer's palette. Table rows have a subtle colored background and leading accent, cards have a colored accent and value/status, and charts and graphs use the color for points, series or nodes. Commitment lists default to green Passed and red Failed if no override is provided. Existing blocks without these options otherwise keep their theme and palette.
+
+```eh-analysis
+render: commitments
+label: name
+status: status
+colors:
+  Passed: "#22C55E"
+  Failed: "#EF4444"
+background: "#202A36"
+---
+SELECT 'Example A' AS name, 'Passed' AS status
+UNION ALL SELECT 'Example B', 'Failed';
+```
+
+For tables, charts and hierarchy graphs, use `color_column: tint` with a SQL output alias `AS tint` to select the accent dynamically. Invalid or missing color columns and invalid hex values report an error rather than applying arbitrary CSS.
+
 | render | Data shape | Optional column roles |
 | --- | --- | --- |
 | table (default) | Any result; paginated | none |
@@ -104,7 +123,7 @@ Column-role options name an SQL output column (use AS aliases for descriptive or
 | tree | Stable unique node ID, nullable parent ID, label; no cycles/multiple parents | id, parent, label |
 | graph | Stable node ID, parent/edge source, label; multiple edges allowed | id, parent, label |
 
-If roles are omitted, chart x/y use the first two columns, heatmap value uses the third, tree/graph look for id and parent_id (name when present), metric uses the first column, progress defaults to first and second columns, and commitments defaults to first label and second status columns. A graph relationship is parent → id; ensure both endpoints appear among the selected IDs. For graphics, an expandable result table provides the original values. Set `title`, `height` (120–800 CSS px), `format: duration` (numeric minutes displayed as hh:mm), `format: number`, or `unit` as appropriate. No custom executable chart configuration.
+If roles are omitted, chart x/y use the first two columns, heatmap value uses the third, tree/graph look for id and parent_id (name when present), metric uses the first column unless a two-column textual label and numeric (or NULL) value form an unambiguous pair, progress defaults to first and second columns, and commitments defaults to first label and second status columns. A graph relationship is parent → id; ensure both endpoints appear among the selected IDs. For graphics, an expandable result table provides the original values. Set `title`, `height` (120–800 CSS px), `format: duration` (numeric minutes displayed as hh:mm), `format: number`, or `unit` as appropriate. No custom executable chart configuration.
 
 ```eh-analysis
 render: line

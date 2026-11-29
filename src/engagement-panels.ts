@@ -1,11 +1,11 @@
 import type { DashboardServices } from './plugin-services.ts';
 import { renderDismissibleWarning } from './dismissible-warning.ts';
 import { DASHBOARD_WARNING_KEYS } from './warning-preferences.ts';
-import { Modal, setTooltip, type App } from 'obsidian';
+import { Modal, type App } from 'obsidian';
 import { formatDashboardAmount, formatDashboardDate, humanizeDashboardCode } from './DashboardViewBase.ts';
 import { addIsoDays } from './domain/date.ts';
 import { colorForSession, formatMinutesAsClock } from './events.ts';
-import { buildEngagementHeatmap, engagementHeatmapStart } from './engagement-activity.ts';
+import { renderSharedHeatmap } from './heatmap/render.ts';
 import type {
   EngagementDashboardQueryResult, EngagementDashboardSummaryRecord, EngagementMilestoneRecord, EngagementRecentSessionRecord,
 } from './read-models/engagement.ts';
@@ -26,62 +26,19 @@ function signedAmount(amount: number, currency: string): string {
 }
 
 export function renderActivityHeatmap(
-  parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, colors: Record<string, string>, firstDayOfWeek=1,
+  app: App, parent: HTMLElement, report: EngagementDashboardQueryResult,
+  engagement: EngagementDashboardSummaryRecord, today: string, services: DashboardServices, recursive=false,
 ): void {
-  const { section, heading } = panel(parent, 'Activity heatmap');
-  const mode = heading.createEl('select', { attr: { 'aria-label': 'Heatmap time grouping' } });
-  mode.createEl('option', { value: 'day', text: 'Day' });
-  mode.createEl('option', { value: 'week', text: 'Week' });
-  const navigation = section.createDiv({ cls: 'eh-heatmap-navigation' });
-  const earlier = navigation.createEl('button', { text: 'Earlier' });
-  const caption = navigation.createSpan({ cls: 'eh-commitment-muted' });
-  const later = navigation.createEl('button', { text: 'Later' });
-  const scroller = section.createDiv({ cls: 'eh-engagement-heatmap-scroll' });
-  const details = section.createDiv({ cls: 'eh-commitment-muted', attr: { 'aria-live': 'polite' } });
-  const activity=report.heatmapActivity??report.dailyActivity;
-  const first = engagementHeatmapStart(null,activity[0]?.date??engagement.firstSessionDate, report.endDate);
-  const paged = first < addIsoDays(report.endDate, -729);
-  const chart = section.createDiv({ cls: 'eh-commitment-muted', text: 'Color intensity is relative to this engagement.' });
-  chart.hidden = !activity.length;
-  let end = report.endDate;
-  let start = first;
-  const draw = () => {
-    start = paged && addIsoDays(end, -384) > first ? addIsoDays(end, -384) : first;
-    earlier.hidden = later.hidden = !paged;
-    earlier.disabled = start === first;
-    later.disabled = end === report.endDate;
-    caption.setText(`${formatDashboardDate(start)} – ${formatDashboardDate(end)}`);
-    scroller.empty();
-    details.setText('Select a square to see logged time.');
-    const weekly = mode.value === 'week';
-    const grid = scroller.createDiv({ cls: `eh-engagement-heatmap${weekly ? ' is-weekly' : ''}` });
-    grid.style.setProperty('--eh-engagement-color', engagement.color??colorForSession({ sessionType: '', engagementType: engagement.type }, colors));
-    const cells = buildEngagementHeatmap(activity, start, end, weekly,firstDayOfWeek);
-    const active = cells.map(cell => cell.minutes).filter(minutes => minutes > 0).sort((a, b) => a - b);
-    const scale = active[Math.ceil(active.length * 0.95) - 1] ?? 1;
-    if (!weekly) {
-      const padding = (new Date(`${start}T00:00:00Z`).getUTCDay() - firstDayOfWeek + 7) % 7;
-      for (let i = 0; i < padding; i++) grid.createSpan();
-    }
-    for (const cell of cells) {
-      const dates = weekly ? `${formatDashboardDate(cell.start)} – ${formatDashboardDate(cell.end)}` : formatDashboardDate(cell.date);
-      const label = `${dates} · ${formatMinutesAsClock(cell.minutes)} logged`;
-      const square = grid.createEl('button', { cls: 'eh-engagement-heatmap-cell', attr: { 'aria-label': label } });
-      if((!report.startDate||cell.end>=report.startDate)&&cell.start<=report.endDate)square.addClass('is-selected-period');
-      const intensity = cell.minutes > 0 ? Math.max(8, 100 * Math.min(1, (cell.minutes / scale) ** 1.65)) : 0;
-      square.style.setProperty('--eh-heatmap-intensity', `${intensity}%`);
-      setTooltip(square, label);
-      square.addEventListener('click', () => details.setText(label));
-    }
-  };
-  earlier.addEventListener('click', () => { end = addIsoDays(start, -1); draw(); });
-  later.addEventListener('click', () => {
-    const next = addIsoDays(end, 385);
-    end = next > report.endDate ? report.endDate : next;
-    draw();
+  const { section } = panel(parent, 'Activity heatmap');
+  const settings=services.settings;
+  renderSharedHeatmap(section,{
+    app,key:'engagement:'+engagement.id,today,from:report.startDate??engagement.startDate??engagement.firstSessionDate,through:report.endDate,
+    firstDay:settings.firstDayOfWeek,birthday:settings.birthday,
+    color:engagement.color??colorForSession({sessionType:'',engagementType:engagement.type},settings.sessionColors),
+    markers:{start:engagement.startDate,target:engagement.targetDate,complete:engagement.completionDate},
+    load:range=>services.database.engagementHeatmap(settings.databasePath,engagement.id,recursive,range,settings.firstDayOfWeek),
   });
-  mode.addEventListener('change', draw);
-  draw();
+  section.createDiv({cls:'eh-commitment-muted',text:'Color intensity is relative to this engagement. Blue: today; white: selected period; green: start/target; red: completed.'});
 }
 
 class MilestoneDetails extends Modal {
@@ -114,6 +71,7 @@ class MilestoneDetails extends Modal {
 
 export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: EngagementDashboardQueryResult): void {
   const { section } = panel(parent, 'Milestones');
+  section.addClass('eh-milestone-panel');
   const groups = new Map<string, EngagementMilestoneRecord[]>();
   const undated: EngagementMilestoneRecord[] = [];
   for (const milestone of [...report.milestones].reverse()) {
@@ -125,7 +83,7 @@ export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: E
     groups.set(date, group);
   }
   const tag = (node: HTMLElement, milestone: EngagementMilestoneRecord) => {
-    const button = node.createEl('button', { text: milestone.name, cls: 'eh-milestone-tag' });
+    const button = node.createEl('button', { text: milestone.name, cls: 'eh-milestone-tag eh-text-control' });
     button.addEventListener('click', () => new MilestoneDetails(app, milestone).open());
   };
   if (groups.size) {
@@ -142,11 +100,12 @@ export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: E
       gap(previous, date);
       const node = track.createDiv({ cls: 'eh-milestone-node' });
       node.createEl('button', {
-        cls: 'eh-milestone-connector',
+        cls: 'eh-milestone-connector eh-text-control',
         attr: { 'aria-label': `Open ${milestones[0].name}` },
       }).addEventListener('click', () => new MilestoneDetails(app, milestones[0]).open());
-      node.createDiv({ cls: 'eh-milestone-date', text: formatDashboardDate(date) });
-      for (const milestone of milestones) tag(node, milestone);
+      const callout=node.createDiv({cls:'eh-milestone-callout'});
+      callout.createDiv({ cls: 'eh-milestone-date', text: formatDashboardDate(date) });
+      for (const milestone of milestones) tag(callout, milestone);
       previous = date;
     }
     gap(previous, report.endDate);
@@ -273,7 +232,7 @@ export function renderAppointments(parent: HTMLElement, report: EngagementDashbo
 }
 
 export function renderEngagementReport(app: App, parent: HTMLElement, report: EngagementDashboardQueryResult,
-  engagement: EngagementDashboardSummaryRecord, today: string, services: DashboardServices): void {
+  engagement: EngagementDashboardSummaryRecord, today: string, services: DashboardServices, recursive=false): void {
   const intro = parent.createEl('section', { cls: 'examined-human-engagement-intro examined-human-engagement-panel' });
   const title = intro.createDiv({ cls: 'examined-human-engagement-section-heading' });
   title.createEl('h3', { text: (engagement.emoji?engagement.emoji+' ':'')+engagement.name });
@@ -291,7 +250,7 @@ export function renderEngagementReport(app: App, parent: HTMLElement, report: En
     item.createEl('strong', { text: formatDashboardDate(date) });
   }
   if (engagement.notes) intro.createDiv({ cls: 'examined-human-engagement-notes', text: engagement.notes });
-  renderActivityHeatmap(parent, report, engagement, services.settings.sessionColors,services.settings.firstDayOfWeek);
+  renderActivityHeatmap(app,parent,report,engagement,today,services,recursive);
   renderMilestoneTimeline(app, parent, report);
   if (report.unassignedTransactionCount) {
     renderDismissibleWarning(parent, services, DASHBOARD_WARNING_KEYS.engagementUnresolvedTransactions,
@@ -300,5 +259,5 @@ export function renderEngagementReport(app: App, parent: HTMLElement, report: En
   }
   renderTransactions(parent, report);
   renderSessions(parent, report.sessions);
-  void today;
+
 }

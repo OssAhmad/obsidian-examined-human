@@ -14,6 +14,24 @@ export function numeric(value: AnalysisValue, role: string): number | null {
   return value;
 }
 
+/** An obvious label + metric pair should not render the label as the value.
+ * Explicit column roles always win; ambiguous results keep the old first
+ * column behavior instead of guessing what a power user meant. */
+export function metricColumns(result:AnalysisResult,spec:Pick<AnalysisSpec,'label'|'value'>):{label:number|null;value:number}{
+  const isText=(i:number)=>result.rows.some(row=>typeof row[i]==='string')&&result.rows.every(row=>row[i]==null||typeof row[i]==='string');
+  const isNumber=(i:number)=>result.rows.every(row=>row[i]==null||typeof row[i]==='number');
+  if(spec.label!==undefined){
+    const label=columnIndex(result,spec.label,0,'label');
+    if(spec.value!==undefined)return {label,value:columnIndex(result,spec.value,0,'value')};
+    const others=result.columns.map((_,i)=>i).filter(i=>i!==label);
+    const numeric=others.filter(isNumber);
+    return {label,value:columnIndex(result,undefined,numeric.length===1?numeric[0]:others[0]??result.columns.length,'value')};
+  }
+  const value=spec.value!==undefined?columnIndex(result,spec.value,0,'value'):
+    result.columns.length===2&&isText(0)&&isNumber(1)?1:columnIndex(result,undefined,0,'value');
+  return {label:result.columns.length===2&&value===1&&isText(0)?0:null,value};
+}
+
 export function categoricalData(result: AnalysisResult, spec: AnalysisSpec) {
   const x = columnIndex(result, spec.x, 0, 'x');
   const y = columnIndex(result, spec.y, 1, 'y');

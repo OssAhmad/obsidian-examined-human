@@ -55,7 +55,7 @@ class DailyImportConfirmationModal extends Modal {
       valuationLabel: this.options.valuationLabel,
       entryActions:edit?{
         open:(section,options)=>{this.finish(false);edit.open(section,options);},
-        manual:(id,name)=>{this.finish(false);edit.manual(id,name);},
+        manual:(id,name,condition)=>{this.finish(false);return edit.manual(id,name,condition);},
         create:()=>{this.finish(false);edit.create();},
       }:undefined,
       onResolveReference: this.options.onResolveReference

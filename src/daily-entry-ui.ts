@@ -6,14 +6,17 @@ import { parseSessionRowFields } from './forms/session-row.ts';
 import type { CommandCatalog } from './read-models/command-catalog.ts';
 import { splitQuotedFields } from './forms/command-fields.ts';
 import { parseExerciseSets } from './logger/daily-note.ts';
+import type { Condition } from './commitments/conditions.ts';
+import { manualTimeAllowed, matchingConfirmationRows } from './commitments/manual-interaction.ts';
 
-type EntryServices=Pick<FormWorkflowServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'discoverFormsWithNotice'>;
+type EntryServices=Pick<FormWorkflowServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'refreshDraftViews'|'discoverFormsWithNotice'>;
+type ManualServices=Pick<EntryServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'refreshDraftViews'>;
 type Choice={name:string;aliases?:string[];unit?:string|null};
 interface Field {label:string;choices?:Choice[];placeholder?:string;value?:string}
-interface EditorOptions {ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void}
+interface EditorOptions {ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
 interface Target{file:TFile;text:string}
 const clock=(n:number)=>formatMinutesAsClock(Math.min(1439,Math.max(0,Math.round(n))));
-async function targetFor(plugin:EntryServices,date:string,preferredPath?:string):Promise<Target>{
+async function targetFor(plugin:Pick<ManualServices,'app'|'knownForms'>,date:string,preferredPath?:string):Promise<Target>{
   const candidates=plugin.knownForms().filter(form=>form.kind==='daily'&&form.date===date);
   const paths=new Set(candidates.map(c=>c.filePath));if(preferredPath)paths.add(preferredPath);
   if(paths.size!==1)throw new Error(paths.size?'Multiple Daily Forms declare this date. Resolve the duplicates first.':'Create a Daily Form for this date first.');
@@ -146,7 +149,7 @@ function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputE
   return input;
 }
 class DailyRowModal extends Modal {
-  constructor(app:App,private plugin:EntryServices,private date:string,private target:Target,private section:DailyEditSection,
+  constructor(app:App,private plugin:ManualServices,private date:string,private target:Target,private section:DailyEditSection,
     private fields:Field[],private options:EditorOptions,private row?:StagedDailyRow,private chooseRows?:StagedDailyRow[]){super(app);}
   onOpen():void {
     this.contentEl.createEl('h2',{text:(this.row?'Edit ':'Add ')+this.section+' · '+this.date});
@@ -166,12 +169,18 @@ class DailyRowModal extends Modal {
       if(exercise&&i===1){sets=exerciseSetField(box,initial[i]??'');return undefined;}
       return suggestionField(box,field,initial[i]??'');
     });
-    const rawLabel=this.contentEl.createEl('label',{text:'Edit raw Markdown row instead'});
+    const rawLabel=this.contentEl.createEl('label',{cls:'eh-entry-raw-toggle'});
     const rawToggle=rawLabel.createEl('input',{type:'checkbox'});
-    const rawInput=this.contentEl.createEl('textarea',{value:this.row?.text.trim()??'',attr:{'aria-label':'Raw row'}});
+    rawLabel.createSpan({text:'Edit raw Markdown row instead'});
+    const rawInput=this.contentEl.createEl('textarea',{cls:'eh-entry-raw-editor',value:this.row?.text.trim()??'',attr:{'aria-label':'Raw row'}});
     rawToggle.checked=!!this.row&&(raw?.length!==this.fields.length||sets?.valid===false);
     rawInput.hidden=!rawToggle.checked;box.hidden=rawToggle.checked;
-    rawToggle.addEventListener('change',()=>{rawInput.hidden=!rawToggle.checked;box.hidden=rawToggle.checked;});
+    rawToggle.addEventListener('change',()=>{
+      if(rawToggle.checked&&!rawInput.value.trim()){
+        try{rawInput.value=serialize(this.section,inputs.map((input,index)=>input?.value.trim()??(index===1?sets?.read()??'':'')));}catch{/* Incomplete draft can be typed in raw mode. */}
+      }
+      rawInput.hidden=!rawToggle.checked;box.hidden=rawToggle.checked;
+    });
     const error=this.contentEl.createDiv({cls:'eh-inline-status'});
     const actions=this.contentEl.createDiv({cls:'modal-button-container'});
     const save=actions.createEl('button',{text:'Stage',cls:'mod-cta'});
@@ -181,7 +190,9 @@ class DailyRowModal extends Modal {
         await this.plugin.logger.stageDailyRow({databasePath:this.plugin.settings.databasePath,filePath:this.target.file.path,noteDate:this.date,
           sourceText:this.target.text,edit:{section:this.section,row:this.row,line}});
         this.close();new Notice(line===null?'Staged row removed':'Saved to '+this.target.file.name);
-        await this.plugin.refreshViews();await this.options.onSaved?.();
+        if(this.section==='Commitments')await this.plugin.refreshDraftViews({date:this.date,sourcePath:this.target.file.path,commitmentId:this.options.commitmentId});
+        else await this.plugin.refreshViews();
+        await this.options.onSaved?.();
       }catch(e){error.setText(String(e));save.disabled=false;}
     };
     save.addEventListener('click',()=>{try{void run(rawToggle.checked?rawInput.value:serialize(this.section,inputs.map((input,index)=>input?.value.trim()??(index===1?sets?.read()??'':''))));}catch(e){error.setText(String(e));}});
@@ -216,32 +227,40 @@ export async function openDailyEntryEditor(plugin:EntryServices,date:string,sect
     new DailyRowModal(plugin.app,plugin,date,target,section,fields,options,row,chooseRows).open();
   }catch(error){new Notice(String(error),8000);}
 }
-export function makeDailyEntryActions(plugin:EntryServices,date:string,preferredPath?:string,onSaved?:()=>Promise<void>|void,expectedSource?:string){
+export function makeDailyEntryActions(plugin:EntryServices,date:string,preferredPath?:string,onSaved?:()=>Promise<void>|void,expectedSource?:string,onManualSaved=onSaved){
   return {
     open:(section:DailyEditSection,options:EditorOptions={})=>{void openDailyEntryEditor(plugin,date,section,{...options,preferredPath,onSaved,expectedSource});},
     create:()=>{void createDailyForm(plugin,date).catch(e=>new Notice(String(e),8000));},
-    manual:(id:number,name:string)=>{void recordManualConfirmation(plugin,date,id,name,preferredPath,onSaved);},
+    manual:(id:number,name:string,condition?:Condition)=>recordManualConfirmation(plugin,date,id,name,preferredPath,onManualSaved,condition),
   };
 }
 export type DailyEntryActions=ReturnType<typeof makeDailyEntryActions>;
-export async function recordManualConfirmation(plugin:EntryServices|DashboardNavigationServices,date:string,id:number,name:string,preferredPath?:string,onSaved?:()=>Promise<void>|void):Promise<void>{
+const manualActions=new WeakMap<object,Promise<void>>();
+export async function recordManualConfirmation(plugin:ManualServices|DashboardNavigationServices,date:string,id:number,name:string,preferredPath?:string,onSaved?:()=>Promise<void>|void,condition?:Condition):Promise<void>{
+  const prior=manualActions.get(plugin)??Promise.resolve();
+  const next=prior.then(()=>performManualConfirmation(plugin,date,id,name,preferredPath,onSaved,condition));
+  manualActions.set(plugin,next);
+  try{await next;}finally{if(manualActions.get(plugin)===next)manualActions.delete(plugin);}
+}
+async function performManualConfirmation(plugin:ManualServices|DashboardNavigationServices,date:string,id:number,name:string,preferredPath?:string,onSaved?:()=>Promise<void>|void,condition?:Condition):Promise<void>{
   try{
     const target=await targetFor(plugin,date,preferredPath);
     const rows=stagedDailyRows(target.text,date,'Commitments');
-    const matching=rows.filter(row=>{
-      try{
-        const first=splitQuotedFields(row.text,'|')[0]?.trim().replace(/^"|"$/g,'');
-        return first==='#'+id||first?.toLowerCase()===name.toLowerCase();
-      }catch{return false;}
-    });
-    if(date!==moment().format('YYYY-MM-DD')||matching.length){
-      const fields:Field[]=[{label:'Commitment',value:'#'+id},{label:'Confirmation time (HH:mm)',value:''}];
-      new DailyRowModal(plugin.app,plugin,date,target,'Commitments',fields,{onSaved},matching.length===1?matching[0]:undefined,matching.length>1?matching:undefined).open();return;
+    const matching=matchingConfirmationRows(rows,id,name);
+    const today=moment().format('YYYY-MM-DD'),time=moment().format('HH:mm');
+    if(date===today&&matching.length===1){
+      await plugin.logger.stageDailyRow({databasePath:plugin.settings.databasePath,filePath:target.file.path,noteDate:date,sourceText:target.text,
+        edit:{section:'Commitments',row:matching[0],line:null}});
+      await plugin.refreshDraftViews({date,sourcePath:target.file.path,commitmentId:id});await onSaved?.();return;
     }
-    const time=moment().format('HH:mm');
+    if(date!==today||matching.length>1||condition&&!manualTimeAllowed(condition,time)){
+      const fields:Field[]=[{label:'Commitment',value:'#'+id},{label:'Confirmation time (HH:mm)',value:''}];
+      if(date===today&&!matching.length)new Notice('Enter the actual confirmation time. The rule will determine whether it passes.');
+      new DailyRowModal(plugin.app,plugin,date,target,'Commitments',fields,{onSaved,commitmentId:id},matching.length===1?matching[0]:undefined,matching.length>1?matching:undefined).open();return;
+    }
     await plugin.logger.stageDailyRow({databasePath:plugin.settings.databasePath,filePath:target.file.path,noteDate:date,sourceText:target.text,
       edit:{section:'Commitments',line:'#'+id+' | '+time}});
-    await plugin.refreshViews();new Notice('Confirmation staged in '+target.file.name);
+    await plugin.refreshDraftViews({date,sourcePath:target.file.path,commitmentId:id});
     await onSaved?.();
   }catch(e){new Notice(String(e),8000);}
 }

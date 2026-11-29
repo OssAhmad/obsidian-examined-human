@@ -9,6 +9,8 @@ import { renderEngagementReport } from './engagement-panels.ts';
 import type { CommandServices } from './plugin-services.ts';
 import type { EngagementDashboardQueryResult, EngagementDashboardSummaryRecord } from './read-models/engagement.ts';
 import { ReadingView } from './refresh/reading-view.ts';
+import { hasManualCondition } from './commitments/definitions.ts';
+import { recordManualConfirmation } from './daily-entry-ui.ts';
 
 export const EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE = 'examined-human-engagement-dashboard';
 
@@ -17,6 +19,7 @@ export class EngagementDashboardView extends ReadingView {
   private selectedId: number | null = null;
   private range='past-30-days';
   private recursive=true;
+  private expandedCommitments=new Set<number>();
   private generation = 0;
   private panel: HTMLElement | null = null;
   private search: HTMLInputElement | null = null;
@@ -78,7 +81,7 @@ export class EngagementDashboardView extends ReadingView {
       try{
         const records=await loadCommitmentPortfolio(this.app,this.plugin,start??addIsoDays(today,-3650),end,today,true);
         if(generation!==this.generation){replacement.remove();return;}
-        this.renderContextualCommitments(replacement,records,engagement);
+        this.renderContextualCommitments(replacement,records,engagement,today,start,end);
       }catch(error){replacement.createDiv({cls:'eh-commitment-muted',text:'Commitments unavailable: '+String(error)});}
     }
     else replacement.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No engagements found.' });
@@ -162,14 +165,14 @@ export class EngagementDashboardView extends ReadingView {
       ancestors.unshift(p);visited.add(p.id);current=p;
     }
     const navigate=(el:HTMLElement,e:EngagementDashboardSummaryRecord)=>{
-      const button=el.createEl('button',{text:[e.emoji,e.name].filter(Boolean).join(' ')});
+      const button=el.createEl('button',{cls:'eh-text-control eh-hierarchy-link',text:[e.emoji,e.name].filter(Boolean).join(' ')});
       if(e.color)button.style.setProperty('color',e.color);
       button.addEventListener('click',()=>{this.selectedId=e.id;void this.refreshContent();});
     };
     const trail=panel.createDiv({cls:'eh-hierarchy-trail'});
     for(const ancestor of ancestors){navigate(trail,ancestor);trail.createSpan({text:'›'});}
     trail.createEl('strong',{text:[selected.emoji,selected.name].filter(Boolean).join(' ')});
-    if(selected.linkedNotePath)panel.createEl('button',{text:'Open linked workspace note'}).addEventListener('click',()=>{
+    if(selected.linkedNotePath)panel.createEl('button',{cls:'eh-text-control eh-hierarchy-link',text:'Open linked workspace note'}).addEventListener('click',()=>{
       void this.app.workspace.openLinkText(selected.linkedNotePath!,'',false);
     });
     const children=(node:EngagementDashboardSummaryRecord,host:HTMLElement,seen:Set<number>,depth:number)=>{
@@ -182,7 +185,7 @@ export class EngagementDashboardView extends ReadingView {
     };
     children(selected,panel,new Set([selected.id]),0);
   }
-  private renderContextualCommitments(parent:HTMLElement,records:CommitmentRecord[],selected:EngagementDashboardSummaryRecord):void{
+  private renderContextualCommitments(parent:HTMLElement,records:CommitmentRecord[],selected:EngagementDashboardSummaryRecord,today:string,from:string|null,through:string):void{
     const scope=new Set([selected.id]);
     if(this.recursive){let changed=true;while(changed){changed=false;for(const e of this.engagements)if(e.parentId!=null&&scope.has(e.parentId)&&!scope.has(e.id)){scope.add(e.id);changed=true;}}}
     const relevant=records.filter(record=>record.scopeIds.some(id=>scope.has(id)));
@@ -192,11 +195,14 @@ export class EngagementDashboardView extends ReadingView {
     for(const record of relevant){
       const details=panel.createEl('details',{cls:'eh-portfolio-card'});
       details.createEl('summary',{text:record.name+' · '+record.lifecycle});
-      const ongoing=record.outcomes.find(o=>o.state==='open');if(ongoing)renderOutcome(details,record,ongoing);
-      details.addEventListener('toggle',()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='yes';renderCommitmentDetails(details,record);}});
+      const ongoing=record.outcomes.find(o=>o.state==='open');if(ongoing)renderOutcome(details,record,ongoing,{manualDate:today,onManual:today>=record.start&&hasManualCondition(record.condition)?
+        ()=>recordManualConfirmation(this.plugin,today,record.id,record.name,undefined,undefined,record.condition):undefined});
+      const mountDetails=()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='yes';renderCommitmentDetails(details,record,{app:this.app,services:this.plugin,today,from,through});}};
+      details.open=this.expandedCommitments.has(record.id);mountDetails();
+      details.addEventListener('toggle',()=>{if(details.open)this.expandedCommitments.add(record.id);else this.expandedCommitments.delete(record.id);mountDetails();});
     }
   }
   private renderReport(parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, today: string): void {
-    renderEngagementReport(this.app, parent, report, engagement, today, this.plugin);
+    renderEngagementReport(this.app, parent, report, engagement, today, this.plugin,this.recursive);
   }
 }
