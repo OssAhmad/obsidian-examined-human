@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import '../../test-support/plugin-module-hooks.mjs';
+import { TestElement } from '../../test-support/obsidian-dom.mjs';
 import { createSchemaV1Database } from '../../test-support/database.mjs';
 import { buildDailyForm, buildEhForm } from '../../test-support/forms.mjs';
 import { querySessions } from '../examined-human-query.ts';
 import { inspectDailyNote, reviewDailyNote, writeHistoricalDailyNote } from '../logger/daily-note.ts';
 import { inspectWeeklyPlan } from '../logger/legacy/weekly.ts';
 import { queryWeeklyReview } from './weekly-review.ts';
+const { createSessionElement } = await import('../calendar/session-element.ts');
 
 const date = '2026-11-14';
 const today = '2026-11-15';
@@ -126,4 +129,38 @@ test('today prefers forgiving Daily rows over stale estimates and retired Weekly
     assert.deepEqual(result.events.map(row => [row.startMinutes, row.planningSource]),
       [[540, 'daily-note']]);
   } finally { db.close(); }
+});
+
+test('future planned sessions preserve notes and surface them on Calendar cards and tooltips', () => {
+  const db = fixture();
+  const prevCreateEl = globalThis.createEl;
+  const prevCreateSpan = globalThis.createSpan;
+  globalThis.createEl = (tag, options) => new TestElement(tag, options);
+  globalThis.createSpan = (options) => new TestElement('span', options);
+  try {
+    const future = '2026-11-20';
+    const noteText = 'Bring formula sheet and solve exercises 1-5';
+    const futureForm = buildDailyForm({
+      date: future,
+      sections: [{ name: 'Sessions', entries: true, lines: [`09:00-10:00 | Math | ${noteText}`] }],
+    });
+    const result = querySessions(db, future, future, today, true, new Map([[future, futureForm]]));
+    assert.equal(result.events.length, 1);
+    const [plannedEvent] = result.events;
+    assert.equal(plannedEvent.sourceKind, 'planned');
+    assert.equal(plannedEvent.notes, noteText);
+
+    const tallCard = createSessionElement({}, plannedEvent, 0, 1, { startMinutes: 540, durationMinutes: 60, stacked: false }, 1.15, {});
+    assert.match(tallCard.title, /Notes: Bring formula sheet and solve exercises 1-5/);
+    assert.match(tallCard.attributes['aria-label'], /notes: Bring formula sheet and solve exercises 1-5/);
+    assert.equal(tallCard.all().some(el => el.className.includes('examined-human-event-note') && el.textContent === noteText), true);
+
+    const shortCard = createSessionElement({}, plannedEvent, 0, 1, { startMinutes: 540, durationMinutes: 20, stacked: false }, 1.15, {});
+    assert.match(shortCard.title, /Notes: Bring formula sheet and solve exercises 1-5/);
+    assert.equal(shortCard.all().some(el => el.className.includes('examined-human-event-note-badge')), true);
+  } finally {
+    globalThis.createEl = prevCreateEl;
+    globalThis.createSpan = prevCreateSpan;
+    db.close();
+  }
 });

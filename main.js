@@ -9256,11 +9256,11 @@ var MedicalDashboardView = class extends ReadingView {
 
 // src/ui/ReleaseNotesModal.ts
 var import_obsidian4 = require("obsidian");
-var RELEASE_NOTES_ID = "0.9.9-native-preview";
+var RELEASE_NOTES_ID = "0.9.9";
 var RELEASE_NOTES = [
-  "This is the 0.9.9 native UI preview. Weekly Assessment and active Weekly/Budget Form imports are retired. Your historical plans, notes and database tables are retained; use Commitments and read-only inline analytics instead.",
-  "Commitments now have a portfolio, foldable default sidebar agenda, provisional progress and stored closing-date outcomes. Annual anniversaries are distinct from annual aggregate targets.",
-  "The Calendar can display valid draft sessions and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.",
+  "Examined Human 0.9.9 retires Weekly Assessment and active Weekly/Budget Form imports. Your historical plans, notes and database tables are retained; use Commitments and read-only inline analytics instead.",
+  "Commitments now have a portfolio, foldable default sidebar agenda, provisional progress (with red crosses for unfulfilled non-manual rules, ticks when satisfied, and open/filled circles for checkable commitments), and stored closing-date outcomes. Annual anniversaries are distinct from annual aggregate targets.",
+  "The Calendar can display valid draft sessions (including future planned-session notes/instructions on cards, tooltips, and day logs) and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.",
   "Edit unimported daily sessions, foods, transactions, exercise details and health entries through the shared Daily assessment staging controls. These write reviewable Markdown only; historical imports still need explicit confirmation.",
   "Finance and Nutrition show general recorded facts rather than prescribed budget and diet workflows. The Medical Dashboard adds a common period selector and recorded observation counts.",
   "Use Settings to configure projection hours, the first weekday, or advanced YAML sidebar sections. Update the database to schema v1 only through the reviewed, backup-protected Settings action.",
@@ -16179,7 +16179,7 @@ function queryCommitmentPortfolio(db, from2, through, today, pending = /* @__PUR
             }
           }
         }
-        return { ...item, value, passed: p2.kind === "manual" ? value > 0 : p2.compare === ">=" || p2.compare === ">" ? compareValue(value, p2.compare, p2.target) : item.passed && compareValue(value, p2.compare, p2.target) };
+        return { ...item, value, passed: p2.kind === "manual" ? value > 0 : compareValue(value, p2.compare, p2.target) };
       });
       let i = 0;
       const walk = (node) => {
@@ -16749,9 +16749,10 @@ function visualEnd(positions3, event3) {
 // src/calendar/SessionDetailsModal.ts
 var import_obsidian5 = require("obsidian");
 var SessionDetailsModal = class extends import_obsidian5.Modal {
-  constructor(app, event3) {
+  constructor(app, event3, onOpenDailyLog) {
     super(app);
     this.event = event3;
+    this.onOpenDailyLog = onOpenDailyLog;
   }
   onOpen() {
     var _a;
@@ -16778,7 +16779,7 @@ var SessionDetailsModal = class extends import_obsidian5.Modal {
       `${formatTimeOfDay(this.event.startMinutes)}\u2013${formatTimeOfDay(this.event.endMinutes)}${timeSuffix}`
     );
     this.addDetail(details, "Duration", formatMinutesAsClock(this.event.durationMinutes));
-    this.addDetail(details, "Session type", this.event.sessionType);
+    this.addDetail(details, "Session type", this.event.sessionType || "\u2014");
     this.addDetail(details, "Engagement", this.event.engagementName);
     this.addDetail(details, "Engagement type", this.event.engagementType || "\u2014");
     let source = "Imported Examined Human data";
@@ -16792,8 +16793,16 @@ var SessionDetailsModal = class extends import_obsidian5.Modal {
     if (this.event.milestoneDetails && this.event.milestoneDetails.length > 0) {
       this.renderMilestoneDetails(contentEl);
     }
-    contentEl.createEl("h3", { text: "Notes" });
+    contentEl.createEl("h3", { text: this.event.sourceKind === "planned" ? "Planned notes & instructions" : "Notes" });
     contentEl.createDiv({ cls: "examined-human-session-notes", text: ((_a = this.event.notes) == null ? void 0 : _a.trim()) || "No notes recorded." });
+    if (this.event.sourceKind === "planned" && this.event.planningSource === "daily-note" && this.onOpenDailyLog) {
+      const actions = contentEl.createDiv({ cls: "examined-human-daily-log-actions" });
+      actions.createEl("button", { text: "Edit in day log", cls: "mod-cta" }).addEventListener("click", () => {
+        var _a2;
+        this.close();
+        void Promise.resolve((_a2 = this.onOpenDailyLog) == null ? void 0 : _a2.call(this));
+      });
+    }
   }
   onClose() {
     this.contentEl.empty();
@@ -16897,12 +16906,14 @@ var SessionDetailsModal = class extends import_obsidian5.Modal {
 
 // src/calendar/session-element.ts
 function createSessionElement(app, event3, overlapColumn, overlapCount, vertical, pxPerMinute, sessionColors, onSelect) {
-  var _a, _b, _c;
+  var _a, _b, _c, _d, _e;
+  const noteText = (_b = (_a = event3.notes) == null ? void 0 : _a.trim()) != null ? _b : "";
   const element3 = createEl("button");
   element3.className = [
     "examined-human-event",
     event3.dataWarning ? "examined-human-event--warning" : "",
     event3.planningSource === "commitment" ? "examined-human-event--projection" : "",
+    noteText ? "examined-human-event--has-notes" : "",
     vertical.stacked ? "examined-human-event--stacked" : ""
   ].filter(Boolean).join(" ");
   element3.type = "button";
@@ -16917,11 +16928,11 @@ function createSessionElement(app, event3, overlapColumn, overlapCount, vertical
   const plannedSourceLabel = event3.planningSource === "commitment" ? "virtual commitment projection" : event3.pendingReview ? "unimported Daily Form session" : "planned journal session";
   const sourceLabel = event3.sourceKind === "planned" ? `, ${plannedSourceLabel}` : "";
   const estimatedLabel = event3.timeEstimated ? ", estimated time" : "";
-  const milestoneCount = (_b = (_a = event3.milestoneDetails) == null ? void 0 : _a.length) != null ? _b : 0;
+  const milestoneCount = (_d = (_c = event3.milestoneDetails) == null ? void 0 : _c.length) != null ? _d : 0;
   const milestoneLabel = milestoneCount > 0 ? `, ${milestoneCount} milestone${milestoneCount === 1 ? "" : "s"} achieved` : "";
   element3.setAttribute(
     "aria-label",
-    [event3.title, event3.sessionType, formatMinutesAsClock(event3.durationMinutes)].filter(Boolean).join(", ") + sourceLabel + estimatedLabel + milestoneLabel
+    [event3.title, event3.sessionType, formatMinutesAsClock(event3.durationMinutes)].filter(Boolean).join(", ") + sourceLabel + estimatedLabel + milestoneLabel + (noteText ? `, notes: ${noteText}` : "")
   );
   const tooltipLines = [
     event3.title,
@@ -16932,21 +16943,33 @@ function createSessionElement(app, event3, overlapColumn, overlapCount, vertical
     tooltipLines.push(event3.planningSource === "commitment" ? "Source: virtual commitment projection (not a session)" : event3.pendingReview ? "Source: unimported Daily Form" : "Source: planned journal note");
   }
   if (event3.timeEstimated) tooltipLines.push("Time is an estimated display slot.");
+  if (noteText) tooltipLines.push(`Notes: ${noteText}`);
   if (event3.dataWarning) tooltipLines.push(event3.dataWarning);
   if (milestoneCount > 0) {
     tooltipLines.push(`${milestoneCount} milestone${milestoneCount === 1 ? "" : "s"} achieved`);
   }
-  tooltipLines.push(...(_c = event3.planningWarnings) != null ? _c : []);
+  tooltipLines.push(...(_e = event3.planningWarnings) != null ? _e : []);
   element3.title = tooltipLines.join("\n");
   const title = createSpan();
   title.className = "examined-human-event-title";
   title.textContent = event3.dataWarning ? `\u26A0 ${event3.title}` : event3.title;
   element3.appendChild(title);
-  const duration2 = createSpan();
-  duration2.className = "examined-human-event-duration";
-  duration2.textContent = formatMinutesAsClock(event3.durationMinutes);
-  element3.appendChild(duration2);
   const renderedHeightPx = vertical.durationMinutes * pxPerMinute;
+  const showPlannedNotePreview = event3.sourceKind === "planned" && Boolean(noteText) && shouldShowSessionTypeFooter(renderedHeightPx, vertical.stacked);
+  const showCompactNoteBadge = event3.sourceKind === "planned" && Boolean(noteText) && !showPlannedNotePreview;
+  if (showCompactNoteBadge) {
+    const meta3 = element3.createSpan({ cls: "examined-human-event-meta" });
+    meta3.createSpan({ cls: "examined-human-event-note-badge", text: "\u{1F4DD}", attr: { "aria-hidden": "true" } });
+    meta3.createSpan({ cls: "examined-human-event-duration", text: formatMinutesAsClock(event3.durationMinutes) });
+  } else {
+    const duration2 = createSpan();
+    duration2.className = "examined-human-event-duration";
+    duration2.textContent = formatMinutesAsClock(event3.durationMinutes);
+    element3.appendChild(duration2);
+  }
+  if (showPlannedNotePreview) {
+    element3.createSpan({ cls: "examined-human-event-note", text: noteText });
+  }
   const footerText = sessionFooterText(event3);
   if (footerText && shouldShowSessionTypeFooter(renderedHeightPx, vertical.stacked)) {
     element3.createSpan({ cls: "examined-human-event-type", text: footerText });
@@ -17596,6 +17619,17 @@ function patchRenderedCommitments(root, records) {
   }
   return patched;
 }
+function outcomePresentation(record, value, manualDate, hasToggle = false) {
+  var _a, _b, _c, _d;
+  const passed = value.state === "passed" || value.state === "open" && Boolean((_a = value.progress) == null ? void 0 : _a.passed);
+  const checkable = hasToggle || record.condition != null && hasManualCondition(record.condition);
+  const checked = Boolean(manualDate && ((_c = (_b = value.progress) == null ? void 0 : _b.manualDates) == null ? void 0 : _c.includes(manualDate)));
+  const manualVerified = checked || Boolean((_d = value.progress) == null ? void 0 : _d.evidence.some((item) => item.predicate.kind === "manual" && item.passed));
+  if (passed) return { visualState: "passed", symbol: "\u2713", checked };
+  if (value.state === "upcoming") return { visualState: "upcoming", symbol: "\u25F7", checked };
+  if (value.state === "failed" || !checkable) return { visualState: "failed", symbol: "\u2715", checked };
+  return { visualState: "open", symbol: manualVerified ? "\u25C9" : "\u25CB", checked };
+}
 function renderOutcome(parent4, record, outcome, options2 = {}) {
   const row = parent4.createDiv({ cls: "eh-commitment-row" });
   const head = row.createDiv({ cls: "eh-check-heading" });
@@ -17619,17 +17653,14 @@ function renderOutcome(parent4, record, outcome, options2 = {}) {
     });
   }
   const update = (current, value) => {
-    var _a, _b, _c, _d, _e;
-    const passed = value.state === "passed" || value.state === "open" && ((_a = value.progress) == null ? void 0 : _a.passed);
-    const state = passed ? "passed" : value.state;
+    var _a, _b;
+    const { visualState, symbol, checked } = outcomePresentation(current, value, options2.manualDate, Boolean(options2.onManual));
     if (current.color) row.style.setProperty("--eh-commitment-color", current.color);
-    if (previousState !== state) {
+    if (previousState !== visualState) {
       if (previousState) row.removeClass("is-" + previousState);
-      row.addClass("is-" + state);
-      previousState = state;
+      row.addClass("is-" + visualState);
+      previousState = visualState;
     }
-    const checked = !!options2.manualDate && ((_c = (_b = value.progress) == null ? void 0 : _b.manualDates) == null ? void 0 : _c.includes(options2.manualDate));
-    const symbol = passed ? "\u2713" : state === "failed" ? "\u2715" : state === "upcoming" ? "\u25F7" : checked ? "\u25C9" : "\u25CB";
     if (symbol !== previousSymbol) {
       glyph.setText(symbol);
       if (previousSymbol) {
@@ -17642,12 +17673,12 @@ function renderOutcome(parent4, record, outcome, options2 = {}) {
     }
     if (options2.onManual) {
       glyph.setAttribute("aria-label", checked ? "Remove manual confirmation" : "Record manual confirmation");
-      glyph.setAttribute("aria-pressed", String(!!checked));
+      glyph.setAttribute("aria-pressed", String(checked));
     }
     title.setText(`${current.emoji ? current.emoji + " " : ""}${current.name}`);
     title.setAttribute("aria-label", current.name + " \xB7 " + current.scopeNames.join(", "));
     metadata.empty();
-    if ((_d = value.progress) == null ? void 0 : _d.draft) metadata.createSpan({ cls: "eh-commitment-muted", text: "Draft" });
+    if ((_a = value.progress) == null ? void 0 : _a.draft) metadata.createSpan({ cls: "eh-commitment-muted", text: "Draft" });
     if (value.state === "upcoming" || value.end !== value.start) metadata.createSpan({ cls: "eh-commitment-muted", text: value.end });
     evidenceHost.empty();
     for (const item of outcomeEvidence(value)) {
@@ -17663,7 +17694,7 @@ function renderOutcome(parent4, record, outcome, options2 = {}) {
         track.createDiv({ cls: "eh-commitment-progress-fill" }).style.width = `${Math.max(0, Math.min(100, item.value / p2.target * 100))}%`;
       }
     }
-    if ((_e = value.progress) == null ? void 0 : _e.warning) evidenceHost.createDiv({ cls: "eh-commitment-muted", text: value.progress.warning });
+    if ((_b = value.progress) == null ? void 0 : _b.warning) evidenceHost.createDiv({ cls: "eh-commitment-muted", text: value.progress.warning });
     if (value.state === "failed" && !value.recorded) evidenceHost.createDiv({ cls: "eh-commitment-muted", text: "Closing date not imported" });
   };
   outcomeHandles.set(row, { id: record.id, start: outcome.start, end: outcome.end, update });
@@ -17694,9 +17725,10 @@ function renderCommitmentDetails(parent4, record, context) {
     if (!history.open || history.children.length > 1) return;
     const list = history.createDiv({ cls: "eh-occurrence-history" });
     for (const outcome of [...record.outcomes].reverse()) {
-      const row = list.createDiv({ cls: "eh-occurrence-line is-" + outcome.state });
+      const { visualState, symbol } = outcomePresentation(record, outcome, context.today);
+      const row = list.createDiv({ cls: "eh-occurrence-line is-" + visualState });
       const dates = outcome.start === outcome.end ? formatDashboardDate(outcome.start) : `${formatDashboardDate(outcome.start)} \u2013 ${formatDashboardDate(outcome.end)}`;
-      row.createSpan({ text: `${outcome.state === "passed" ? "\u2713" : outcome.state === "failed" ? "\u2715" : "\u25CB"} ${dates}` });
+      row.createSpan({ text: `${symbol} ${dates}` });
       row.createSpan({ text: outcomeEvidence(outcome).map(displayEvidence).join(" \xB7 ") || (!outcome.recorded && outcome.state === "failed" ? "Closing date not imported" : outcome.state), cls: "eh-commitment-muted" });
     }
   });
@@ -17988,7 +18020,7 @@ function renderTimeline(app, container2, events, options2) {
       options2.sessionColors,
       edit ? (event3) => {
         var _a2;
-        const ordinal = Number((_a2 = /^inspection:(\d+)$/.exec(event3.id)) == null ? void 0 : _a2[1]);
+        const ordinal = Number((_a2 = /^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event3.id)) == null ? void 0 : _a2[1]);
         if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open("Sessions", { ordinal });
         else edit.open("Sessions", { choose: true });
       } : void 0
@@ -18256,10 +18288,12 @@ function renderDailyAssessmentReport(app, container2, report, options2) {
           row.createDiv({ text: `${p2.kind}: ${display(e.value)}${"target" in p2 ? " / " + display(p2.target) : ""}` });
         }
         const definition2 = (_d = report.commitmentRecords) == null ? void 0 : _d.find((record) => record.id === result.commitmentId);
-        if (edit && definition2 && report.date >= definition2.start && hasManualCondition(definition2.condition))
-          row.createEl("button", { cls: "eh-check-toggle eh-text-control", text: "\u25CB", attr: { "aria-label": "Record or edit manual confirmation" } }).addEventListener("click", () => {
+        if (edit && definition2 && report.date >= definition2.start && hasManualCondition(definition2.condition)) {
+          const manualDone = result.evidence.some((item) => item.predicate.kind === "manual" && item.passed);
+          row.createEl("button", { cls: "eh-check-toggle eh-text-control", text: result.passed ? "\u2713" : manualDone ? "\u25C9" : "\u25CB", attr: { "aria-label": "Record or edit manual confirmation" } }).addEventListener("click", () => {
             void edit.manual(definition2.id, definition2.name, definition2.condition);
           });
+        }
       }
     }
     for (const record of (_e = report.commitmentRecords) != null ? _e : []) for (const outcome of record.outcomes) {
@@ -23899,7 +23933,8 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
         positioned.columnCount,
         vertical,
         pxPerMinute,
-        sessionColors
+        sessionColors,
+        (event3) => new SessionDetailsModal(app, event3, () => openDailyLog(event3.date)).open()
       );
       column.appendChild(eventElement);
     }

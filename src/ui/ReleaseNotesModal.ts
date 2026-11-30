@@ -1,11 +1,11 @@
 import { App, Modal } from 'obsidian';
 
 // A versioned ID shows these notes once for this release.
-export const RELEASE_NOTES_ID = '0.9.9-native-preview';
+export const RELEASE_NOTES_ID = '0.9.9';
 export const RELEASE_NOTES = [
-  'This is the 0.9.9 native UI preview. Weekly Assessment and active Weekly/Budget Form imports are retired. Your historical plans, notes and database tables are retained; use Commitments and read-only inline analytics instead.',
-  'Commitments now have a portfolio, foldable default sidebar agenda, provisional progress and stored closing-date outcomes. Annual anniversaries are distinct from annual aggregate targets.',
-  'The Calendar can display valid draft sessions and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.',
+  'Examined Human 0.9.9 retires Weekly Assessment and active Weekly/Budget Form imports. Your historical plans, notes and database tables are retained; use Commitments and read-only inline analytics instead.',
+  'Commitments now have a portfolio, foldable default sidebar agenda, provisional progress (with red crosses for unfulfilled non-manual rules, ticks when satisfied, and open/filled circles for checkable commitments), and stored closing-date outcomes. Annual anniversaries are distinct from annual aggregate targets.',
+  'The Calendar can display valid draft sessions (including future planned-session notes/instructions on cards, tooltips, and day logs) and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.',
   'Edit unimported daily sessions, foods, transactions, exercise details and health entries through the shared Daily assessment staging controls. These write reviewable Markdown only; historical imports still need explicit confirmation.',
   'Finance and Nutrition show general recorded facts rather than prescribed budget and diet workflows. The Medical Dashboard adds a common period selector and recorded observation counts.',
   'Use Settings to configure projection hours, the first weekday, or advanced YAML sidebar sections. Update the database to schema v1 only through the reviewed, backup-protected Settings action.',

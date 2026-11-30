@@ -13,7 +13,7 @@ interface ExerciseTableColumn {
 }
 
 export class SessionDetailsModal extends Modal {
-  constructor(app: App, private event: CalendarEvent) {
+  constructor(app: App, private event: CalendarEvent, private onOpenDailyLog?: () => Promise<void> | void) {
     super(app);
   }
 
@@ -44,7 +44,7 @@ export class SessionDetailsModal extends Modal {
       `${formatTimeOfDay(this.event.startMinutes)}–${formatTimeOfDay(this.event.endMinutes)}${timeSuffix}`,
     );
     this.addDetail(details, 'Duration', formatMinutesAsClock(this.event.durationMinutes));
-    this.addDetail(details, 'Session type', this.event.sessionType);
+    this.addDetail(details, 'Session type', this.event.sessionType || '—');
     this.addDetail(details, 'Engagement', this.event.engagementName);
     this.addDetail(details, 'Engagement type', this.event.engagementType || '—');
     let source = 'Imported Examined Human data';
@@ -63,8 +63,16 @@ export class SessionDetailsModal extends Modal {
       this.renderMilestoneDetails(contentEl);
     }
 
-    contentEl.createEl('h3', { text: 'Notes' });
+    contentEl.createEl('h3', { text: this.event.sourceKind === 'planned' ? 'Planned notes & instructions' : 'Notes' });
     contentEl.createDiv({ cls: 'examined-human-session-notes', text: this.event.notes?.trim() || 'No notes recorded.' });
+
+    if (this.event.sourceKind === 'planned' && this.event.planningSource === 'daily-note' && this.onOpenDailyLog) {
+      const actions = contentEl.createDiv({ cls: 'examined-human-daily-log-actions' });
+      actions.createEl('button', { text: 'Edit in day log', cls: 'mod-cta' }).addEventListener('click', () => {
+        this.close();
+        void Promise.resolve(this.onOpenDailyLog?.());
+      });
+    }
   }
 
   onClose(): void {

@@ -99,8 +99,7 @@ export function queryCommitmentPortfolio(db:Database,from:string,through:string,
             }
           }
         }
-        return {...item,value,passed:p.kind==='manual'?value>0:
-          (p.compare==='>='||p.compare==='>')?compareValue(value,p.compare,p.target):item.passed&&compareValue(value,p.compare,p.target)};
+        return {...item,value,passed:p.kind==='manual'?value>0:compareValue(value,p.compare,p.target)};
       });
       let i=0;
       const walk=(node:typeof record.condition):boolean=>{

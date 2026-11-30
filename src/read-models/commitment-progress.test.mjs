@@ -45,3 +45,28 @@ test('manual confirmation in the current draft resolves compound conditions with
     assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM commitment_confirmations')[0].n,0);
   }finally{db.close();}
 });
+
+test('open upper-bound commitments pass while below target and fail once crossed',()=>{
+  const db=createSchemaV1Database();
+  try{
+    db.run(`
+      INSERT INTO engagements(id,name,type_id) SELECT 1,'Dining',id FROM engagement_types WHERE code='leisure';
+      INSERT INTO accounts(id,name,currency) VALUES(1,'Cash','USD');
+      INSERT INTO foods(name,calories_kcal_per_100g,protein_g_per_100g,carbs_g_per_100g,fat_g_per_100g,salt_g_per_100g)
+        VALUES('Oats',400,15,65,7,0);
+    `);
+    const calId=createCommitment(db,['Calorie cap','2026-11-29..','Dining','daily','nutrition.calories < 1800']);
+    const spendId=createCommitment(db,['Cap dining','2026-11-29..','Dining','daily','transactions.outflow.USD <= 50']);
+    let note=applyDailyRowEdit(minimalDailyForm(today),today,{section:'Breakfast',line:'Oats | 300'});
+    note=applyDailyRowEdit(note,today,{section:'Transactions',line:'-30 | Cash | Dining | Lunch'});
+    let portfolio=queryCommitmentPortfolio(db,today,today,today,new Map([[today,note]]),'USD');
+    assert.equal(portfolio.find(r=>r.id===calId)?.outcomes[0].progress?.passed,true);
+    assert.equal(portfolio.find(r=>r.id===spendId)?.outcomes[0].progress?.passed,true);
+
+    note=applyDailyRowEdit(note,today,{section:'Lunch',line:'Oats | 200'});
+    note=applyDailyRowEdit(note,today,{section:'Transactions',line:'-25 | Cash | Dining | Dinner'});
+    portfolio=queryCommitmentPortfolio(db,today,today,today,new Map([[today,note]]),'USD');
+    assert.equal(portfolio.find(r=>r.id===calId)?.outcomes[0].progress?.passed,false);
+    assert.equal(portfolio.find(r=>r.id===spendId)?.outcomes[0].progress?.passed,false);
+  }finally{db.close();}
+});

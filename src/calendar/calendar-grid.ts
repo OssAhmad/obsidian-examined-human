@@ -2,6 +2,7 @@ import { moment, Notice, type App } from 'obsidian';
 import type { CalendarDayState, CalendarEvent } from '../events.ts';
 import { layoutOverlappingEvents } from './overlap.ts';
 import { createSessionElement } from './session-element.ts';
+import { SessionDetailsModal } from './SessionDetailsModal.ts';
 import { layoutVisualStack } from './visual-stack.ts';
 
 export const GUTTER_WIDTH = 68;
@@ -99,6 +100,7 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
           vertical,
           pxPerMinute,
           sessionColors,
+          (event) => new SessionDetailsModal(app, event, () => openDailyLog(event.date)).open(),
         );
         column.appendChild(eventElement);
       }

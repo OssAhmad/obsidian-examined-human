@@ -384,6 +384,39 @@
   line-height: 1.35;
 }
 
+.examined-human-event-meta {
+  grid-row: 1;
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.examined-human-event-meta .examined-human-event-duration {
+  grid-row: auto;
+  grid-column: auto;
+  margin-left: 0;
+}
+
+.examined-human-event-note-badge {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.examined-human-event-note {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 .examined-human-event-type {
   grid-row: 3;
   grid-column: 1 / -1;

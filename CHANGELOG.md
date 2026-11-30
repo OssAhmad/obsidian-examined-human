@@ -1,8 +1,6 @@
 # Changelog
 
-## [Unreleased]
-
-The 0.9.9 development build is under review. Current scope is tracked in the [roadmap](docs/ROADMAP.md).
+## [0.9.9] - 2026-11-30
 
 ### Added
 
@@ -10,6 +8,8 @@ The 0.9.9 development build is under review. Current scope is tracked in the [ro
 - Foldable, configurable sidebar, in-place Daily staging, milestone timeline and native/SQL inline analysis with optional colors.
 - Command Center engagement metadata and commitment lifecycle forms; stage named Admin Events without a direct database write.
 - Shared numbered Daily validation card and practical tested report examples.
+- Future planned-session notes surfaced on Calendar cards, hover tooltips, `SessionDetailsModal`, and direct **Edit in day log** links.
+- Reproducible line-ending normalization in the bundler plus pinned GitHub Actions CI and artifact-attestation workflows.
 
 ### Changed
 
@@ -17,12 +17,13 @@ The 0.9.9 development build is under review. Current scope is tracked in the [ro
 - Retire standalone Meals import; all foods are reviewed and imported as part of the full Daily Form.
 - Remove Dieted and Fasted from Daily Metrics presentation and readiness. Missing legacy values remain NULL.
 - Organize source by feature; split read models and the Daily parser/resolver; remove abandoned UI, duplicate compatibility modules and obsolete tests.
+- Display red crosses (`✕`) for failed or unfulfilled non-checkable commitments, ticks (`✓`) when satisfied (including upper-bound commitments while below limit), and circles (`○`/`◉`) exclusively for checkable commitments.
 
 ### Fixed
 
-- Mount only visible/nearby rows of the 100-year weekly heatmap; release collapsed commitment details and stream engagement activity aggregates rather than retaining all session rows. Initialize SQLite WASM once.
-
-- Close the staged Markdown read/modify race using atomic source comparison, and accept all supported commitment creation options together.
+- Fix Calendar toolbar overlap on narrow/mobile viewports (`EH-0035`) and replace `display: contents`, `column-gap`, duplicate CSS rules, and unnecessary `!important` overrides.
+- Mount only visible/nearby rows of the 100-year weekly heatmap; release collapsed commitment details and stream engagement activity aggregates rather than retaining all session rows. Initialize SQLite WASM once with offline `locateFile` and worker network guards.
+- Close the staged Markdown read/modify race using atomic source comparison, add clipboard failure handling, and accept all supported commitment creation options together.
 - Preserve the Calendar duration for legacy records with a missing or nonnumeric stored duration by using their valid time interval.
 - Patch manual-check cards in place instead of refreshing entire views; keep milestone scrolling inside the milestone card and remove duplicate heatmap tooltips.
 

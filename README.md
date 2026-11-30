@@ -12,10 +12,10 @@ Examined Human runs on desktop and mobile. Your notes and database remain in you
 
 **Access and privacy.** EH discovers opted-in Markdown forms using Obsidian’s vault file index and reads eligible forms; the optional Journal-folder mode searches that folder. It writes only within the vault through the guarded workflows described below. Copy buttons write their displayed diagnostics or configuration to the system clipboard only when clicked. SQLite runs via bundled SQL.js WebAssembly (with in-memory linear memory); the binary is supplied locally, including to the isolated analytical worker. EH does not intentionally send vault data over the network or depend on a remote API.
 
-> Manifest version: **0.9.8**
+> Manifest version: **0.9.9**
 > Requires Obsidian **1.8.7 or newer**
 
-This README is the user manual and feature reference. The current working build includes features under review; see [CHANGELOG.md](CHANGELOG.md) for changes awaiting release. A version number alone does not identify which review features are installed.
+This README is the user manual and feature reference. See [CHANGELOG.md](CHANGELOG.md) for the release history and upgrade notes.
 
 ## Find your way
 

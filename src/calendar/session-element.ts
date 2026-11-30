@@ -21,11 +21,13 @@ export function createSessionElement(
   sessionColors: Record<string, string>,
   onSelect?: (event: CalendarEvent) => void,
 ): HTMLElement {
+  const noteText = event.notes?.trim() ?? '';
   const element = createEl('button');
   element.className = [
     'examined-human-event',
     event.dataWarning ? 'examined-human-event--warning' : '',
     event.planningSource === 'commitment' ? 'examined-human-event--projection' : '',
+    noteText ? 'examined-human-event--has-notes' : '',
     vertical.stacked ? 'examined-human-event--stacked' : '',
   ].filter(Boolean).join(' ');
   element.type = 'button';
@@ -49,7 +51,7 @@ export function createSessionElement(
   element.setAttribute(
     'aria-label',
     [event.title, event.sessionType, formatMinutesAsClock(event.durationMinutes)]
-      .filter(Boolean).join(', ') + sourceLabel + estimatedLabel + milestoneLabel,
+      .filter(Boolean).join(', ') + sourceLabel + estimatedLabel + milestoneLabel + (noteText ? `, notes: ${noteText}` : ''),
   );
   const tooltipLines = [
     event.title,
@@ -62,6 +64,7 @@ export function createSessionElement(
       : 'Source: planned journal note');
   }
   if (event.timeEstimated) tooltipLines.push('Time is an estimated display slot.');
+  if (noteText) tooltipLines.push(`Notes: ${noteText}`);
   if (event.dataWarning) tooltipLines.push(event.dataWarning);
   if (milestoneCount > 0) {
     tooltipLines.push(`${milestoneCount} milestone${milestoneCount === 1 ? '' : 's'} achieved`);
@@ -73,11 +76,24 @@ export function createSessionElement(
   title.className = 'examined-human-event-title';
   title.textContent = event.dataWarning ? `⚠ ${event.title}` : event.title;
   element.appendChild(title);
-  const duration = createSpan();
-  duration.className = 'examined-human-event-duration';
-  duration.textContent = formatMinutesAsClock(event.durationMinutes);
-  element.appendChild(duration);
   const renderedHeightPx = vertical.durationMinutes * pxPerMinute;
+  const showPlannedNotePreview = event.sourceKind === 'planned'
+    && Boolean(noteText)
+    && shouldShowSessionTypeFooter(renderedHeightPx, vertical.stacked);
+  const showCompactNoteBadge = event.sourceKind === 'planned' && Boolean(noteText) && !showPlannedNotePreview;
+  if (showCompactNoteBadge) {
+    const meta = element.createSpan({ cls: 'examined-human-event-meta' });
+    meta.createSpan({ cls: 'examined-human-event-note-badge', text: '📝', attr: { 'aria-hidden': 'true' } });
+    meta.createSpan({ cls: 'examined-human-event-duration', text: formatMinutesAsClock(event.durationMinutes) });
+  } else {
+    const duration = createSpan();
+    duration.className = 'examined-human-event-duration';
+    duration.textContent = formatMinutesAsClock(event.durationMinutes);
+    element.appendChild(duration);
+  }
+  if (showPlannedNotePreview) {
+    element.createSpan({ cls: 'examined-human-event-note', text: noteText });
+  }
   const footerText = sessionFooterText(event);
   if (footerText && shouldShowSessionTypeFooter(renderedHeightPx, vertical.stacked)) {
     element.createSpan({ cls: 'examined-human-event-type', text: footerText });

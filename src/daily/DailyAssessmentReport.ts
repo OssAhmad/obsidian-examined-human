@@ -356,7 +356,7 @@ function renderTimeline(
     column.appendChild(createSessionElement(
       app, positioned.event, positioned.column, positioned.columnCount, vertical,
       DAY_PX_PER_MINUTE, options.sessionColors,edit?(event)=>{
-        const ordinal=Number(/^inspection:(\d+)$/.exec(event.id)?.[1]);
+        const ordinal=Number(/^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event.id)?.[1]);
         if(Number.isSafeInteger(ordinal)&&ordinal>0)edit.open('Sessions',{ordinal});
         else edit.open('Sessions',{choose:true});
       }:undefined,
@@ -595,8 +595,10 @@ export function renderDailyAssessmentReport(
       for(const e of result.evidence){const p=e.predicate;const display=(value:number)=>p.kind==='duration'?formatMinutesAsClock(value):String(value);
         row.createDiv({text:`${p.kind}: ${display(e.value)}${'target' in p?' / '+display(p.target):''}`});}
       const definition=report.commitmentRecords?.find(record=>record.id===result.commitmentId);
-      if(edit&&definition&&report.date>=definition.start&&hasManualCondition(definition.condition))
-        row.createEl('button',{cls:'eh-check-toggle eh-text-control',text:'○',attr:{'aria-label':'Record or edit manual confirmation'}}).addEventListener('click',()=>{void edit.manual(definition.id,definition.name,definition.condition);});
+      if(edit&&definition&&report.date>=definition.start&&hasManualCondition(definition.condition)){
+        const manualDone=result.evidence.some(item=>item.predicate.kind==='manual'&&item.passed);
+        row.createEl('button',{cls:'eh-check-toggle eh-text-control',text:result.passed?'✓':manualDone?'◉':'○',attr:{'aria-label':'Record or edit manual confirmation'}}).addEventListener('click',()=>{void edit.manual(definition.id,definition.name,definition.condition);});
+      }
       }
     }
     for(const record of report.commitmentRecords??[])for(const outcome of record.outcomes){

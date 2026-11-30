@@ -1,5 +1,6 @@
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import type { Evidence } from './evaluation.ts';
+import { hasManualCondition } from './definitions.ts';
 import { formatMinutesAsClock } from '../events.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { TFile, type App } from 'obsidian';
@@ -59,6 +60,20 @@ export function patchRenderedCommitments(root:HTMLElement,records:CommitmentReco
   }
   return patched;
 }
+function outcomePresentation(record:CommitmentRecord,value:CommitmentOutcome,manualDate?:string,hasToggle=false):{
+  visualState:'passed'|'failed'|'open'|'upcoming';
+  symbol:string;
+  checked:boolean;
+}{
+  const passed=value.state==='passed'||value.state==='open'&&Boolean(value.progress?.passed);
+  const checkable=hasToggle||(record.condition!=null&&hasManualCondition(record.condition));
+  const checked=Boolean(manualDate&&value.progress?.manualDates?.includes(manualDate));
+  const manualVerified=checked||Boolean(value.progress?.evidence.some(item=>item.predicate.kind==='manual'&&item.passed));
+  if(passed)return {visualState:'passed',symbol:'✓',checked};
+  if(value.state==='upcoming')return {visualState:'upcoming',symbol:'◷',checked};
+  if(value.state==='failed'||!checkable)return {visualState:'failed',symbol:'✕',checked};
+  return {visualState:'open',symbol:manualVerified?'◉':'○',checked};
+}
 export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome:CommitmentOutcome,
   options:{compact?:boolean;onManual?:()=>Promise<void>|void;manualDate?:string}={}):void{
   const row=parent.createDiv({cls:'eh-commitment-row'});
@@ -78,12 +93,9 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     });
   }
   const update=(current:CommitmentRecord,value:CommitmentOutcome)=>{
-    const passed=value.state==='passed'||value.state==='open'&&value.progress?.passed;
-    const state=passed?'passed':value.state;
+    const {visualState,symbol,checked}=outcomePresentation(current,value,options.manualDate,Boolean(options.onManual));
     if(current.color)row.style.setProperty('--eh-commitment-color',current.color);
-    if(previousState!==state){if(previousState)row.removeClass('is-'+previousState);row.addClass('is-'+state);previousState=state;}
-    const checked=!!options.manualDate&&value.progress?.manualDates?.includes(options.manualDate);
-    const symbol=passed?'✓':state==='failed'?'✕':state==='upcoming'?'◷':checked?'◉':'○';
+    if(previousState!==visualState){if(previousState)row.removeClass('is-'+previousState);row.addClass('is-'+visualState);previousState=visualState;}
     if(symbol!==previousSymbol){
       glyph.setText(symbol);
       if(previousSymbol){
@@ -96,7 +108,7 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     }
     if(options.onManual){
       glyph.setAttribute('aria-label',checked?'Remove manual confirmation':'Record manual confirmation');
-      glyph.setAttribute('aria-pressed',String(!!checked));
+      glyph.setAttribute('aria-pressed',String(checked));
     }
     title.setText(`${current.emoji?current.emoji+' ':''}${current.name}`);
     title.setAttribute('aria-label',current.name+' · '+current.scopeNames.join(', '));
@@ -139,9 +151,10 @@ export function renderCommitmentDetails(parent:HTMLElement,record:CommitmentReco
     if(!history.open||history.children.length>1)return;
     const list=history.createDiv({cls:'eh-occurrence-history'});
     for(const outcome of [...record.outcomes].reverse()){
-      const row=list.createDiv({cls:'eh-occurrence-line is-'+outcome.state});
+      const {visualState,symbol}=outcomePresentation(record,outcome,context.today);
+      const row=list.createDiv({cls:'eh-occurrence-line is-'+visualState});
       const dates=outcome.start===outcome.end?formatDashboardDate(outcome.start):`${formatDashboardDate(outcome.start)} – ${formatDashboardDate(outcome.end)}`;
-      row.createSpan({text:`${outcome.state==='passed'?'✓':outcome.state==='failed'?'✕':'○'} ${dates}`});
+      row.createSpan({text:`${symbol} ${dates}`});
       row.createSpan({text:outcomeEvidence(outcome).map(displayEvidence).join(' · ')||(!outcome.recorded&&outcome.state==='failed'?'Closing date not imported':outcome.state),cls:'eh-commitment-muted'});
     }
   });
