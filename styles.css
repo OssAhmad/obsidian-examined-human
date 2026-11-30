@@ -2877,6 +2877,36 @@
   line-height: 1.35;
 }
 
+/* Canonical values can be long names, dates, or vault-relative paths. A
+   vertical label/value layout gives each value the full width of its card. */
+.examined-human-command-center .eh-command-detail-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  align-items: stretch;
+}
+.eh-command-detail-grid .examined-human-daily-mini-stat {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  min-width: 0; gap: 4px; padding: 10px 12px; border-radius: var(--radius-m);
+}
+.eh-command-detail-grid .examined-human-daily-mini-stat > span {
+  color: var(--text-muted); font-size: var(--font-ui-small);
+}
+.eh-command-detail-grid .examined-human-daily-mini-stat > strong {
+  max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+}
+.examined-human-command-center .examined-human-command-food-item {
+  grid-template-columns: minmax(0, 1fr); justify-content: stretch; align-items: start;
+}
+.examined-human-command-center .eh-command-engagement-item {
+  border-inline-start: 3px solid var(--eh-command-engagement-color, var(--background-modifier-border));
+  border-radius: var(--radius-m);
+}
+.eh-command-color-swatch {
+  display: inline-block; width: 12px; height: 12px; flex: 0 0 12px;
+  margin-inline: 5px; vertical-align: middle; border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--eh-command-engagement-color, var(--text-muted));
+}
+
 .examined-human-command-main {
   min-width: 0;
 }
@@ -3394,103 +3424,77 @@
   background: var(--background-modifier-hover);
 }
 
+.eh-milestone-panel { --eh-milestone-color: var(--interactive-accent); min-width: 0; max-width: 100%; overflow: hidden; }
 .eh-milestone-scroll {
-  overflow-x: auto;
-  padding: 6px 3px 10px;
+  width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  padding: 10px 9px 12px;
 }
-
 .eh-milestone-track {
-  display: flex;
-  align-items: flex-start;
+  display: grid;
+  grid-template-rows: auto 3px auto;
+  align-items: start;
   position: relative;
   isolation: isolate;
   min-width: 100%;
   width: max-content;
-  padding-top: 28px;
-  gap: 6px;
+  gap: 0 6px;
 }
-
 .eh-milestone-track::before {
   content: "";
-  position: absolute;
-  top: 13px;
-  inset-inline: 4px;
+  grid-row: 2;
+  grid-column: 1 / -1;
+  align-self: center;
   height: 3px;
-  background: linear-gradient(90deg, var(--interactive-accent), var(--background-modifier-border));
+  border-radius: 3px;
+  background: var(--eh-milestone-color);
 }
-
-.eh-milestone-gap {
-  flex-basis: 0;
-}
-
 .eh-milestone-node {
-  flex: 0 0 116px;
   position: relative;
-  display: grid;
-  gap: 5px;
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--interactive-accent);
+  min-width: 0;
 }
-
+.eh-milestone-node.is-above { grid-row: 1; align-self: end; padding-bottom: 22px; }
+.eh-milestone-node.is-below { grid-row: 3; align-self: start; padding-top: 22px; }
 .eh-milestone-node::before {
   content: "";
   position: absolute;
-  width: 1px;
-  height: 15px;
-  inset-inline-start: -1px;
-  top: -15px;
-  background: var(--interactive-accent);
+  width: 16px; height: 22px; inset-inline-start: 0;
+  border-inline-start: 1px solid var(--eh-milestone-color);
+  box-sizing: border-box;
 }
-
+.eh-milestone-node.is-above::before { bottom: 0; border-top: 1px solid var(--eh-milestone-color); border-start-start-radius: 8px; }
+.eh-milestone-node.is-below::before { top: 0; border-bottom: 1px solid var(--eh-milestone-color); border-end-start-radius: 8px; }
 .eh-milestone-node::after {
   content: "";
   position: absolute;
-  width: 8px;
-  height: 8px;
-  inset-inline-start: -5px;
-  top: -18px;
-  border: 2px solid var(--interactive-accent);
-  border-radius: 50%;
+  width: 10px; height: 10px; inset-inline-start: -4.5px;
+  border: 2px solid var(--eh-milestone-color);
+  border-radius: 50%; box-sizing: border-box;
   background: var(--background-secondary);
   pointer-events: none;
 }
-
+.eh-milestone-node.is-above::after { bottom: -6.5px; }
+.eh-milestone-node.is-below::after { top: -6.5px; }
 .eh-milestone-node .eh-milestone-connector {
   position: absolute;
   inset-inline-start: -12px;
-  top: -24px;
-  height: 26px;
-  width: 24px;
-  padding: 0;
-  box-shadow: none;
-  background: transparent;
+  height: 26px; width: 24px; padding: 0;
+  z-index: 1; box-shadow: none; background: transparent;
 }
-
-.eh-milestone-connector:hover,
-.eh-milestone-connector:focus-visible {
-  outline: 1px solid var(--interactive-accent);
+.eh-milestone-node.is-above .eh-milestone-connector { bottom: -14.5px; }
+.eh-milestone-node.is-below .eh-milestone-connector { top: -14.5px; }
+.eh-milestone-endpoint { grid-row: 3; padding-top: 9px; }
+.eh-milestone-endpoint, .eh-milestone-date { white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.eh-milestone-callout { margin-inline-start: 19px; min-width: 0; display: grid; gap: 2px; }
+.eh-milestone-tag.eh-text-control {
+  color: var(--text-accent); text-align: start; padding: 2px 0; min-height: 22px;
+  min-width: 0; white-space: normal; margin: 0; height: auto; overflow-wrap: anywhere;
 }
-
-.eh-milestone-endpoint,
-.eh-milestone-date {
-  white-space: nowrap;
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
+.eh-milestone-tag:hover { text-decoration: underline; }
+.eh-milestone-connector:focus-visible, .eh-milestone-tag:focus-visible {
+  outline: 1px solid var(--eh-milestone-color); outline-offset: 2px;
 }
-
-.eh-milestone-tag {
-  height: auto;
-  min-height: 28px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: start;
-}
-
-.eh-milestone-undated {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+.eh-milestone-undated { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .eh-engagement-scroll-table {
   max-height: 370px;
@@ -3851,32 +3855,6 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 .examined-human-engagement-report,
 .eh-engagement-content > .examined-human-engagement-report { min-width:0; max-width:100%; box-sizing:border-box; }
 .examined-human-engagement-panel { min-width:0; max-width:100%; box-sizing:border-box; }
-.eh-milestone-panel { min-width:0; max-width:100%; overflow:hidden; }
-.eh-milestone-scroll {
-  width:100%; min-width:0; max-width:100%; box-sizing:border-box;
-  overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain;
-}
-.eh-milestone-track { width:max-content; min-width:100%; }
-.eh-milestone-node {
-  flex:0 0 140px; min-width:0; padding:0; padding-top:15px;
-  border-inline-start:0; display:block;
-}
-.eh-milestone-node::before {
-  width:16px; height:30px; top:-15px; inset-inline-start:0;
-  background:none; border-inline-start:1px solid var(--interactive-accent);
-  border-bottom:1px solid var(--interactive-accent);
-  border-end-start-radius:8px; box-sizing:border-box;
-}
-.eh-milestone-callout { margin-inline-start:19px; min-width:0; display:grid; gap:2px; }
-.eh-milestone-tag.eh-text-control {
-  color:var(--text-accent); text-align:start; padding:2px 0; min-height:22px;
-  min-width:0; white-space:normal; margin:0; height:auto; overflow-wrap:anywhere;
-}
-.eh-milestone-tag:hover { text-decoration:underline; }
-.eh-milestone-connector:focus-visible, .eh-milestone-tag:focus-visible {
-  outline:1px solid var(--interactive-accent); outline-offset:2px;
-}
-
 /* Optional, local presentation colors; absence of an option retains the theme. */
 .eh-inline-content { color:var(--eh-analysis-text,var(--text-normal)); }
 .eh-analysis-card { background:var(--eh-analysis-background,transparent); }

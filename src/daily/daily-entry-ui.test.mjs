@@ -1,8 +1,8 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-const {encodeExerciseSets,recordManualConfirmation}=await import('./daily-entry-ui.ts');
-const {TFile}=await import('../../test-support/obsidian-stub.mjs');
+const {encodeExerciseSets,recordManualConfirmation,openDailyEntryEditor}=await import('./daily-entry-ui.ts');
+const {TFile,Modal}=await import('../../test-support/obsidian-stub.mjs');
 import {parseExerciseSets} from '../logger/daily-note.ts';
 import {applyDailyRowEdit,minimalDailyForm,stagedDailyRows} from '../logger/daily-row-edit.ts';
 import {parseCondition} from '../commitments/conditions.ts';
@@ -43,4 +43,24 @@ test('manual time windows are half-open and mixed conditions do not change them'
   assert.equal(manualTimeAllowed(condition,'09:00'),false);
   assert.equal(manualTimeAllowed(condition,'12:00'),false);
   assert.equal(manualTimeAllowed(parseCondition('manual'),'12:00'),true);
+});
+
+test('ordinary row editor stages only the draft and does not refresh all dashboards', async () => {
+  const date='2026-08-22',file=new TFile('Journal/'+date+'.md');
+  let source=minimalDailyForm(date),change,done=0,globalRefreshes=0;
+  const plugin={app:{vault:{getAbstractFileByPath:()=>file,read:async()=>source}},
+    knownForms:()=>[{kind:'daily',date,filePath:file.path}],settings:{databasePath:'EH.db'},
+    database:{async commandCatalog(){return {engagements:[],accounts:[],exercises:[],health:{entries:{medication:[],symptom:[]}}};},async foodLibrary(){return [];}},
+    logger:{async stageDailyRow(request){assert.equal(request.sourceText,source);source=applyDailyRowEdit(source,date,request.edit);}},
+    async refreshDraftViews(value){change=value;},async refreshViews(){globalRefreshes++;}};
+  await openDailyEntryEditor(plugin,date,'Transactions',{expectedSource:source,onSaved:()=>{done++;}});
+  const modal=Modal.opened;assert.ok(modal);modal.onClose=()=>{};
+  modal.contentEl.all().find(el=>el.type==='checkbox').checked=true;
+  modal.contentEl.all().find(el=>el.tag==='textarea').value='-12 | Cash | Demo | Item';
+  modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Stage').trigger('click');
+  for(let attempt=0;!done&&attempt<20;attempt++)await new Promise(setImmediate);
+  assert.equal(done,1);
+  assert.deepEqual(change,{date,sourcePath:file.path,section:'Transactions',commitmentId:undefined});
+  assert.equal(globalRefreshes,0);
+  assert.deepEqual(stagedDailyRows(source,date,'Transactions').map(row=>row.text),['-12 | Cash | Demo | Item']);
 });

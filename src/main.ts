@@ -273,6 +273,7 @@ export default class ExaminedHumanPlugin extends Plugin {
         ...DEFAULT_SETTINGS.sessionColors,
         ...(stored?.sessionColors ?? {}),
       },
+      milestoneLineColor: typeof stored?.milestoneLineColor === 'string' && /^#[0-9a-f]{6}$/i.test(stored.milestoneLineColor) ? stored.milestoneLineColor : '',
       backupRetentionLimit: Number.isSafeInteger(stored?.backupRetentionLimit)
         && Number(stored?.backupRetentionLimit) >= 0
         ? Number(stored?.backupRetentionLimit)
@@ -639,28 +640,36 @@ export default class ExaminedHumanPlugin extends Plugin {
     }
   }
 
-  /** Manual confirmation edits are Markdown-only; do not invoke the Calendar's
-   * legacy planning synchronization or the persistent writer on a check. */
+  /** Draft rows are Markdown-only; never invoke global refresh, Calendar's
+   * planning synchronization, or the persistent writer after staging. */
   async refreshDraftViews(change:DraftCommitmentChange):Promise<void>{
+    // Vault modify events can be suppressed while LoggerService writes. Mark
+    // other affected readers stale without forcing their view to redraw.
+    if(change.section) this.notifySourceUpdates('Source note updated', change.sourcePath);
+    let records:Awaited<ReturnType<typeof loadCommitmentPortfolio>>|undefined;
     try{
       const today=moment().format('YYYY-MM-DD');
-      const records=await loadCommitmentPortfolio(this.app,this,change.date,change.date,today,false,change.commitmentId,change);
+      records=await loadCommitmentPortfolio(this.app,this,change.date,change.date,today,false,change.section?undefined:change.commitmentId,change);
+    }catch{/* A missing commitment schema must not prevent a Daily row preview. */}
+    try{
       const types=[DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
       for(const leaf of types.flatMap(type=>this.app.workspace.getLeavesOfType(type))){
         const view=leaf.view;
         if(view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof DailyAssessmentView||view instanceof EngagementDashboardView){
-          patchRenderedCommitments(view.contentEl,records);
-          // A historical import preview or other source-row action retains its
-          // exact snapshot. Never silently bypass its stale-source guard.
-          if(view instanceof DailyAssessmentView)view.draftSourceChanged(change.sourcePath);
+          if(records)patchRenderedCommitments(view.contentEl,records);
+          if(view instanceof DailyAssessmentView){
+            if(change.section && await view.refreshStagedReport(change,records).catch(()=>false)) continue;
+            // Other snapshots retain their stale-source guard and notice.
+            view.draftSourceChanged(change.sourcePath);
+          }
         }
       }
       if(this.dailyLogModal){
-        patchRenderedCommitments(this.dailyLogModal.contentEl,records);
+        if(records)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
         this.dailyLogModal.draftSourceChanged(change.sourcePath);
       }
     }catch(error){
-      new Notice('Confirmation was staged, but its display could not be updated. Refresh the report. '+String(error),6000);
+      new Notice('The row was staged, but its display could not be updated. Refresh the report. '+String(error),6000);
     }
   }
 

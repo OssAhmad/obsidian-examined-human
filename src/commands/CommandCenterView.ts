@@ -1,6 +1,7 @@
 import { ReadingView } from '../refresh/reading-view.ts';
 import { Modal, moment, Notice, Setting, TFile, WorkspaceLeaf } from 'obsidian';
 import { renderCommitmentCommands } from './CommitmentCommandForms.ts';
+import { colorForSession } from '../events.ts';
 import { openEntityEditor, openFoodEditor } from './CommandForms.ts';
 import { chooseUnimportedDailyNote, stageAdminCommands } from './command-staging.ts';
 import { confirmAction } from '../ui/ActionConfirmationModal.ts';
@@ -301,6 +302,10 @@ export class CommandCenterView extends ReadingView {
           cls: `examined-human-command-food-item${entity.id === this.selectedEntityId ? ' is-selected' : ''}`,
           attr: { title: entity.name },
         });
+        if ('status' in entity) {
+          button.addClass('eh-command-engagement-item');
+          button.style.setProperty('--eh-command-engagement-color', this.engagementColor(entity));
+        }
         button.createEl('strong', { cls: 'examined-human-command-item-name', text: entity.name });
         button.createSpan({ cls: 'examined-human-command-item-meta', text: this.entityMeta(entity) });
         button.addEventListener('click', () => { this.selectedEntityId = entity.id; this.render(); });
@@ -323,6 +328,10 @@ export class CommandCenterView extends ReadingView {
     return `${entity.category ?? 'uncategorized'} · ${entity.aliases.length} aliases`;
   }
 
+  private engagementColor(entity: CommandEngagementRecord): string {
+    return colorForSession({ sessionType: '', engagementType: entity.type, engagementColor: entity.color ?? undefined }, this.plugin.settings.sessionColors ?? {});
+  }
+
   private renderEntityDetails(
     container: HTMLElement,
     entity: CommandEngagementRecord | CommandExerciseRecord | CommandAccountRecord,
@@ -331,6 +340,10 @@ export class CommandCenterView extends ReadingView {
     const kind = tab === 'engagements' ? 'engagement' : tab === 'exercises' ? 'exercise' : 'account';
     const commandPrefix = kind.toUpperCase();
     const title = container.createDiv({ cls: 'examined-human-command-food-title' });
+    if ('status' in entity) {
+      const swatch = title.createSpan({ cls: 'eh-command-color-swatch', attr: { 'aria-hidden': 'true' } });
+      swatch.style.setProperty('--eh-command-engagement-color', this.engagementColor(entity));
+    }
     title.createEl('h3', { text: entity.name });
     if ('status' in entity) {
       title.createSpan({ cls: `examined-human-engagement-badge is-${entity.status}`, text: entity.status });
@@ -346,14 +359,15 @@ export class CommandCenterView extends ReadingView {
 
     const detail = container.createEl('section', { cls: 'examined-human-daily-panel' });
     detail.createEl('h4', { text: 'Canonical details' });
-    const grid = detail.createDiv({ cls: 'examined-human-daily-completeness-grid' });
+    const grid = detail.createDiv({ cls: 'examined-human-daily-completeness-grid eh-command-detail-grid' });
     const facts: Array<[string, string]> = 'status' in entity
       ? [
         ['Type', entity.type], ['Status', entity.status], ['Started', entity.startDate ?? '—'],
         ['Target', entity.targetDate ?? '—'], ['Completed', entity.completionDate ?? '—'],
+        ['Color', entity.color && /^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : this.engagementColor(entity) + ' (type)'],
         ...(this.catalog?.hierarchyAvailable ? [
           ['Parent', this.catalog.engagements.find(row => row.id === entity.parentId)?.name ?? '—'],
-          ['Children', String(entity.childIds?.length ?? 0)], ['Color', entity.color ?? '—'],
+          ['Children', String(entity.childIds?.length ?? 0)],
           ['Emoji', entity.emoji ?? '—'], ['Linked note', entity.linkedNotePath ?? '—'],
         ] as Array<[string, string]> : []),
       ]
@@ -362,7 +376,12 @@ export class CommandCenterView extends ReadingView {
         : [['Category', entity.category ?? '—']];
     for (const [label, value] of facts) {
       const card = grid.createDiv({ cls: 'examined-human-daily-mini-stat' });
-      card.createSpan({ text: label }); card.createEl('strong', { text: value });
+      card.createSpan({ text: label });
+      const text = card.createEl('strong', { text: value });
+      if (label === 'Color' && 'status' in entity) {
+        const swatch = text.createSpan({ cls: 'eh-command-color-swatch', attr: { 'aria-hidden': 'true' } });
+        swatch.style.setProperty('--eh-command-engagement-color', this.engagementColor(entity));
+      }
     }
     if ('notes' in entity && entity.notes) detail.createDiv({ cls: 'examined-human-engagement-notes', text: entity.notes });
 

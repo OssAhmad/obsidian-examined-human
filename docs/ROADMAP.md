@@ -13,6 +13,10 @@
 - Complete the owner review in the Wax Vault, especially real daily stages, import/reimport, mobile layout, commitment projections, hierarchy and inline blocks.
 - Review release notes, example forms, docs, schema upgrade and release gates. Bump version and publish only after explicit approval.
 
+## 1.0 visual design
+
+- Follow [visual design and humane engagement review](UI-1.0-DESIGN.md): theme-aware visual tokens, clear dashboard hierarchy, accessible feedback and responsive interaction without attention harvesting.
+
 ## Later
 
 - Extend native report embeds and dashboards using the shared read models and renderer infrastructure.

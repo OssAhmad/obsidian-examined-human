@@ -41,7 +41,7 @@ function fixture(pending = false, blocked = false, readOnly = true) {
   };
   const app = { vault: { getAbstractFileByPath: path => pending && path === file.path ? file : null, async read() { return 'source'; } } };
   const view = new DailyAssessmentView({ app }, services, readOnly);
-  return { view, requested, services, app, listeners };
+  return { view, requested, services, app, listeners, inspection };
 }
 
 test('Daily Assessment uses one full inspection and exposes no separate Meals import', async () => {
@@ -168,4 +168,34 @@ test('closing a loading pop-up releases its watcher and prevents a late render',
   modal.close(); release(); await pending;
   assert.equal(listeners.size, 0);
   assert.equal(modal.contentEl.children.length, 0);
+});
+
+test('staged rows revalidate just the mounted Daily report, retain navigation and preserve scroll', async () => {
+  const { view, inspection, requested, app } = fixture(true, false, false);
+  await view.setState({ date: '2001-10-24' });
+  const header = view.contentEl.children[0];
+  const layout = view.contentEl.children[1];
+  const sidebar = layout.children[0];
+  const main = layout.children[1];
+  const oldReport = main.children[0];
+  main.scrollTop = 320;
+  sidebar.scrollTop = 45;
+  app.vault.read = async () => 'newly staged source';
+  inspection.preview.daily_metrics.notes = 'Fresh staged note';
+  view.markDataUpdated('Source note updated');
+  assert.equal(await view.refreshStagedReport({ date: '2001-10-24', sourcePath: 'Journal/2001-10-24.md', section: 'Transactions' }, []), true);
+  assert.equal(view.contentEl.children[0], header);
+  assert.equal(layout.children[0], sidebar);
+  assert.equal(layout.children[1], main);
+  assert.notEqual(main.children[0], oldReport);
+  assert.equal(main.scrollTop, 320);
+  assert.equal(sidebar.scrollTop, 45);
+  assert.match(main.text(), /Fresh staged note/);
+  assert.deepEqual(requested, ['2001-10-24'], 'no global/index reload or canonical assessment query');
+  view.markDataUpdated('Updated data available');
+  view.markDataUpdated('Source note updated');
+  assert.equal(await view.refreshStagedReport({ date: '2001-10-24', sourcePath: 'Journal/2001-10-24.md', section: 'Sessions' }, []), true);
+  assert.match(view.containerEl.text(), /Updated data available/, 'a draft refresh must not acknowledge a pending database update');
+  assert.equal(await view.refreshStagedReport({ date: '2001-10-23', sourcePath: 'different.md', section: 'Sessions' }, []), false);
+  assert.equal(view.contentEl.children[0], header);
 });

@@ -21,6 +21,9 @@
 
 ### Fixed
 
+- Alternate milestone callouts above and below a common timeline; add a theme-aware configurable timeline color. Show engagement color accents and wrap full Command Center metadata.
+- Revalidate staged Daily rows in the matching report without global dashboard reload; preserve navigation, source conflict protection, strict diagnostics and scroll positions.
+- Correct the release workflow setup-node and upload-artifact revisions to the official pinned release commits.
 - Fix Calendar toolbar overlap on narrow/mobile viewports (`EH-0035`) and replace `display: contents`, `column-gap`, duplicate CSS rules, and unnecessary `!important` overrides.
 - Mount only visible/nearby rows of the 100-year weekly heatmap; release collapsed commitment details and stream engagement activity aggregates rather than retaining all session rows. Initialize SQLite WASM once with offline `locateFile` and worker network guards.
 - Close the staged Markdown read/modify race using atomic source comparison, add clipboard failure handling, and accept all supported commitment creation options together.

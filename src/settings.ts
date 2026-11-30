@@ -31,6 +31,7 @@ export interface ExaminedHumanSettings {
   valuationUnitLabel: string;
   valuationReferenceUnit: string;
   sessionColors: Record<string, string>;
+  milestoneLineColor: string;
   removeFormAfterDailyImport: boolean;
   lastSeenReleaseNotes: string;
 }
@@ -58,6 +59,7 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   valuationUnitLabel: 'EHM',
   valuationReferenceUnit: 'USD',
   sessionColors: { ...DEFAULT_SESSION_COLORS },
+  milestoneLineColor: '',
   removeFormAfterDailyImport: false,
   lastSeenReleaseNotes: '',
 };
@@ -303,6 +305,9 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
         ),
       ]),
       page('styling', 'Styling', 'Configure calendar layout and session colors.', [
+        definition('milestone-line-color', 'Milestone timeline color', 'Color for milestone lines, connectors and date markers. Reset to follow your Obsidian theme.', {
+          render: (setting: Setting) => this.renderMilestoneColor(setting),
+        }),
         group('styling-calendar', 'Calendar layout', 'Choose the opening position and day-column widths.', [
           definition(
             'initial-calendar-hour',
@@ -527,6 +532,17 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
         await this.plugin.refreshViews();
       }));
+  }
+
+  private renderMilestoneColor(setting: Setting): void {
+    const apply = async (value: string) => {
+      this.plugin.settings.milestoneLineColor = value;
+      await this.plugin.saveSettings();
+      await this.plugin.refreshViews();
+    };
+    setting.addColorPicker(picker => picker.setValue(this.plugin.settings.milestoneLineColor || '#3da0ff')
+      .onChange(value => apply(value)));
+    setting.addButton(button => button.setButtonText('Use theme accent').onClick(() => apply('')));
   }
 
   private renderSchemaUpgrade(setting: Setting): void {

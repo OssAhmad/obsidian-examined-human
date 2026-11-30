@@ -10,7 +10,7 @@ globalThis.window = { requestAnimationFrame: callback => callback() };
 function fixture(db) {
   let refreshes = 0;
   const plugin = {
-    settings: { databasePath: 'EH.db' },
+    settings: { databasePath: 'EH.db', sessionColors: { course: '#123456' } },
     watchSourceUpdates: () => () => {},
     async refreshViews() { refreshes++; },
     database: {
@@ -70,4 +70,22 @@ test('missing health schema leaves other Command Center libraries usable and off
     assert.match(view.contentEl.text(), /No canonical foods yet/);
     await view.onClose();
   } finally { db.close(); }
+});
+
+test('engagement directory and canonical details expose custom and inherited color and full metadata', async () => {
+  const db=createSchemaV1Database();
+  try {
+    db.run("INSERT INTO engagements(name,type_id,status_id,color,linked_note_path) SELECT 'Alpha long engagement title',t.id,s.id,'#987654','folder/very-long-linked-note-name.md' FROM engagement_types t,engagement_statuses s WHERE t.code='course' AND s.code='active'");
+    db.run("INSERT INTO engagements(name,type_id,status_id) SELECT 'Beta engagement',t.id,s.id FROM engagement_types t,engagement_statuses s WHERE t.code='course' AND s.code='active'");
+    const {view,button}=fixture(db);
+    await view.onOpen();button('Engagements (2)').trigger('click');
+    const items=view.contentEl.all().filter(el=>el.tag==='button'&&el.className.includes('eh-command-engagement-item'));
+    assert.equal(items.length,2);
+    assert.match(view.contentEl.text(),/#987654/);
+    assert.match(view.contentEl.text(),/folder\/very-long-linked-note-name.md/);
+    assert.equal(view.contentEl.all().filter(el=>el.className.includes('eh-command-color-swatch')).length,2);
+    items[1].trigger('click');
+    assert.match(view.contentEl.text(),/#123456 \(type\)/);
+    await view.onClose();
+  } finally {db.close();}
 });

@@ -1,6 +1,7 @@
 import { ReadingView } from '../refresh/reading-view.ts';
 import { moment, Notice, TFile, WorkspaceLeaf } from 'obsidian';
-import type { FormWorkflowServices } from '../plugin-services.ts';
+import type { DraftCommitmentChange, FormWorkflowServices } from '../plugin-services.ts';
+import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
 import { buildDailyNoteList, type DailyNoteListItem } from './daily-note-index.ts';
 import { confirmDailyImport } from './DailyImportConfirmationModal.ts';
 import { renderDailyReplacementWarning } from './DailyReplacementWarning.ts';
@@ -40,6 +41,8 @@ export class DailyAssessmentView extends ReadingView {
   private actionButton: HTMLButtonElement | null = null;
   private commitments:CommitmentRecord[]=[];
   private displayedSource: string | undefined;
+  private reportMain: HTMLElement | null = null;
+  private stagedGeneration = 0;
 
   constructor(leaf: WorkspaceLeaf, private plugin: FormWorkflowServices, private readonly readOnly = false) {
     super(leaf, plugin);
@@ -79,12 +82,14 @@ export class DailyAssessmentView extends ReadingView {
 
   async onClose(): Promise<void> {
     this.renderGeneration++;
+    this.reportMain = null;
     this.stopReadingUpdates();
     this.contentEl.empty();
   }
 
   protected async refreshContent(): Promise<void> {
     const generation = ++this.renderGeneration;
+    this.reportMain = null;
     this.contentEl.empty();
     this.contentEl.addClass('examined-human-daily-view');
     this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Daily Assessment…' });
@@ -170,6 +175,46 @@ export class DailyAssessmentView extends ReadingView {
     const body = this.contentEl.createDiv({ cls: 'examined-human-daily-layout' });
     this.renderSidebar(body);
     const main = body.createEl('main', { cls: 'examined-human-daily-main' });
+    this.reportMain = main;
+    this.renderReport(main);
+  }
+
+  /** A confirmed Markdown row edit only affects the selected draft. Keep the
+   * navigation and old report mounted until the refreshed inspection is ready. */
+  async refreshStagedReport(change: DraftCommitmentChange, records?: CommitmentRecord[]): Promise<boolean> {
+    const item = this.selectedItem, main = this.reportMain;
+    if (!item || !main?.isConnected || !this.assessment || item.status === 'imported' ||
+        item.date !== change.date || item.filePath !== change.sourcePath || this.selectedDate !== item.date) return false;
+    const generation = this.renderGeneration, staged = ++this.stagedGeneration;
+    const version = this.sourceUpdateVersion();
+    const current = () => generation === this.renderGeneration && staged === this.stagedGeneration &&
+      this.selectedItem === item && this.selectedDate === item.date && this.reportMain === main && main.isConnected;
+    const sources = this.plugin.knownForms().filter(form => form.kind === 'daily' && form.date === item.date);
+    const file = this.app.vault.getAbstractFileByPath(item.filePath);
+    if (!(file instanceof TFile) || sources.length > 1 || (sources.length === 1 && sources[0].filePath !== item.filePath)) return false;
+    const sourceText = await this.app.vault.read(file);
+    const request = dailyRequest(this.plugin.settings, { noteDate:item.date, todayDate:moment().format('YYYY-MM-DD'),
+      fileName:item.fileName, filePath:item.filePath, sourceText, replaceExisting:true });
+    let failure: string | undefined;
+    const inspection = await this.plugin.logger.inspectDaily(request).catch((error: unknown) => {
+      failure = error instanceof Error ? error.message : String(error); return null;
+    });
+    if (!current() || inspection?.imported) return false;
+    const partial = inspection?.ready ? null : await this.plugin.database.reviewDaily(request).catch(() => null);
+    if (!current() || partial?.imported) return false;
+    const scroll = captureScrollState(this.contentEl);
+    this.displayedSource = sourceText; this.inspection = inspection; this.pendingReview = partial;
+    this.validationFailure = failure; this.loggerOutput = null;
+    this.commitments = records ?? [];
+    main.empty(); this.renderReport(main);
+    restoreScrollState(this.contentEl, scroll);
+    window.requestAnimationFrame(() => { if (current()) restoreScrollState(this.contentEl, scroll); });
+    this.acknowledgeStagedNote(version);
+    return true;
+  }
+
+  private renderReport(main:HTMLElement):void {
+    if (!this.selectedItem || !this.assessment) return;
     if (!this.readOnly) this.renderValidation(main);
     const preview = this.inspection?.ready ? this.inspection : this.pendingReview;
     let report = preview

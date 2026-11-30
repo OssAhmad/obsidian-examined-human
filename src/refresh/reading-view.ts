@@ -42,8 +42,19 @@ export abstract class ReadingView extends ItemView {
   }
 
   markDataUpdated(message = 'Updated data available'): void {
-    this.pendingMessage = message;
+    const isNoteUpdate = (value: string) => ['Source note updated', 'Daily Form changed'].includes(value);
+    // A note-only notification must never hide a pending database/WAL update.
+    if (!isNoteUpdate(message) || this.pendingMessage === null || isNoteUpdate(this.pendingMessage)) this.pendingMessage = message;
     this.updateVersion++;
+    this.renderUpdateNotice();
+  }
+
+  /** A locally staged note can be acknowledged without hiding a database
+   * update or another notification that arrived during revalidation. */
+  protected sourceUpdateVersion(): number { return this.updateVersion; }
+  protected acknowledgeStagedNote(version: number): void {
+    if (version !== this.updateVersion || !['Source note updated', 'Daily Form changed'].includes(this.pendingMessage ?? '')) return;
+    this.pendingMessage = null;
     this.renderUpdateNotice();
   }
 

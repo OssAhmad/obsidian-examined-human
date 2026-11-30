@@ -68,9 +68,10 @@ class MilestoneDetails extends Modal {
   onClose(): void { this.contentEl.empty(); }
 }
 
-export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: EngagementDashboardQueryResult): void {
+export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: EngagementDashboardQueryResult, lineColor = ''): void {
   const { section } = panel(parent, 'Milestones');
   section.addClass('eh-milestone-panel');
+  if (/^#[0-9a-f]{6}$/i.test(lineColor)) section.style.setProperty('--eh-milestone-color', lineColor);
   const groups = new Map<string, EngagementMilestoneRecord[]>();
   const undated: EngagementMilestoneRecord[] = [];
   for (const milestone of [...report.milestones].reverse()) {
@@ -90,14 +91,20 @@ export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: E
     const wrap = section.createDiv({ cls: 'eh-milestone-scroll', attr: { tabindex: '0', 'aria-label': 'Milestone timeline' } });
     const track = wrap.createDiv({ cls: 'eh-milestone-track' });
     const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
-    const gap = (from: string, to: string) => {
-      track.createSpan({ cls: 'eh-milestone-gap' }).style.flexGrow = String(Math.max(0, day(to) - day(from)));
+    const columns = ['max-content'];
+    const gap = (from: string, to: string) => columns.push(`minmax(0, ${Math.max(0, day(to) - day(from))}fr)`);
+    const endpoint = (date: string, column: number) => {
+      const el = track.createSpan({ cls: 'eh-milestone-endpoint', text: formatDashboardDate(date) });
+      el.style.gridColumn = String(column);
     };
-    track.createSpan({ cls: 'eh-milestone-endpoint', text: formatDashboardDate(start) });
+    endpoint(start, 1);
     let previous = start;
+    let index = 0;
     for (const [date, milestones] of groups) {
       gap(previous, date);
-      const node = track.createDiv({ cls: 'eh-milestone-node' });
+      columns.push('140px');
+      const node = track.createDiv({ cls: `eh-milestone-node ${index++ % 2 === 0 ? 'is-above' : 'is-below'}` });
+      node.style.gridColumn = String(columns.length);
       node.createEl('button', {
         cls: 'eh-milestone-connector eh-text-control',
         attr: { 'aria-label': `Open ${milestones[0].name}` },
@@ -108,7 +115,9 @@ export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: E
       previous = date;
     }
     gap(previous, report.endDate);
-    track.createSpan({ cls: 'eh-milestone-endpoint', text: formatDashboardDate(report.endDate) });
+    columns.push('max-content');
+    endpoint(report.endDate, columns.length);
+    track.style.gridTemplateColumns = columns.join(' ');
   } else if (!undated.length) {
     section.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No milestones in this period.' });
   }
@@ -228,7 +237,7 @@ export function renderEngagementReport(app: App, parent: HTMLElement, report: En
   }
   if (engagement.notes) intro.createDiv({ cls: 'examined-human-engagement-notes', text: engagement.notes });
   renderActivityHeatmap(app,parent,report,engagement,today,services,recursive);
-  renderMilestoneTimeline(app, parent, report);
+  renderMilestoneTimeline(app, parent, report, services.settings.milestoneLineColor);
   if (report.unassignedTransactionCount) {
     renderDismissibleWarning(parent, services, DASHBOARD_WARNING_KEYS.engagementUnresolvedTransactions,
       `${report.unassignedTransactionCount} transaction rows in this period lack an engagement reference.`,

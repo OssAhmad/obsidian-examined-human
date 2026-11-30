@@ -190,8 +190,7 @@ class DailyRowModal extends Modal {
         await this.plugin.logger.stageDailyRow({databasePath:this.plugin.settings.databasePath,filePath:this.target.file.path,noteDate:this.date,
           sourceText:this.target.text,edit:{section:this.section,row:this.row,line}});
         this.close();new Notice(line===null?'Staged row removed':'Saved to '+this.target.file.name);
-        if(this.section==='Commitments')await this.plugin.refreshDraftViews({date:this.date,sourcePath:this.target.file.path,commitmentId:this.options.commitmentId});
-        else await this.plugin.refreshViews();
+        await this.plugin.refreshDraftViews({date:this.date,sourcePath:this.target.file.path,section:this.section,commitmentId:this.options.commitmentId});
         await this.options.onSaved?.();
       }catch(e){error.setText(String(e));save.disabled=false;}
     };

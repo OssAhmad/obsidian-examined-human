@@ -2410,8 +2410,20 @@ var ReadingView = class extends import_obsidian.ItemView {
     this.noticeEl = null;
   }
   markDataUpdated(message = "Updated data available") {
-    this.pendingMessage = message;
+    const isNoteUpdate = (value) => ["Source note updated", "Daily Form changed"].includes(value);
+    if (!isNoteUpdate(message) || this.pendingMessage === null || isNoteUpdate(this.pendingMessage)) this.pendingMessage = message;
     this.updateVersion++;
+    this.renderUpdateNotice();
+  }
+  /** A locally staged note can be acknowledged without hiding a database
+   * update or another notification that arrived during revalidation. */
+  sourceUpdateVersion() {
+    return this.updateVersion;
+  }
+  acknowledgeStagedNote(version4) {
+    var _a;
+    if (version4 !== this.updateVersion || !["Source note updated", "Daily Form changed"].includes((_a = this.pendingMessage) != null ? _a : "")) return;
+    this.pendingMessage = null;
     this.renderUpdateNotice();
   }
   refresh() {
@@ -20649,8 +20661,7 @@ var DailyRowModal = class _DailyRowModal extends import_obsidian15.Modal {
         });
         this.close();
         new import_obsidian15.Notice(line === null ? "Staged row removed" : "Saved to " + this.target.file.name);
-        if (this.section === "Commitments") await this.plugin.refreshDraftViews({ date: this.date, sourcePath: this.target.file.path, commitmentId: this.options.commitmentId });
-        else await this.plugin.refreshViews();
+        await this.plugin.refreshDraftViews({ date: this.date, sourcePath: this.target.file.path, section: this.section, commitmentId: this.options.commitmentId });
         await ((_b2 = (_a2 = this.options).onSaved) == null ? void 0 : _b2.call(_a2));
       } catch (e) {
         error3.setText(String(e));
@@ -20803,6 +20814,8 @@ var DailyAssessmentView = class extends ReadingView {
     this.renderGeneration = 0;
     this.actionButton = null;
     this.commitments = [];
+    this.reportMain = null;
+    this.stagedGeneration = 0;
   }
   getViewType() {
     return this.readOnly ? DAILY_LOG_VIEW_TYPE : EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE;
@@ -20839,12 +20852,14 @@ var DailyAssessmentView = class extends ReadingView {
   }
   async onClose() {
     this.renderGeneration++;
+    this.reportMain = null;
     this.stopReadingUpdates();
     this.contentEl.empty();
   }
   async refreshContent() {
     var _a, _b, _c, _d, _e;
     const generation = ++this.renderGeneration;
+    this.reportMain = null;
     this.contentEl.empty();
     this.contentEl.addClass("examined-human-daily-view");
     this.contentEl.createDiv({ cls: "examined-human-loading", text: "Loading Daily Assessment\u2026" });
@@ -20924,7 +20939,6 @@ var DailyAssessmentView = class extends ReadingView {
     }
   }
   renderDashboard() {
-    var _a;
     this.contentEl.empty();
     this.contentEl.addClass("examined-human-daily-view");
     this.renderHeader();
@@ -20935,6 +20949,56 @@ var DailyAssessmentView = class extends ReadingView {
     const body = this.contentEl.createDiv({ cls: "examined-human-daily-layout" });
     this.renderSidebar(body);
     const main = body.createEl("main", { cls: "examined-human-daily-main" });
+    this.reportMain = main;
+    this.renderReport(main);
+  }
+  /** A confirmed Markdown row edit only affects the selected draft. Keep the
+   * navigation and old report mounted until the refreshed inspection is ready. */
+  async refreshStagedReport(change, records) {
+    const item = this.selectedItem, main = this.reportMain;
+    if (!item || !(main == null ? void 0 : main.isConnected) || !this.assessment || item.status === "imported" || item.date !== change.date || item.filePath !== change.sourcePath || this.selectedDate !== item.date) return false;
+    const generation = this.renderGeneration, staged = ++this.stagedGeneration;
+    const version4 = this.sourceUpdateVersion();
+    const current = () => generation === this.renderGeneration && staged === this.stagedGeneration && this.selectedItem === item && this.selectedDate === item.date && this.reportMain === main && main.isConnected;
+    const sources = this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date === item.date);
+    const file = this.app.vault.getAbstractFileByPath(item.filePath);
+    if (!(file instanceof import_obsidian16.TFile) || sources.length > 1 || sources.length === 1 && sources[0].filePath !== item.filePath) return false;
+    const sourceText = await this.app.vault.read(file);
+    const request = dailyRequest(this.plugin.settings, {
+      noteDate: item.date,
+      todayDate: (0, import_obsidian16.moment)().format("YYYY-MM-DD"),
+      fileName: item.fileName,
+      filePath: item.filePath,
+      sourceText,
+      replaceExisting: true
+    });
+    let failure;
+    const inspection = await this.plugin.logger.inspectDaily(request).catch((error3) => {
+      failure = error3 instanceof Error ? error3.message : String(error3);
+      return null;
+    });
+    if (!current() || (inspection == null ? void 0 : inspection.imported)) return false;
+    const partial = (inspection == null ? void 0 : inspection.ready) ? null : await this.plugin.database.reviewDaily(request).catch(() => null);
+    if (!current() || (partial == null ? void 0 : partial.imported)) return false;
+    const scroll = captureScrollState(this.contentEl);
+    this.displayedSource = sourceText;
+    this.inspection = inspection;
+    this.pendingReview = partial;
+    this.validationFailure = failure;
+    this.loggerOutput = null;
+    this.commitments = records != null ? records : [];
+    main.empty();
+    this.renderReport(main);
+    restoreScrollState(this.contentEl, scroll);
+    window.requestAnimationFrame(() => {
+      if (current()) restoreScrollState(this.contentEl, scroll);
+    });
+    this.acknowledgeStagedNote(version4);
+    return true;
+  }
+  renderReport(main) {
+    var _a;
+    if (!this.selectedItem || !this.assessment) return;
     if (!this.readOnly) this.renderValidation(main);
     const preview = ((_a = this.inspection) == null ? void 0 : _a.ready) ? this.inspection : this.pendingReview;
     let report = preview ? reportFromInspection(preview) : reportFromAssessment(this.selectedItem.date, this.assessment);
@@ -22065,6 +22129,10 @@ var CommandCenterView = class extends ReadingView {
           cls: `examined-human-command-food-item${entity.id === this.selectedEntityId ? " is-selected" : ""}`,
           attr: { title: entity.name }
         });
+        if ("status" in entity) {
+          button.addClass("eh-command-engagement-item");
+          button.style.setProperty("--eh-command-engagement-color", this.engagementColor(entity));
+        }
         button.createEl("strong", { cls: "examined-human-command-item-name", text: entity.name });
         button.createSpan({ cls: "examined-human-command-item-meta", text: this.entityMeta(entity) });
         button.addEventListener("click", () => {
@@ -22092,12 +22160,20 @@ var CommandCenterView = class extends ReadingView {
     if ("currency" in entity) return `${(_a = entity.type) != null ? _a : "unspecified"} \xB7 ${(_b = entity.currency) != null ? _b : "no currency"} \xB7 ${entity.aliases.length} aliases`;
     return `${(_c = entity.category) != null ? _c : "uncategorized"} \xB7 ${entity.aliases.length} aliases`;
   }
+  engagementColor(entity) {
+    var _a, _b;
+    return colorForSession({ sessionType: "", engagementType: entity.type, engagementColor: (_a = entity.color) != null ? _a : void 0 }, (_b = this.plugin.settings.sessionColors) != null ? _b : {});
+  }
   renderEntityDetails(container2, entity) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
     const tab = this.activeTab;
     const kind = tab === "engagements" ? "engagement" : tab === "exercises" ? "exercise" : "account";
     const commandPrefix = kind.toUpperCase();
     const title = container2.createDiv({ cls: "examined-human-command-food-title" });
+    if ("status" in entity) {
+      const swatch = title.createSpan({ cls: "eh-command-color-swatch", attr: { "aria-hidden": "true" } });
+      swatch.style.setProperty("--eh-command-engagement-color", this.engagementColor(entity));
+    }
     title.createEl("h3", { text: entity.name });
     if ("status" in entity) {
       title.createSpan({ cls: `examined-human-engagement-badge is-${entity.status}`, text: entity.status });
@@ -22112,25 +22188,29 @@ var CommandCenterView = class extends ReadingView {
     if ("status" in entity) this.renderEngagementActions(actions, entity);
     const detail = container2.createEl("section", { cls: "examined-human-daily-panel" });
     detail.createEl("h4", { text: "Canonical details" });
-    const grid = detail.createDiv({ cls: "examined-human-daily-completeness-grid" });
+    const grid = detail.createDiv({ cls: "examined-human-daily-completeness-grid eh-command-detail-grid" });
     const facts = "status" in entity ? [
       ["Type", entity.type],
       ["Status", entity.status],
       ["Started", (_a = entity.startDate) != null ? _a : "\u2014"],
       ["Target", (_b = entity.targetDate) != null ? _b : "\u2014"],
       ["Completed", (_c = entity.completionDate) != null ? _c : "\u2014"],
+      ["Color", entity.color && /^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : this.engagementColor(entity) + " (type)"],
       ...((_d = this.catalog) == null ? void 0 : _d.hierarchyAvailable) ? [
         ["Parent", (_f = (_e = this.catalog.engagements.find((row) => row.id === entity.parentId)) == null ? void 0 : _e.name) != null ? _f : "\u2014"],
         ["Children", String((_h = (_g = entity.childIds) == null ? void 0 : _g.length) != null ? _h : 0)],
-        ["Color", (_i = entity.color) != null ? _i : "\u2014"],
-        ["Emoji", (_j = entity.emoji) != null ? _j : "\u2014"],
-        ["Linked note", (_k = entity.linkedNotePath) != null ? _k : "\u2014"]
+        ["Emoji", (_i = entity.emoji) != null ? _i : "\u2014"],
+        ["Linked note", (_j = entity.linkedNotePath) != null ? _j : "\u2014"]
       ] : []
-    ] : "currency" in entity ? [["Type", (_l = entity.type) != null ? _l : "\u2014"], ["Currency", (_m = entity.currency) != null ? _m : "\u2014"], ["Address", (_n = entity.address) != null ? _n : "\u2014"]] : [["Category", (_o = entity.category) != null ? _o : "\u2014"]];
+    ] : "currency" in entity ? [["Type", (_k = entity.type) != null ? _k : "\u2014"], ["Currency", (_l = entity.currency) != null ? _l : "\u2014"], ["Address", (_m = entity.address) != null ? _m : "\u2014"]] : [["Category", (_n = entity.category) != null ? _n : "\u2014"]];
     for (const [label, value] of facts) {
       const card = grid.createDiv({ cls: "examined-human-daily-mini-stat" });
       card.createSpan({ text: label });
-      card.createEl("strong", { text: value });
+      const text2 = card.createEl("strong", { text: value });
+      if (label === "Color" && "status" in entity) {
+        const swatch = text2.createSpan({ cls: "eh-command-color-swatch", attr: { "aria-hidden": "true" } });
+        swatch.style.setProperty("--eh-command-engagement-color", this.engagementColor(entity));
+      }
     }
     if ("notes" in entity && entity.notes) detail.createDiv({ cls: "examined-human-engagement-notes", text: entity.notes });
     const aliases = container2.createEl("section", { cls: "examined-human-daily-panel" });
@@ -22643,10 +22723,11 @@ var MilestoneDetails = class extends import_obsidian24.Modal {
     this.contentEl.empty();
   }
 };
-function renderMilestoneTimeline(app, parent4, report) {
+function renderMilestoneTimeline(app, parent4, report, lineColor = "") {
   var _a, _b, _c;
   const { section } = panel(parent4, "Milestones");
   section.addClass("eh-milestone-panel");
+  if (/^#[0-9a-f]{6}$/i.test(lineColor)) section.style.setProperty("--eh-milestone-color", lineColor);
   const groups = /* @__PURE__ */ new Map();
   const undated = [];
   for (const milestone of [...report.milestones].reverse()) {
@@ -22669,14 +22750,20 @@ function renderMilestoneTimeline(app, parent4, report) {
     const wrap = section.createDiv({ cls: "eh-milestone-scroll", attr: { tabindex: "0", "aria-label": "Milestone timeline" } });
     const track = wrap.createDiv({ cls: "eh-milestone-track" });
     const day = (date) => Date.parse(`${date}T00:00:00Z`) / 864e5;
-    const gap = (from2, to2) => {
-      track.createSpan({ cls: "eh-milestone-gap" }).style.flexGrow = String(Math.max(0, day(to2) - day(from2)));
+    const columns = ["max-content"];
+    const gap = (from2, to2) => columns.push(`minmax(0, ${Math.max(0, day(to2) - day(from2))}fr)`);
+    const endpoint = (date, column) => {
+      const el = track.createSpan({ cls: "eh-milestone-endpoint", text: formatDashboardDate(date) });
+      el.style.gridColumn = String(column);
     };
-    track.createSpan({ cls: "eh-milestone-endpoint", text: formatDashboardDate(start) });
+    endpoint(start, 1);
     let previous = start;
+    let index2 = 0;
     for (const [date, milestones2] of groups) {
       gap(previous, date);
-      const node = track.createDiv({ cls: "eh-milestone-node" });
+      columns.push("140px");
+      const node = track.createDiv({ cls: `eh-milestone-node ${index2++ % 2 === 0 ? "is-above" : "is-below"}` });
+      node.style.gridColumn = String(columns.length);
       node.createEl("button", {
         cls: "eh-milestone-connector eh-text-control",
         attr: { "aria-label": `Open ${milestones2[0].name}` }
@@ -22687,7 +22774,9 @@ function renderMilestoneTimeline(app, parent4, report) {
       previous = date;
     }
     gap(previous, report.endDate);
-    track.createSpan({ cls: "eh-milestone-endpoint", text: formatDashboardDate(report.endDate) });
+    columns.push("max-content");
+    endpoint(report.endDate, columns.length);
+    track.style.gridTemplateColumns = columns.join(" ");
   } else if (!undated.length) {
     section.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No milestones in this period." });
   }
@@ -22808,7 +22897,7 @@ function renderEngagementReport(app, parent4, report, engagement, today, service
   }
   if (engagement.notes) intro.createDiv({ cls: "examined-human-engagement-notes", text: engagement.notes });
   renderActivityHeatmap(app, parent4, report, engagement, today, services, recursive);
-  renderMilestoneTimeline(app, parent4, report);
+  renderMilestoneTimeline(app, parent4, report, services.settings.milestoneLineColor);
   if (report.unassignedTransactionCount) {
     renderDismissibleWarning(
       parent4,
@@ -24388,6 +24477,7 @@ var DEFAULT_SETTINGS = {
   valuationUnitLabel: "EHM",
   valuationReferenceUnit: "USD",
   sessionColors: { ...DEFAULT_SESSION_COLORS },
+  milestoneLineColor: "",
   removeFormAfterDailyImport: false,
   lastSeenReleaseNotes: ""
 };
@@ -24596,6 +24686,9 @@ var ExaminedHumanSettingTab = class extends import_obsidian32.PluginSettingTab {
         )
       ]),
       page("styling", "Styling", "Configure calendar layout and session colors.", [
+        definition("milestone-line-color", "Milestone timeline color", "Color for milestone lines, connectors and date markers. Reset to follow your Obsidian theme.", {
+          render: (setting) => this.renderMilestoneColor(setting)
+        }),
         group("styling-calendar", "Calendar layout", "Choose the opening position and day-column widths.", [
           definition(
             "initial-calendar-hour",
@@ -24844,6 +24937,15 @@ var ExaminedHumanSettingTab = class extends import_obsidian32.PluginSettingTab {
         await this.plugin.refreshViews();
       });
     });
+  }
+  renderMilestoneColor(setting) {
+    const apply2 = async (value) => {
+      this.plugin.settings.milestoneLineColor = value;
+      await this.plugin.saveSettings();
+      await this.plugin.refreshViews();
+    };
+    setting.addColorPicker((picker) => picker.setValue(this.plugin.settings.milestoneLineColor || "#3da0ff").onChange((value) => apply2(value)));
+    setting.addButton((button) => button.setButtonText("Use theme accent").onClick(() => apply2("")));
   }
   renderSchemaUpgrade(setting) {
     setting.addButton((button) => {
@@ -71591,6 +71693,7 @@ var ExaminedHumanPlugin = class extends import_obsidian39.Plugin {
         ...DEFAULT_SETTINGS.sessionColors,
         ...(_a = stored == null ? void 0 : stored.sessionColors) != null ? _a : {}
       },
+      milestoneLineColor: typeof (stored == null ? void 0 : stored.milestoneLineColor) === "string" && /^#[0-9a-f]{6}$/i.test(stored.milestoneLineColor) ? stored.milestoneLineColor : "",
       backupRetentionLimit: Number.isSafeInteger(stored == null ? void 0 : stored.backupRetentionLimit) && Number(stored == null ? void 0 : stored.backupRetentionLimit) >= 0 ? Number(stored == null ? void 0 : stored.backupRetentionLimit) : DEFAULT_SETTINGS.backupRetentionLimit,
       journalFolder: storedJournalFolder(stored == null ? void 0 : stored.journalFolder),
       formDiscoveryMode: (stored == null ? void 0 : stored.formDiscoveryMode) === "journal-folder" ? "journal-folder" : "tagged-vault",
@@ -71924,26 +72027,34 @@ var ExaminedHumanPlugin = class extends import_obsidian39.Plugin {
       this.refreshPromise = null;
     }
   }
-  /** Manual confirmation edits are Markdown-only; do not invoke the Calendar's
-   * legacy planning synchronization or the persistent writer on a check. */
+  /** Draft rows are Markdown-only; never invoke global refresh, Calendar's
+   * planning synchronization, or the persistent writer after staging. */
   async refreshDraftViews(change) {
+    if (change.section) this.notifySourceUpdates("Source note updated", change.sourcePath);
+    let records;
     try {
       const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
-      const records = await loadCommitmentPortfolio(this.app, this, change.date, change.date, today, false, change.commitmentId, change);
+      records = await loadCommitmentPortfolio(this.app, this, change.date, change.date, today, false, change.section ? void 0 : change.commitmentId, change);
+    } catch (e) {
+    }
+    try {
       const types = [DASHBOARD_SIDEBAR_VIEW_TYPE, COMMITMENTS_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
       for (const leaf of types.flatMap((type) => this.app.workspace.getLeavesOfType(type))) {
         const view = leaf.view;
         if (view instanceof DashboardSidebarView || view instanceof CommitmentsView || view instanceof DailyAssessmentView || view instanceof EngagementDashboardView) {
-          patchRenderedCommitments(view.contentEl, records);
-          if (view instanceof DailyAssessmentView) view.draftSourceChanged(change.sourcePath);
+          if (records) patchRenderedCommitments(view.contentEl, records);
+          if (view instanceof DailyAssessmentView) {
+            if (change.section && await view.refreshStagedReport(change, records).catch(() => false)) continue;
+            view.draftSourceChanged(change.sourcePath);
+          }
         }
       }
       if (this.dailyLogModal) {
-        patchRenderedCommitments(this.dailyLogModal.contentEl, records);
+        if (records) patchRenderedCommitments(this.dailyLogModal.contentEl, records);
         this.dailyLogModal.draftSourceChanged(change.sourcePath);
       }
     } catch (error3) {
-      new import_obsidian39.Notice("Confirmation was staged, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
+      new import_obsidian39.Notice("The row was staged, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
     }
   }
   async performAuthoritativeRefresh() {
