@@ -19,7 +19,7 @@ function fixture(pending = false, blocked = false, readOnly = true) {
   const health = { medicationState: 'none', symptomsState: 'recorded', intakes: [],
     occurrences: [{ time: '10:30', name: 'Headache', notes: 'Daily symptom', symptomId: 1 }] };
   const inspection = { date: '2001-10-24', imported: false, ready: !blocked,
-    errors: blocked ? ['Unknown symptom: Example'] : [], warnings: [],
+    errors: blocked ? ['Unknown symptom: Example', 'Invalid session time on line 42'] : [], warnings: [],
     preview: { daily_metrics: { notes: 'Pending daily note' }, sessions: [], meals: [], transactions: [], exercises: [], health } };
   const services = {
     settings: { databasePath: 'EH.db', sessionColors: {}, dayColumnWidth: 180, initialScrollHour: 7, valuationUnitLabel: 'USD' },
@@ -75,12 +75,14 @@ test('calendar Daily Log keeps the requested old date and shared report, includi
   }
 });
 
-test('blocked pending calendar logs show a partial review and keep row errors in Daily Assessment', async () => {
+test('blocked pending calendar logs show a partial review and every strict row error', async () => {
   const { view } = fixture(true, true);
   await view.setState({ date: '2001-10-24' });
   assert.match(view.contentEl.text(), /Partial review.*unimported Daily Form/);
   assert.match(view.contentEl.text(), /Pending daily note/);
-  assert.doesNotMatch(view.contentEl.text(), /Unknown symptom: Example/);
+  assert.match(view.contentEl.text(), /Unknown symptom: Example/);
+  assert.match(view.contentEl.text(), /Invalid session time on line 42/);
+  assert.equal(view.contentEl.all().filter(el => el.tag === 'ol' && el.className.includes('eh-daily-error-list')).length, 1);
   assert.match(view.contentEl.text(), /For imports, please visit/);
   assert.ok(!view.contentEl.all().some(el => el.tag === 'button' && /import|resolve/i.test(el.textContent)));
 });
@@ -122,7 +124,10 @@ test('Daily Log pop-ups use pending previews and guidance without import or corr
     modal.open(); await modal.refresh();
     assert.match(modal.contentEl.text(), /Pending daily note/);
     if (blocked) assert.match(modal.contentEl.text(), /Partial review.*unimported Daily Form/);
-    assert.doesNotMatch(modal.contentEl.text(), /Unknown symptom: Example/);
+    if (blocked) {
+      assert.match(modal.contentEl.text(), /Unknown symptom: Example/);
+      assert.match(modal.contentEl.text(), /Invalid session time on line 42/);
+    } else assert.match(modal.contentEl.text(), /No validation errors/);
     assert.match(modal.contentEl.text(), /For imports, please visit the Daily Assessment dashboard/);
     assert.ok(!modal.contentEl.all().some(el => el.tag === 'button' && /import|replace|resolve|discover/i.test(el.textContent)));
     assert.equal(listeners.size, 1);

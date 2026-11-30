@@ -9299,16 +9299,17 @@ var ReleaseNotesModal = class extends import_obsidian4.Modal {
 };
 
 // src/main.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 
 // src/read-models/sql.ts
 function queryRows(db, sql, params = []) {
+  return [...iterateQueryRows(db, sql, params)];
+}
+function* iterateQueryRows(db, sql, params = []) {
   const statement = db.prepare(sql);
   try {
     statement.bind(params);
-    const result = [];
-    while (statement.step()) result.push(statement.getAsObject());
-    return result;
+    while (statement.step()) yield statement.getAsObject();
   } finally {
     statement.free();
   }
@@ -9320,15 +9321,15 @@ function queryScalar(db, sql) {
 function tableColumns(db, table2) {
   return new Set(queryRows(db, `PRAGMA table_info("${table2}")`).map((row) => String(row.name)));
 }
-function hasTableColumns(db, table2, required) {
+function hasTableColumns(db, table2, required2) {
   const existing = tableColumns(db, table2);
-  return required.every((column) => existing.has(column));
+  return required2.every((column) => existing.has(column));
 }
 function validateSchemaContract(db, contract, messages) {
-  for (const [table2, required] of Object.entries(contract)) {
+  for (const [table2, required2] of Object.entries(contract)) {
     const existing = tableColumns(db, table2);
     if (existing.size === 0) throw new Error(messages.missingSource(table2));
-    const missing = required.filter((column) => !existing.has(column));
+    const missing = required2.filter((column) => !existing.has(column));
     if (missing.length > 0) throw new Error(messages.missingColumns(table2, missing));
   }
 }
@@ -9736,16 +9737,16 @@ function assertOptionalSessionTypeSchema(db) {
   }
 }
 function hasFinanceFoundationSchema(db) {
-  const required = ["budget_plans", "budget_targets", "expected_financial_movements"];
-  return required.every((name) => queryRows2(
+  const required2 = ["budget_plans", "budget_targets", "expected_financial_movements"];
+  return required2.every((name) => queryRows2(
     db,
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
     [name]
   ).length === 1);
 }
 function hasRetiredSingleBudgetSchema(db) {
-  const required = ["active_budget_plan", "budget_targets", "expected_financial_movements"];
-  return required.every((name) => queryRows2(
+  const required2 = ["active_budget_plan", "budget_targets", "expected_financial_movements"];
+  return required2.every((name) => queryRows2(
     db,
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
     [name]
@@ -9758,8 +9759,8 @@ function assertFinanceFoundationSchema(db) {
   }
 }
 function hasValuationHistorySchema(db) {
-  const required = ["valuation_rate_sets", "valuation_rates"];
-  return required.every((name) => queryRows2(
+  const required2 = ["valuation_rate_sets", "valuation_rates"];
+  return required2.every((name) => queryRows2(
     db,
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
     [name]
@@ -10431,6 +10432,16 @@ function splitAdminFields(line) {
   if (!named && !command2.startsWith("COMMITMENT_") && !((_d = positional[1]) == null ? void 0 : _d.startsWith('"')))
     return positional;
   return splitQuotedFields(line, delimiter);
+}
+function formatNamedCommand(command2, selector, fields) {
+  if (!/^[A-Z_]+$/.test(command2))
+    throw new Error("Invalid command name.");
+  const encode = (value) => value === null ? "null" : JSON.stringify(value);
+  return [command2, encode(selector), ...[...fields].map(([key, value]) => {
+    if (!/^[a-z_][a-z0-9_]*$/.test(key))
+      throw new Error("Invalid command field.");
+    return `${key}=${encode(value)}`;
+  })].join(" | ");
 }
 
 // src/commitments/conditions.ts
@@ -12108,10 +12119,10 @@ function command(...argumentCounts) {
   return { argumentCounts };
 }
 var ADMIN_COMMANDS = {
-  COMMITMENT_CREATE: command(5, 6, 7, 8, 9, 10, 11),
+  COMMITMENT_CREATE: command(5, 6, 7, 8, 9, 10, 11, 12),
   COMMITMENT_UPDATE: command(2),
   COMMITMENT_DISCONTINUE: command(1, 2),
-  COMMITMENT_SUPERSEDE: command(7, 8, 9, 10, 11, 12, 13),
+  COMMITMENT_SUPERSEDE: command(7, 8, 9, 10, 11, 12, 13, 14),
   MEASUREMENT_CREATE: command(3, 4),
   MEASUREMENT_UPDATE: command(5),
   PROCEDURE_CREATE: command(1, 2),
@@ -12690,9 +12701,9 @@ function rows(db, sql, params = []) {
     statement.free();
   }
 }
-function hasColumns(db, table2, required) {
+function hasColumns(db, table2, required2) {
   const available = new Set(rows(db, `PRAGMA table_info("${table2}")`).map((row) => String(row.name)));
-  return required.every((column) => available.has(column));
+  return required2.every((column) => available.has(column));
 }
 function requireIsoDate2(value, label) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`${label} must use YYYY-MM-DD.`);
@@ -12703,8 +12714,8 @@ function assertMealImportSchema(db) {
   if (version4 !== 1) {
     throw new Error(`Native Meals import requires official Data Schema v1; this database reports v${version4}.`);
   }
-  for (const [table2, required] of Object.entries(REQUIRED_COLUMNS)) {
-    if (!hasColumns(db, table2, required)) {
+  for (const [table2, required2] of Object.entries(REQUIRED_COLUMNS)) {
+    if (!hasColumns(db, table2, required2)) {
       throw new Error(`Official Data Schema v1 is incomplete: ${table2} is missing required columns.`);
     }
   }
@@ -13545,10 +13556,10 @@ var MILESTONE_DETAIL_COLUMNS = {
   engagement_measurements: ["id", "milestone_id", "metric_name", "metric_value", "measurement_date", "notes"]
 };
 function hasExerciseDetailSchema(db) {
-  return Object.entries(EXERCISE_DETAIL_COLUMNS).every(([table2, required]) => hasTableColumns(db, table2, required));
+  return Object.entries(EXERCISE_DETAIL_COLUMNS).every(([table2, required2]) => hasTableColumns(db, table2, required2));
 }
 function hasMilestoneDetailSchema(db) {
-  return Object.entries(MILESTONE_DETAIL_COLUMNS).every(([table2, required]) => hasTableColumns(db, table2, required));
+  return Object.entries(MILESTONE_DETAIL_COLUMNS).every(([table2, required2]) => hasTableColumns(db, table2, required2));
 }
 function attachExerciseDetails(db, startDate, endDate, events) {
   var _a, _b;
@@ -13687,7 +13698,7 @@ var PLANNING_COLUMNS = {
   ]
 };
 function hasPlanningSchema(db) {
-  return Object.entries(PLANNING_COLUMNS).every(([table2, required]) => hasTableColumns(db, table2, required));
+  return Object.entries(PLANNING_COLUMNS).every(([table2, required2]) => hasTableColumns(db, table2, required2));
 }
 function importedNoteDates(db, startDate, endDate) {
   if (!hasTableColumns(db, "imported_notes", ["note_date"])) return /* @__PURE__ */ new Set();
@@ -13984,7 +13995,7 @@ var WEEKLY_PLANNING_COLUMNS = {
   ]
 };
 function hasWeeklyPlanningSchema(db) {
-  return Object.entries(WEEKLY_PLANNING_COLUMNS).every(([table2, required]) => hasTableColumns(db, table2, required));
+  return Object.entries(WEEKLY_PLANNING_COLUMNS).every(([table2, required2]) => hasTableColumns(db, table2, required2));
 }
 function queryWeeklyPlanIndex(db) {
   validateSchema(db);
@@ -14247,6 +14258,8 @@ function queryCommandCatalog(db) {
   const healthAvailable = hasMedicalSchema(db);
   const healthEntries = (kind) => healthAvailable ? queryHealthCatalog(db, kind) : [];
   return {
+    commitmentDefinitions: hasCommitmentSchema(db) ? definitions(db) : void 0,
+    hierarchyAvailable: hasEngagementHierarchy(db),
     health: {
       available: healthAvailable,
       entries: {
@@ -15825,8 +15838,10 @@ var sql_wasm_default = __toBinary("AGFzbQEAAAABnwRFYAJ/fwF/YAF/AX9gA39/fwBgA39/f
 // src/sql-runtime.ts
 var sqlPromise = null;
 function getSqlJs() {
-  const wasmArrayBuffer = sql_wasm_default.slice().buffer;
-  sqlPromise != null ? sqlPromise : sqlPromise = (0, import_sql24.default)({ wasmBinary: wasmArrayBuffer });
+  sqlPromise != null ? sqlPromise : sqlPromise = (0, import_sql24.default)({
+    wasmBinary: sql_wasm_default.slice().buffer,
+    locateFile: () => ""
+  });
   return sqlPromise;
 }
 
@@ -16017,12 +16032,12 @@ function projectCommitments(defs2, engagements, observed, options2) {
     candidates.sort((a, b) => score(b) - score(a) || a - b);
     const owner = candidates[0];
     if (owner == null) continue;
-    const required = target(predicate);
+    const required2 = target(predicate);
     const lengths = candidates.flatMap((id2) => {
       var _a2;
       return (_a2 = history.get(id2)) != null ? _a2 : [];
     });
-    let remaining = required - sessionMeasure(activity, ids, period, predicate);
+    let remaining = required2 - sessionMeasure(activity, ids, period, predicate);
     while (remaining > 0 && steps2++ < 5e3 && eligible.length) {
       const seed = `${def.id}:${period.end}:${sequence}`;
       const desired = predicate.kind === "duration" ? Math.min(remaining, 120, Math.max(15, Math.ceil(remaining / Math.max(1, eligible.length)))) : guessSessionMinutes(lengths, seed);
@@ -16045,7 +16060,7 @@ function projectCommitments(defs2, engagements, observed, options2) {
       const slack = chosen.slot.end - chosen.slot.start - duration2;
       const start = chosen.slot.start + Math.floor(stableRandom(seed + "position") * Math.max(0, slack) / 5) * 5;
       append(def, period, chosen.date, { start, end: start + duration2 }, owner, true, chosen.overflow);
-      const next = required - sessionMeasure(activity, ids, period, predicate);
+      const next = required2 - sessionMeasure(activity, ids, period, predicate);
       remaining = chosen.overflow ? Math.min(next, remaining - (predicate.kind === "duration" ? duration2 : 1)) : next;
     }
     if (remaining > 0) result.warnings.push(`${def.name}: ${predicate.kind === "duration" ? formatMinutesAsClock(Math.ceil(remaining)) : `${Math.ceil(remaining)} ${predicate.kind === "count" ? "sessions" : "days"}`} could not be placed.`);
@@ -16240,13 +16255,13 @@ function importedHeatmapYears(db) {
   return queryRows(db, "SELECT DISTINCT substr(note_date,1,4) AS year FROM imported_notes ORDER BY year").map((r) => Number(r.year)).filter((y2) => Number.isInteger(y2) && y2 >= 1 && y2 <= 9999);
 }
 function queryEngagementHeatmap(db, id2, recursive, range, firstDay) {
-  var _a, _b, _c, _d;
+  var _a, _b, _c, _d, _e;
   const grid = heatmapGrid(range, firstDay);
   const ids = engagementScopeIds(db, [{ id: id2, recursive }]);
   const byDate = /* @__PURE__ */ new Map();
   if (ids.length) {
     const placeholders = ids.map(() => "?").join(",");
-    for (const row of queryRows(db, `SELECT date,start_time,end_time,duration_minutes FROM sessions
+    for (const row of iterateQueryRows(db, `SELECT date,start_time,end_time,duration_minutes FROM sessions
       WHERE engagement_id IN (${placeholders}) AND date BETWEEN ? AND ? ORDER BY date,start_time,id`, [...ids, range.from, range.through])) {
       const date = String(row.date), total = (_a = byDate.get(date)) != null ? _a : { minutes: 0, right: 0, observed: true };
       if (recursive) {
@@ -16259,17 +16274,16 @@ function queryEngagementHeatmap(db, id2, recursive, range, firstDay) {
       byDate.set(date, total);
     }
   }
-  return { years: importedHeatmapYears(db), values: grid.cells.map((cell) => {
-    let minutes = 0, observed = false;
-    for (let date = cell.start; date <= cell.end; date = addIsoDays(date, 1)) {
-      const value = byDate.get(date);
-      if (value) {
-        minutes += value.minutes;
-        observed = true;
-      }
-    }
-    return { minutes, observed };
-  }) };
+  const empty2 = { minutes: 0, observed: false };
+  const values = Array.from({ length: grid.cells.length }, () => empty2);
+  const origin = Date.parse(range.from), step3 = range.mode === "week" ? 7 : 1;
+  for (const [date, total] of byDate) {
+    if (!isIsoDate(date)) continue;
+    const index2 = Math.floor((Date.parse(date) - origin) / 864e5 / step3);
+    if (!Number.isInteger(index2) || index2 < 0 || index2 >= values.length) continue;
+    values[index2] = { minutes: ((_e = values[index2].minutes) != null ? _e : 0) + total.minutes, observed: true };
+  }
+  return { years: importedHeatmapYears(db), values };
 }
 function queryCommitmentHeatmap(db, def, range, firstDay, today) {
   const grid = heatmapGrid(range, firstDay);
@@ -16278,36 +16292,44 @@ function queryCommitmentHeatmap(db, def, range, firstDay, today) {
     "SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? AND period_start<=? AND period_end>=?",
     [def.id, range.through, range.from]
   ).map((row) => [String(row.period_start) + ":" + String(row.period_end), Number(row.passed) === 1]));
-  const states = /* @__PURE__ */ new Map();
+  let lastKey = "", lastValue = null;
+  const empty2 = { state: "empty", description: "No scheduled occurrence", deadline: false };
+  const variants = /* @__PURE__ */ new Map();
   function occurrence(date) {
     if (date < def.start || def.end && date > def.end || def.discontinued && date >= def.discontinued) return null;
     const period = calendarPeriod(def.schedule, date, def.weekStart, def);
     if (!period || !closingPeriod(def.schedule, period.end, def.weekStart, def.start, def.end, def.discontinued)) return null;
     const key = period.start + ":" + period.end;
-    const known = states.get(key);
-    if (known) return known;
+    if (key === lastKey && lastValue) return lastValue;
     const persisted = stored.get(key);
     const value = persisted !== void 0 ? { state: persisted ? "passed" : "failed", missing: false } : period.end < today ? { state: "failed", missing: true } : { state: "open", missing: false };
-    states.set(key, value);
+    lastKey = key;
+    lastValue = value;
     return value;
   }
   return { years: importedHeatmapYears(db), values: grid.cells.map((cell) => {
     var _a;
+    if (cell.end < def.start || def.end && cell.start > def.end || def.discontinued && cell.start >= def.discontinued) return empty2;
     let passed = 0, failed = 0, open = 0, missing = 0, deadline = false;
     for (let date = cell.start; date <= cell.end; date = addIsoDays(date, 1)) {
       const inLifetime = date >= def.start && (!def.end || date <= def.end) && (!def.discontinued || date < def.discontinued);
       if (inLifetime && (def.schedule.kind === "anniversary" ? date.slice(5) === def.schedule.monthDay : def.schedule.kind === "once" ? date <= ((_a = def.end) != null ? _a : def.start) : def.end !== null)) deadline = true;
-      const value = occurrence(date);
-      if (!value) continue;
-      if (value.state === "passed") passed++;
-      else if (value.state === "failed") {
+      const value2 = occurrence(date);
+      if (!value2) continue;
+      if (value2.state === "passed") passed++;
+      else if (value2.state === "failed") {
         failed++;
-        if (value.missing) missing++;
+        if (value2.missing) missing++;
       } else open++;
     }
     const state = failed ? "failed" : open ? "open" : passed ? "passed" : "empty";
     const description = state === "empty" ? "No scheduled occurrence" : state === "open" ? "Incomplete or upcoming" : state === "passed" ? "Passed" : missing ? "Failed \xB7 closing date not imported" : "Failed";
-    return { state, description: description + (deadline ? " \xB7 Scheduled date or bounded period" : ""), deadline };
+    const key = state + ":" + description + ":" + String(deadline);
+    const known = variants.get(key);
+    if (known) return known;
+    const value = { state, description: description + (deadline ? " \xB7 Scheduled date or bounded period" : ""), deadline };
+    variants.set(key, value);
+    return value;
   }) };
 }
 
@@ -16888,7 +16910,10 @@ function createSessionElement(app, event3, overlapColumn, overlapCount, vertical
   element3.style.height = `${vertical.durationMinutes * pxPerMinute}px`;
   element3.style.left = `calc(${overlapColumn * 100 / overlapCount}% + 2px)`;
   element3.style.width = `calc(${100 / overlapCount}% - 4px)`;
-  element3.style.setProperty("--examined-human-event-color", event3.projectionColor || colorForSession(event3, sessionColors));
+  element3.style.setProperty(
+    "--examined-human-event-color",
+    event3.dataWarning ? UNKNOWN_TYPE_COLOR : event3.projectionColor || colorForSession(event3, sessionColors)
+  );
   const plannedSourceLabel = event3.planningSource === "commitment" ? "virtual commitment projection" : event3.pendingReview ? "unimported Daily Form session" : "planned journal session";
   const sourceLabel = event3.sourceKind === "planned" ? `, ${plannedSourceLabel}` : "";
   const estimatedLabel = event3.timeEstimated ? ", estimated time" : "";
@@ -17283,7 +17308,64 @@ var DashboardViewBase = class extends ReadingView {
   }
 };
 
+// src/heatmap/windowed-rows.ts
+function mountWindowedHeatmapRows(grid, root, rowCount, renderRow) {
+  const rows3 = Array.from({ length: rowCount }, () => grid.createDiv({ cls: "eh-life-row" }));
+  const indices = new Map(rows3.map((row, index2) => [row, index2]));
+  const mounted = /* @__PURE__ */ new Set();
+  const visible = /* @__PURE__ */ new Set();
+  let disposed = false;
+  const mount2 = (index2) => {
+    if (disposed || index2 < 0 || index2 >= rowCount || mounted.has(index2)) return;
+    mounted.add(index2);
+    renderRow(rows3[index2], index2);
+  };
+  const unmount2 = (index2, focusMoved = false) => {
+    const row = rows3[index2];
+    if (!focusMoved && row.contains(row.ownerDocument.activeElement)) return;
+    if (mounted.delete(index2)) row.empty();
+  };
+  const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries2) => {
+    if (disposed) return;
+    for (const entry of entries2) {
+      const index2 = indices.get(entry.target);
+      if (index2 === void 0) continue;
+      if (entry.isIntersecting) {
+        visible.add(index2);
+        mount2(index2);
+      } else {
+        visible.delete(index2);
+        unmount2(index2);
+      }
+    }
+  }, { root, rootMargin: "48px 0px" });
+  if (observer) for (const [index2, row] of rows3.entries()) {
+    observer.observe(row);
+    row.addEventListener("focusout", (event3) => {
+      if (disposed || visible.has(index2)) return;
+      if (event3.relatedTarget instanceof Node && row.contains(event3.relatedTarget)) return;
+      unmount2(index2, true);
+    });
+  }
+  else for (let i = 0; i < rowCount; i++) mount2(i);
+  return {
+    rows: rows3,
+    mount: mount2,
+    dispose() {
+      disposed = true;
+      observer == null ? void 0 : observer.disconnect();
+      mounted.clear();
+      visible.clear();
+    }
+  };
+}
+
 // src/heatmap/render.ts
+var activeHeatmaps = /* @__PURE__ */ new WeakMap();
+function disposeHeatmaps(root) {
+  var _a;
+  for (const element3 of Array.from(root.querySelectorAll(".eh-shared-heatmap-scroll"))) (_a = activeHeatmaps.get(element3)) == null ? void 0 : _a();
+}
 function renderSharedHeatmap(host, options2) {
   var _a, _b, _c, _d;
   const toolbar = host.createDiv({ cls: "eh-shared-heatmap-toolbar" });
@@ -17306,6 +17388,13 @@ function renderSharedHeatmap(host, options2) {
   let years = [.../* @__PURE__ */ new Set([currentYear, year, anchorYear])].sort((a, b) => a - b);
   let lifeAnchor = options2.through;
   let revision = 0, activeScrollKey = null;
+  let windowed = null;
+  activeHeatmaps.set(scroller, () => {
+    revision++;
+    windowed == null ? void 0 : windowed.dispose();
+    windowed = null;
+    activeHeatmaps.delete(scroller);
+  });
   scroller.addEventListener("scroll", () => {
     var _a2, _b2;
     if (activeScrollKey) (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, activeScrollKey, scroller.scrollTop);
@@ -17321,8 +17410,10 @@ function renderSharedHeatmap(host, options2) {
   };
   updateYearOptions();
   const draw2 = async () => {
-    var _a2, _b2, _c2, _d2, _e, _f, _g, _h, _i, _j, _k;
+    var _a2, _b2, _c2, _d2;
     const ticket = ++revision;
+    windowed == null ? void 0 : windowed.dispose();
+    windowed = null;
     const grouping = mode.value === "week" ? "week" : "day";
     const range = grouping === "day" ? yearRange(year) : lifeRange(lifeAnchor, options2.firstDay, options2.birthday);
     yearSelect.hidden = grouping === "week";
@@ -17337,7 +17428,7 @@ function renderSharedHeatmap(host, options2) {
     scroller.createDiv({ text: "Loading heatmap\u2026", cls: "eh-commitment-muted" });
     try {
       const data4 = await options2.load(range);
-      if (ticket !== revision) return;
+      if (ticket !== revision || !scroller.isConnected) return;
       years = [.../* @__PURE__ */ new Set([...years, ...data4.years, currentYear, year])].sort((a, b) => a - b);
       updateYearOptions();
       earlier.disabled = grouping === "day" && years.indexOf(year) === 0;
@@ -17356,43 +17447,66 @@ function renderSharedHeatmap(host, options2) {
         return (_a3 = x2.minutes) != null ? _a3 : 0;
       }).filter((n) => n > 0).sort((a, b) => a - b);
       const scale2 = (_b2 = active[Math.ceil(active.length * 0.95) - 1]) != null ? _b2 : 1;
-      let current;
-      for (const [index2, cell] of days.cells.entries()) {
-        const value = (_c2 = data4.values[index2]) != null ? _c2 : {};
+      let inspectedIndex = -1;
+      const drawCell = (parent4, index2) => {
+        var _a3, _b3, _c3, _d3, _e, _f, _g;
+        const cell = days.cells[index2];
+        if (!cell) return;
+        const value = (_a3 = data4.values[index2]) != null ? _a3 : {};
         const dateLabel = cell.start === cell.end ? formatDashboardDate(cell.start) : `${formatDashboardDate(cell.start)} \u2013 ${formatDashboardDate(cell.end)}`;
-        const description = (_e = value.description) != null ? _e : value.observed ? `${formatMinutesAsClock((_d2 = value.minutes) != null ? _d2 : 0)} logged` : `No records for this ${grouping}`;
+        const description = (_c3 = value.description) != null ? _c3 : value.observed ? `${formatMinutesAsClock((_b3 = value.minutes) != null ? _b3 : 0)} logged` : `No records for this ${grouping}`;
         const markerLabels = [];
-        if (containsDate(cell, (_f = options2.markers) == null ? void 0 : _f.start)) markerLabels.push("Started");
-        if (containsDate(cell, (_g = options2.markers) == null ? void 0 : _g.target)) markerLabels.push("Target date");
-        if (containsDate(cell, (_h = options2.markers) == null ? void 0 : _h.complete)) markerLabels.push("Completed");
+        if (containsDate(cell, (_d3 = options2.markers) == null ? void 0 : _d3.start)) markerLabels.push("Started");
+        if (containsDate(cell, (_e = options2.markers) == null ? void 0 : _e.target)) markerLabels.push("Target date");
+        if (containsDate(cell, (_f = options2.markers) == null ? void 0 : _f.complete)) markerLabels.push("Completed");
         const label = `${dateLabel} \xB7 ${description}${markerLabels.length ? " \xB7 " + markerLabels.join(", ") : ""}`;
-        const square = grid.createEl("button", { cls: "eh-shared-heatmap-cell", attr: { type: "button", "aria-label": label } });
-        square.style.gridRow = String(cell.row + 1);
+        const square = parent4.createEl("button", { cls: "eh-shared-heatmap-cell", attr: { type: "button", "aria-label": label } });
+        square.dataset.ehCellIndex = String(index2);
+        square.style.gridRow = String(grouping === "week" ? 1 : cell.row + 1);
         square.style.gridColumn = String(cell.column + 1);
         if (intersectsRange(cell, options2.from, options2.through)) square.addClass("is-period");
-        if (containsDate(cell, options2.today)) {
-          square.addClass("is-current");
-          current = square;
-        }
+        if (containsDate(cell, options2.today)) square.addClass("is-current");
+        if (index2 === inspectedIndex) square.addClass("is-inspected");
         if (markerLabels.includes("Started") || markerLabels.includes("Target date")) square.addClass("is-milestone-start");
         if (markerLabels.includes("Completed")) square.addClass("is-milestone-complete");
         if (value.deadline) square.addClass("is-deadline");
         if (value.state) square.addClass("is-" + value.state);
         else {
-          const minutes = (_i = value.minutes) != null ? _i : 0;
+          const minutes = (_g = value.minutes) != null ? _g : 0;
           const intensity = minutes > 0 ? Math.max(8, 100 * Math.min(1, (minutes / scale2) ** 1.65)) : 0;
           square.style.setProperty("--eh-heatmap-intensity", intensity + "%");
         }
         square.addEventListener("click", () => {
-          var _a3;
+          var _a4;
+          inspectedIndex = index2;
           details.setText(label);
-          (_a3 = grid.querySelector(".is-inspected")) == null ? void 0 : _a3.classList.remove("is-inspected");
+          (_a4 = grid.querySelector(".is-inspected")) == null ? void 0 : _a4.classList.remove("is-inspected");
           square.addClass("is-inspected");
+        });
+      };
+      if (grouping === "day") for (let index2 = 0; index2 < days.cells.length; index2++) drawCell(grid, index2);
+      else {
+        windowed = mountWindowedHeatmapRows(grid, scroller, days.rows, (row, rowIndex) => {
+          for (let col = 0; col < 52; col++) drawCell(row, rowIndex * 52 + col);
+        });
+        grid.addEventListener("keydown", (event3) => {
+          var _a3;
+          if (!(event3.target instanceof HTMLElement)) return;
+          const index2 = Number(event3.target.dataset.ehCellIndex);
+          if (!Number.isInteger(index2)) return;
+          const delta = event3.key === "ArrowDown" ? 52 : event3.key === "ArrowUp" ? -52 : event3.key === "ArrowRight" ? 1 : event3.key === "ArrowLeft" ? -1 : 0;
+          const next = index2 + delta;
+          if (!delta || next < 0 || next >= days.cells.length) return;
+          event3.preventDefault();
+          windowed == null ? void 0 : windowed.mount(Math.floor(next / 52));
+          (_a3 = grid.querySelector(`[data-eh-cell-index="${next}"]`)) == null ? void 0 : _a3.focus();
         });
       }
       if (grouping === "week") {
         const key = "eh-heatmap-scroll:" + options2.key + ":" + range.from;
-        const previous = (_k = (_j = options2.app).loadLocalStorage) == null ? void 0 : _k.call(_j, key);
+        const previous = (_d2 = (_c2 = options2.app).loadLocalStorage) == null ? void 0 : _d2.call(_c2, key);
+        const currentIndex = days.cells.findIndex((cell) => containsDate(cell, options2.today));
+        const current = currentIndex < 0 ? void 0 : windowed == null ? void 0 : windowed.rows[Math.floor(currentIndex / 52)];
         window.requestAnimationFrame(() => {
           if (ticket !== revision || !scroller.isConnected) return;
           if (typeof previous === "number" && Number.isFinite(previous)) scroller.scrollTop = previous;
@@ -17673,6 +17787,7 @@ function reportFromInspection(inspection) {
     date: inspection.date,
     imported: inspection.imported,
     ready: inspection.ready,
+    validationChecked: true,
     errors: [...inspection.errors],
     warnings: [...inspection.warnings],
     completeness: inspection.completeness,
@@ -17695,6 +17810,17 @@ function reportFromInspection(inspection) {
     transactions: previewTransactions(inspection.preview.transactions),
     exercises: previewExercises(inspection.preview.exercises),
     commitmentResults: inspection.commitmentResults
+  };
+}
+function reportWithDailyDiagnostics(report, strict, partial, failure) {
+  var _a, _b;
+  return {
+    ...report,
+    ready: (strict == null ? void 0 : strict.ready) === true && !failure,
+    partial,
+    validationChecked: true,
+    errors: [...(_a = strict == null ? void 0 : strict.errors) != null ? _a : report.errors, ...failure ? [failure] : []],
+    warnings: [.../* @__PURE__ */ new Set([...(_b = strict == null ? void 0 : strict.warnings) != null ? _b : [], ...report.warnings])]
   };
 }
 function reportFromAssessment(date, assessment) {
@@ -17749,14 +17875,14 @@ function renderMessages(container2, label, messages, className) {
 function renderBlockers(container2, report, options2) {
   const section = container2.createEl("section", { cls: "examined-human-daily-validation" });
   const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
-  heading.createEl("h3", { text: "Assessment needs attention" });
+  heading.createEl("h3", { text: "Validation errors" });
   heading.createSpan({ cls: "examined-human-daily-status-badge is-blocked", text: "Import blocked" });
   section.createDiv({
     cls: "examined-human-daily-validation-note",
-    text: "The report is hidden until its hard errors are resolved. No database write has occurred."
+    text: report.partial ? "Partial review of an unimported Daily Form: only valid rows are shown. Import remains blocked. No database write has occurred." : "Resolve all errors before importing. No database write has occurred."
   });
   const references = unresolvedReferencesFromErrors(report.errors);
-  if (references.length > 0) {
+  if (references.length > 0 && options2.onResolveReference) {
     const panel2 = section.createDiv({ cls: "examined-human-unresolved-references" });
     panel2.createEl("h4", { text: "Resolve references" });
     for (const reference of references) {
@@ -17772,10 +17898,11 @@ function renderBlockers(container2, report, options2) {
       }
     }
   }
-  renderMessages(section, "Validation errors", report.errors, "is-error");
+  const list = section.createEl("ol", { cls: "examined-human-daily-validation-callout is-error eh-daily-error-list" });
+  for (const error3 of report.errors) list.createEl("li", { text: error3 });
   const copy3 = section.createEl("button", { text: "Copy errors", cls: "examined-human-toolbar-button" });
   copy3.addEventListener("click", () => {
-    void navigator.clipboard.writeText(report.errors.join("\n\n")).then(() => new import_obsidian9.Notice("Copied validation errors."));
+    void navigator.clipboard.writeText(report.errors.map((error3, index2) => index2 + 1 + ". " + error3).join("\n\n")).then(() => new import_obsidian9.Notice("Copied validation errors.")).catch(() => new import_obsidian9.Notice("Could not copy validation errors."));
   });
 }
 function renderMetrics(container2, metrics) {
@@ -18066,9 +18193,9 @@ function renderNotes(container2, report) {
 function renderDailyAssessmentReport(app, container2, report, options2) {
   var _a, _b, _c, _d, _e;
   const blockers = report.errors.length > 0;
-  if (blockers) {
+  if (blockers && !report.partial) {
     renderBlockers(container2, report, options2);
-    if (!options2.entryActions) return false;
+    return false;
   }
   renderMessages(container2, "Assessment warnings", report.warnings, "is-warning");
   renderMetrics(container2, report.metrics);
@@ -18148,6 +18275,12 @@ function renderDailyAssessmentReport(app, container2, report, options2) {
       details2.createEl("button", { text: section }).addEventListener("click", () => edit.open(section, { choose: true }));
   }
   renderNotes(fullWidth, report);
+  if (blockers) renderBlockers(fullWidth, report, options2);
+  else if (report.validationChecked) {
+    const section = fullWidth.createEl("section", { cls: "examined-human-daily-validation" });
+    section.createEl("h3", { text: "Validation errors" });
+    section.createDiv({ cls: "examined-human-daily-validation-note", text: "No validation errors." });
+  }
   return !blockers;
 }
 
@@ -18217,7 +18350,9 @@ var DailyImportConfirmationModal = class extends import_obsidian10.Modal {
     this.contentEl.createEl("p", { text: this.options.explanation });
     const replacement = this.options.inspection.replacement;
     if (replacement) renderDailyReplacementWarning(this.contentEl, replacement);
-    const report = reportFromInspection(this.options.inspection);
+    const strict = this.options.inspection;
+    const partial = !strict.ready && this.options.partialInspection;
+    const report = reportWithDailyDiagnostics(reportFromInspection(partial || strict), strict, Boolean(partial));
     report.commitmentRecords = this.options.commitmentRecords;
     const edit = this.options.entryActions;
     const rendered = renderDailyAssessmentReport(this.app, this.contentEl, report, {
@@ -18492,7 +18627,7 @@ function minimalDailyForm(date) {
 }
 
 // migrations/000_create_schema_v1.sql
-var create_schema_v1_default = "-- Empty official Examined Human Data Schema v1.\r\n-- This file contains structure and canonical taxonomy seeds only; it contains no user data.\r\n\r\nPRAGMA foreign_keys = OFF;\r\nBEGIN IMMEDIATE;\r\n\r\nCREATE TABLE schema_migrations (\r\n    version INTEGER PRIMARY KEY,\r\n    name TEXT NOT NULL,\r\n    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\r\n);\r\n\r\nCREATE TABLE session_types (\r\n    id INTEGER PRIMARY KEY,\r\n    code TEXT NOT NULL COLLATE NOCASE UNIQUE,\r\n    label TEXT NOT NULL,\r\n    description TEXT,\r\n    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),\r\n    sort_order INTEGER NOT NULL DEFAULT 0,\r\n    CHECK (code <> '' AND code = lower(trim(code)))\r\n);\r\n\r\nCREATE TABLE engagement_types (\r\n    id INTEGER PRIMARY KEY,\r\n    code TEXT NOT NULL COLLATE NOCASE UNIQUE,\r\n    label TEXT NOT NULL,\r\n    description TEXT,\r\n    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),\r\n    sort_order INTEGER NOT NULL DEFAULT 0,\r\n    CHECK (code <> '' AND code = lower(trim(code)))\r\n);\r\n\r\nCREATE TABLE engagement_statuses (\r\n    id INTEGER PRIMARY KEY,\r\n    code TEXT NOT NULL COLLATE NOCASE UNIQUE,\r\n    label TEXT NOT NULL,\r\n    description TEXT,\r\n    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),\r\n    sort_order INTEGER NOT NULL DEFAULT 0,\r\n    CHECK (code <> '' AND code = lower(trim(code)))\r\n);\r\n\r\nCREATE TABLE engagements (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    name TEXT NOT NULL,\r\n    type_id INTEGER NOT NULL REFERENCES engagement_types(id),\r\n    status_id INTEGER REFERENCES engagement_statuses(id),\r\n    start_date DATE,\r\n    target_date DATE,\r\n    completion_date DATE,\r\n    notes TEXT\r\n);\r\n\r\nCREATE TABLE sessions (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\r\n    date DATE NOT NULL,\r\n    start_time TEXT,\r\n    end_time TEXT,\r\n    duration_minutes INTEGER,\r\n    session_type_id INTEGER REFERENCES session_types(id),\r\n    notes TEXT\r\n);\r\n\r\nCREATE TABLE note_sources (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    note_date TEXT NOT NULL UNIQUE,\r\n    file_name TEXT NOT NULL,\r\n    file_path TEXT NOT NULL UNIQUE,\r\n    content_checksum TEXT NOT NULL,\r\n    lifecycle_state TEXT NOT NULL,\r\n    parse_status TEXT NOT NULL,\r\n    last_error TEXT,\r\n    first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    last_scanned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    last_import_attempt_at TEXT,\r\n    finalized_at TEXT\r\n);\r\n\r\nCREATE TABLE planned_sessions (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    source_note_id INTEGER NOT NULL REFERENCES note_sources(id) ON DELETE CASCADE,\r\n    source_ordinal INTEGER NOT NULL,\r\n    date TEXT NOT NULL,\r\n    interval_raw TEXT,\r\n    start_time TEXT NOT NULL,\r\n    end_time TEXT NOT NULL,\r\n    duration_minutes INTEGER NOT NULL,\r\n    time_is_estimated INTEGER NOT NULL DEFAULT 0,\r\n    session_type_raw TEXT NOT NULL,\r\n    resolved_session_type_id INTEGER REFERENCES session_types(id) ON DELETE SET NULL,\r\n    engagement_raw TEXT NOT NULL,\r\n    resolved_engagement_id INTEGER REFERENCES engagements(id) ON DELETE SET NULL,\r\n    notes TEXT,\r\n    warning_text TEXT,\r\n    UNIQUE (source_note_id, source_ordinal)\r\n);\r\n\r\nCREATE TABLE daily_metrics (\r\n    date DATE PRIMARY KEY,\r\n    mood REAL,\r\n    energy REAL,\r\n    stress REAL,\r\n    weight_kg REAL,\r\n    sleep_hours REAL,\r\n    calories INTEGER,\r\n    protein_g INTEGER,\r\n    fasted INTEGER DEFAULT 0,\r\n    dieted INTEGER DEFAULT 0,\r\n    studied INTEGER DEFAULT 0,\r\n    worked INTEGER DEFAULT 0,\r\n    exercised INTEGER DEFAULT 0,\r\n    notes TEXT\r\n);\r\n\r\nCREATE TABLE imported_notes (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    note_date DATE NOT NULL,\r\n    file_name TEXT NOT NULL,\r\n    file_path TEXT NOT NULL,\r\n    imported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\r\n    checksum TEXT,\r\n    UNIQUE (file_name)\r\n);\r\n\r\nCREATE TABLE accounts (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    name TEXT NOT NULL,\r\n    type TEXT,\r\n    address TEXT,\r\n    currency TEXT DEFAULT NULL\r\n);\r\n\r\nCREATE TABLE account_aliases (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    account_id INTEGER NOT NULL REFERENCES accounts(id),\r\n    alias TEXT NOT NULL UNIQUE\r\n);\r\n\r\nCREATE TABLE transactions (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    account_id INTEGER NOT NULL REFERENCES accounts(id),\r\n    date DATE NOT NULL,\r\n    amount REAL NOT NULL,\r\n    category TEXT,\r\n    description TEXT\r\n);\r\n\r\nCREATE TABLE budget_plans (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    period_start DATE NOT NULL,\r\n    period_end DATE NOT NULL,\r\n    source_file_name TEXT NOT NULL,\r\n    source_file_path TEXT NOT NULL,\r\n    source_checksum TEXT NOT NULL,\r\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    CHECK (julianday(period_end) - julianday(period_start) >= 3),\r\n    UNIQUE (period_start, period_end)\r\n);\r\n\r\nCREATE TABLE budget_targets (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    budget_plan_id INTEGER NOT NULL REFERENCES budget_plans(id) ON DELETE CASCADE,\r\n    source_ordinal INTEGER NOT NULL,\r\n    currency TEXT NOT NULL CHECK (trim(currency) <> ''),\r\n    amount REAL NOT NULL CHECK (amount <> 0),\r\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\r\n    engagement_raw TEXT NOT NULL,\r\n    UNIQUE (budget_plan_id, source_ordinal)\r\n);\r\n\r\nCREATE TABLE expected_financial_movements (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    budget_plan_id INTEGER NOT NULL REFERENCES budget_plans(id) ON DELETE CASCADE,\r\n    source_ordinal INTEGER NOT NULL,\r\n    due_date DATE NOT NULL,\r\n    currency TEXT NOT NULL CHECK (trim(currency) <> ''),\r\n    amount REAL NOT NULL CHECK (amount <> 0),\r\n    account_id INTEGER NOT NULL REFERENCES accounts(id),\r\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\r\n    engagement_raw TEXT NOT NULL,\r\n    description TEXT,\r\n    UNIQUE (budget_plan_id, source_ordinal)\r\n);\r\n\r\nCREATE TABLE valuation_rate_sets (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    rate_date DATE NOT NULL UNIQUE,\r\n    source_file_name TEXT NOT NULL,\r\n    source_file_path TEXT NOT NULL,\r\n    source_checksum TEXT NOT NULL,\r\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\r\n);\r\n\r\nCREATE TABLE valuation_rates (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    rate_set_id INTEGER NOT NULL REFERENCES valuation_rate_sets(id) ON DELETE CASCADE,\r\n    source_ordinal INTEGER NOT NULL,\r\n    unit_key TEXT NOT NULL,\r\n    unit_label TEXT NOT NULL,\r\n    value REAL NOT NULL CHECK (value > 0),\r\n    UNIQUE (rate_set_id, source_ordinal),\r\n    UNIQUE (rate_set_id, unit_key)\r\n);\r\n\r\nCREATE TABLE engagement_aliases (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\r\n    alias TEXT NOT NULL UNIQUE\r\n);\r\n\r\nCREATE TABLE engagement_milestones (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\r\n    name TEXT NOT NULL,\r\n    date DATE,\r\n    notes TEXT,\r\n    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT\r\n);\r\n\r\nCREATE TABLE engagement_measurements (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    milestone_id INTEGER NOT NULL REFERENCES engagement_milestones(id),\r\n    metric_name TEXT NOT NULL,\r\n    metric_value TEXT NOT NULL,\r\n    measurement_date DATE,\r\n    notes TEXT\r\n);\r\n\r\nCREATE TABLE exercises (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    name TEXT NOT NULL,\r\n    category TEXT\r\n);\r\n\r\nCREATE TABLE exercise_aliases (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    exercise_id INTEGER NOT NULL REFERENCES exercises(id),\r\n    alias TEXT NOT NULL UNIQUE\r\n);\r\n\r\nCREATE TABLE session_exercises (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    session_id INTEGER NOT NULL REFERENCES sessions(id),\r\n    exercise_id INTEGER NOT NULL REFERENCES exercises(id),\r\n    order_index INTEGER\r\n);\r\n\r\nCREATE TABLE exercise_sets (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    session_exercise_id INTEGER NOT NULL REFERENCES session_exercises(id),\r\n    set_number INTEGER,\r\n    weight REAL,\r\n    reps INTEGER,\r\n    distance REAL,\r\n    duration_minutes REAL,\r\n    notes TEXT,\r\n    pain_level REAL,\r\n    duration_seconds REAL\r\n);\r\n\r\nCREATE TABLE muscles (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    name TEXT NOT NULL UNIQUE,\r\n    body_region TEXT,\r\n    notes TEXT\r\n);\r\n\r\nCREATE TABLE exercise_muscles (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    exercise_id INTEGER NOT NULL REFERENCES exercises(id),\r\n    muscle_id INTEGER NOT NULL REFERENCES muscles(id),\r\n    role TEXT\r\n);\r\n\r\nCREATE TABLE reports (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    report_timestamp TEXT NOT NULL,\r\n    report_type TEXT NOT NULL,\r\n    provider TEXT,\r\n    title TEXT,\r\n    relative_path TEXT NOT NULL\r\n);\r\n\r\nCREATE TABLE markers (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    name TEXT NOT NULL UNIQUE,\r\n    unit TEXT,\r\n    textbook_normal_range TEXT\r\n);\r\n\r\nCREATE TABLE measurements (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    report_id INTEGER NOT NULL REFERENCES reports(id),\r\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\r\n    value REAL NOT NULL,\r\n    notes TEXT,\r\n    reference_range_at_time TEXT,\r\n    flag TEXT\r\n);\r\n\r\nCREATE TABLE stoicism_entries (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    date DATE NOT NULL,\r\n    score REAL,\r\n    notes TEXT\r\n);\r\n\r\nCREATE TABLE weekly_plans (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    week_start_date DATE NOT NULL UNIQUE,\r\n    source_file_name TEXT NOT NULL,\r\n    source_file_path TEXT NOT NULL UNIQUE,\r\n    source_checksum TEXT NOT NULL,\r\n    main_outcome TEXT,\r\n    important_deadline TEXT,\r\n    constraint_or_risk TEXT,\r\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\r\n);\r\n\r\nCREATE TABLE weekly_plan_sessions (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    weekly_plan_id INTEGER NOT NULL REFERENCES weekly_plans(id) ON DELETE CASCADE,\r\n    date DATE NOT NULL,\r\n    start_time TEXT NOT NULL,\r\n    end_time TEXT NOT NULL,\r\n    duration_minutes INTEGER NOT NULL CHECK (duration_minutes > 0),\r\n    session_type_id INTEGER REFERENCES session_types(id),\r\n    engagement_id INTEGER REFERENCES engagements(id),\r\n    original_cell_text TEXT NOT NULL,\r\n    notes TEXT,\r\n    source_row INTEGER NOT NULL,\r\n    source_column_start INTEGER NOT NULL,\r\n    source_column_end INTEGER NOT NULL,\r\n    UNIQUE (weekly_plan_id, date, start_time, end_time)\r\n);\r\n\r\nCREATE TABLE weekly_commitments (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    weekly_plan_id INTEGER NOT NULL REFERENCES weekly_plans(id) ON DELETE CASCADE,\r\n    source_ordinal INTEGER NOT NULL,\r\n    target_minutes INTEGER NOT NULL CHECK (target_minutes > 0),\r\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\r\n    engagement_raw TEXT NOT NULL,\r\n    commitment_text TEXT NOT NULL,\r\n    UNIQUE (weekly_plan_id, source_ordinal)\r\n);\r\n\r\nCREATE TABLE meal_events (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    day DATE NOT NULL,\r\n    meal_type TEXT NOT NULL COLLATE NOCASE,\r\n    is_leisure INTEGER NOT NULL DEFAULT 0 CHECK (is_leisure IN (0, 1)),\r\n    classification_source TEXT NOT NULL DEFAULT 'default'\r\n        CHECK (classification_source IN ('default', 'manual', 'meal_limit', 'manual_and_meal_limit')),\r\n    calorie_limit_kcal REAL CHECK (calorie_limit_kcal IS NULL OR calorie_limit_kcal > 0),\r\n    notes TEXT,\r\n    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    CHECK (meal_type IN ('breakfast', 'lunch', 'dinner', 'snacks')),\r\n    UNIQUE (day, meal_type)\r\n);\r\n\r\nCREATE TABLE daily_meals (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    day DATE NOT NULL,\r\n    food TEXT NOT NULL CHECK (trim(food) <> ''),\r\n    calories INTEGER,\r\n    protein_g REAL,\r\n    meal_event_id INTEGER REFERENCES meal_events(id) ON DELETE CASCADE,\r\n    item_ordinal INTEGER CHECK (item_ordinal IS NULL OR item_ordinal > 0),\r\n    food_id INTEGER REFERENCES foods(id) ON DELETE SET NULL,\r\n    amount_g REAL CHECK (amount_g IS NULL OR amount_g > 0),\r\n    carbs_g REAL CHECK (carbs_g IS NULL OR carbs_g >= 0),\r\n    fat_g REAL CHECK (fat_g IS NULL OR fat_g >= 0),\r\n    salt_g REAL CHECK (salt_g IS NULL OR salt_g >= 0),\r\n    fiber_g REAL CHECK (fiber_g IS NULL OR fiber_g >= 0),\r\n    cholesterol_mg REAL CHECK (cholesterol_mg IS NULL OR cholesterol_mg >= 0)\r\n);\r\n\r\nCREATE TABLE foods (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> ''),\r\n    category TEXT,\r\n    calories_kcal_per_100g REAL NOT NULL CHECK (calories_kcal_per_100g >= 0),\r\n    protein_g_per_100g REAL NOT NULL CHECK (protein_g_per_100g >= 0),\r\n    carbs_g_per_100g REAL NOT NULL CHECK (carbs_g_per_100g >= 0),\r\n    fat_g_per_100g REAL NOT NULL CHECK (fat_g_per_100g >= 0),\r\n    salt_g_per_100g REAL NOT NULL CHECK (salt_g_per_100g >= 0),\r\n    fiber_g_per_100g REAL CHECK (fiber_g_per_100g IS NULL OR fiber_g_per_100g >= 0),\r\n    cholesterol_mg_per_100g REAL CHECK (cholesterol_mg_per_100g IS NULL OR cholesterol_mg_per_100g >= 0),\r\n    notes TEXT,\r\n    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\r\n);\r\n\r\nCREATE TABLE food_aliases (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    food_id INTEGER NOT NULL REFERENCES foods(id) ON DELETE CASCADE,\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\r\n);\r\n\r\nCREATE TABLE daily_meal_assessments (\r\n    day DATE PRIMARY KEY,\r\n    daily_calorie_limit_kcal REAL NOT NULL CHECK (daily_calorie_limit_kcal >= 0),\r\n    minimum_protein_g REAL NOT NULL DEFAULT 0 CHECK (minimum_protein_g >= 0),\r\n    daily_calories_kcal REAL CHECK (daily_calories_kcal IS NULL OR daily_calories_kcal >= 0),\r\n    daily_metrics_calories_kcal REAL CHECK (daily_metrics_calories_kcal IS NULL OR daily_metrics_calories_kcal >= 0),\r\n    meal_items_calories_kcal REAL NOT NULL DEFAULT 0 CHECK (meal_items_calories_kcal >= 0),\r\n    daily_calorie_source TEXT NOT NULL DEFAULT 'missing'\r\n        CHECK (daily_calorie_source IN ('daily_metrics', 'meal_items', 'higher_of_both', 'missing')),\r\n    protein_g REAL CHECK (protein_g IS NULL OR protein_g >= 0),\r\n    recorded_dieted INTEGER CHECK (recorded_dieted IS NULL OR recorded_dieted IN (0, 1)),\r\n    evaluated_dieted INTEGER CHECK (evaluated_dieted IS NULL OR evaluated_dieted IN (0, 1)),\r\n    evaluated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\r\n);\r\n\r\nCREATE TABLE note_import_components (\r\n    note_date DATE NOT NULL,\r\n    component TEXT NOT NULL CHECK (trim(component) <> ''),\r\n    lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('ephemeral', 'finalized')),\r\n    source_file_path TEXT NOT NULL CHECK (trim(source_file_path) <> ''),\r\n    source_checksum TEXT NOT NULL CHECK (trim(source_checksum) <> ''),\r\n    plugin_version TEXT NOT NULL CHECK (trim(plugin_version) <> ''),\r\n    row_count INTEGER NOT NULL DEFAULT 0 CHECK (row_count >= 0),\r\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    PRIMARY KEY (note_date, component)\r\n);\r\n\r\nCREATE UNIQUE INDEX uq_accounts_name_nocase ON accounts(name COLLATE NOCASE);\r\nCREATE UNIQUE INDEX uq_account_aliases_alias_nocase ON account_aliases(alias COLLATE NOCASE);\r\nCREATE UNIQUE INDEX uq_engagements_name_nocase ON engagements(name COLLATE NOCASE);\r\nCREATE UNIQUE INDEX uq_engagement_aliases_alias_nocase ON engagement_aliases(alias COLLATE NOCASE);\r\nCREATE UNIQUE INDEX uq_exercise_aliases_alias_nocase ON exercise_aliases(alias COLLATE NOCASE);\r\nCREATE UNIQUE INDEX uq_muscles_name_nocase ON muscles(name COLLATE NOCASE);\r\nCREATE INDEX idx_sessions_date ON sessions(date);\r\nCREATE INDEX idx_sessions_engagement ON sessions(engagement_id);\r\nCREATE INDEX idx_sessions_type ON sessions(session_type_id);\r\nCREATE INDEX idx_engagements_type ON engagements(type_id);\r\nCREATE INDEX idx_engagements_status ON engagements(status_id);\r\nCREATE INDEX idx_note_sources_date ON note_sources(note_date);\r\nCREATE INDEX idx_note_sources_state ON note_sources(lifecycle_state);\r\nCREATE INDEX idx_planned_sessions_date ON planned_sessions(date);\r\nCREATE INDEX idx_planned_sessions_source ON planned_sessions(source_note_id);\r\nCREATE INDEX idx_planned_sessions_type ON planned_sessions(resolved_session_type_id);\r\nCREATE INDEX idx_transactions_date ON transactions(date);\r\nCREATE INDEX idx_budget_plans_period ON budget_plans(period_start, period_end);\r\nCREATE INDEX idx_budget_targets_plan_currency ON budget_targets(budget_plan_id, currency);\r\nCREATE INDEX idx_budget_targets_engagement ON budget_targets(engagement_id);\r\nCREATE INDEX idx_expected_financial_movements_plan_due ON expected_financial_movements(budget_plan_id, due_date);\r\nCREATE INDEX idx_expected_financial_movements_account ON expected_financial_movements(account_id, due_date);\r\nCREATE INDEX idx_valuation_rate_sets_date ON valuation_rate_sets(rate_date);\r\nCREATE INDEX idx_valuation_rates_unit ON valuation_rates(unit_key, rate_set_id);\r\nCREATE INDEX idx_engagement_milestones_session ON engagement_milestones(session_id);\r\nCREATE INDEX idx_exercise_sets_session ON exercise_sets(session_exercise_id);\r\nCREATE INDEX idx_weekly_plan_sessions_plan ON weekly_plan_sessions(weekly_plan_id);\r\nCREATE INDEX idx_weekly_plan_sessions_date ON weekly_plan_sessions(date);\r\nCREATE INDEX idx_weekly_plan_sessions_type ON weekly_plan_sessions(session_type_id);\r\nCREATE INDEX idx_weekly_plan_sessions_engagement ON weekly_plan_sessions(engagement_id);\r\nCREATE INDEX idx_weekly_commitments_plan ON weekly_commitments(weekly_plan_id);\r\nCREATE INDEX idx_weekly_commitments_engagement ON weekly_commitments(engagement_id);\r\nCREATE INDEX idx_meal_events_day ON meal_events(day);\r\nCREATE INDEX idx_meal_events_type ON meal_events(meal_type);\r\nCREATE INDEX idx_daily_meals_day ON daily_meals(day);\r\nCREATE INDEX idx_daily_meals_meal_event ON daily_meals(meal_event_id, item_ordinal);\r\nCREATE INDEX idx_daily_meals_food ON daily_meals(food_id, day);\r\nCREATE INDEX idx_food_aliases_food ON food_aliases(food_id);\r\nCREATE INDEX idx_note_import_components_state ON note_import_components(lifecycle_state, note_date);\r\n\r\nCREATE TRIGGER sessions_require_active_type_insert\r\nBEFORE INSERT ON sessions\r\nWHEN NEW.session_type_id IS NOT NULL\r\n AND NOT EXISTS (SELECT 1 FROM session_types WHERE id = NEW.session_type_id AND is_active = 1)\r\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive session type'); END;\r\n\r\nCREATE TRIGGER sessions_require_active_type_update\r\nBEFORE UPDATE OF session_type_id ON sessions\r\nWHEN NEW.session_type_id IS NOT NULL\r\n AND NOT EXISTS (SELECT 1 FROM session_types WHERE id = NEW.session_type_id AND is_active = 1)\r\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive session type'); END;\r\n\r\nCREATE TRIGGER engagements_require_active_type_insert\r\nBEFORE INSERT ON engagements\r\nWHEN NOT EXISTS (SELECT 1 FROM engagement_types WHERE id = NEW.type_id AND is_active = 1)\r\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement type'); END;\r\n\r\nCREATE TRIGGER engagements_require_active_type_update\r\nBEFORE UPDATE OF type_id ON engagements\r\nWHEN NOT EXISTS (SELECT 1 FROM engagement_types WHERE id = NEW.type_id AND is_active = 1)\r\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement type'); END;\r\n\r\nCREATE TRIGGER engagements_require_active_status_insert\r\nBEFORE INSERT ON engagements\r\nWHEN NEW.status_id IS NOT NULL\r\n AND NOT EXISTS (SELECT 1 FROM engagement_statuses WHERE id = NEW.status_id AND is_active = 1)\r\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement status'); END;\r\n\r\nCREATE TRIGGER engagements_require_active_status_update\r\nBEFORE UPDATE OF status_id ON engagements\r\nWHEN NEW.status_id IS NOT NULL\r\n AND NOT EXISTS (SELECT 1 FROM engagement_statuses WHERE id = NEW.status_id AND is_active = 1)\r\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement status'); END;\r\n\r\nCREATE TRIGGER daily_meals_meal_event_day_insert\r\nBEFORE INSERT ON daily_meals\r\nWHEN NEW.meal_event_id IS NOT NULL\r\n AND NOT EXISTS (SELECT 1 FROM meal_events WHERE id = NEW.meal_event_id AND day = NEW.day)\r\nBEGIN SELECT RAISE(ABORT, 'daily_meals.day must match its meal event day'); END;\r\n\r\nCREATE TRIGGER daily_meals_meal_event_day_update\r\nBEFORE UPDATE OF meal_event_id, day ON daily_meals\r\nWHEN NEW.meal_event_id IS NOT NULL\r\n AND NOT EXISTS (SELECT 1 FROM meal_events WHERE id = NEW.meal_event_id AND day = NEW.day)\r\nBEGIN SELECT RAISE(ABORT, 'daily_meals.day must match its meal event day'); END;\r\n\r\nCREATE TRIGGER trg_exercises_name_nocase_insert\r\nBEFORE INSERT ON exercises\r\nWHEN EXISTS (SELECT 1 FROM exercises WHERE name = NEW.name COLLATE NOCASE)\r\nBEGIN SELECT RAISE(ABORT, 'exercise name already exists (case-insensitive)'); END;\r\n\r\nCREATE TRIGGER trg_exercises_name_nocase_update\r\nBEFORE UPDATE OF name ON exercises\r\nWHEN EXISTS (SELECT 1 FROM exercises WHERE id <> OLD.id AND name = NEW.name COLLATE NOCASE)\r\nBEGIN SELECT RAISE(ABORT, 'exercise name already exists (case-insensitive)'); END;\r\n\r\nCREATE VIEW meal_event_totals AS\r\nSELECT\r\n    me.id AS meal_event_id,\r\n    me.day,\r\n    me.meal_type,\r\n    me.is_leisure AS recorded_is_leisure,\r\n    me.classification_source,\r\n    me.calorie_limit_kcal,\r\n    COUNT(dm.id) AS item_count,\r\n    COALESCE(SUM(dm.calories), 0) AS total_calories_kcal,\r\n    COALESCE(SUM(dm.protein_g), 0.0) AS total_protein_g,\r\n    SUM(CASE WHEN dm.id IS NOT NULL AND dm.calories IS NULL THEN 1 ELSE 0 END) AS items_missing_calories,\r\n    CASE\r\n        WHEN me.meal_type = 'snacks' THEN 0\r\n        WHEN me.is_leisure = 1 THEN 1\r\n        WHEN me.calorie_limit_kcal IS NOT NULL\r\n         AND COALESCE(SUM(dm.calories), 0) > me.calorie_limit_kcal THEN 1\r\n        ELSE 0\r\n    END AS evaluated_is_leisure\r\nFROM meal_events AS me\r\nLEFT JOIN daily_meals AS dm ON dm.meal_event_id = me.id\r\nGROUP BY me.id, me.day, me.meal_type, me.is_leisure, me.classification_source, me.calorie_limit_kcal;\r\n\r\nCREATE VIEW daily_leisure_meal_summary AS\r\nWITH evaluated_days AS (\r\n    SELECT\r\n        dma.day,\r\n        dma.daily_calorie_limit_kcal,\r\n        dma.daily_calories_kcal,\r\n        COALESCE(SUM(CASE\r\n            WHEN met.meal_type IN ('breakfast', 'lunch', 'dinner') THEN met.evaluated_is_leisure\r\n            ELSE 0\r\n        END), 0) AS direct_leisure_meals\r\n    FROM daily_meal_assessments AS dma\r\n    LEFT JOIN meal_event_totals AS met ON met.day = dma.day\r\n    GROUP BY dma.day, dma.daily_calorie_limit_kcal, dma.daily_calories_kcal\r\n)\r\nSELECT\r\n    day,\r\n    3 AS counted_meals,\r\n    direct_leisure_meals,\r\n    daily_calories_kcal,\r\n    daily_calorie_limit_kcal,\r\n    CASE\r\n        WHEN daily_calories_kcal IS NOT NULL\r\n         AND daily_calories_kcal > daily_calorie_limit_kcal\r\n         AND daily_calorie_limit_kcal > 0 THEN 1\r\n        ELSE 0\r\n    END AS daily_limit_exceeded,\r\n    CASE\r\n        WHEN daily_calories_kcal IS NOT NULL\r\n         AND daily_calories_kcal > daily_calorie_limit_kcal\r\n         AND daily_calorie_limit_kcal > 0\r\n         AND direct_leisure_meals < 2 THEN 2\r\n        ELSE direct_leisure_meals\r\n    END AS leisure_meals\r\nFROM evaluated_days;\r\n\r\nINSERT INTO session_types (code, label, description, sort_order) VALUES\r\n('authorship', 'Authorship', 'Creating an authored work', 10),\r\n('chore', 'Chore', 'Routine personal or household work', 20),\r\n('exercise', 'Exercise', 'Physical training', 30),\r\n('leisure', 'Leisure', 'Recreation and unstructured leisure', 40),\r\n('maintenance', 'Maintenance', 'Maintaining systems, spaces, or obligations', 50),\r\n('meditation', 'Meditation', 'Meditation or contemplative practice', 60),\r\n('reading', 'Reading', 'Reading not classified as study or research', 70),\r\n('research', 'Research', 'Exploratory search and evidence gathering', 80),\r\n('social', 'Social', 'Social and relationship time', 90),\r\n('study', 'Study', 'Structured learning toward mastery', 100),\r\n('thinking', 'Thinking', 'Deliberate reflection or problem framing', 110),\r\n('work', 'Work', 'Professional execution', 120),\r\n('writing', 'Writing', 'Writing not classified as authorship', 130);\r\n\r\nINSERT INTO engagement_types (code, label, sort_order) VALUES\r\n('article', 'Article', 10), ('authorship', 'Authorship', 20), ('book', 'Book', 30),\r\n('career', 'Career', 40), ('certification', 'Certification', 50), ('course', 'Course', 60),\r\n('exam', 'Exam', 70), ('fitness', 'Fitness', 80), ('leisure', 'Leisure', 90),\r\n('maintenance', 'Maintenance', 100), ('practice', 'Practice', 110),\r\n('relationship', 'Relationship', 120), ('speech', 'Speech', 130), ('startup', 'Startup', 140);\r\n\r\nINSERT INTO engagement_statuses (code, label, sort_order) VALUES\r\n('planned', 'Planned', 10), ('pending', 'Pending', 20), ('active', 'Active', 30),\r\n('paused', 'Paused', 40), ('completed', 'Completed', 50), ('abandoned', 'Abandoned', 60);\r\n\r\nINSERT INTO schema_migrations (version, name) VALUES\r\n(1, 'official schema v1: food, finance, valuation, mutable budgets, and optional session types');\r\n\r\nPRAGMA user_version = 1;\r\n-- Run inside LoggerService's guarded transaction. Legacy numeric results keep\r\n-- their IDs and values; the additional representation permits text and limits.\r\nALTER TABLE markers ADD COLUMN value_type TEXT NOT NULL DEFAULT 'number'\r\n    CHECK (value_type IN ('number', 'qualitative', 'text'));\r\n\r\nCREATE TABLE measurements_medical_upgrade (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    report_id INTEGER NOT NULL REFERENCES reports(id),\r\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\r\n    value REAL,\r\n    notes TEXT,\r\n    reference_range_at_time TEXT,\r\n    flag TEXT,\r\n    value_text TEXT NOT NULL DEFAULT '',\r\n    comparator TEXT CHECK (comparator IN ('<', '<=', '>', '>=', '=')),\r\n    unit_at_time TEXT,\r\n    value_type_at_time TEXT NOT NULL DEFAULT 'number' CHECK (value_type_at_time IN ('number', 'qualitative', 'text')),\r\n    source_ordinal INTEGER\r\n);\r\nINSERT INTO measurements_medical_upgrade\r\n    (id, report_id, marker_id, value, notes, reference_range_at_time, flag,\r\n     value_text, unit_at_time, value_type_at_time)\r\nSELECT m.id, m.report_id, m.marker_id, m.value, m.notes, m.reference_range_at_time, m.flag,\r\n       CAST(m.value AS TEXT), k.unit, 'number'\r\nFROM measurements m LEFT JOIN markers k ON k.id = m.marker_id;\r\nDROP TABLE measurements;\r\nALTER TABLE measurements_medical_upgrade RENAME TO measurements;\r\n\r\nCREATE TABLE marker_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\r\n);\r\nCREATE TABLE medical_procedures (\r\n    id INTEGER PRIMARY KEY,\r\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\r\n);\r\nCREATE TABLE medical_procedure_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\r\n);\r\nCREATE TABLE report_procedures (\r\n    id INTEGER PRIMARY KEY,\r\n    report_id INTEGER NOT NULL REFERENCES reports(id),\r\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\r\n    source_ordinal INTEGER NOT NULL,\r\n    notes TEXT NOT NULL\r\n);\r\nCREATE TABLE medical_report_imports (\r\n    report_id INTEGER PRIMARY KEY REFERENCES reports(id),\r\n    source_file_path TEXT NOT NULL UNIQUE,\r\n    source_checksum TEXT NOT NULL,\r\n    source_document_path TEXT,\r\n    performed TEXT,\r\n    reported TEXT,\r\n    measurements_state TEXT NOT NULL CHECK (measurements_state IN ('unrecorded', 'none', 'recorded')),\r\n    procedures_state TEXT NOT NULL CHECK (procedures_state IN ('unrecorded', 'none', 'recorded')),\r\n    plugin_version TEXT NOT NULL,\r\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\r\n);\r\nCREATE INDEX idx_measurements_report ON measurements(report_id);\r\nCREATE INDEX idx_measurements_marker ON measurements(marker_id, report_id);\r\nCREATE INDEX idx_report_procedures_report ON report_procedures(report_id);\r\nCREATE INDEX idx_reports_timestamp ON reports(report_timestamp);\r\nCREATE TABLE medications (\r\n    id INTEGER PRIMARY KEY,\r\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> ''),\r\n    unit TEXT NOT NULL CHECK (trim(unit) <> '')\r\n);\r\nCREATE TABLE medication_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\r\n);\r\nCREATE TABLE symptoms (\r\n    id INTEGER PRIMARY KEY,\r\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\r\n);\r\nCREATE TABLE symptom_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\r\n);\r\nCREATE TABLE daily_health (\r\n    date TEXT PRIMARY KEY REFERENCES daily_metrics(date),\r\n    medication_state TEXT NOT NULL CHECK (medication_state IN ('unrecorded', 'none', 'recorded')),\r\n    symptoms_state TEXT NOT NULL CHECK (symptoms_state IN ('unrecorded', 'none', 'recorded'))\r\n);\r\nCREATE TABLE medication_intakes (\r\n    id INTEGER PRIMARY KEY,\r\n    date TEXT NOT NULL REFERENCES daily_health(date),\r\n    time TEXT NOT NULL,\r\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\r\n    amount REAL NOT NULL CHECK (amount > 0),\r\n    unit_at_time TEXT NOT NULL,\r\n    notes TEXT NOT NULL,\r\n    source_ordinal INTEGER NOT NULL\r\n);\r\nCREATE TABLE symptom_entries (\r\n    id INTEGER PRIMARY KEY,\r\n    date TEXT NOT NULL REFERENCES daily_health(date),\r\n    time TEXT NOT NULL,\r\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\r\n    notes TEXT NOT NULL,\r\n    source_ordinal INTEGER NOT NULL\r\n);\r\nCREATE INDEX idx_medication_intakes_date ON medication_intakes(date);\r\nCREATE INDEX idx_symptom_entries_date ON symptom_entries(date);\r\nINSERT INTO schema_migrations (version, name) VALUES (6, 'medical forms with typed observations and report-scoped replacement');\r\nINSERT INTO schema_migrations (version, name) VALUES (7, 'single-owner medical records');\r\n\r\nALTER TABLE engagements ADD COLUMN parent_id INTEGER REFERENCES engagements(id);\nALTER TABLE engagements ADD COLUMN color TEXT;\nALTER TABLE engagements ADD COLUMN emoji TEXT;\nALTER TABLE engagements ADD COLUMN linked_note_path TEXT;\nCREATE INDEX idx_engagements_parent ON engagements(parent_id);\nCREATE TRIGGER engagement_parent_cycle_insert BEFORE INSERT ON engagements\nWHEN NEW.parent_id IS NOT NULL AND NEW.id = NEW.parent_id\nBEGIN SELECT RAISE(ABORT, 'Engagement cannot parent itself'); END;\nCREATE TRIGGER engagement_parent_cycle_update BEFORE UPDATE OF parent_id ON engagements\nWHEN NEW.parent_id IS NOT NULL AND EXISTS (\n  WITH RECURSIVE ancestors(id) AS (\n    SELECT NEW.parent_id UNION SELECT e.parent_id FROM engagements e JOIN ancestors a ON e.id = a.id WHERE e.parent_id IS NOT NULL\n  ) SELECT 1 FROM ancestors WHERE id = NEW.id\n)\nBEGIN SELECT RAISE(ABORT, 'Engagement hierarchy cycle'); END;\n\nCREATE TABLE commitments (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL COLLATE NOCASE UNIQUE,\n  start_date TEXT NOT NULL,\n  end_date TEXT,\n  schedule TEXT NOT NULL,\n  week_start INTEGER NOT NULL CHECK (week_start BETWEEN 0 AND 6),\n  condition TEXT NOT NULL,\n  planned_start TEXT,\n  planned_end TEXT,\n  color TEXT,\n  emoji TEXT,\n  notes TEXT,\n  discontinued_on TEXT,\n  successor_id INTEGER REFERENCES commitments(id),\n  inherit_streak INTEGER NOT NULL DEFAULT 0 CHECK (inherit_streak IN (0,1)),\n  local_streak INTEGER NOT NULL DEFAULT 0,\n  longest_streak INTEGER NOT NULL DEFAULT 0,\n  inherited_streak INTEGER NOT NULL DEFAULT 0,\n  inherited_days INTEGER NOT NULL DEFAULT 0,\r\n  continuous_streak INTEGER NOT NULL DEFAULT 0,\n  CHECK (end_date IS NULL OR end_date >= start_date),\n  CHECK ((planned_start IS NULL AND planned_end IS NULL) OR\n         (planned_start IS NOT NULL AND planned_end IS NOT NULL AND planned_start < planned_end))\n);\nCREATE TABLE commitment_engagements (\n  commitment_id INTEGER NOT NULL REFERENCES commitments(id),\n  engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n  recursive INTEGER NOT NULL DEFAULT 0 CHECK(recursive IN (0,1)),\n  PRIMARY KEY(commitment_id, engagement_id)\n);\nCREATE INDEX idx_commitment_engagements_engagement ON commitment_engagements(engagement_id);\nCREATE TABLE commitment_confirmations (\n  commitment_id INTEGER NOT NULL REFERENCES commitments(id),\n  date TEXT NOT NULL,\n  time TEXT NOT NULL,\n  PRIMARY KEY(commitment_id,date,time)\n);\nCREATE INDEX idx_commitment_confirmations_date ON commitment_confirmations(date);\nCREATE TABLE commitment_results (\n  commitment_id INTEGER NOT NULL REFERENCES commitments(id),\n  period_start TEXT NOT NULL,\n  period_end TEXT NOT NULL,\n  passed INTEGER NOT NULL CHECK(passed IN (0,1)),\n  evidence TEXT NOT NULL,\n  recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY(commitment_id,period_start,period_end),\n  CHECK(period_start <= period_end)\n);\nCREATE INDEX idx_commitment_results_end ON commitment_results(period_end);\nINSERT INTO schema_migrations(version,name) VALUES(10,'engagement hierarchy and discrete commitments');\nALTER TABLE commitments ADD COLUMN streak_enabled INTEGER CHECK (streak_enabled IN (0,1) OR streak_enabled IS NULL);\r\nINSERT INTO schema_migrations(version,name) VALUES(11,'commitment streak presentation preference');\r\n\nCOMMIT;\r\nPRAGMA foreign_keys = ON;\r\n";
+var create_schema_v1_default = "-- Empty official Examined Human Data Schema v1.\n-- This file contains structure and canonical taxonomy seeds only; it contains no user data.\n\nPRAGMA foreign_keys = OFF;\nBEGIN IMMEDIATE;\n\nCREATE TABLE schema_migrations (\n    version INTEGER PRIMARY KEY,\n    name TEXT NOT NULL,\n    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nCREATE TABLE session_types (\n    id INTEGER PRIMARY KEY,\n    code TEXT NOT NULL COLLATE NOCASE UNIQUE,\n    label TEXT NOT NULL,\n    description TEXT,\n    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),\n    sort_order INTEGER NOT NULL DEFAULT 0,\n    CHECK (code <> '' AND code = lower(trim(code)))\n);\n\nCREATE TABLE engagement_types (\n    id INTEGER PRIMARY KEY,\n    code TEXT NOT NULL COLLATE NOCASE UNIQUE,\n    label TEXT NOT NULL,\n    description TEXT,\n    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),\n    sort_order INTEGER NOT NULL DEFAULT 0,\n    CHECK (code <> '' AND code = lower(trim(code)))\n);\n\nCREATE TABLE engagement_statuses (\n    id INTEGER PRIMARY KEY,\n    code TEXT NOT NULL COLLATE NOCASE UNIQUE,\n    label TEXT NOT NULL,\n    description TEXT,\n    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),\n    sort_order INTEGER NOT NULL DEFAULT 0,\n    CHECK (code <> '' AND code = lower(trim(code)))\n);\n\nCREATE TABLE engagements (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL,\n    type_id INTEGER NOT NULL REFERENCES engagement_types(id),\n    status_id INTEGER REFERENCES engagement_statuses(id),\n    start_date DATE,\n    target_date DATE,\n    completion_date DATE,\n    notes TEXT\n);\n\nCREATE TABLE sessions (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n    date DATE NOT NULL,\n    start_time TEXT,\n    end_time TEXT,\n    duration_minutes INTEGER,\n    session_type_id INTEGER REFERENCES session_types(id),\n    notes TEXT\n);\n\nCREATE TABLE note_sources (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    note_date TEXT NOT NULL UNIQUE,\n    file_name TEXT NOT NULL,\n    file_path TEXT NOT NULL UNIQUE,\n    content_checksum TEXT NOT NULL,\n    lifecycle_state TEXT NOT NULL,\n    parse_status TEXT NOT NULL,\n    last_error TEXT,\n    first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    last_scanned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    last_import_attempt_at TEXT,\n    finalized_at TEXT\n);\n\nCREATE TABLE planned_sessions (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    source_note_id INTEGER NOT NULL REFERENCES note_sources(id) ON DELETE CASCADE,\n    source_ordinal INTEGER NOT NULL,\n    date TEXT NOT NULL,\n    interval_raw TEXT,\n    start_time TEXT NOT NULL,\n    end_time TEXT NOT NULL,\n    duration_minutes INTEGER NOT NULL,\n    time_is_estimated INTEGER NOT NULL DEFAULT 0,\n    session_type_raw TEXT NOT NULL,\n    resolved_session_type_id INTEGER REFERENCES session_types(id) ON DELETE SET NULL,\n    engagement_raw TEXT NOT NULL,\n    resolved_engagement_id INTEGER REFERENCES engagements(id) ON DELETE SET NULL,\n    notes TEXT,\n    warning_text TEXT,\n    UNIQUE (source_note_id, source_ordinal)\n);\n\nCREATE TABLE daily_metrics (\n    date DATE PRIMARY KEY,\n    mood REAL,\n    energy REAL,\n    stress REAL,\n    weight_kg REAL,\n    sleep_hours REAL,\n    calories INTEGER,\n    protein_g INTEGER,\n    fasted INTEGER DEFAULT 0,\n    dieted INTEGER DEFAULT 0,\n    studied INTEGER DEFAULT 0,\n    worked INTEGER DEFAULT 0,\n    exercised INTEGER DEFAULT 0,\n    notes TEXT\n);\n\nCREATE TABLE imported_notes (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    note_date DATE NOT NULL,\n    file_name TEXT NOT NULL,\n    file_path TEXT NOT NULL,\n    imported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    checksum TEXT,\n    UNIQUE (file_name)\n);\n\nCREATE TABLE accounts (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL,\n    type TEXT,\n    address TEXT,\n    currency TEXT DEFAULT NULL\n);\n\nCREATE TABLE account_aliases (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    account_id INTEGER NOT NULL REFERENCES accounts(id),\n    alias TEXT NOT NULL UNIQUE\n);\n\nCREATE TABLE transactions (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    account_id INTEGER NOT NULL REFERENCES accounts(id),\n    date DATE NOT NULL,\n    amount REAL NOT NULL,\n    category TEXT,\n    description TEXT\n);\n\nCREATE TABLE budget_plans (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    period_start DATE NOT NULL,\n    period_end DATE NOT NULL,\n    source_file_name TEXT NOT NULL,\n    source_file_path TEXT NOT NULL,\n    source_checksum TEXT NOT NULL,\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    CHECK (julianday(period_end) - julianday(period_start) >= 3),\n    UNIQUE (period_start, period_end)\n);\n\nCREATE TABLE budget_targets (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    budget_plan_id INTEGER NOT NULL REFERENCES budget_plans(id) ON DELETE CASCADE,\n    source_ordinal INTEGER NOT NULL,\n    currency TEXT NOT NULL CHECK (trim(currency) <> ''),\n    amount REAL NOT NULL CHECK (amount <> 0),\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n    engagement_raw TEXT NOT NULL,\n    UNIQUE (budget_plan_id, source_ordinal)\n);\n\nCREATE TABLE expected_financial_movements (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    budget_plan_id INTEGER NOT NULL REFERENCES budget_plans(id) ON DELETE CASCADE,\n    source_ordinal INTEGER NOT NULL,\n    due_date DATE NOT NULL,\n    currency TEXT NOT NULL CHECK (trim(currency) <> ''),\n    amount REAL NOT NULL CHECK (amount <> 0),\n    account_id INTEGER NOT NULL REFERENCES accounts(id),\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n    engagement_raw TEXT NOT NULL,\n    description TEXT,\n    UNIQUE (budget_plan_id, source_ordinal)\n);\n\nCREATE TABLE valuation_rate_sets (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    rate_date DATE NOT NULL UNIQUE,\n    source_file_name TEXT NOT NULL,\n    source_file_path TEXT NOT NULL,\n    source_checksum TEXT NOT NULL,\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nCREATE TABLE valuation_rates (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    rate_set_id INTEGER NOT NULL REFERENCES valuation_rate_sets(id) ON DELETE CASCADE,\n    source_ordinal INTEGER NOT NULL,\n    unit_key TEXT NOT NULL,\n    unit_label TEXT NOT NULL,\n    value REAL NOT NULL CHECK (value > 0),\n    UNIQUE (rate_set_id, source_ordinal),\n    UNIQUE (rate_set_id, unit_key)\n);\n\nCREATE TABLE engagement_aliases (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n    alias TEXT NOT NULL UNIQUE\n);\n\nCREATE TABLE engagement_milestones (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n    name TEXT NOT NULL,\n    date DATE,\n    notes TEXT,\n    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT\n);\n\nCREATE TABLE engagement_measurements (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    milestone_id INTEGER NOT NULL REFERENCES engagement_milestones(id),\n    metric_name TEXT NOT NULL,\n    metric_value TEXT NOT NULL,\n    measurement_date DATE,\n    notes TEXT\n);\n\nCREATE TABLE exercises (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL,\n    category TEXT\n);\n\nCREATE TABLE exercise_aliases (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    exercise_id INTEGER NOT NULL REFERENCES exercises(id),\n    alias TEXT NOT NULL UNIQUE\n);\n\nCREATE TABLE session_exercises (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    session_id INTEGER NOT NULL REFERENCES sessions(id),\n    exercise_id INTEGER NOT NULL REFERENCES exercises(id),\n    order_index INTEGER\n);\n\nCREATE TABLE exercise_sets (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    session_exercise_id INTEGER NOT NULL REFERENCES session_exercises(id),\n    set_number INTEGER,\n    weight REAL,\n    reps INTEGER,\n    distance REAL,\n    duration_minutes REAL,\n    notes TEXT,\n    pain_level REAL,\n    duration_seconds REAL\n);\n\nCREATE TABLE muscles (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL UNIQUE,\n    body_region TEXT,\n    notes TEXT\n);\n\nCREATE TABLE exercise_muscles (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    exercise_id INTEGER NOT NULL REFERENCES exercises(id),\n    muscle_id INTEGER NOT NULL REFERENCES muscles(id),\n    role TEXT\n);\n\nCREATE TABLE reports (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    report_timestamp TEXT NOT NULL,\n    report_type TEXT NOT NULL,\n    provider TEXT,\n    title TEXT,\n    relative_path TEXT NOT NULL\n);\n\nCREATE TABLE markers (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL UNIQUE,\n    unit TEXT,\n    textbook_normal_range TEXT\n);\n\nCREATE TABLE measurements (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    report_id INTEGER NOT NULL REFERENCES reports(id),\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\n    value REAL NOT NULL,\n    notes TEXT,\n    reference_range_at_time TEXT,\n    flag TEXT\n);\n\nCREATE TABLE stoicism_entries (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    date DATE NOT NULL,\n    score REAL,\n    notes TEXT\n);\n\nCREATE TABLE weekly_plans (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    week_start_date DATE NOT NULL UNIQUE,\n    source_file_name TEXT NOT NULL,\n    source_file_path TEXT NOT NULL UNIQUE,\n    source_checksum TEXT NOT NULL,\n    main_outcome TEXT,\n    important_deadline TEXT,\n    constraint_or_risk TEXT,\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nCREATE TABLE weekly_plan_sessions (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    weekly_plan_id INTEGER NOT NULL REFERENCES weekly_plans(id) ON DELETE CASCADE,\n    date DATE NOT NULL,\n    start_time TEXT NOT NULL,\n    end_time TEXT NOT NULL,\n    duration_minutes INTEGER NOT NULL CHECK (duration_minutes > 0),\n    session_type_id INTEGER REFERENCES session_types(id),\n    engagement_id INTEGER REFERENCES engagements(id),\n    original_cell_text TEXT NOT NULL,\n    notes TEXT,\n    source_row INTEGER NOT NULL,\n    source_column_start INTEGER NOT NULL,\n    source_column_end INTEGER NOT NULL,\n    UNIQUE (weekly_plan_id, date, start_time, end_time)\n);\n\nCREATE TABLE weekly_commitments (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    weekly_plan_id INTEGER NOT NULL REFERENCES weekly_plans(id) ON DELETE CASCADE,\n    source_ordinal INTEGER NOT NULL,\n    target_minutes INTEGER NOT NULL CHECK (target_minutes > 0),\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n    engagement_raw TEXT NOT NULL,\n    commitment_text TEXT NOT NULL,\n    UNIQUE (weekly_plan_id, source_ordinal)\n);\n\nCREATE TABLE meal_events (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    day DATE NOT NULL,\n    meal_type TEXT NOT NULL COLLATE NOCASE,\n    is_leisure INTEGER NOT NULL DEFAULT 0 CHECK (is_leisure IN (0, 1)),\n    classification_source TEXT NOT NULL DEFAULT 'default'\n        CHECK (classification_source IN ('default', 'manual', 'meal_limit', 'manual_and_meal_limit')),\n    calorie_limit_kcal REAL CHECK (calorie_limit_kcal IS NULL OR calorie_limit_kcal > 0),\n    notes TEXT,\n    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    CHECK (meal_type IN ('breakfast', 'lunch', 'dinner', 'snacks')),\n    UNIQUE (day, meal_type)\n);\n\nCREATE TABLE daily_meals (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    day DATE NOT NULL,\n    food TEXT NOT NULL CHECK (trim(food) <> ''),\n    calories INTEGER,\n    protein_g REAL,\n    meal_event_id INTEGER REFERENCES meal_events(id) ON DELETE CASCADE,\n    item_ordinal INTEGER CHECK (item_ordinal IS NULL OR item_ordinal > 0),\n    food_id INTEGER REFERENCES foods(id) ON DELETE SET NULL,\n    amount_g REAL CHECK (amount_g IS NULL OR amount_g > 0),\n    carbs_g REAL CHECK (carbs_g IS NULL OR carbs_g >= 0),\n    fat_g REAL CHECK (fat_g IS NULL OR fat_g >= 0),\n    salt_g REAL CHECK (salt_g IS NULL OR salt_g >= 0),\n    fiber_g REAL CHECK (fiber_g IS NULL OR fiber_g >= 0),\n    cholesterol_mg REAL CHECK (cholesterol_mg IS NULL OR cholesterol_mg >= 0)\n);\n\nCREATE TABLE foods (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> ''),\n    category TEXT,\n    calories_kcal_per_100g REAL NOT NULL CHECK (calories_kcal_per_100g >= 0),\n    protein_g_per_100g REAL NOT NULL CHECK (protein_g_per_100g >= 0),\n    carbs_g_per_100g REAL NOT NULL CHECK (carbs_g_per_100g >= 0),\n    fat_g_per_100g REAL NOT NULL CHECK (fat_g_per_100g >= 0),\n    salt_g_per_100g REAL NOT NULL CHECK (salt_g_per_100g >= 0),\n    fiber_g_per_100g REAL CHECK (fiber_g_per_100g IS NULL OR fiber_g_per_100g >= 0),\n    cholesterol_mg_per_100g REAL CHECK (cholesterol_mg_per_100g IS NULL OR cholesterol_mg_per_100g >= 0),\n    notes TEXT,\n    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nCREATE TABLE food_aliases (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    food_id INTEGER NOT NULL REFERENCES foods(id) ON DELETE CASCADE,\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\n);\n\nCREATE TABLE daily_meal_assessments (\n    day DATE PRIMARY KEY,\n    daily_calorie_limit_kcal REAL NOT NULL CHECK (daily_calorie_limit_kcal >= 0),\n    minimum_protein_g REAL NOT NULL DEFAULT 0 CHECK (minimum_protein_g >= 0),\n    daily_calories_kcal REAL CHECK (daily_calories_kcal IS NULL OR daily_calories_kcal >= 0),\n    daily_metrics_calories_kcal REAL CHECK (daily_metrics_calories_kcal IS NULL OR daily_metrics_calories_kcal >= 0),\n    meal_items_calories_kcal REAL NOT NULL DEFAULT 0 CHECK (meal_items_calories_kcal >= 0),\n    daily_calorie_source TEXT NOT NULL DEFAULT 'missing'\n        CHECK (daily_calorie_source IN ('daily_metrics', 'meal_items', 'higher_of_both', 'missing')),\n    protein_g REAL CHECK (protein_g IS NULL OR protein_g >= 0),\n    recorded_dieted INTEGER CHECK (recorded_dieted IS NULL OR recorded_dieted IN (0, 1)),\n    evaluated_dieted INTEGER CHECK (evaluated_dieted IS NULL OR evaluated_dieted IN (0, 1)),\n    evaluated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nCREATE TABLE note_import_components (\n    note_date DATE NOT NULL,\n    component TEXT NOT NULL CHECK (trim(component) <> ''),\n    lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('ephemeral', 'finalized')),\n    source_file_path TEXT NOT NULL CHECK (trim(source_file_path) <> ''),\n    source_checksum TEXT NOT NULL CHECK (trim(source_checksum) <> ''),\n    plugin_version TEXT NOT NULL CHECK (trim(plugin_version) <> ''),\n    row_count INTEGER NOT NULL DEFAULT 0 CHECK (row_count >= 0),\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (note_date, component)\n);\n\nCREATE UNIQUE INDEX uq_accounts_name_nocase ON accounts(name COLLATE NOCASE);\nCREATE UNIQUE INDEX uq_account_aliases_alias_nocase ON account_aliases(alias COLLATE NOCASE);\nCREATE UNIQUE INDEX uq_engagements_name_nocase ON engagements(name COLLATE NOCASE);\nCREATE UNIQUE INDEX uq_engagement_aliases_alias_nocase ON engagement_aliases(alias COLLATE NOCASE);\nCREATE UNIQUE INDEX uq_exercise_aliases_alias_nocase ON exercise_aliases(alias COLLATE NOCASE);\nCREATE UNIQUE INDEX uq_muscles_name_nocase ON muscles(name COLLATE NOCASE);\nCREATE INDEX idx_sessions_date ON sessions(date);\nCREATE INDEX idx_sessions_engagement ON sessions(engagement_id);\nCREATE INDEX idx_sessions_type ON sessions(session_type_id);\nCREATE INDEX idx_engagements_type ON engagements(type_id);\nCREATE INDEX idx_engagements_status ON engagements(status_id);\nCREATE INDEX idx_note_sources_date ON note_sources(note_date);\nCREATE INDEX idx_note_sources_state ON note_sources(lifecycle_state);\nCREATE INDEX idx_planned_sessions_date ON planned_sessions(date);\nCREATE INDEX idx_planned_sessions_source ON planned_sessions(source_note_id);\nCREATE INDEX idx_planned_sessions_type ON planned_sessions(resolved_session_type_id);\nCREATE INDEX idx_transactions_date ON transactions(date);\nCREATE INDEX idx_budget_plans_period ON budget_plans(period_start, period_end);\nCREATE INDEX idx_budget_targets_plan_currency ON budget_targets(budget_plan_id, currency);\nCREATE INDEX idx_budget_targets_engagement ON budget_targets(engagement_id);\nCREATE INDEX idx_expected_financial_movements_plan_due ON expected_financial_movements(budget_plan_id, due_date);\nCREATE INDEX idx_expected_financial_movements_account ON expected_financial_movements(account_id, due_date);\nCREATE INDEX idx_valuation_rate_sets_date ON valuation_rate_sets(rate_date);\nCREATE INDEX idx_valuation_rates_unit ON valuation_rates(unit_key, rate_set_id);\nCREATE INDEX idx_engagement_milestones_session ON engagement_milestones(session_id);\nCREATE INDEX idx_exercise_sets_session ON exercise_sets(session_exercise_id);\nCREATE INDEX idx_weekly_plan_sessions_plan ON weekly_plan_sessions(weekly_plan_id);\nCREATE INDEX idx_weekly_plan_sessions_date ON weekly_plan_sessions(date);\nCREATE INDEX idx_weekly_plan_sessions_type ON weekly_plan_sessions(session_type_id);\nCREATE INDEX idx_weekly_plan_sessions_engagement ON weekly_plan_sessions(engagement_id);\nCREATE INDEX idx_weekly_commitments_plan ON weekly_commitments(weekly_plan_id);\nCREATE INDEX idx_weekly_commitments_engagement ON weekly_commitments(engagement_id);\nCREATE INDEX idx_meal_events_day ON meal_events(day);\nCREATE INDEX idx_meal_events_type ON meal_events(meal_type);\nCREATE INDEX idx_daily_meals_day ON daily_meals(day);\nCREATE INDEX idx_daily_meals_meal_event ON daily_meals(meal_event_id, item_ordinal);\nCREATE INDEX idx_daily_meals_food ON daily_meals(food_id, day);\nCREATE INDEX idx_food_aliases_food ON food_aliases(food_id);\nCREATE INDEX idx_note_import_components_state ON note_import_components(lifecycle_state, note_date);\n\nCREATE TRIGGER sessions_require_active_type_insert\nBEFORE INSERT ON sessions\nWHEN NEW.session_type_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM session_types WHERE id = NEW.session_type_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive session type'); END;\n\nCREATE TRIGGER sessions_require_active_type_update\nBEFORE UPDATE OF session_type_id ON sessions\nWHEN NEW.session_type_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM session_types WHERE id = NEW.session_type_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive session type'); END;\n\nCREATE TRIGGER engagements_require_active_type_insert\nBEFORE INSERT ON engagements\nWHEN NOT EXISTS (SELECT 1 FROM engagement_types WHERE id = NEW.type_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement type'); END;\n\nCREATE TRIGGER engagements_require_active_type_update\nBEFORE UPDATE OF type_id ON engagements\nWHEN NOT EXISTS (SELECT 1 FROM engagement_types WHERE id = NEW.type_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement type'); END;\n\nCREATE TRIGGER engagements_require_active_status_insert\nBEFORE INSERT ON engagements\nWHEN NEW.status_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM engagement_statuses WHERE id = NEW.status_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement status'); END;\n\nCREATE TRIGGER engagements_require_active_status_update\nBEFORE UPDATE OF status_id ON engagements\nWHEN NEW.status_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM engagement_statuses WHERE id = NEW.status_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive engagement status'); END;\n\nCREATE TRIGGER daily_meals_meal_event_day_insert\nBEFORE INSERT ON daily_meals\nWHEN NEW.meal_event_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM meal_events WHERE id = NEW.meal_event_id AND day = NEW.day)\nBEGIN SELECT RAISE(ABORT, 'daily_meals.day must match its meal event day'); END;\n\nCREATE TRIGGER daily_meals_meal_event_day_update\nBEFORE UPDATE OF meal_event_id, day ON daily_meals\nWHEN NEW.meal_event_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM meal_events WHERE id = NEW.meal_event_id AND day = NEW.day)\nBEGIN SELECT RAISE(ABORT, 'daily_meals.day must match its meal event day'); END;\n\nCREATE TRIGGER trg_exercises_name_nocase_insert\nBEFORE INSERT ON exercises\nWHEN EXISTS (SELECT 1 FROM exercises WHERE name = NEW.name COLLATE NOCASE)\nBEGIN SELECT RAISE(ABORT, 'exercise name already exists (case-insensitive)'); END;\n\nCREATE TRIGGER trg_exercises_name_nocase_update\nBEFORE UPDATE OF name ON exercises\nWHEN EXISTS (SELECT 1 FROM exercises WHERE id <> OLD.id AND name = NEW.name COLLATE NOCASE)\nBEGIN SELECT RAISE(ABORT, 'exercise name already exists (case-insensitive)'); END;\n\nCREATE VIEW meal_event_totals AS\nSELECT\n    me.id AS meal_event_id,\n    me.day,\n    me.meal_type,\n    me.is_leisure AS recorded_is_leisure,\n    me.classification_source,\n    me.calorie_limit_kcal,\n    COUNT(dm.id) AS item_count,\n    COALESCE(SUM(dm.calories), 0) AS total_calories_kcal,\n    COALESCE(SUM(dm.protein_g), 0.0) AS total_protein_g,\n    SUM(CASE WHEN dm.id IS NOT NULL AND dm.calories IS NULL THEN 1 ELSE 0 END) AS items_missing_calories,\n    CASE\n        WHEN me.meal_type = 'snacks' THEN 0\n        WHEN me.is_leisure = 1 THEN 1\n        WHEN me.calorie_limit_kcal IS NOT NULL\n         AND COALESCE(SUM(dm.calories), 0) > me.calorie_limit_kcal THEN 1\n        ELSE 0\n    END AS evaluated_is_leisure\nFROM meal_events AS me\nLEFT JOIN daily_meals AS dm ON dm.meal_event_id = me.id\nGROUP BY me.id, me.day, me.meal_type, me.is_leisure, me.classification_source, me.calorie_limit_kcal;\n\nCREATE VIEW daily_leisure_meal_summary AS\nWITH evaluated_days AS (\n    SELECT\n        dma.day,\n        dma.daily_calorie_limit_kcal,\n        dma.daily_calories_kcal,\n        COALESCE(SUM(CASE\n            WHEN met.meal_type IN ('breakfast', 'lunch', 'dinner') THEN met.evaluated_is_leisure\n            ELSE 0\n        END), 0) AS direct_leisure_meals\n    FROM daily_meal_assessments AS dma\n    LEFT JOIN meal_event_totals AS met ON met.day = dma.day\n    GROUP BY dma.day, dma.daily_calorie_limit_kcal, dma.daily_calories_kcal\n)\nSELECT\n    day,\n    3 AS counted_meals,\n    direct_leisure_meals,\n    daily_calories_kcal,\n    daily_calorie_limit_kcal,\n    CASE\n        WHEN daily_calories_kcal IS NOT NULL\n         AND daily_calories_kcal > daily_calorie_limit_kcal\n         AND daily_calorie_limit_kcal > 0 THEN 1\n        ELSE 0\n    END AS daily_limit_exceeded,\n    CASE\n        WHEN daily_calories_kcal IS NOT NULL\n         AND daily_calories_kcal > daily_calorie_limit_kcal\n         AND daily_calorie_limit_kcal > 0\n         AND direct_leisure_meals < 2 THEN 2\n        ELSE direct_leisure_meals\n    END AS leisure_meals\nFROM evaluated_days;\n\nINSERT INTO session_types (code, label, description, sort_order) VALUES\n('authorship', 'Authorship', 'Creating an authored work', 10),\n('chore', 'Chore', 'Routine personal or household work', 20),\n('exercise', 'Exercise', 'Physical training', 30),\n('leisure', 'Leisure', 'Recreation and unstructured leisure', 40),\n('maintenance', 'Maintenance', 'Maintaining systems, spaces, or obligations', 50),\n('meditation', 'Meditation', 'Meditation or contemplative practice', 60),\n('reading', 'Reading', 'Reading not classified as study or research', 70),\n('research', 'Research', 'Exploratory search and evidence gathering', 80),\n('social', 'Social', 'Social and relationship time', 90),\n('study', 'Study', 'Structured learning toward mastery', 100),\n('thinking', 'Thinking', 'Deliberate reflection or problem framing', 110),\n('work', 'Work', 'Professional execution', 120),\n('writing', 'Writing', 'Writing not classified as authorship', 130);\n\nINSERT INTO engagement_types (code, label, sort_order) VALUES\n('article', 'Article', 10), ('authorship', 'Authorship', 20), ('book', 'Book', 30),\n('career', 'Career', 40), ('certification', 'Certification', 50), ('course', 'Course', 60),\n('exam', 'Exam', 70), ('fitness', 'Fitness', 80), ('leisure', 'Leisure', 90),\n('maintenance', 'Maintenance', 100), ('practice', 'Practice', 110),\n('relationship', 'Relationship', 120), ('speech', 'Speech', 130), ('startup', 'Startup', 140);\n\nINSERT INTO engagement_statuses (code, label, sort_order) VALUES\n('planned', 'Planned', 10), ('pending', 'Pending', 20), ('active', 'Active', 30),\n('paused', 'Paused', 40), ('completed', 'Completed', 50), ('abandoned', 'Abandoned', 60);\n\nINSERT INTO schema_migrations (version, name) VALUES\n(1, 'official schema v1: food, finance, valuation, mutable budgets, and optional session types');\n\nPRAGMA user_version = 1;\n-- Run inside LoggerService's guarded transaction. Legacy numeric results keep\n-- their IDs and values; the additional representation permits text and limits.\nALTER TABLE markers ADD COLUMN value_type TEXT NOT NULL DEFAULT 'number'\n    CHECK (value_type IN ('number', 'qualitative', 'text'));\n\nCREATE TABLE measurements_medical_upgrade (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    report_id INTEGER NOT NULL REFERENCES reports(id),\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\n    value REAL,\n    notes TEXT,\n    reference_range_at_time TEXT,\n    flag TEXT,\n    value_text TEXT NOT NULL DEFAULT '',\n    comparator TEXT CHECK (comparator IN ('<', '<=', '>', '>=', '=')),\n    unit_at_time TEXT,\n    value_type_at_time TEXT NOT NULL DEFAULT 'number' CHECK (value_type_at_time IN ('number', 'qualitative', 'text')),\n    source_ordinal INTEGER\n);\nINSERT INTO measurements_medical_upgrade\n    (id, report_id, marker_id, value, notes, reference_range_at_time, flag,\n     value_text, unit_at_time, value_type_at_time)\nSELECT m.id, m.report_id, m.marker_id, m.value, m.notes, m.reference_range_at_time, m.flag,\n       CAST(m.value AS TEXT), k.unit, 'number'\nFROM measurements m LEFT JOIN markers k ON k.id = m.marker_id;\nDROP TABLE measurements;\nALTER TABLE measurements_medical_upgrade RENAME TO measurements;\n\nCREATE TABLE marker_aliases (\n    id INTEGER PRIMARY KEY,\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\n);\nCREATE TABLE medical_procedures (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\n);\nCREATE TABLE medical_procedure_aliases (\n    id INTEGER PRIMARY KEY,\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\n);\nCREATE TABLE report_procedures (\n    id INTEGER PRIMARY KEY,\n    report_id INTEGER NOT NULL REFERENCES reports(id),\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\n    source_ordinal INTEGER NOT NULL,\n    notes TEXT NOT NULL\n);\nCREATE TABLE medical_report_imports (\n    report_id INTEGER PRIMARY KEY REFERENCES reports(id),\n    source_file_path TEXT NOT NULL UNIQUE,\n    source_checksum TEXT NOT NULL,\n    source_document_path TEXT,\n    performed TEXT,\n    reported TEXT,\n    measurements_state TEXT NOT NULL CHECK (measurements_state IN ('unrecorded', 'none', 'recorded')),\n    procedures_state TEXT NOT NULL CHECK (procedures_state IN ('unrecorded', 'none', 'recorded')),\n    plugin_version TEXT NOT NULL,\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE INDEX idx_measurements_report ON measurements(report_id);\nCREATE INDEX idx_measurements_marker ON measurements(marker_id, report_id);\nCREATE INDEX idx_report_procedures_report ON report_procedures(report_id);\nCREATE INDEX idx_reports_timestamp ON reports(report_timestamp);\nCREATE TABLE medications (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> ''),\n    unit TEXT NOT NULL CHECK (trim(unit) <> '')\n);\nCREATE TABLE medication_aliases (\n    id INTEGER PRIMARY KEY,\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\n);\nCREATE TABLE symptoms (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\n);\nCREATE TABLE symptom_aliases (\n    id INTEGER PRIMARY KEY,\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\n);\nCREATE TABLE daily_health (\n    date TEXT PRIMARY KEY REFERENCES daily_metrics(date),\n    medication_state TEXT NOT NULL CHECK (medication_state IN ('unrecorded', 'none', 'recorded')),\n    symptoms_state TEXT NOT NULL CHECK (symptoms_state IN ('unrecorded', 'none', 'recorded'))\n);\nCREATE TABLE medication_intakes (\n    id INTEGER PRIMARY KEY,\n    date TEXT NOT NULL REFERENCES daily_health(date),\n    time TEXT NOT NULL,\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\n    amount REAL NOT NULL CHECK (amount > 0),\n    unit_at_time TEXT NOT NULL,\n    notes TEXT NOT NULL,\n    source_ordinal INTEGER NOT NULL\n);\nCREATE TABLE symptom_entries (\n    id INTEGER PRIMARY KEY,\n    date TEXT NOT NULL REFERENCES daily_health(date),\n    time TEXT NOT NULL,\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\n    notes TEXT NOT NULL,\n    source_ordinal INTEGER NOT NULL\n);\nCREATE INDEX idx_medication_intakes_date ON medication_intakes(date);\nCREATE INDEX idx_symptom_entries_date ON symptom_entries(date);\nINSERT INTO schema_migrations (version, name) VALUES (6, 'medical forms with typed observations and report-scoped replacement');\nINSERT INTO schema_migrations (version, name) VALUES (7, 'single-owner medical records');\n\nALTER TABLE engagements ADD COLUMN parent_id INTEGER REFERENCES engagements(id);\nALTER TABLE engagements ADD COLUMN color TEXT;\nALTER TABLE engagements ADD COLUMN emoji TEXT;\nALTER TABLE engagements ADD COLUMN linked_note_path TEXT;\nCREATE INDEX idx_engagements_parent ON engagements(parent_id);\nCREATE TRIGGER engagement_parent_cycle_insert BEFORE INSERT ON engagements\nWHEN NEW.parent_id IS NOT NULL AND NEW.id = NEW.parent_id\nBEGIN SELECT RAISE(ABORT, 'Engagement cannot parent itself'); END;\nCREATE TRIGGER engagement_parent_cycle_update BEFORE UPDATE OF parent_id ON engagements\nWHEN NEW.parent_id IS NOT NULL AND EXISTS (\n  WITH RECURSIVE ancestors(id) AS (\n    SELECT NEW.parent_id UNION SELECT e.parent_id FROM engagements e JOIN ancestors a ON e.id = a.id WHERE e.parent_id IS NOT NULL\n  ) SELECT 1 FROM ancestors WHERE id = NEW.id\n)\nBEGIN SELECT RAISE(ABORT, 'Engagement hierarchy cycle'); END;\n\nCREATE TABLE commitments (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL COLLATE NOCASE UNIQUE,\n  start_date TEXT NOT NULL,\n  end_date TEXT,\n  schedule TEXT NOT NULL,\n  week_start INTEGER NOT NULL CHECK (week_start BETWEEN 0 AND 6),\n  condition TEXT NOT NULL,\n  planned_start TEXT,\n  planned_end TEXT,\n  color TEXT,\n  emoji TEXT,\n  notes TEXT,\n  discontinued_on TEXT,\n  successor_id INTEGER REFERENCES commitments(id),\n  inherit_streak INTEGER NOT NULL DEFAULT 0 CHECK (inherit_streak IN (0,1)),\n  local_streak INTEGER NOT NULL DEFAULT 0,\n  longest_streak INTEGER NOT NULL DEFAULT 0,\n  inherited_streak INTEGER NOT NULL DEFAULT 0,\n  inherited_days INTEGER NOT NULL DEFAULT 0,\n  continuous_streak INTEGER NOT NULL DEFAULT 0,\n  CHECK (end_date IS NULL OR end_date >= start_date),\n  CHECK ((planned_start IS NULL AND planned_end IS NULL) OR\n         (planned_start IS NOT NULL AND planned_end IS NOT NULL AND planned_start < planned_end))\n);\nCREATE TABLE commitment_engagements (\n  commitment_id INTEGER NOT NULL REFERENCES commitments(id),\n  engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n  recursive INTEGER NOT NULL DEFAULT 0 CHECK(recursive IN (0,1)),\n  PRIMARY KEY(commitment_id, engagement_id)\n);\nCREATE INDEX idx_commitment_engagements_engagement ON commitment_engagements(engagement_id);\nCREATE TABLE commitment_confirmations (\n  commitment_id INTEGER NOT NULL REFERENCES commitments(id),\n  date TEXT NOT NULL,\n  time TEXT NOT NULL,\n  PRIMARY KEY(commitment_id,date,time)\n);\nCREATE INDEX idx_commitment_confirmations_date ON commitment_confirmations(date);\nCREATE TABLE commitment_results (\n  commitment_id INTEGER NOT NULL REFERENCES commitments(id),\n  period_start TEXT NOT NULL,\n  period_end TEXT NOT NULL,\n  passed INTEGER NOT NULL CHECK(passed IN (0,1)),\n  evidence TEXT NOT NULL,\n  recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY(commitment_id,period_start,period_end),\n  CHECK(period_start <= period_end)\n);\nCREATE INDEX idx_commitment_results_end ON commitment_results(period_end);\nINSERT INTO schema_migrations(version,name) VALUES(10,'engagement hierarchy and discrete commitments');\nALTER TABLE commitments ADD COLUMN streak_enabled INTEGER CHECK (streak_enabled IN (0,1) OR streak_enabled IS NULL);\nINSERT INTO schema_migrations(version,name) VALUES(11,'commitment streak presentation preference');\n\nCOMMIT;\nPRAGMA foreign_keys = ON;\n";
 
 // src/logger/checksum.ts
 function toHex(bytes) {
@@ -18839,7 +18974,7 @@ var make_budget_plans_mutable_schema_v1_default = "-- Replace the retired single
 var make_session_type_optional_schema_v1_default = "-- EH-0016: preserve existing session types while allowing ordinary sessions to omit one.\n-- The guarded writer executes this table rebuild with foreign-key enforcement disabled,\n-- then runs explicit foreign_key_check verification before and after commit.\n\nDROP TRIGGER IF EXISTS sessions_require_active_type_insert;\nDROP TRIGGER IF EXISTS sessions_require_active_type_update;\nDROP INDEX IF EXISTS idx_sessions_date;\nDROP INDEX IF EXISTS idx_sessions_engagement;\nDROP INDEX IF EXISTS idx_sessions_type;\n\nCREATE TABLE sessions_optional_type (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    engagement_id INTEGER NOT NULL REFERENCES engagements(id),\n    date DATE NOT NULL,\n    start_time TEXT,\n    end_time TEXT,\n    duration_minutes INTEGER,\n    session_type_id INTEGER REFERENCES session_types(id),\n    notes TEXT\n);\n\nINSERT INTO sessions_optional_type (\n    id, engagement_id, date, start_time, end_time, duration_minutes, session_type_id, notes\n)\nSELECT id, engagement_id, date, start_time, end_time, duration_minutes, session_type_id, notes\nFROM sessions;\n\nDROP TABLE sessions;\nALTER TABLE sessions_optional_type RENAME TO sessions;\n\nCREATE INDEX idx_sessions_date ON sessions(date);\nCREATE INDEX idx_sessions_engagement ON sessions(engagement_id);\nCREATE INDEX idx_sessions_type ON sessions(session_type_id);\n\nCREATE TRIGGER sessions_require_active_type_insert\nBEFORE INSERT ON sessions\nWHEN NEW.session_type_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM session_types WHERE id = NEW.session_type_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive session type'); END;\n\nCREATE TRIGGER sessions_require_active_type_update\nBEFORE UPDATE OF session_type_id ON sessions\nWHEN NEW.session_type_id IS NOT NULL\n AND NOT EXISTS (SELECT 1 FROM session_types WHERE id = NEW.session_type_id AND is_active = 1)\nBEGIN SELECT RAISE(ABORT, 'unknown or inactive session type'); END;\n\nUPDATE schema_migrations\nSET name = 'official schema v1: food, finance, valuation, mutable budgets, and optional session types'\nWHERE version = 1;\n";
 
 // migrations/006_add_medical_forms_schema_v1.sql
-var add_medical_forms_schema_v1_default = "-- Run inside LoggerService's guarded transaction. Legacy numeric results keep\r\n-- their IDs and values; the additional representation permits text and limits.\r\nALTER TABLE markers ADD COLUMN value_type TEXT NOT NULL DEFAULT 'number'\r\n    CHECK (value_type IN ('number', 'qualitative', 'text'));\r\n\r\nCREATE TABLE measurements_medical_upgrade (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n    report_id INTEGER NOT NULL REFERENCES reports(id),\r\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\r\n    value REAL,\r\n    notes TEXT,\r\n    reference_range_at_time TEXT,\r\n    flag TEXT,\r\n    value_text TEXT NOT NULL DEFAULT '',\r\n    comparator TEXT CHECK (comparator IN ('<', '<=', '>', '>=', '=')),\r\n    unit_at_time TEXT,\r\n    value_type_at_time TEXT NOT NULL DEFAULT 'number' CHECK (value_type_at_time IN ('number', 'qualitative', 'text')),\r\n    source_ordinal INTEGER\r\n);\r\nINSERT INTO measurements_medical_upgrade\r\n    (id, report_id, marker_id, value, notes, reference_range_at_time, flag,\r\n     value_text, unit_at_time, value_type_at_time)\r\nSELECT m.id, m.report_id, m.marker_id, m.value, m.notes, m.reference_range_at_time, m.flag,\r\n       CAST(m.value AS TEXT), k.unit, 'number'\r\nFROM measurements m LEFT JOIN markers k ON k.id = m.marker_id;\r\nDROP TABLE measurements;\r\nALTER TABLE measurements_medical_upgrade RENAME TO measurements;\r\n\r\nCREATE TABLE marker_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\r\n);\r\nCREATE TABLE medical_procedures (\r\n    id INTEGER PRIMARY KEY,\r\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\r\n);\r\nCREATE TABLE medical_procedure_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\r\n);\r\nCREATE TABLE report_procedures (\r\n    id INTEGER PRIMARY KEY,\r\n    report_id INTEGER NOT NULL REFERENCES reports(id),\r\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\r\n    source_ordinal INTEGER NOT NULL,\r\n    notes TEXT NOT NULL\r\n);\r\nCREATE TABLE medical_report_imports (\r\n    report_id INTEGER PRIMARY KEY REFERENCES reports(id),\r\n    source_file_path TEXT NOT NULL UNIQUE,\r\n    source_checksum TEXT NOT NULL,\r\n    source_document_path TEXT,\r\n    performed TEXT,\r\n    reported TEXT,\r\n    measurements_state TEXT NOT NULL CHECK (measurements_state IN ('unrecorded', 'none', 'recorded')),\r\n    procedures_state TEXT NOT NULL CHECK (procedures_state IN ('unrecorded', 'none', 'recorded')),\r\n    plugin_version TEXT NOT NULL,\r\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\r\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\r\n);\r\nCREATE INDEX idx_measurements_report ON measurements(report_id);\r\nCREATE INDEX idx_measurements_marker ON measurements(marker_id, report_id);\r\nCREATE INDEX idx_report_procedures_report ON report_procedures(report_id);\r\nCREATE INDEX idx_reports_timestamp ON reports(report_timestamp);\r\nCREATE TABLE medications (\r\n    id INTEGER PRIMARY KEY,\r\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> ''),\r\n    unit TEXT NOT NULL CHECK (trim(unit) <> '')\r\n);\r\nCREATE TABLE medication_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\r\n);\r\nCREATE TABLE symptoms (\r\n    id INTEGER PRIMARY KEY,\r\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\r\n);\r\nCREATE TABLE symptom_aliases (\r\n    id INTEGER PRIMARY KEY,\r\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\r\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\r\n);\r\nCREATE TABLE daily_health (\r\n    date TEXT PRIMARY KEY REFERENCES daily_metrics(date),\r\n    medication_state TEXT NOT NULL CHECK (medication_state IN ('unrecorded', 'none', 'recorded')),\r\n    symptoms_state TEXT NOT NULL CHECK (symptoms_state IN ('unrecorded', 'none', 'recorded'))\r\n);\r\nCREATE TABLE medication_intakes (\r\n    id INTEGER PRIMARY KEY,\r\n    date TEXT NOT NULL REFERENCES daily_health(date),\r\n    time TEXT NOT NULL,\r\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\r\n    amount REAL NOT NULL CHECK (amount > 0),\r\n    unit_at_time TEXT NOT NULL,\r\n    notes TEXT NOT NULL,\r\n    source_ordinal INTEGER NOT NULL\r\n);\r\nCREATE TABLE symptom_entries (\r\n    id INTEGER PRIMARY KEY,\r\n    date TEXT NOT NULL REFERENCES daily_health(date),\r\n    time TEXT NOT NULL,\r\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\r\n    notes TEXT NOT NULL,\r\n    source_ordinal INTEGER NOT NULL\r\n);\r\nCREATE INDEX idx_medication_intakes_date ON medication_intakes(date);\r\nCREATE INDEX idx_symptom_entries_date ON symptom_entries(date);\r\nINSERT INTO schema_migrations (version, name) VALUES (6, 'medical forms with typed observations and report-scoped replacement');\r\n";
+var add_medical_forms_schema_v1_default = "-- Run inside LoggerService's guarded transaction. Legacy numeric results keep\n-- their IDs and values; the additional representation permits text and limits.\nALTER TABLE markers ADD COLUMN value_type TEXT NOT NULL DEFAULT 'number'\n    CHECK (value_type IN ('number', 'qualitative', 'text'));\n\nCREATE TABLE measurements_medical_upgrade (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    report_id INTEGER NOT NULL REFERENCES reports(id),\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\n    value REAL,\n    notes TEXT,\n    reference_range_at_time TEXT,\n    flag TEXT,\n    value_text TEXT NOT NULL DEFAULT '',\n    comparator TEXT CHECK (comparator IN ('<', '<=', '>', '>=', '=')),\n    unit_at_time TEXT,\n    value_type_at_time TEXT NOT NULL DEFAULT 'number' CHECK (value_type_at_time IN ('number', 'qualitative', 'text')),\n    source_ordinal INTEGER\n);\nINSERT INTO measurements_medical_upgrade\n    (id, report_id, marker_id, value, notes, reference_range_at_time, flag,\n     value_text, unit_at_time, value_type_at_time)\nSELECT m.id, m.report_id, m.marker_id, m.value, m.notes, m.reference_range_at_time, m.flag,\n       CAST(m.value AS TEXT), k.unit, 'number'\nFROM measurements m LEFT JOIN markers k ON k.id = m.marker_id;\nDROP TABLE measurements;\nALTER TABLE measurements_medical_upgrade RENAME TO measurements;\n\nCREATE TABLE marker_aliases (\n    id INTEGER PRIMARY KEY,\n    marker_id INTEGER NOT NULL REFERENCES markers(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\n);\nCREATE TABLE medical_procedures (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\n);\nCREATE TABLE medical_procedure_aliases (\n    id INTEGER PRIMARY KEY,\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(alias) <> '')\n);\nCREATE TABLE report_procedures (\n    id INTEGER PRIMARY KEY,\n    report_id INTEGER NOT NULL REFERENCES reports(id),\n    procedure_id INTEGER NOT NULL REFERENCES medical_procedures(id),\n    source_ordinal INTEGER NOT NULL,\n    notes TEXT NOT NULL\n);\nCREATE TABLE medical_report_imports (\n    report_id INTEGER PRIMARY KEY REFERENCES reports(id),\n    source_file_path TEXT NOT NULL UNIQUE,\n    source_checksum TEXT NOT NULL,\n    source_document_path TEXT,\n    performed TEXT,\n    reported TEXT,\n    measurements_state TEXT NOT NULL CHECK (measurements_state IN ('unrecorded', 'none', 'recorded')),\n    procedures_state TEXT NOT NULL CHECK (procedures_state IN ('unrecorded', 'none', 'recorded')),\n    plugin_version TEXT NOT NULL,\n    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE INDEX idx_measurements_report ON measurements(report_id);\nCREATE INDEX idx_measurements_marker ON measurements(marker_id, report_id);\nCREATE INDEX idx_report_procedures_report ON report_procedures(report_id);\nCREATE INDEX idx_reports_timestamp ON reports(report_timestamp);\nCREATE TABLE medications (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> ''),\n    unit TEXT NOT NULL CHECK (trim(unit) <> '')\n);\nCREATE TABLE medication_aliases (\n    id INTEGER PRIMARY KEY,\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\n);\nCREATE TABLE symptoms (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(name) <> '')\n);\nCREATE TABLE symptom_aliases (\n    id INTEGER PRIMARY KEY,\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\n    alias TEXT NOT NULL COLLATE NOCASE UNIQUE\n);\nCREATE TABLE daily_health (\n    date TEXT PRIMARY KEY REFERENCES daily_metrics(date),\n    medication_state TEXT NOT NULL CHECK (medication_state IN ('unrecorded', 'none', 'recorded')),\n    symptoms_state TEXT NOT NULL CHECK (symptoms_state IN ('unrecorded', 'none', 'recorded'))\n);\nCREATE TABLE medication_intakes (\n    id INTEGER PRIMARY KEY,\n    date TEXT NOT NULL REFERENCES daily_health(date),\n    time TEXT NOT NULL,\n    medication_id INTEGER NOT NULL REFERENCES medications(id),\n    amount REAL NOT NULL CHECK (amount > 0),\n    unit_at_time TEXT NOT NULL,\n    notes TEXT NOT NULL,\n    source_ordinal INTEGER NOT NULL\n);\nCREATE TABLE symptom_entries (\n    id INTEGER PRIMARY KEY,\n    date TEXT NOT NULL REFERENCES daily_health(date),\n    time TEXT NOT NULL,\n    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),\n    notes TEXT NOT NULL,\n    source_ordinal INTEGER NOT NULL\n);\nCREATE INDEX idx_medication_intakes_date ON medication_intakes(date);\nCREATE INDEX idx_symptom_entries_date ON symptom_entries(date);\nINSERT INTO schema_migrations (version, name) VALUES (6, 'medical forms with typed observations and report-scoped replacement');\n";
 
 // migrations/007_remove_people.sql
 var remove_people_default = "-- Run in the guarded schema transaction with foreign keys disabled before BEGIN.\n-- Rebuild instead of DROP COLUMN: legacy reports use a table-level owner FK.\nCREATE TABLE reports_single_owner (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    report_timestamp TEXT NOT NULL,\n    report_type TEXT NOT NULL,\n    provider TEXT,\n    title TEXT,\n    relative_path TEXT NOT NULL\n);\nINSERT INTO reports_single_owner (id, report_timestamp, report_type, provider, title, relative_path)\nSELECT id, report_timestamp, report_type, provider, title, relative_path FROM reports;\nDROP TABLE reports;\nALTER TABLE reports_single_owner RENAME TO reports;\nCREATE INDEX idx_reports_timestamp ON reports(report_timestamp);\nDROP TABLE IF EXISTS people;\nINSERT INTO schema_migrations (version, name) VALUES (7, 'single-owner medical records');\n";
@@ -19334,7 +19469,10 @@ var LoggerService = class {
       if (await sha256Text(current) !== preview.sourceChecksum) {
         throw new Error(`${preview.fileName} changed during preview. Refresh and retry; no note was written.`);
       }
-      await this.app.vault.modify(file, preview.updatedText);
+      await this.app.vault.process(file, (latest) => {
+        if (latest !== current) throw new Error(preview.fileName + " changed during preview. Refresh and retry; no note was written.");
+        return preview.updatedText;
+      });
       return preview;
     });
   }
@@ -19989,7 +20127,7 @@ function openEntityEditor(app, options2) {
 }
 var EntityEditorModal = class extends import_obsidian14.Modal {
   constructor(app, options2) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
     super(app);
     this.options = options2;
     this.name = "";
@@ -20003,6 +20141,10 @@ var EntityEditorModal = class extends import_obsidian14.Modal {
     this.address = "";
     this.notes = "";
     this.aliases = "";
+    this.parent = "";
+    this.color = "";
+    this.emoji = "";
+    this.linkedNote = "";
     const entity = options2.entity;
     if (entity) {
       this.name = entity.name;
@@ -20015,17 +20157,21 @@ var EntityEditorModal = class extends import_obsidian14.Modal {
         this.targetDate = (_b = engagement.targetDate) != null ? _b : "";
         this.completionDate = (_c = engagement.completionDate) != null ? _c : "";
         this.notes = (_d = engagement.notes) != null ? _d : "";
+        this.parent = (_f = (_e = options2.catalog.engagements.find((item) => item.id === engagement.parentId)) == null ? void 0 : _e.name) != null ? _f : "";
+        this.color = (_g = engagement.color) != null ? _g : "";
+        this.emoji = (_h = engagement.emoji) != null ? _h : "";
+        this.linkedNote = (_i = engagement.linkedNotePath) != null ? _i : "";
       } else if (options2.kind === "exercise") {
-        this.category = (_e = entity.category) != null ? _e : "";
+        this.category = (_j = entity.category) != null ? _j : "";
       } else {
         const account = entity;
-        this.type = (_f = account.type) != null ? _f : "";
-        this.currency = (_g = account.currency) != null ? _g : "";
-        this.address = (_h = account.address) != null ? _h : "";
+        this.type = (_k = account.type) != null ? _k : "";
+        this.currency = (_l = account.currency) != null ? _l : "";
+        this.address = (_m = account.address) != null ? _m : "";
       }
     } else if (options2.kind === "engagement") {
-      this.type = (_i = options2.catalog.engagementTypes[0]) != null ? _i : "";
-      this.status = (_j = options2.catalog.engagementStatuses[0]) != null ? _j : "";
+      this.type = (_n = options2.catalog.engagementTypes[0]) != null ? _n : "";
+      this.status = (_o = options2.catalog.engagementStatuses[0]) != null ? _o : "";
     }
   }
   onOpen() {
@@ -20035,7 +20181,10 @@ var EntityEditorModal = class extends import_obsidian14.Modal {
     new import_obsidian14.Setting(this.contentEl).setName(`Canonical ${label} name`).addText((text2) => text2.setValue(this.name).onChange((value) => {
       this.name = value;
     }));
-    if (this.options.kind === "engagement") this.renderEngagement();
+    if (this.options.kind === "engagement") {
+      this.renderEngagement();
+      this.renderEngagementMetadata();
+    }
     if (this.options.kind === "exercise") this.renderExercise();
     if (this.options.kind === "account") this.renderAccount();
     new import_obsidian14.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings. Existing aliases remain; this adds the listed aliases.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
@@ -20081,6 +20230,26 @@ var EntityEditorModal = class extends import_obsidian14.Modal {
       this.notes = value;
     }));
   }
+  renderEngagementMetadata() {
+    if (!this.options.catalog.hierarchyAvailable) return;
+    new import_obsidian14.Setting(this.contentEl).setName("Parent engagement").addDropdown((dropdown) => {
+      var _a;
+      dropdown.addOption("", "No parent");
+      for (const item of this.options.catalog.engagements) if (item.id !== ((_a = this.options.entity) == null ? void 0 : _a.id)) dropdown.addOption(item.name, item.name);
+      dropdown.setValue(this.parent).onChange((value) => {
+        this.parent = value;
+      });
+    });
+    new import_obsidian14.Setting(this.contentEl).setName("Color").setDesc("Optional #RRGGBB; blank uses the default.").addText((text2) => text2.setValue(this.color).onChange((value) => {
+      this.color = value;
+    }));
+    new import_obsidian14.Setting(this.contentEl).setName("Emoji").addText((text2) => text2.setValue(this.emoji).onChange((value) => {
+      this.emoji = value;
+    }));
+    new import_obsidian14.Setting(this.contentEl).setName("Linked note").setDesc("Optional vault-relative Markdown path.").addText((text2) => text2.setValue(this.linkedNote).onChange((value) => {
+      this.linkedNote = value;
+    }));
+  }
   renderExercise() {
     new import_obsidian14.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
       this.category = value;
@@ -20103,17 +20272,34 @@ var EntityEditorModal = class extends import_obsidian14.Modal {
     return aliases.length > 0 ? `[${aliases.join(", ")}]` : "";
   }
   commands() {
-    var _a, _b;
+    var _a, _b, _c, _d;
     const name = commandValue(this.name, "Canonical name");
     const aliases = this.aliasList();
     const priorName = (_b = (_a = this.options.entity) == null ? void 0 : _a.name) != null ? _b : name;
     if (this.options.kind === "engagement") {
-      if (!this.options.entity) {
-        const commands = [`ENGAGEMENT_CREATE | ${name} | ${commandValue(this.type, "Engagement type")} | ${commandValue(this.status, "Status")} | ${commandValue(this.notes, "Notes", true)}`];
-        if (aliases) commands.push(`ENGAGEMENT_ALIAS_ADD | ${name} | ${aliases}`);
-        return commands;
+      const existing = this.options.entity;
+      const fields = /* @__PURE__ */ new Map();
+      const add3 = (key, next, before) => {
+        if (next !== (before != null ? before : "")) fields.set(key, next || null);
+      };
+      if (existing) add3("name", name, existing.name);
+      add3("type", commandValue(this.type, "Engagement type"), existing == null ? void 0 : existing.type);
+      add3("status", commandValue(this.status, "Status"), existing == null ? void 0 : existing.status);
+      add3("start_date", this.startDate, existing == null ? void 0 : existing.startDate);
+      add3("target_date", this.targetDate, existing == null ? void 0 : existing.targetDate);
+      add3("completion_date", this.completionDate, existing == null ? void 0 : existing.completionDate);
+      add3("notes", this.notes, existing == null ? void 0 : existing.notes);
+      if (this.options.catalog.hierarchyAvailable) {
+        add3("parent", this.parent, (_c = this.options.catalog.engagements.find((item) => item.id === (existing == null ? void 0 : existing.parentId))) == null ? void 0 : _c.name);
+        add3("color", this.color, existing == null ? void 0 : existing.color);
+        add3("emoji", this.emoji, existing == null ? void 0 : existing.emoji);
+        add3("linked_note_path", this.linkedNote, existing == null ? void 0 : existing.linkedNotePath);
       }
-      return [`ENGAGEMENT_UPDATE | ${priorName} | ${name} | ${commandValue(this.type, "Engagement type")} | ${commandValue(this.status, "Status")} | ${commandValue(this.startDate, "Start date", true)} | ${commandValue(this.targetDate, "Target date", true)} | ${commandValue(this.completionDate, "Completion date", true)} | ${commandValue(this.notes, "Notes", true)} | ${aliases}`];
+      const priorAliases = (_d = existing == null ? void 0 : existing.aliases) != null ? _d : [];
+      const allAliases = [.../* @__PURE__ */ new Set([...priorAliases, ...this.aliases.split(",").map((alias) => alias.trim()).filter(Boolean)])];
+      if (allAliases.length > priorAliases.length) fields.set("aliases", "[" + allAliases.join(", ") + "]");
+      if (!fields.size) throw new Error("No engagement changes to stage.");
+      return [formatNamedCommand(existing ? "ENGAGEMENT_UPDATE" : "ENGAGEMENT_CREATE", priorName, fields)];
     }
     if (this.options.kind === "exercise") {
       if (!this.options.entity) {
@@ -20668,6 +20854,7 @@ var DailyAssessmentView = class extends ReadingView {
       this.inspection = null;
       this.displayedSource = void 0;
       this.pendingReview = null;
+      this.validationFailure = void 0;
       if (this.selectedItem && this.selectedItem.status !== "imported") {
         const noteFile = this.app.vault.getAbstractFileByPath(this.selectedItem.filePath);
         if (noteFile instanceof import_obsidian16.TFile) {
@@ -20684,9 +20871,9 @@ var DailyAssessmentView = class extends ReadingView {
           try {
             this.inspection = await this.plugin.logger.inspectDaily(request);
           } catch (error3) {
-            this.loggerOutput = error3 instanceof Error ? error3.message : String(error3);
+            this.validationFailure = error3 instanceof Error ? error3.message : String(error3);
           }
-          if (!((_e = this.inspection) == null ? void 0 : _e.ready)) this.pendingReview = await this.plugin.database.reviewDaily(request);
+          if (!((_e = this.inspection) == null ? void 0 : _e.ready)) this.pendingReview = await this.plugin.database.reviewDaily(request).catch(() => null);
         }
       }
       try {
@@ -20716,13 +20903,12 @@ var DailyAssessmentView = class extends ReadingView {
     const main = body.createEl("main", { cls: "examined-human-daily-main" });
     if (!this.readOnly) this.renderValidation(main);
     const preview = ((_a = this.inspection) == null ? void 0 : _a.ready) ? this.inspection : this.pendingReview;
-    const report = preview ? reportFromInspection(preview) : reportFromAssessment(this.selectedItem.date, this.assessment);
+    let report = preview ? reportFromInspection(preview) : reportFromAssessment(this.selectedItem.date, this.assessment);
+    if (this.inspection || this.validationFailure || this.pendingReview) report = reportWithDailyDiagnostics(report, this.inspection, Boolean(this.pendingReview), this.validationFailure);
     report.commitmentRecords = this.commitments;
     const edit = report.imported ? void 0 : makeDailyEntryActions(this.plugin, this.selectedItem.date, this.selectedItem.filePath || void 0, void 0, this.displayedSource);
     if (edit && !this.selectedItem.filePath) main.createEl("button", { text: "Create Daily Form" }).addEventListener("click", edit.create);
     if (preview) {
-      report.errors = [];
-      report.warnings = [];
       if (preview === this.pendingReview) {
         for (const event3 of report.events) event3.pendingReview = true;
       }
@@ -20848,12 +21034,6 @@ var DailyAssessmentView = class extends ReadingView {
       badge.setText(this.inspection.ready ? item.date >= (0, import_obsidian16.moment)().format("YYYY-MM-DD") ? "Valid draft \xB7 assessment only" : "Ready for confirmation" : "Needs attention");
       this.renderCompleteness(section, this.inspection);
       this.renderUnresolvedReferences(section);
-      if (this.inspection.warnings.length > 0) {
-        this.renderMessageList(section, "Warnings", this.inspection.warnings, "is-warning");
-      }
-      if (this.inspection.errors.length > 0) {
-        this.renderCopyableOutput(section, "Validation errors", this.inspection.errors.join("\n\n"));
-      }
     }
     if (this.loggerOutput) this.renderCopyableOutput(section, "Logger output", this.loggerOutput);
   }
@@ -20932,18 +21112,12 @@ var DailyAssessmentView = class extends ReadingView {
     });
     if (missing.length > 0) metricState.createDiv({ text: missing.join(", ") });
   }
-  renderMessageList(container2, label, messages, className) {
-    const callout = container2.createDiv({ cls: `examined-human-daily-validation-callout ${className}` });
-    callout.createEl("strong", { text: label });
-    const list = callout.createEl("ul");
-    for (const message of messages) list.createEl("li", { text: message });
-  }
   renderCopyableOutput(container2, label, output2) {
     const block = container2.createDiv({ cls: "examined-human-daily-output-block" });
     const header = block.createDiv({ cls: "examined-human-daily-output-header" });
     header.createEl("strong", { text: label });
     header.createEl("button", { text: "Copy", cls: "examined-human-toolbar-button" }).addEventListener("click", () => {
-      void navigator.clipboard.writeText(output2).then(() => new import_obsidian16.Notice("Copied logger output."));
+      void navigator.clipboard.writeText(output2).then(() => new import_obsidian16.Notice("Copied logger output.")).catch(() => new import_obsidian16.Notice("Could not copy logger output."));
     });
     const textarea = block.createEl("textarea", { cls: "examined-human-daily-output", attr: { readonly: "true", rows: "7" } });
     textarea.value = output2;
@@ -20974,8 +21148,12 @@ var DailyAssessmentView = class extends ReadingView {
       });
       const inspection = await this.plugin.logger.inspectDaily(request);
       this.inspection = inspection;
+      this.displayedSource = sourceText;
+      this.validationFailure = void 0;
+      this.pendingReview = null;
       if (!inspection.ready) {
-        this.loggerOutput = inspection.errors.join("\n\n");
+        if (!inspection.imported) this.pendingReview = await this.plugin.database.reviewDaily(request).catch(() => null);
+        this.loggerOutput = null;
         this.renderDashboard();
         new import_obsidian16.Notice("Failed. Look at the errors in the assessment.", 1e4);
         return;
@@ -21059,18 +21237,21 @@ async function loadDailyReport(app, plugin, date, today) {
         filePath: file.path,
         sourceText: await app.vault.read(file)
       });
-      const inspection = await plugin.logger.inspectDaily(request).catch(() => null);
+      let failure;
+      const inspection = await plugin.logger.inspectDaily(request).catch((error3) => {
+        failure = "Validation could not complete: " + String(error3);
+        return null;
+      });
       displayedSource = request.sourceText;
-      const preview = (inspection == null ? void 0 : inspection.ready) ? inspection : await plugin.database.reviewDaily(request);
+      const preview = (inspection == null ? void 0 : inspection.ready) ? inspection : await plugin.database.reviewDaily(request).catch(() => null);
       if (preview) {
         parsedPreview = true;
         report = reportFromInspection(preview);
-        report.errors = [];
         if (!(inspection == null ? void 0 : inspection.ready)) {
-          report.warnings = ["Partial review of an unimported Daily Form. Open Daily Assessment for import errors."];
           for (const event3 of report.events) event3.pendingReview = true;
         }
-      } else report.warnings = ["No pending rows could be reviewed. Open Daily Assessment for import errors."];
+      }
+      report = reportWithDailyDiagnostics(report, inspection, Boolean(preview && !(inspection == null ? void 0 : inspection.ready)), failure);
     }
   }
   try {
@@ -21210,16 +21391,191 @@ var DailyLogModal = class extends import_obsidian18.Modal {
 };
 
 // src/commands/CommandCenterView.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian22 = require("obsidian");
+
+// src/commands/CommitmentCommandForms.ts
+var import_obsidian19 = require("obsidian");
+var OPTIONS = ["week_start", "planned_start", "planned_end", "color", "emoji", "notes", "streak_enabled"];
+var UPDATE_FIELDS = ["name", "start_date", "end_date", "scope", "schedule", "condition", ...OPTIONS];
+function required(value, label) {
+  const text2 = value == null ? void 0 : value.trim();
+  if (!text2) throw new Error(label + " is required.");
+  if (/[\r\n]/.test(text2)) throw new Error(label + " must be on one line.");
+  return text2;
+}
+function buildCommitmentCommand(operation, values, id2) {
+  var _a, _b, _c;
+  if (operation !== "create" && !id2) throw new Error("Choose an existing commitment.");
+  const selector = "#" + id2;
+  if (operation === "update") {
+    const fields = /* @__PURE__ */ new Map();
+    for (const key of UPDATE_FIELDS) {
+      const value = (_a = values[key]) == null ? void 0 : _a.trim();
+      if (value) fields.set(key, value === "null" ? null : value);
+    }
+    if (!fields.size) throw new Error("Enter at least one change.");
+    return formatNamedCommand("COMMITMENT_UPDATE", selector, fields);
+  }
+  if (operation === "discontinue") {
+    const date = (_b = values.date) == null ? void 0 : _b.trim();
+    if (date) requireIsoDate(date, "Discontinuation date");
+    return ["COMMITMENT_DISCONTINUE", selector, date].filter(Boolean).join(" | ");
+  }
+  const name = required(values.name, "Name");
+  const lifetime = required(values.lifetime, "Lifetime");
+  const scope = required(values.scope, "Engagement scope");
+  const schedule = required(values.schedule, "Schedule");
+  const condition = required(values.condition, "Condition");
+  parseLifetime(lifetime);
+  parseSchedule(schedule);
+  parseCondition(condition);
+  if ([scope, condition].some((value) => value.includes("|"))) throw new Error("Use the documented scope and and/or condition syntax, not a vertical bar.");
+  const options2 = OPTIONS.flatMap((key) => {
+    var _a2;
+    return ((_a2 = values[key]) == null ? void 0 : _a2.trim()) ? [key + "=" + JSON.stringify(values[key].trim())] : [];
+  });
+  const creation = [JSON.stringify(name), lifetime, scope, schedule, condition, ...options2];
+  if (operation === "create") return ["COMMITMENT_CREATE", ...creation].join(" | ");
+  const additionalIds = ((_c = values.predecessors) != null ? _c : "").split(",").map((value) => value.trim()).filter(Boolean);
+  if (additionalIds.some((value) => !/^#\d+$/.test(value))) throw new Error("Use comma-separated #ID selectors for additional predecessors.");
+  const predecessors = "[" + [.../* @__PURE__ */ new Set([selector, ...additionalIds])].join(", ") + "]";
+  return ["COMMITMENT_SUPERSEDE", predecessors, "inherit=" + (values.inherit === "true" ? "true" : "false"), ...creation].join(" | ");
+}
+function scheduleText(definition2) {
+  const schedule = definition2.schedule;
+  return schedule.kind === "weekdays" ? "every " + schedule.days.map((day) => WEEKDAYS[day]).join(", ") : schedule.kind === "anniversary" ? "yearly on " + schedule.monthDay : schedule.kind;
+}
+function scopeText(definition2, catalog) {
+  return "[" + definition2.scopes.map((scope) => {
+    var _a, _b;
+    const name = JSON.stringify((_b = (_a = catalog.engagements.find((item) => item.id === scope.id)) == null ? void 0 : _a.name) != null ? _b : String(scope.id));
+    return scope.recursive ? "recursive(" + name + ")" : name;
+  }).join(", ") + "]";
+}
+function renderCommitmentCommands(container2, plugin, catalog, onStaged) {
+  if (!catalog.commitmentDefinitions) {
+    container2.createEl("p", { text: "Update to schema v1 in Settings to enable commitment commands." });
+    return;
+  }
+  const panel2 = container2.createDiv({ cls: "examined-human-command-main" });
+  panel2.createEl("p", { text: "Create, edit, discontinue or supersede canonical commitments by staging Admin Events in an unimported Daily Form. Existing outcomes are unchanged until a valid import." });
+  panel2.createEl("button", { cls: "mod-cta", text: "Create commitment" }).addEventListener("click", () => new CommitmentCommandModal(plugin.app, plugin, catalog, "create", onStaged).open());
+  const search = panel2.createEl("input", { type: "search", attr: { placeholder: "Search commitments\u2026", "aria-label": "Search commitments" } });
+  const list = panel2.createDiv({ cls: "examined-human-command-main" });
+  const render = () => {
+    var _a, _b;
+    list.empty();
+    for (const definition2 of (_a = catalog.commitmentDefinitions) != null ? _a : []) {
+      const scope = scopeText(definition2, catalog);
+      if (!(definition2.name + " " + scope).toLowerCase().includes(search.value.toLowerCase())) continue;
+      const card = list.createEl("details", { cls: "examined-human-daily-panel" });
+      card.createEl("summary", { text: definition2.name + " \xB7 #" + definition2.id + (definition2.discontinued ? " \xB7 Discontinued" : "") });
+      card.createEl("p", { text: definition2.start + ".." + ((_b = definition2.end) != null ? _b : "") + " \xB7 " + scheduleText(definition2) + " \xB7 " + scope });
+      card.createEl("p", { text: "Rule: " + JSON.stringify(definition2.condition) });
+      for (const [operation, label] of [["update", "Stage update"], ["discontinue", "Stage discontinuation"], ["supersede", "Stage succession"]]) {
+        if (definition2.discontinued && operation !== "update") continue;
+        card.createEl("button", { text: label }).addEventListener("click", () => new CommitmentCommandModal(plugin.app, plugin, catalog, operation, onStaged, definition2).open());
+      }
+    }
+  };
+  search.addEventListener("input", render);
+  render();
+}
+var CommitmentCommandModal = class extends import_obsidian19.Modal {
+  constructor(app, plugin, catalog, operation, onStaged, definition2) {
+    super(app);
+    this.plugin = plugin;
+    this.catalog = catalog;
+    this.operation = operation;
+    this.onStaged = onStaged;
+    this.definition = definition2;
+    this.values = {};
+  }
+  onOpen() {
+    var _a;
+    this.modalEl.addClass("examined-human-command-modal");
+    this.contentEl.createEl("h2", { text: this.operation + " commitment" });
+    if (this.definition) this.contentEl.createEl("p", { text: this.definition.name + " \xB7 #" + this.definition.id });
+    if (this.operation === "update") {
+      this.contentEl.createEl("p", { text: "Enter only fields to change. Enter null to clear an optional field. Active semantic rules cannot change: use succession instead. Import validation is authoritative." });
+      const def = this.definition;
+      const current = {
+        name: def.name,
+        start_date: def.start,
+        end_date: def.end,
+        scope: scopeText(def, this.catalog),
+        schedule: scheduleText(def),
+        condition: JSON.stringify(def.condition),
+        week_start: WEEKDAYS[def.weekStart],
+        planned_start: def.plannedStart,
+        planned_end: def.plannedEnd,
+        color: def.color,
+        emoji: def.emoji,
+        notes: def.notes,
+        streak_enabled: def.streakEnabled === null ? "auto" : String(def.streakEnabled)
+      };
+      for (const key of UPDATE_FIELDS) this.field(key, key, (_a = current[key]) != null ? _a : "(unset)");
+    } else if (this.operation === "discontinue") {
+      this.field("date", "Discontinuation date", "YYYY-MM-DD; blank uses the target Daily Form date");
+    } else {
+      if (this.operation === "supersede") {
+        this.field("predecessors", "Additional predecessor IDs", "#12, #34 (optional)");
+        new import_obsidian19.Setting(this.contentEl).setName("Inherit streak").addToggle((toggle) => toggle.onChange((value) => {
+          this.values.inherit = String(value);
+        }));
+      }
+      this.field("name", "Name", "New commitment name");
+      this.field("lifetime", "Lifetime", "YYYY-MM-DD..YYYY-MM-DD or YYYY-MM-DD..");
+      this.field("scope", "Engagement scope", "One name, [A, B], or recursive(A)");
+      const available = this.contentEl.createEl("details");
+      available.createEl("summary", { text: "Available engagements" });
+      for (const item of this.catalog.engagements) available.createDiv({ text: item.name });
+      this.field("schedule", "Schedule", "daily, weekly, once, every Mon, yearly on MM-DD\u2026");
+      this.field("condition", "Condition", "manual or sessions.duration >= 20m");
+      const optional = this.contentEl.createEl("details");
+      optional.createEl("summary", { text: "Optional attributes" });
+      for (const key of OPTIONS) this.field(key, key, key === "streak_enabled" ? "true, false or auto" : "", optional);
+    }
+    const actions = this.contentEl.createDiv({ cls: "modal-button-container" });
+    actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+    const stage = actions.createEl("button", { cls: "mod-cta", text: "Review and stage command" });
+    stage.addEventListener("click", () => {
+      void this.stage(stage);
+    });
+  }
+  field(key, title, placeholder, parent4 = this.contentEl) {
+    new import_obsidian19.Setting(parent4).setName(title).addText((input) => input.setPlaceholder(placeholder).onChange((value) => {
+      this.values[key] = value;
+    }));
+  }
+  async stage(button) {
+    var _a;
+    button.disabled = true;
+    try {
+      const command2 = buildCommitmentCommand(this.operation, this.values, (_a = this.definition) == null ? void 0 : _a.id);
+      if (await stageAdminCommands({ plugin: this.plugin, commands: [command2] })) {
+        this.close();
+        await this.onStaged();
+      }
+    } catch (error3) {
+      new import_obsidian19.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+    } finally {
+      button.disabled = false;
+    }
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
 
 // src/ui/ActionConfirmationModal.ts
-var import_obsidian19 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 function confirmAction(app, options2) {
   return new Promise((resolve3) => {
     new ActionConfirmationModal(app, options2, resolve3).open();
   });
 }
-var ActionConfirmationModal = class extends import_obsidian19.Modal {
+var ActionConfirmationModal = class extends import_obsidian20.Modal {
   constructor(app, options2, resolveChoice) {
     super(app);
     this.options = options2;
@@ -21263,7 +21619,7 @@ var ActionConfirmationModal = class extends import_obsidian19.Modal {
 };
 
 // src/commands/HealthCommandForms.ts
-var import_obsidian20 = require("obsidian");
+var import_obsidian21 = require("obsidian");
 var HEALTH_CATALOG_LABELS = {
   measurement: "Measurements",
   symptom: "Symptoms",
@@ -21295,7 +21651,7 @@ function healthCatalogCommand(kind, input, priorName) {
 function openHealthEditor(app, options2) {
   new HealthCommandModal(app, options2).open();
 }
-var HealthCommandModal = class extends import_obsidian20.Modal {
+var HealthCommandModal = class extends import_obsidian21.Modal {
   constructor(app, options2) {
     var _a, _b, _c, _d, _e, _f, _g;
     super(app);
@@ -21317,24 +21673,24 @@ var HealthCommandModal = class extends import_obsidian20.Modal {
     const { kind, entry } = this.options;
     this.contentEl.createEl("h2", { text: `${entry ? "Edit" : "Add"} ${kind}` });
     this.contentEl.createEl("p", { text: "Review the command and stage it in an unimported Daily Form. The normal Daily import applies the change." });
-    new import_obsidian20.Setting(this.contentEl).setName("Canonical name").setDesc("Required. Use the name that identifies this record.").addText((text2) => {
+    new import_obsidian21.Setting(this.contentEl).setName("Canonical name").setDesc("Required. Use the name that identifies this record.").addText((text2) => {
       text2.setValue(this.fields.name).onChange((value) => {
         this.fields.name = value;
       });
     });
     if (kind === "measurement") {
-      new import_obsidian20.Setting(this.contentEl).setName("Value type").setDesc("Numbers include limits such as <5; qualitative results and written findings remain text.").addDropdown((dropdown) => dropdown.addOptions({ number: "Number or numeric limit", qualitative: "Qualitative result", text: "Written finding" }).setValue(this.fields.valueType).onChange((value) => {
+      new import_obsidian21.Setting(this.contentEl).setName("Value type").setDesc("Numbers include limits such as <5; qualitative results and written findings remain text.").addDropdown((dropdown) => dropdown.addOptions({ number: "Number or numeric limit", qualitative: "Qualitative result", text: "Written finding" }).setValue(this.fields.valueType).onChange((value) => {
         this.fields.valueType = value;
         if (value !== "number") this.fields.unit = "";
         this.render();
       }));
     }
     if (kind === "medication" || kind === "measurement" && this.fields.valueType === "number") {
-      new import_obsidian20.Setting(this.contentEl).setName(kind === "medication" ? "Dose unit" : "Measurement unit").setDesc(kind === "medication" ? "Required, for example tablet, mL, or mg. Include product strength and formulation in its name when needed." : "Required, for example mg/dL, mmHg, or %. Keep the source unit.").addText((text2) => text2.setValue(this.fields.unit).onChange((value) => {
+      new import_obsidian21.Setting(this.contentEl).setName(kind === "medication" ? "Dose unit" : "Measurement unit").setDesc(kind === "medication" ? "Required, for example tablet, mL, or mg. Include product strength and formulation in its name when needed." : "Required, for example mg/dL, mmHg, or %. Keep the source unit.").addText((text2) => text2.setValue(this.fields.unit).onChange((value) => {
         this.fields.unit = value;
       }));
     }
-    new import_obsidian20.Setting(this.contentEl).setName("Aliases (optional)").setDesc("One alternative spelling per line. This command replaces the alias list with the entries shown here.").addTextArea((text2) => {
+    new import_obsidian21.Setting(this.contentEl).setName("Aliases (optional)").setDesc("One alternative spelling per line. This command replaces the alias list with the entries shown here.").addTextArea((text2) => {
       text2.inputEl.rows = 3;
       text2.setValue(this.fields.aliases.join("\n")).onChange((value) => {
         this.fields.aliases = value.split(/\r?\n/).map((alias) => alias.trim()).filter(Boolean);
@@ -21358,7 +21714,7 @@ var HealthCommandModal = class extends import_obsidian20.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian20.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -21441,7 +21797,7 @@ var CommandCenterView = class extends ReadingView {
         this.finance = await this.plugin.database.financialDashboard(
           this.plugin.settings.databasePath,
           null,
-          (0, import_obsidian21.moment)().format("YYYY-MM-DD"),
+          (0, import_obsidian22.moment)().format("YYYY-MM-DD"),
           { label: this.plugin.settings.valuationUnitLabel, referenceUnit: this.plugin.settings.valuationReferenceUnit }
         );
       } catch (e) {
@@ -21457,7 +21813,7 @@ var CommandCenterView = class extends ReadingView {
     }
   }
   render() {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
     this.contentEl.empty();
     const toolbar = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-command-toolbar" });
     const identity3 = toolbar.createDiv({ cls: "examined-human-toolbar-identity" });
@@ -21475,9 +21831,10 @@ var CommandCenterView = class extends ReadingView {
     const tabDefinitions = [
       ["foods", "Foods", this.foods.length],
       ["engagements", "Engagements", (_b = (_a = this.catalog) == null ? void 0 : _a.engagements.length) != null ? _b : null],
-      ["exercises", "Exercises", (_d = (_c = this.catalog) == null ? void 0 : _c.exercises.length) != null ? _d : null],
-      ["accounts", "Accounts", (_f = (_e = this.catalog) == null ? void 0 : _e.accounts.length) != null ? _f : null],
-      ["health", "Health", ((_h = (_g = this.catalog) == null ? void 0 : _g.health) == null ? void 0 : _h.available) ? Object.values(this.catalog.health.entries).reduce((sum, entries2) => sum + entries2.length, 0) : null],
+      ["commitments", "Commitments", (_e = (_d = (_c = this.catalog) == null ? void 0 : _c.commitmentDefinitions) == null ? void 0 : _d.length) != null ? _e : null],
+      ["exercises", "Exercises", (_g = (_f = this.catalog) == null ? void 0 : _f.exercises.length) != null ? _g : null],
+      ["accounts", "Accounts", (_i = (_h = this.catalog) == null ? void 0 : _h.accounts.length) != null ? _i : null],
+      ["health", "Health", ((_k = (_j = this.catalog) == null ? void 0 : _j.health) == null ? void 0 : _k.available) ? Object.values(this.catalog.health.entries).reduce((sum, entries2) => sum + entries2.length, 0) : null],
       ["valuation", "Valuation", null],
       ["batch", "Batch", null]
     ];
@@ -21489,6 +21846,10 @@ var CommandCenterView = class extends ReadingView {
         this.search = "";
         this.render();
       });
+    }
+    if (this.activeTab === "commitments") {
+      if (this.catalog) renderCommitmentCommands(this.contentEl, this.plugin, this.catalog, async () => this.refresh());
+      return;
     }
     if (this.activeTab === "health") {
       this.renderHealthTab();
@@ -21521,7 +21882,7 @@ var CommandCenterView = class extends ReadingView {
     const list = sidebar.createDiv({ cls: "examined-human-command-food-list" });
     this.renderFoodList(list);
     const main = layout4.createEl("main", { cls: "examined-human-command-main" });
-    const selected = (_i = this.foods.find((food) => food.id === this.selectedFoodId)) != null ? _i : null;
+    const selected = (_l = this.foods.find((food) => food.id === this.selectedFoodId)) != null ? _l : null;
     if (!selected) {
       main.createDiv({ cls: "examined-human-daily-empty-inline", text: "No canonical foods yet. Add the first Food Dictionary record." });
       return;
@@ -21547,7 +21908,7 @@ var CommandCenterView = class extends ReadingView {
       actions.createEl("button", { cls: "mod-cta", text: "Stage valuation rates" }).addEventListener("click", () => {
         new ValuationRateStageModal(this.app, this.plugin, async () => this.refresh()).open();
       });
-    } else if (this.activeTab !== "batch" && catalog) {
+    } else if (this.activeTab !== "batch" && this.activeTab !== "commitments" && catalog) {
       const kind = this.activeTab === "engagements" ? "engagement" : this.activeTab === "exercises" ? "exercise" : "account";
       actions.createEl("button", { cls: "mod-cta", text: `Add ${kind}` }).addEventListener("click", () => {
         openEntityEditor(this.app, { plugin: this.plugin, catalog, kind, onStaged: async () => this.refresh() });
@@ -21698,7 +22059,7 @@ var CommandCenterView = class extends ReadingView {
     return `${(_c = entity.category) != null ? _c : "uncategorized"} \xB7 ${entity.aliases.length} aliases`;
   }
   renderEntityDetails(container2, entity) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
     const tab = this.activeTab;
     const kind = tab === "engagements" ? "engagement" : tab === "exercises" ? "exercise" : "account";
     const commandPrefix = kind.toUpperCase();
@@ -21723,8 +22084,15 @@ var CommandCenterView = class extends ReadingView {
       ["Status", entity.status],
       ["Started", (_a = entity.startDate) != null ? _a : "\u2014"],
       ["Target", (_b = entity.targetDate) != null ? _b : "\u2014"],
-      ["Completed", (_c = entity.completionDate) != null ? _c : "\u2014"]
-    ] : "currency" in entity ? [["Type", (_d = entity.type) != null ? _d : "\u2014"], ["Currency", (_e = entity.currency) != null ? _e : "\u2014"], ["Address", (_f = entity.address) != null ? _f : "\u2014"]] : [["Category", (_g = entity.category) != null ? _g : "\u2014"]];
+      ["Completed", (_c = entity.completionDate) != null ? _c : "\u2014"],
+      ...((_d = this.catalog) == null ? void 0 : _d.hierarchyAvailable) ? [
+        ["Parent", (_f = (_e = this.catalog.engagements.find((row) => row.id === entity.parentId)) == null ? void 0 : _e.name) != null ? _f : "\u2014"],
+        ["Children", String((_h = (_g = entity.childIds) == null ? void 0 : _g.length) != null ? _h : 0)],
+        ["Color", (_i = entity.color) != null ? _i : "\u2014"],
+        ["Emoji", (_j = entity.emoji) != null ? _j : "\u2014"],
+        ["Linked note", (_k = entity.linkedNotePath) != null ? _k : "\u2014"]
+      ] : []
+    ] : "currency" in entity ? [["Type", (_l = entity.type) != null ? _l : "\u2014"], ["Currency", (_m = entity.currency) != null ? _m : "\u2014"], ["Address", (_n = entity.address) != null ? _n : "\u2014"]] : [["Category", (_o = entity.category) != null ? _o : "\u2014"]];
     for (const [label, value] of facts) {
       const card = grid.createDiv({ cls: "examined-human-daily-mini-stat" });
       card.createSpan({ text: label });
@@ -21932,11 +22300,11 @@ var CommandCenterView = class extends ReadingView {
       const staged = await stageAdminCommands({ plugin: this.plugin, commands });
       if (staged) await this.refresh();
     } catch (error3) {
-      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
 };
-var FoodDeleteModal = class extends import_obsidian21.Modal {
+var FoodDeleteModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, food, onStaged) {
     super(app);
     this.plugin = plugin;
@@ -21962,14 +22330,14 @@ var FoodDeleteModal = class extends import_obsidian21.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var FoodAliasMoveModal = class extends import_obsidian21.Modal {
+var FoodAliasMoveModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, source, alias, foods, onStaged) {
     var _a, _b;
     super(app);
@@ -21983,7 +22351,7 @@ var FoodAliasMoveModal = class extends import_obsidian21.Modal {
   onOpen() {
     this.modalEl.addClass("examined-human-command-modal");
     this.contentEl.createEl("h2", { text: `Move alias \u201C${this.alias}\u201D` });
-    new import_obsidian21.Setting(this.contentEl).setName("Destination food").addDropdown((dropdown) => {
+    new import_obsidian22.Setting(this.contentEl).setName("Destination food").addDropdown((dropdown) => {
       for (const food of this.foods.filter((food2) => food2.id !== this.source.id)) dropdown.addOption(food.name, food.name);
       return dropdown.setValue(this.destination).onChange((value) => {
         this.destination = value;
@@ -22006,14 +22374,14 @@ var FoodAliasMoveModal = class extends import_obsidian21.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var ValuationRateStageModal = class extends import_obsidian21.Modal {
+var ValuationRateStageModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, onStaged) {
     super(app);
     this.plugin = plugin;
@@ -22045,7 +22413,7 @@ var ValuationRateStageModal = class extends import_obsidian21.Modal {
       const target2 = await chooseUnimportedDailyNote(this.plugin, null);
       if (!target2) return;
       const file = this.app.vault.getAbstractFileByPath(target2.filePath);
-      if (!(file instanceof import_obsidian21.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
+      if (!(file instanceof import_obsidian22.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
       const preview = await this.plugin.logger.previewValuationRateStage({
         noteDate: target2.date,
         fileName: target2.fileName,
@@ -22062,18 +22430,18 @@ var ValuationRateStageModal = class extends import_obsidian21.Modal {
       });
       if (!confirmed) return;
       await this.plugin.logger.stageValuationRates(preview);
-      new import_obsidian21.Notice(`Valuation Rates staged in ${target2.fileName}.`, 8e3);
+      new import_obsidian22.Notice(`Valuation Rates staged in ${target2.fileName}.`, 8e3);
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var EntityAliasMoveModal = class extends import_obsidian21.Modal {
+var EntityAliasMoveModal = class extends import_obsidian22.Modal {
   constructor(app, plugin, kind, sourceName, alias, names2, onStaged) {
     var _a;
     super(app);
@@ -22092,7 +22460,7 @@ var EntityAliasMoveModal = class extends import_obsidian21.Modal {
       this.contentEl.createDiv({ text: "Create another canonical record before moving this alias." });
       return;
     }
-    new import_obsidian21.Setting(this.contentEl).setName(`Destination ${this.kind}`).addDropdown((dropdown) => {
+    new import_obsidian22.Setting(this.contentEl).setName(`Destination ${this.kind}`).addDropdown((dropdown) => {
       for (const name of this.names) dropdown.addOption(name, name);
       return dropdown.setValue(this.destination).onChange((value) => {
         this.destination = value;
@@ -22115,7 +22483,7 @@ var EntityAliasMoveModal = class extends import_obsidian21.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
@@ -22124,7 +22492,7 @@ var EntityAliasMoveModal = class extends import_obsidian21.Modal {
 };
 
 // src/engagements/EngagementDashboardView.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 
 // src/engagements/engagement-search.ts
 function engagementMatchesSearch(name, aliases, query) {
@@ -22134,7 +22502,7 @@ function engagementMatchesSearch(name, aliases, query) {
 }
 
 // src/dashboards/dismissible-warning.ts
-var import_obsidian22 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 function renderDismissibleWarning(container2, plugin, key, message, className) {
   if (plugin.settings.dismissedWarningKeys.includes(key)) return null;
   const warning = container2.createDiv({
@@ -22160,7 +22528,7 @@ function renderDismissibleWarning(container2, plugin, key, message, className) {
     cls: "clickable-icon examined-human-dismissible-warning-close",
     attr: { "aria-label": "Close warning", title: "Close warning" }
   });
-  (0, import_obsidian22.setIcon)(close, "x");
+  (0, import_obsidian23.setIcon)(close, "x");
   close.addEventListener("click", () => warning.remove());
   return warning;
 }
@@ -22180,7 +22548,7 @@ function sanitizeDismissedWarningKeys(value) {
 }
 
 // src/engagements/engagement-panels.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 function panel(parent4, title) {
   const section = parent4.createEl("section", { cls: "examined-human-engagement-panel" });
   const heading = section.createDiv({ cls: "examined-human-engagement-section-heading" });
@@ -22211,7 +22579,7 @@ function renderActivityHeatmap(app, parent4, report, engagement, today, services
   });
   section.createDiv({ cls: "eh-commitment-muted", text: "Color intensity is relative to this engagement. Blue: today; white: selected period; green: start/target; red: completed." });
 }
-var MilestoneDetails = class extends import_obsidian23.Modal {
+var MilestoneDetails = class extends import_obsidian24.Modal {
   constructor(app, milestone) {
     super(app);
     this.milestone = milestone;
@@ -22456,6 +22824,7 @@ var EngagementDashboardView = class extends ReadingView {
   async onClose() {
     this.generation++;
     this.stopReadingUpdates();
+    disposeHeatmaps(this.contentEl);
     this.contentEl.empty();
     this.panel = null;
   }
@@ -22464,7 +22833,7 @@ var EngagementDashboardView = class extends ReadingView {
     if (!this.panel) this.mount();
     const panel2 = this.panel;
     const generation = ++this.generation;
-    const today = (0, import_obsidian24.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian25.moment)().format("YYYY-MM-DD");
     let range;
     try {
       range = resolveDateRange(this.range, today, this.plugin.settings.firstDayOfWeek);
@@ -22484,6 +22853,7 @@ var EngagementDashboardView = class extends ReadingView {
       });
     } catch (error3) {
       if (generation !== this.generation) return;
+      disposeHeatmaps(panel2);
       panel2.empty();
       panel2.setAttribute("aria-busy", "false");
       panel2.createDiv({ cls: "examined-human-error", text: error3 instanceof Error ? error3.message : String(error3) });
@@ -22501,6 +22871,7 @@ var EngagementDashboardView = class extends ReadingView {
       try {
         const records = await loadCommitmentPortfolio(this.app, this.plugin, start != null ? start : addIsoDays(today, -3650), end, today, true);
         if (generation !== this.generation) {
+          disposeHeatmaps(replacement);
           replacement.remove();
           return;
         }
@@ -22509,7 +22880,10 @@ var EngagementDashboardView = class extends ReadingView {
         replacement.createDiv({ cls: "eh-commitment-muted", text: "Commitments unavailable: " + String(error3) });
       }
     } else replacement.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No engagements found." });
-    for (const child of Array.from(panel2.children)) if (child !== replacement) child.remove();
+    for (const child of Array.from(panel2.children)) if (child !== replacement) {
+      disposeHeatmaps(child);
+      child.remove();
+    }
     panel2.setAttribute("aria-busy", "false");
   }
   mount() {
@@ -22655,10 +23029,15 @@ var EngagementDashboardView = class extends ReadingView {
       details.createEl("summary", { text: record.name + " \xB7 " + record.lifecycle });
       const ongoing = record.outcomes.find((o) => o.state === "open");
       if (ongoing) renderOutcome(details, record, ongoing, { manualDate: today, onManual: today >= record.start && hasManualCondition(record.condition) ? () => recordManualConfirmation(this.plugin, today, record.id, record.name, void 0, void 0, record.condition) : void 0 });
+      let detailsHost = null;
       const mountDetails = () => {
-        if (details.open && !details.dataset.loaded) {
-          details.dataset.loaded = "yes";
-          renderCommitmentDetails(details, record, { app: this.app, services: this.plugin, today, from: from2, through });
+        if (details.open && !detailsHost) {
+          detailsHost = details.createDiv();
+          renderCommitmentDetails(detailsHost, record, { app: this.app, services: this.plugin, today, from: from2, through });
+        } else if (!details.open && detailsHost) {
+          disposeHeatmaps(detailsHost);
+          detailsHost.remove();
+          detailsHost = null;
         }
       };
       details.open = this.expandedCommitments.has(record.id);
@@ -22676,7 +23055,7 @@ var EngagementDashboardView = class extends ReadingView {
 };
 
 // src/dashboards/ExerciseDashboardView.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 var EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE = "examined-human-exercise-dashboard";
 var ExerciseDashboardView = class extends DashboardViewBase {
   constructor(leaf, plugin) {
@@ -22732,7 +23111,7 @@ var ExerciseDashboardView = class extends DashboardViewBase {
     const records = result.daily.slice(-20);
     const panel2 = createDashboardPanel(container2, "Workout duration", "Latest 20 training days in the selected period");
     renderDashboardTrend(panel2, records.map((day) => ({
-      label: (0, import_obsidian25.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
+      label: (0, import_obsidian26.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
       value: day.totalMinutes,
       displayValue: formatDashboardDuration(day.totalMinutes),
       ariaLabel: `${formatDashboardDate(day.date)}, ${day.workoutCount} workouts and ${day.setCount} sets`
@@ -22823,14 +23202,14 @@ var ExerciseDashboardView = class extends DashboardViewBase {
         this.plugin.settings.databasePath,
         workout.date,
         workout.date,
-        (0, import_obsidian25.moment)().format("YYYY-MM-DD"),
+        (0, import_obsidian26.moment)().format("YYYY-MM-DD"),
         false
       );
       const event3 = result.events.find((candidate) => candidate.id === String(workout.id));
       if (!event3) throw new Error("The selected workout is no longer available. Refresh the dashboard and try again.");
       new SessionDetailsModal(this.app, event3).open();
     } catch (error3) {
-      new import_obsidian25.Notice(`Could not open workout details: ${error3 instanceof Error ? error3.message : String(error3)}`, 9e3);
+      new import_obsidian26.Notice(`Could not open workout details: ${error3 instanceof Error ? error3.message : String(error3)}`, 9e3);
     } finally {
       button.disabled = false;
     }
@@ -22838,7 +23217,7 @@ var ExerciseDashboardView = class extends DashboardViewBase {
 };
 
 // src/dashboards/FinancialDashboardView.ts
-var import_obsidian26 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 var EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE = "examined-human-financial-dashboard";
 function sampledBalanceHistory(records) {
   if (records.length <= 120) return records;
@@ -22974,7 +23353,7 @@ var FinancialDashboardView = class extends DashboardViewBase {
     const lineRecords = sampled.map((record) => {
       const value = valued ? record.valuationBalance : record.nativeBalance;
       return {
-        label: (0, import_obsidian26.moment)(record.date, "YYYY-MM-DD", true).format(sampled.length > 120 ? "MMM YYYY" : "MMM D"),
+        label: (0, import_obsidian27.moment)(record.date, "YYYY-MM-DD", true).format(sampled.length > 120 ? "MMM YYYY" : "MMM D"),
         value,
         displayValue: value == null ? "Missing valuation rate" : formatDashboardAmount(value, unit),
         ariaLabel: formatDashboardDate(record.date)
@@ -23061,17 +23440,17 @@ var FinancialDashboardView = class extends DashboardViewBase {
       const amount = kind === "opening" ? entry.actualBalance : entry.actualBalance - account.balance;
       if (!Number.isFinite(amount)) throw new Error("The balance adjustment is not a finite number.");
       if (kind === "reconciliation" && amount === 0) {
-        new import_obsidian26.Notice("The recorded and observed balances already match; no reconciliation entry was staged.");
+        new import_obsidian27.Notice("The recorded and observed balances already match; no reconciliation entry was staged.");
         return;
       }
-      const today = (0, import_obsidian26.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian27.moment)().format("YYYY-MM-DD");
       const index2 = await this.plugin.database.dailyNoteIndex(this.plugin.settings.databasePath);
       const targets = (await buildDailyNoteList(this.app, index2, today, this.plugin.knownForms())).filter((note) => note.status !== "imported" && note.date >= today);
       if (targets.length === 0) throw new Error("Create an unimported current or future Daily Note before staging this entry.");
       const target2 = await chooseDailyNote(this.app, targets);
       if (!target2) return;
       const file = this.app.vault.getAbstractFileByPath(target2.filePath);
-      if (!(file instanceof import_obsidian26.TFile)) throw new Error(`Daily Note was not found: ${target2.filePath}`);
+      if (!(file instanceof import_obsidian27.TFile)) throw new Error(`Daily Note was not found: ${target2.filePath}`);
       const sourceText = await this.app.vault.read(file);
       const marker = kind === "opening" ? "[EH opening balance]" : "[EH reconciliation]";
       const description = entry.reason ? `${marker} ${entry.reason}` : marker;
@@ -23086,13 +23465,13 @@ var FinancialDashboardView = class extends DashboardViewBase {
       });
       if (!confirmed) return;
       await this.plugin.logger.stageFinanceEntry(preview);
-      new import_obsidian26.Notice(`Staged ${kind === "opening" ? "opening balance" : "reconciliation"} in ${target2.fileName}. Import that Daily Note to update the ledger.`, 1e4);
+      new import_obsidian27.Notice(`Staged ${kind === "opening" ? "opening balance" : "reconciliation"} in ${target2.fileName}. Import that Daily Note to update the ledger.`, 1e4);
     } catch (error3) {
-      new import_obsidian26.Notice(`Financial entry was not staged: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      new import_obsidian27.Notice(`Financial entry was not staged: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
     }
   }
 };
-var BalanceEntryModal = class extends import_obsidian26.Modal {
+var BalanceEntryModal = class extends import_obsidian27.Modal {
   constructor(app, account, kind, resolveChoice) {
     super(app);
     this.account = account;
@@ -23115,7 +23494,7 @@ var BalanceEntryModal = class extends import_obsidian26.Modal {
     actions.createEl("button", { cls: "mod-cta", text: "Choose Daily Note" }).addEventListener("click", () => {
       const actualBalance = Number(this.actualInput.value);
       if (!Number.isFinite(actualBalance)) {
-        new import_obsidian26.Notice("Enter a valid observed balance.");
+        new import_obsidian27.Notice("Enter a valid observed balance.");
         return;
       }
       this.resolveChoice({ kind: this.kind, actualBalance, reason: this.reasonInput.value.trim() });
@@ -23126,7 +23505,7 @@ var BalanceEntryModal = class extends import_obsidian26.Modal {
     this.contentEl.empty();
   }
 };
-var FinanceDailyNotePickerModal = class extends import_obsidian26.Modal {
+var FinanceDailyNotePickerModal = class extends import_obsidian27.Modal {
   constructor(app, targets, resolveChoice) {
     super(app);
     this.targets = targets;
@@ -23329,7 +23708,7 @@ function cachedEhForms(app, cache3) {
 }
 
 // src/dashboards/NutritionDashboardView.ts
-var import_obsidian27 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 var EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE = "examined-human-nutrition-dashboard";
 function average(values) {
   const available = values.filter((value) => value != null && Number.isFinite(value));
@@ -23378,7 +23757,7 @@ var NutritionDashboardView = class extends DashboardViewBase {
     renderDashboardTrend(panel2, records.map((day) => {
       var _a, _b;
       return {
-        label: (0, import_obsidian27.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
+        label: (0, import_obsidian28.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
         value: (_a = day.calories) != null ? _a : 0,
         displayValue: `${formatDashboardNumber((_b = day.calories) != null ? _b : 0, 0)}`,
         ariaLabel: `${formatDashboardDate(day.date)}, calories`
@@ -23391,7 +23770,7 @@ var NutritionDashboardView = class extends DashboardViewBase {
     renderDashboardTrend(panel2, records.map((day) => {
       var _a, _b;
       return {
-        label: (0, import_obsidian27.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
+        label: (0, import_obsidian28.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
         value: (_a = day.proteinG) != null ? _a : 0,
         displayValue: `${formatDashboardNumber((_b = day.proteinG) != null ? _b : 0, 0)} g`,
         ariaLabel: `${formatDashboardDate(day.date)}, protein`
@@ -23437,10 +23816,10 @@ var NutritionDashboardView = class extends DashboardViewBase {
 };
 
 // src/calendar/TimelineView.ts
-var import_obsidian29 = require("obsidian");
+var import_obsidian30 = require("obsidian");
 
 // src/calendar/calendar-grid.ts
-var import_obsidian28 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 var GUTTER_WIDTH = 68;
 var HEADER_HEIGHT = 58;
 function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, dayStates, dayWidth, pxPerMinute, sessionColors, openDailyLog, reminders = {}) {
@@ -23456,7 +23835,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
   grid.style.gridTemplateRows = `${Object.keys(reminders).length ? HEADER_HEIGHT + 40 : HEADER_HEIGHT}px ${1440 * pxPerMinute}px`;
   const corner = grid.createDiv({ cls: "examined-human-grid-corner" });
   corner.setText("Time");
-  const today = (0, import_obsidian28.moment)().format("YYYY-MM-DD");
+  const today = (0, import_obsidian29.moment)().format("YYYY-MM-DD");
   for (let index2 = 0; index2 < days.length; index2++) {
     const day = days[index2];
     const date = day.format("YYYY-MM-DD");
@@ -23472,7 +23851,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
     });
     dayHeader.style.setProperty("--examined-human-grid-column", String(index2 + 2));
     dayHeader.addEventListener("click", () => {
-      void openDailyLog(date).catch((error3) => new import_obsidian28.Notice(`Could not open daily log: ${String(error3)}`));
+      void openDailyLog(date).catch((error3) => new import_obsidian29.Notice(`Could not open daily log: ${String(error3)}`));
     });
     if (dayState) {
       dayHeader.setAttribute(
@@ -23525,7 +23904,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
       column.appendChild(eventElement);
     }
     if (relation === "today") {
-      const now = (0, import_obsidian28.moment)();
+      const now = (0, import_obsidian29.moment)();
       const nowLine = column.createDiv({ cls: "examined-human-now-line" });
       nowLine.style.top = `${(now.hours() * 60 + now.minutes()) * pxPerMinute}px`;
     }
@@ -23543,8 +23922,8 @@ var TimelineView = class extends ReadingView {
   constructor(leaf, plugin) {
     super(leaf, plugin);
     this.plugin = plugin;
-    this.rangeStart = (0, import_obsidian29.moment)().startOf("day").subtract(INITIAL_DAYS_EACH_SIDE, "days");
-    this.rangeEnd = (0, import_obsidian29.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
+    this.rangeStart = (0, import_obsidian30.moment)().startOf("day").subtract(INITIAL_DAYS_EACH_SIDE, "days");
+    this.rangeEnd = (0, import_obsidian30.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
     this.zoomIndex = 2;
     this.scrollEl = null;
     this.statusEl = null;
@@ -23581,14 +23960,14 @@ var TimelineView = class extends ReadingView {
     await this.plugin.syncTodayPlanningFromDailyForm();
     await this.renderCalendar({
       viewport: {
-        centerDate: (0, import_obsidian29.moment)().format("YYYY-MM-DD"),
+        centerDate: (0, import_obsidian30.moment)().format("YYYY-MM-DD"),
         scrollMinute: this.plugin.settings.initialScrollHour * 60
       }
     });
     const viewWindow = this.contentEl.ownerDocument.defaultView;
     if (viewWindow) {
       this.registerDomEvent(viewWindow, "resize", () => {
-        if (!import_obsidian29.Platform.isMobile) return;
+        if (!import_obsidian30.Platform.isMobile) return;
         if (this.resizeTimer != null) window.clearTimeout(this.resizeTimer);
         this.resizeTimer = window.setTimeout(() => {
           void this.refresh();
@@ -23610,7 +23989,7 @@ var TimelineView = class extends ReadingView {
     return BASE_PX_PER_MINUTE * ZOOM_LEVELS[this.zoomIndex];
   }
   get dayWidth() {
-    if (import_obsidian29.Platform.isMobile) {
+    if (import_obsidian30.Platform.isMobile) {
       return this.plugin.settings.mobileDayColumnWidth;
     }
     return this.plugin.settings.dayColumnWidth;
@@ -23627,14 +24006,14 @@ var TimelineView = class extends ReadingView {
     try {
       const start = this.rangeStart.format("YYYY-MM-DD");
       const end = this.rangeEnd.format("YYYY-MM-DD");
-      const today = (0, import_obsidian29.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian30.moment)().format("YYYY-MM-DD");
       const pending = await readPendingDailySources(
         this.app,
         this.plugin.knownForms(),
         this.showProjections ? addIsoDays(start < today ? start : today, -366) : start,
         this.showProjections ? addIsoDays(end, 366) : end
       );
-      const now = (0, import_obsidian29.moment)();
+      const now = (0, import_obsidian30.moment)();
       const earliest = ((_b = this.plugin.settings.projectionStartHour) != null ? _b : 7) * 60, latest = ((_c = this.plugin.settings.projectionEndHour) != null ? _c : 22) * 60;
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
@@ -23674,8 +24053,8 @@ var TimelineView = class extends ReadingView {
     window.requestAnimationFrame(() => {
       var _a2, _b2, _c2;
       if (generation !== this.renderGeneration || !this.scrollEl) return;
-      const centerDate = (_a2 = viewport2 == null ? void 0 : viewport2.centerDate) != null ? _a2 : (0, import_obsidian29.moment)().format("YYYY-MM-DD");
-      const centerIndex = (0, import_obsidian29.moment)(centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
+      const centerDate = (_a2 = viewport2 == null ? void 0 : viewport2.centerDate) != null ? _a2 : (0, import_obsidian30.moment)().format("YYYY-MM-DD");
+      const centerIndex = (0, import_obsidian30.moment)(centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
       const desiredLeft = GUTTER_WIDTH + (centerIndex + ((_b2 = viewport2 == null ? void 0 : viewport2.dayFraction) != null ? _b2 : 0.5)) * this.dayWidth - this.scrollEl.clientWidth / 2;
       this.scrollEl.scrollLeft = Math.max(0, desiredLeft);
       this.scrollEl.scrollTop = Math.max(0, ((_c2 = viewport2 == null ? void 0 : viewport2.scrollMinute) != null ? _c2 : this.plugin.settings.initialScrollHour * 60) * this.pxPerMinute);
@@ -23725,7 +24104,7 @@ var TimelineView = class extends ReadingView {
     warning.setAttribute("title", messages.join("\n"));
     if (chorMessages.length > 0 && !this.warningNoticeShown) {
       this.warningNoticeShown = true;
-      new import_obsidian29.Notice(`Examined Human found ${chorMessages.length} session${chorMessages.length === 1 ? "" : "s"} with type "chor". Correct the data in EH.db.`, 1e4);
+      new import_obsidian30.Notice(`Examined Human found ${chorMessages.length} session${chorMessages.length === 1 ? "" : "s"} with type "chor". Correct the data in EH.db.`, 1e4);
     }
   }
   renderGrid(eventsByDate, dayStates, reminders) {
@@ -23764,7 +24143,7 @@ var TimelineView = class extends ReadingView {
     };
   }
   async goToToday() {
-    const today = (0, import_obsidian29.moment)().startOf("day");
+    const today = (0, import_obsidian30.moment)().startOf("day");
     this.rangeStart = today.clone().subtract(INITIAL_DAYS_EACH_SIDE, "days");
     this.rangeEnd = today.clone().add(INITIAL_DAYS_EACH_SIDE, "days");
     await this.renderCalendar({
@@ -23804,10 +24183,10 @@ var TimelineView = class extends ReadingView {
 };
 
 // src/settings.ts
-var import_obsidian31 = require("obsidian");
+var import_obsidian32 = require("obsidian");
 
 // src/sidebar/config-modal.ts
-var import_obsidian30 = require("obsidian");
+var import_obsidian31 = require("obsidian");
 
 // src/sidebar/config.ts
 var DEFAULT_SIDEBAR_CONFIGURATION = `version: 1
@@ -23900,7 +24279,7 @@ function parseSidebarConfiguration(source, today, firstDay) {
 }
 
 // src/sidebar/config-modal.ts
-var SidebarConfigurationModal = class extends import_obsidian30.Modal {
+var SidebarConfigurationModal = class extends import_obsidian31.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -23912,7 +24291,7 @@ var SidebarConfigurationModal = class extends import_obsidian30.Modal {
     const status = this.contentEl.createDiv({ cls: "eh-inline-status" });
     const preview = this.contentEl.createDiv();
     const validate = () => {
-      const sections = parseSidebarConfiguration(input.value, (0, import_obsidian30.moment)().format("YYYY-MM-DD"), this.plugin.settings.firstDayOfWeek);
+      const sections = parseSidebarConfiguration(input.value, (0, import_obsidian31.moment)().format("YYYY-MM-DD"), this.plugin.settings.firstDayOfWeek);
       preview.empty();
       for (const section of sections) {
         const fold = preview.createEl("details");
@@ -23936,7 +24315,7 @@ var SidebarConfigurationModal = class extends import_obsidian30.Modal {
       validate();
     });
     actions.createEl("button", { text: "Copy YAML" }).addEventListener("click", () => {
-      void navigator.clipboard.writeText(input.value).then(() => new import_obsidian30.Notice("Copied sidebar configuration")).catch((e) => status.setText(String(e)));
+      void navigator.clipboard.writeText(input.value).then(() => new import_obsidian31.Notice("Copied sidebar configuration")).catch((e) => status.setText(String(e)));
     });
     actions.createEl("button", { text: "Apply", cls: "mod-cta" }).addEventListener("click", () => {
       try {
@@ -23997,7 +24376,7 @@ function scalarString(value, fallback = "") {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : fallback;
 }
 var COLOR_TYPES = [.../* @__PURE__ */ new Set([...SESSION_TYPES, ...ENGAGEMENT_TYPES])];
-var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
+var ExaminedHumanSettingTab = class extends import_obsidian32.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -24060,7 +24439,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
             control: { type: "dropdown", key: "firstDayOfWeek", defaultValue: "1", options: { "1": "Monday", "2": "Tuesday", "3": "Wednesday", "4": "Thursday", "5": "Friday", "6": "Saturday", "0": "Sunday" } }
           }),
           definition("birthday", "Birthday (optional)", "Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.", {
-            control: { type: "text", key: "birthday", placeholder: "YYYY-MM-DD", validate: (value) => !value.trim() || isIsoDate(value.trim()) && value.trim() <= (0, import_obsidian31.moment)().format("YYYY-MM-DD") ? void 0 : "Enter a valid past or current date." }
+            control: { type: "text", key: "birthday", placeholder: "YYYY-MM-DD", validate: (value) => !value.trim() || isIsoDate(value.trim()) && value.trim() <= (0, import_obsidian32.moment)().format("YYYY-MM-DD") ? void 0 : "Enter a valid past or current date." }
           }),
           definition("projection-start", "Earliest projected start", "Automatic commitment blocks will start no earlier than this hour.", {
             control: { type: "number", key: "projectionStartHour", min: 0, max: 23, step: 1, validate: wholeNumber(0, 23) }
@@ -24255,7 +24634,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
         break;
       case "birthday": {
         const date = String(value).trim();
-        if (date && (!isIsoDate(date) || date > (0, import_obsidian31.moment)().format("YYYY-MM-DD"))) throw new Error("Enter a valid birthday in YYYY-MM-DD format.");
+        if (date && (!isIsoDate(date) || date > (0, import_obsidian32.moment)().format("YYYY-MM-DD"))) throw new Error("Enter a valid birthday in YYYY-MM-DD format.");
         this.plugin.settings.birthday = date;
         break;
       }
@@ -24312,12 +24691,12 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
   renderLegacyDefinition(item) {
     var _a;
     if (item.type === "page" || item.type === "group") {
-      new import_obsidian31.Setting(this.containerEl).setName(item.name).setHeading();
+      new import_obsidian32.Setting(this.containerEl).setName(item.name).setHeading();
       if (item.description) this.containerEl.createEl("p", { text: item.description, cls: "setting-item-description" });
       for (const child of (_a = item.items) != null ? _a : []) this.renderLegacyDefinition(child);
       return;
     }
-    const setting = new import_obsidian31.Setting(this.containerEl).setName(item.name).setDesc(item.description);
+    const setting = new import_obsidian32.Setting(this.containerEl).setName(item.name).setDesc(item.description);
     if (item.render) {
       item.render(setting);
       return;
@@ -24379,7 +24758,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
         try {
           await this.setControlValue(control.key, value);
         } catch (caught) {
-          new import_obsidian31.Notice(caught instanceof Error ? caught.message : String(caught), 8e3);
+          new import_obsidian32.Notice(caught instanceof Error ? caught.message : String(caught), 8e3);
         }
       });
     });
@@ -24392,9 +24771,9 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
       try {
         const result = await this.plugin.database.inspect(this.plugin.settings.databasePath);
         const range = result.firstDate && result.lastDate ? `${result.firstDate} to ${result.lastDate}` : "no dated sessions";
-        new import_obsidian31.Notice(`Examined Human database OK: ${result.sessionCount} sessions across ${result.distinctDays} days (${range}).`, 8e3);
+        new import_obsidian32.Notice(`Examined Human database OK: ${result.sessionCount} sessions across ${result.distinctDays} days (${range}).`, 8e3);
       } catch (error3) {
-        new import_obsidian31.Notice(`Examined Human database error: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
+        new import_obsidian32.Notice(`Examined Human database error: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
       } finally {
         button.setDisabled(false);
       }
@@ -24402,10 +24781,10 @@ var ExaminedHumanSettingTab = class extends import_obsidian31.PluginSettingTab {
       button.setDisabled(true);
       try {
         const result = await this.plugin.logger.createDatabase(this.plugin.settings.databasePath);
-        new import_obsidian31.Notice(`Created an empty Examined Human Data Schema v${result.schemaVersion} database at ${result.databasePath}.`, 9e3);
+        new import_obsidian32.Notice(`Created an empty Examined Human Data Schema v${result.schemaVersion} database at ${result.databasePath}.`, 9e3);
         await this.plugin.refreshViews();
       } catch (error3) {
-        new import_obsidian31.Notice(`Examined Human database creation failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
+        new import_obsidian32.Notice(`Examined Human database creation failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
       } finally {
         button.setDisabled(false);
       }
@@ -24467,11 +24846,11 @@ Commitment streak preference needed: ${preview.needsStreakPreference ? "yes" : "
           });
           if (!confirmed) return;
           const result = await this.plugin.logger.upgradeToOfficialSchemaV1(databasePath, preview.databaseChecksum);
-          new import_obsidian31.Notice(`Updated ${result.databasePath} to schema v1. ${result.backupPath ? `Backup: ${result.backupPath}` : ""}`, 12e3);
+          new import_obsidian32.Notice(`Updated ${result.databasePath} to schema v1. ${result.backupPath ? `Backup: ${result.backupPath}` : ""}`, 12e3);
           await this.plugin.refreshViews();
           this.updateDeclarativeOrLegacy();
         } catch (error3) {
-          new import_obsidian31.Notice(`Database update was not performed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+          new import_obsidian32.Notice(`Database update was not performed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
         } finally {
           await updateState();
         }
@@ -24549,7 +24928,7 @@ var SourceMonitor = class {
 };
 
 // src/sidebar/DashboardSidebarView.ts
-var import_obsidian32 = require("obsidian");
+var import_obsidian33 = require("obsidian");
 
 // src/sidebar/dashboard-navigation.ts
 var DASHBOARD_SIDEBAR_VIEW_TYPE = "examined-human-dashboard-sidebar";
@@ -70009,14 +70388,14 @@ var DashboardSidebarView = class extends ReadingView {
     this.contentEl.addClass("examined-human-dashboard-sidebar");
     this.dashboardButtons.clear();
     const header = this.contentEl.createDiv({ cls: "eh-navigation-header" });
-    (0, import_obsidian32.setIcon)(header.createSpan({ cls: "eh-navigation-emblem" }), STOA_ICON);
+    (0, import_obsidian33.setIcon)(header.createSpan({ cls: "eh-navigation-emblem" }), STOA_ICON);
     header.createEl("h2", { text: "Examined Human" });
     const refresh = header.createEl("button", { cls: "clickable-icon eh-navigation-refresh", attr: { "aria-label": "Refresh all EH dashboards" } });
-    (0, import_obsidian32.setIcon)(refresh, "refresh-cw");
+    (0, import_obsidian33.setIcon)(refresh, "refresh-cw");
     refresh.addEventListener("click", () => {
-      void this.plugin.refreshViews().catch((e) => new import_obsidian32.Notice(String(e)));
+      void this.plugin.refreshViews().catch((e) => new import_obsidian33.Notice(String(e)));
     });
-    const today = (0, import_obsidian32.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian33.moment)().format("YYYY-MM-DD");
     let sections;
     try {
       sections = parseSidebarConfiguration((_a = this.plugin.settings.sidebarConfiguration) != null ? _a : "", today, this.plugin.settings.firstDayOfWeek);
@@ -70151,7 +70530,7 @@ var DashboardSidebarView = class extends ReadingView {
       const row = nav.createDiv({ cls: "eh-navigation-row" });
       row.style.setProperty("--eh-dashboard-color", DASHBOARD_COLORS[dashboard.color]);
       const button = row.createEl("button", { cls: "eh-navigation-dashboard", attr: { title: dashboard.label } });
-      (0, import_obsidian32.setIcon)(button.createSpan({ cls: "eh-navigation-icon" }), dashboard.icon);
+      (0, import_obsidian33.setIcon)(button.createSpan({ cls: "eh-navigation-icon" }), dashboard.icon);
       button.createSpan({ text: dashboard.label, cls: "eh-navigation-label" });
       button.addEventListener("click", (event3) => this.openDashboard(dashboard.viewType, opensDashboardInNewTab(event3)));
       button.addEventListener("auxclick", (event3) => {
@@ -70162,7 +70541,7 @@ var DashboardSidebarView = class extends ReadingView {
       });
       this.dashboardButtons.set(dashboard.viewType, button);
       const newTab = row.createEl("button", { cls: "eh-navigation-new-tab", attr: { "aria-label": `Open ${dashboard.label} in a new tab` } });
-      (0, import_obsidian32.setIcon)(newTab, "arrow-up-right");
+      (0, import_obsidian33.setIcon)(newTab, "arrow-up-right");
       newTab.addEventListener("click", () => this.openDashboard(dashboard.viewType, true));
     }
     this.updateActiveDashboard();
@@ -70181,12 +70560,12 @@ var DashboardSidebarView = class extends ReadingView {
     }
   }
   openDashboard(type, newTab) {
-    void this.plugin.openDashboard(type, newTab).catch((error3) => new import_obsidian32.Notice(String(error3)));
+    void this.plugin.openDashboard(type, newTab).catch((error3) => new import_obsidian33.Notice(String(error3)));
   }
 };
 
 // src/commitments/CommitmentsView.ts
-var import_obsidian33 = require("obsidian");
+var import_obsidian34 = require("obsidian");
 var CommitmentsView = class extends ReadingView {
   constructor(leaf, plugin) {
     super(leaf, plugin);
@@ -70218,17 +70597,19 @@ var CommitmentsView = class extends ReadingView {
   async onClose() {
     this.generation++;
     this.stopReadingUpdates();
+    disposeHeatmaps(this.contentEl);
     this.contentEl.empty();
   }
   async refreshContent() {
     var _a, _b;
     const generation = ++this.generation;
+    disposeHeatmaps(this.contentEl);
     this.contentEl.empty();
     this.contentEl.addClass("examined-human-domain-view");
     const header = this.contentEl.createDiv({ cls: "examined-human-toolbar" });
     header.createEl("h2", { text: "Commitments" });
     const controls = header.createDiv({ cls: "examined-human-toolbar-actions" });
-    const today = (0, import_obsidian33.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian34.moment)().format("YYYY-MM-DD");
     const selection = renderPeriodControl(controls, this.app, "commitments", this.range, (value) => {
       this.range = value;
       void this.refresh();
@@ -70255,6 +70636,7 @@ var CommitmentsView = class extends ReadingView {
       if (generation !== this.generation) return;
       const draw2 = () => {
         var _a2;
+        disposeHeatmaps(list);
         list.empty();
         const needle = this.search.trim().toLowerCase();
         const filtered = records.filter((r) => [r.name, ...r.scopeNames].some((n) => n.toLowerCase().includes(needle)) && (this.status === "all" || this.status === "archived" && ["expired", "discontinued", "superseded"].includes(r.lifecycle) || r.lifecycle === this.status) && (this.cadence === "all" || r.schedule.kind === this.cadence) && (this.domain === "all" || r.domains.some((d) => d === this.domain)));
@@ -70265,11 +70647,16 @@ var CommitmentsView = class extends ReadingView {
           summary.createSpan({ cls: "eh-commitment-muted", text: `${record.lifecycle} \xB7 ${commitmentScopeLabel(record)}` });
           const open = record.outcomes.find((o) => o.state === "open");
           if (open) renderOutcome(card, record, open, { compact: true, manualDate: today, onManual: today >= record.start && hasManualCondition(record.condition) ? () => recordManualConfirmation(this.plugin, today, record.id, record.name, void 0, void 0, record.condition) : void 0 });
+          let detailsHost = null;
           const mountDetails = () => {
             var _a3, _b2;
-            if (card.open && !card.dataset.loaded) {
-              card.dataset.loaded = "yes";
-              renderCommitmentDetails(card, record, { app: this.app, services: this.plugin, today, from: (_a3 = range == null ? void 0 : range.from) != null ? _a3 : null, through: (_b2 = range == null ? void 0 : range.to) != null ? _b2 : today });
+            if (card.open && !detailsHost) {
+              detailsHost = card.createDiv();
+              renderCommitmentDetails(detailsHost, record, { app: this.app, services: this.plugin, today, from: (_a3 = range == null ? void 0 : range.from) != null ? _a3 : null, through: (_b2 = range == null ? void 0 : range.to) != null ? _b2 : today });
+            } else if (!card.open && detailsHost) {
+              disposeHeatmaps(detailsHost);
+              detailsHost.remove();
+              detailsHost = null;
             }
           };
           card.open = this.expanded.has(record.id);
@@ -70309,16 +70696,16 @@ var CommitmentsView = class extends ReadingView {
 };
 
 // src/reports/inline-assessment.ts
-var import_obsidian36 = require("obsidian");
+var import_obsidian37 = require("obsidian");
 
 // src/reports/WeeklyAssessmentReport.ts
-var import_obsidian34 = require("obsidian");
+var import_obsidian35 = require("obsidian");
 function formatDuration(totalMinutes) {
   return formatMinutesAsClock(totalMinutes);
 }
 function formatWeekRange(startDate, endDate) {
-  const start = (0, import_obsidian34.moment)(startDate, "YYYY-MM-DD", true);
-  const end = (0, import_obsidian34.moment)(endDate, "YYYY-MM-DD", true);
+  const start = (0, import_obsidian35.moment)(startDate, "YYYY-MM-DD", true);
+  const end = (0, import_obsidian35.moment)(endDate, "YYYY-MM-DD", true);
   if (!start.isValid() || !end.isValid()) return `${startDate} \u2013 ${endDate}`;
   if (start.year() === end.year() && start.month() === end.month()) {
     return `${start.format("MMM D")}\u2013${end.format("D, YYYY")}`;
@@ -70510,8 +70897,8 @@ async function buildWeeklyNoteList(_app, index2, todayDate, discoveredForms = []
 }
 
 // src/refresh/inline-reading.ts
-var import_obsidian35 = require("obsidian");
-var InlineReading = class extends import_obsidian35.MarkdownRenderChild {
+var import_obsidian36 = require("obsidian");
+var InlineReading = class extends import_obsidian36.MarkdownRenderChild {
   constructor(container2, services) {
     super(container2);
     this.services = services;
@@ -70601,7 +70988,7 @@ var InlineReading = class extends import_obsidian35.MarkdownRenderChild {
 };
 
 // src/reports/inline-assessment.ts
-function parseInlineAssessment(source, firstDayOfWeek = 1, today = (0, import_obsidian36.moment)().format("YYYY-MM-DD")) {
+function parseInlineAssessment(source, firstDayOfWeek = 1, today = (0, import_obsidian37.moment)().format("YYYY-MM-DD")) {
   var _a, _b, _c, _d, _e, _f;
   const calendar = /^calendar\s+([^\r\n]+)$/i.exec(source.trim());
   const commitments = /^commitments\s+([^\r\n]+)$/i.exec(source.trim());
@@ -70657,7 +71044,7 @@ var InlineAssessment = class extends InlineReading {
   render() {
     return this.loadContent(async () => {
       var _a, _b;
-      const today = (0, import_obsidian36.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian37.moment)().format("YYYY-MM-DD");
       const { app, settings } = this.plugin;
       const spec = parseInlineAssessment(this.source, settings.firstDayOfWeek, today);
       const paths = (start, end) => this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date && form.date >= start && form.date <= end || form.kind === "weekly").map((form) => form.filePath);
@@ -70707,11 +71094,11 @@ var InlineAssessment = class extends InlineReading {
           const scroll = renderCalendarGrid(
             host,
             app,
-            (0, import_obsidian36.moment)(spec.date, "YYYY-MM-DD", true),
-            (0, import_obsidian36.moment)(spec.end, "YYYY-MM-DD", true),
+            (0, import_obsidian37.moment)(spec.date, "YYYY-MM-DD", true),
+            (0, import_obsidian37.moment)(spec.end, "YYYY-MM-DD", true),
             days,
             result.dayStates,
-            import_obsidian36.Platform.isMobile ? settings.mobileDayColumnWidth : settings.dayColumnWidth,
+            import_obsidian37.Platform.isMobile ? settings.mobileDayColumnWidth : settings.dayColumnWidth,
             1.15,
             settings.sessionColors,
             (date) => {
@@ -70779,13 +71166,14 @@ var InlineAssessment = class extends InlineReading {
         this.title.setText("Engagement report");
         const host = this.content.createDiv({ cls: "examined-human-engagement-report" });
         renderEngagementReport(app, host, report, selected, today, this.plugin);
+        return () => disposeHeatmaps(host);
       };
     });
   }
 };
 
 // eh-worker:analytics-worker
-var analytics_worker_default = '(()=>{var on=Object.create;var bt=Object.defineProperty;var an=Object.getOwnPropertyDescriptor;var sn=Object.getOwnPropertyNames;var un=Object.getPrototypeOf,ln=Object.prototype.hasOwnProperty;var fn=(y,b,E)=>b in y?bt(y,b,{enumerable:!0,configurable:!0,writable:!0,value:E}):y[b]=E;var hn=(y,b)=>()=>(b||y((b={exports:{}}).exports,b),b.exports);var pn=(y,b,E,M)=>{if(b&&typeof b=="object"||typeof b=="function")for(let L of sn(b))!ln.call(y,L)&&L!==E&&bt(y,L,{get:()=>b[L],enumerable:!(M=an(b,L))||M.enumerable});return y};var cn=(y,b,E)=>(E=y!=null?on(un(y)):{},pn(b||!y||!y.__esModule?bt(E,"default",{value:y,enumerable:!0}):E,y));var H=(y,b,E)=>fn(y,typeof b!="symbol"?b+"":b,E);var sr=hn((Ve,ke)=>{var Be=void 0,$e=function(y){return Be||(Be=new Promise(function(b,E){var Zt,Jt;var M=typeof y!="undefined"?y:{},L=M.onAbort;M.onAbort=function(e){E(new Error(e)),L&&L(e)},M.postRun=M.postRun||[],M.postRun.push(function(){b(M)}),ke=void 0;var s;s||(s=typeof M!="undefined"?M:{});var C=!!globalThis.window,V=!!globalThis.WorkerGlobalScope;s.onRuntimeInitialized=function(){function e(o,l){switch(typeof l){case"boolean":rn(o,l?1:0);break;case"number":Kr(o,l);break;case"string":en(o,l,-1,-1);break;case"object":if(l===null)nr(o);else if(l.length!=null){var h=Qe(l.length);x.set(l,h),tn(o,h,l.length,-1),Ae(h)}else je(o,"Wrong API use : tried to return a value of an unknown type ("+l+").",-1);break;default:nr(o)}}function t(o,l){for(var h=[],p=0;p<o;p+=1){var w=F(l+4*p,"i32"),g=Xr(w);if(g===1||g===2)w=Hr(w);else if(g===3)w=Zr(w);else if(g===4){g=w,w=Gr(g),g=Jr(g);for(var W=new Uint8Array(w),D=0;D<w;D+=1)W[D]=x[g+D];w=W}else w=null;h.push(w)}return h}function r(o,l){this.Qa=o,this.db=l,this.Oa=1,this.yb=[]}function n(o,l){if(this.db=l,this.ob=Ie(o),this.ob===null)throw Error("Unable to allocate memory for the SQL string");this.ub=this.ob,this.gb=this.Fb=null}function i(o){if(this.filename="dbfile_"+(4294967295*Math.random()>>>0),o!=null){var l=this.filename,h="/",p=l;if(h&&(h=typeof h=="string"?h:et(h),p=l?Je(h+"/"+l):h),l=Nt(!0,!0),p=Ar(p,l),o){if(typeof o=="string"){h=Array(o.length);for(var w=0,g=o.length;w<g;++w)h[w]=o.charCodeAt(w);o=h}Te(p,l|146),h=ce(p,577),Bt(h,o,0,o.length,0),at(h),Te(p,l)}}this.handleError(c(this.filename,a)),this.db=F(a,"i32"),or(this.db),this.pb={},this.Sa={}}var a=oe(4),u=s.cwrap,c=u("sqlite3_open","number",["string","number"]),v=u("sqlite3_close_v2","number",["number"]),d=u("sqlite3_exec","number",["number","string","number","number","number"]),_=u("sqlite3_changes","number",["number"]),R=u("sqlite3_prepare_v2","number",["number","string","number","number","number"]),be=u("sqlite3_sql","string",["number"]),Ht=u("sqlite3_normalized_sql","string",["number"]),Kt=u("sqlite3_prepare_v2","number",["number","number","number","number","number"]),Tr=u("sqlite3_bind_text","number",["number","number","number","number","number"]),er=u("sqlite3_bind_blob","number",["number","number","number","number","number"]),Or=u("sqlite3_bind_double","number",["number","number","number"]),Pr=u("sqlite3_bind_int","number",["number","number","number"]),Ur=u("sqlite3_bind_parameter_index","number",["number","string"]),Ir=u("sqlite3_step","number",["number"]),Qr=u("sqlite3_errmsg","string",["number"]),Dr=u("sqlite3_column_count","number",["number"]),zr=u("sqlite3_data_count","number",["number"]),Wr=u("sqlite3_column_double","number",["number","number"]),tr=u("sqlite3_column_text","string",["number","number"]),jr=u("sqlite3_column_blob","number",["number","number"]),Br=u("sqlite3_column_bytes","number",["number","number"]),$r=u("sqlite3_column_type","number",["number","number"]),Vr=u("sqlite3_column_name","string",["number","number"]),Fr=u("sqlite3_reset","number",["number"]),Cr=u("sqlite3_clear_bindings","number",["number"]),Yr=u("sqlite3_finalize","number",["number"]),rr=u("sqlite3_create_function_v2","number","number string number number number number number number number".split(" ")),Xr=u("sqlite3_value_type","number",["number"]),Gr=u("sqlite3_value_bytes","number",["number"]),Zr=u("sqlite3_value_text","string",["number"]),Jr=u("sqlite3_value_blob","number",["number"]),Hr=u("sqlite3_value_double","number",["number"]),Kr=u("sqlite3_result_double","",["number","number"]),nr=u("sqlite3_result_null","",["number"]),en=u("sqlite3_result_text","",["number","string","number","number"]),tn=u("sqlite3_result_blob","",["number","number","number","number"]),rn=u("sqlite3_result_int","",["number","number"]),je=u("sqlite3_result_error","",["number","string","number"]),ir=u("sqlite3_aggregate_context","number",["number","number"]),or=u("RegisterExtensionFunctions","number",["number"]),ar=u("sqlite3_update_hook","number",["number","number","number"]);r.prototype.bind=function(o){if(!this.Qa)throw"Statement closed";return this.reset(),Array.isArray(o)?this.Wb(o):o!=null&&typeof o=="object"?this.Xb(o):!0},r.prototype.step=function(){if(!this.Qa)throw"Statement closed";this.Oa=1;var o=Ir(this.Qa);switch(o){case 100:return!0;case 101:return!1;default:throw this.db.handleError(o)}},r.prototype.Pb=function(o){return o==null&&(o=this.Oa,this.Oa+=1),Wr(this.Qa,o)},r.prototype.hc=function(o){if(o==null&&(o=this.Oa,this.Oa+=1),o=tr(this.Qa,o),typeof BigInt!="function")throw Error("BigInt is not supported");return BigInt(o)},r.prototype.mc=function(o){return o==null&&(o=this.Oa,this.Oa+=1),tr(this.Qa,o)},r.prototype.getBlob=function(o){o==null&&(o=this.Oa,this.Oa+=1);var l=Br(this.Qa,o);o=jr(this.Qa,o);for(var h=new Uint8Array(l),p=0;p<l;p+=1)h[p]=x[o+p];return h},r.prototype.get=function(o,l){l=l||{},o!=null&&this.bind(o)&&this.step(),o=[];for(var h=zr(this.Qa),p=0;p<h;p+=1)switch($r(this.Qa,p)){case 1:var w=l.useBigInt?this.hc(p):this.Pb(p);o.push(w);break;case 2:o.push(this.Pb(p));break;case 3:o.push(this.mc(p));break;case 4:o.push(this.getBlob(p));break;default:o.push(null)}return o},r.prototype.Db=function(){for(var o=[],l=Dr(this.Qa),h=0;h<l;h+=1)o.push(Vr(this.Qa,h));return o},r.prototype.Ob=function(o,l){o=this.get(o,l),l=this.Db();for(var h={},p=0;p<l.length;p+=1)h[l[p]]=o[p];return h},r.prototype.lc=function(){return be(this.Qa)},r.prototype.ic=function(){return Ht(this.Qa)},r.prototype.Jb=function(o){return o!=null&&this.bind(o),this.step(),this.reset()},r.prototype.Lb=function(o,l){l==null&&(l=this.Oa,this.Oa+=1),o=Ie(o),this.yb.push(o),this.db.handleError(Tr(this.Qa,l,o,-1,0))},r.prototype.Vb=function(o,l){l==null&&(l=this.Oa,this.Oa+=1);var h=Qe(o.length);x.set(o,h),this.yb.push(h),this.db.handleError(er(this.Qa,l,h,o.length,0))},r.prototype.Kb=function(o,l){l==null&&(l=this.Oa,this.Oa+=1),this.db.handleError((o===(o|0)?Pr:Or)(this.Qa,l,o))},r.prototype.Yb=function(o){o==null&&(o=this.Oa,this.Oa+=1),er(this.Qa,o,0,0,0)},r.prototype.Mb=function(o,l){switch(l==null&&(l=this.Oa,this.Oa+=1),typeof o){case"string":this.Lb(o,l);return;case"number":this.Kb(o,l);return;case"bigint":this.Lb(o.toString(),l);return;case"boolean":this.Kb(o+0,l);return;case"object":if(o===null){this.Yb(l);return}if(o.length!=null){this.Vb(o,l);return}}throw"Wrong API use : tried to bind a value of an unknown type ("+o+")."},r.prototype.Xb=function(o){var l=this;return Object.keys(o).forEach(function(h){var p=Ur(l.Qa,h);p!==0&&l.Mb(o[h],p)}),!0},r.prototype.Wb=function(o){for(var l=0;l<o.length;l+=1)this.Mb(o[l],l+1);return!0},r.prototype.reset=function(){return this.Cb(),Cr(this.Qa)===0&&Fr(this.Qa)===0},r.prototype.Cb=function(){for(var o;(o=this.yb.pop())!==void 0;)Ae(o)},r.prototype.cb=function(){this.Cb();var o=Yr(this.Qa)===0;return delete this.db.pb[this.Qa],this.Qa=0,o},n.prototype.next=function(){if(this.ob===null)return{done:!0};if(this.gb!==null&&(this.gb.cb(),this.gb=null),!this.db.db)throw this.Ab(),Error("Database closed");var o=ze(),l=oe(4);ve(a),ve(l);try{this.db.handleError(Kt(this.db.db,this.ub,-1,a,l)),this.ub=F(l,"i32");var h=F(a,"i32");return h===0?(this.Ab(),{done:!0}):(this.gb=new r(h,this.db),this.db.pb[h]=this.gb,{value:this.gb,done:!1})}catch(p){throw this.Fb=S(this.ub),this.Ab(),p}finally{De(o)}},n.prototype.Ab=function(){Ae(this.ob),this.ob=null},n.prototype.jc=function(){return this.Fb!==null?this.Fb:S(this.ub)},typeof Symbol=="function"&&typeof Symbol.iterator=="symbol"&&(n.prototype[Symbol.iterator]=function(){return this}),i.prototype.Jb=function(o,l){if(!this.db)throw"Database closed";if(l){o=this.Gb(o,l);try{o.step()}finally{o.cb()}}else this.handleError(d(this.db,o,0,0,a));return this},i.prototype.exec=function(o,l,h){if(!this.db)throw"Database closed";var p=null,w=null,g=null;try{g=w=Ie(o);var W=oe(4);for(o=[];F(g,"i8")!==0;){ve(a),ve(W),this.handleError(Kt(this.db,g,-1,a,W));var D=F(a,"i32");if(g=F(W,"i32"),D!==0){var I=null;for(p=new r(D,this),l!=null&&p.bind(l);p.step();)I===null&&(I={columns:p.Db(),values:[]},o.push(I)),I.values.push(p.get(null,h));p.cb()}}return o}catch(j){throw p&&p.cb(),j}finally{w&&Ae(w)}},i.prototype.ec=function(o,l,h,p,w){typeof l=="function"&&(p=h,h=l,l=void 0),o=this.Gb(o,l);try{for(;o.step();)h(o.Ob(null,w))}finally{o.cb()}if(typeof p=="function")return p()},i.prototype.Gb=function(o,l){if(ve(a),this.handleError(R(this.db,o,-1,a,0)),o=F(a,"i32"),o===0)throw"Nothing to prepare";var h=new r(o,this);return l!=null&&h.bind(l),this.pb[o]=h},i.prototype.pc=function(o){return new n(o,this)},i.prototype.fc=function(){Object.values(this.pb).forEach(function(l){l.cb()}),Object.values(this.Sa).forEach(Z),this.Sa={},this.handleError(v(this.db));var o=kr(this.filename);return this.handleError(c(this.filename,a)),this.db=F(a,"i32"),or(this.db),o},i.prototype.close=function(){this.db!==null&&(Object.values(this.pb).forEach(function(o){o.cb()}),Object.values(this.Sa).forEach(Z),this.Sa={},this.fb&&(Z(this.fb),this.fb=void 0),this.handleError(v(this.db)),Qt("/"+this.filename),this.db=null)},i.prototype.handleError=function(o){if(o===0)return null;throw o=Qr(this.db),Error(o)},i.prototype.kc=function(){return _(this.db)},i.prototype.bc=function(o,l){Object.prototype.hasOwnProperty.call(this.Sa,o)&&(Z(this.Sa[o]),delete this.Sa[o]);var h=qe(function(p,w,g){w=t(w,g);try{var W=l.apply(null,w)}catch(D){je(p,D,-1);return}e(p,W)},"viii");return this.Sa[o]=h,this.handleError(rr(this.db,o,l.length,1,0,h,0,0,0)),this},i.prototype.ac=function(o,l){var h=l.init||function(){return null},p=l.finalize||function(I){return I},w=l.step;if(!w)throw"An aggregate function must have a step function in "+o;var g={};Object.hasOwnProperty.call(this.Sa,o)&&(Z(this.Sa[o]),delete this.Sa[o]),l=o+"__finalize",Object.hasOwnProperty.call(this.Sa,l)&&(Z(this.Sa[l]),delete this.Sa[l]);var W=qe(function(I,j,ct){var ae=ir(I,1);Object.hasOwnProperty.call(g,ae)||(g[ae]=h()),j=t(j,ct),j=[g[ae]].concat(j);try{g[ae]=w.apply(null,j)}catch(nn){delete g[ae],je(I,nn,-1)}},"viii"),D=qe(function(I){var j=ir(I,1);try{var ct=p(g[j])}catch(ae){delete g[j],je(I,ae,-1);return}e(I,ct),delete g[j]},"vi");return this.Sa[o]=W,this.Sa[l]=D,this.handleError(rr(this.db,o,w.length-1,1,0,0,W,D,0)),this},i.prototype.vc=function(o){return this.fb&&(ar(this.db,0,0),Z(this.fb),this.fb=void 0),o?(this.fb=qe(function(l,h,p,w,g){switch(h){case 18:l="insert";break;case 23:l="update";break;case 9:l="delete";break;default:throw"unknown operationCode in updateHook callback: "+h}if(p=S(p),w=S(w),g>Number.MAX_SAFE_INTEGER)throw"rowId too big to fit inside a Number";o(l,p,w,Number(g))},"viiiij"),ar(this.db,this.fb,0),this):this},r.prototype.bind=r.prototype.bind,r.prototype.step=r.prototype.step,r.prototype.get=r.prototype.get,r.prototype.getColumnNames=r.prototype.Db,r.prototype.getAsObject=r.prototype.Ob,r.prototype.getSQL=r.prototype.lc,r.prototype.getNormalizedSQL=r.prototype.ic,r.prototype.run=r.prototype.Jb,r.prototype.reset=r.prototype.reset,r.prototype.freemem=r.prototype.Cb,r.prototype.free=r.prototype.cb,n.prototype.next=n.prototype.next,n.prototype.getRemainingSQL=n.prototype.jc,i.prototype.run=i.prototype.Jb,i.prototype.exec=i.prototype.exec,i.prototype.each=i.prototype.ec,i.prototype.prepare=i.prototype.Gb,i.prototype.iterateStatements=i.prototype.pc,i.prototype.export=i.prototype.fc,i.prototype.close=i.prototype.close,i.prototype.handleError=i.prototype.handleError,i.prototype.getRowsModified=i.prototype.kc,i.prototype.create_function=i.prototype.bc,i.prototype.create_aggregate=i.prototype.ac,i.prototype.updateHook=i.prototype.vc,s.Database=i};var T="./this.program",k=(Jt=(Zt=globalThis.document)==null?void 0:Zt.currentScript)==null?void 0:Jt.src;V&&(k=self.location.href);var K="",Y,Ce;if(C||V){try{K=new URL(".",k).href}catch(e){}V&&(Ce=e=>{var t=new XMLHttpRequest;return t.open("GET",e,!1),t.responseType="arraybuffer",t.send(null),new Uint8Array(t.response)}),Y=async e=>{if(e=await fetch(e,{credentials:"same-origin"}),e.ok)return e.arrayBuffer();throw Error(e.status+" : "+e.url)}}var Ye=console.log.bind(console),ee=console.error.bind(console),me,Me=!1,Xe,x,O,ye,N,q,Ge,Ze,z;function mt(){var e=We.buffer;x=new Int8Array(e),ye=new Int16Array(e),O=new Uint8Array(e),new Uint16Array(e),N=new Int32Array(e),q=new Uint32Array(e),Ge=new Float32Array(e),Ze=new Float64Array(e),z=new BigInt64Array(e),new BigUint64Array(e)}function le(e){var t;throw(t=s.onAbort)==null||t.call(s,e),e="Aborted("+e+")",ee(e),Me=!0,new WebAssembly.RuntimeError(e+". Build with -sASSERTIONS for more info.")}var we;async function fr(e){if(!me)try{var t=await Y(e);return new Uint8Array(t)}catch(r){}if(e==we&&me)e=new Uint8Array(me);else if(Ce)e=Ce(e);else throw"both async and sync fetching of the wasm failed";return e}async function hr(e,t){try{var r=await fr(e);return await WebAssembly.instantiate(r,t)}catch(n){ee(`failed to asynchronously prepare wasm: ${n}`),le(n)}}async function pr(e){var t=we;if(!me)try{var r=fetch(t,{credentials:"same-origin"});return await WebAssembly.instantiateStreaming(r,e)}catch(n){ee(`wasm streaming compile failed: ${n}`),ee("falling back to ArrayBuffer instantiation")}return hr(t,e)}class yt{constructor(t){H(this,"name","ExitStatus");this.message=`Program terminated with exit(${t})`,this.status=t}}var wt=e=>{for(;0<e.length;)e.shift()(s)},dt=[],vt=[],cr=()=>{var e=s.preRun.shift();vt.push(e)},te=0,de=null;function F(e,t="i8"){switch(t.endsWith("*")&&(t="*"),t){case"i1":return x[e];case"i8":return x[e];case"i16":return ye[e>>1];case"i32":return N[e>>2];case"i64":return z[e>>3];case"float":return Ge[e>>2];case"double":return Ze[e>>3];case"*":return q[e>>2];default:le(`invalid type for getValue: ${t}`)}}var Ne=!0;function ve(e){var t="i32";switch(t.endsWith("*")&&(t="*"),t){case"i1":x[e]=0;break;case"i8":x[e]=0;break;case"i16":ye[e>>1]=0;break;case"i32":N[e>>2]=0;break;case"i64":z[e>>3]=BigInt(0);break;case"float":Ge[e>>2]=0;break;case"double":Ze[e>>3]=0;break;case"*":q[e>>2]=0;break;default:le(`invalid type for setValue: ${t}`)}}var _t=new TextDecoder,gt=(e,t,r,n)=>{if(r=t+r,n)return r;for(;e[t]&&!(t>=r);)++t;return t},S=(e,t,r)=>e?_t.decode(O.subarray(e,gt(O,e,t,r))):"",Et=(e,t)=>{for(var r=0,n=e.length-1;0<=n;n--){var i=e[n];i==="."?e.splice(n,1):i===".."?(e.splice(n,1),r++):r&&(e.splice(n,1),r--)}if(t)for(;r;r--)e.unshift("..");return e},Je=e=>{var t=e.charAt(0)==="/",r=e.slice(-1)==="/";return(e=Et(e.split("/").filter(n=>!!n),!t).join("/"))||t||(e="."),e&&r&&(e+="/"),(t?"/":"")+e},qt=e=>{var t=/^(\\/?|)([\\s\\S]*?)((?:\\.{1,2}|[^\\/]+?|)(\\.[^.\\/]*|))(?:[\\/]*)$/.exec(e).slice(1);return e=t[0],t=t[1],!e&&!t?".":(t&&(t=t.slice(0,-1)),e+t)},Se=e=>e&&e.match(/([^\\/]+|\\/)\\/*$/)[1],br=()=>e=>crypto.getRandomValues(e),At=e=>{(At=br())(e)},mr=(...e)=>{for(var t="",r=!1,n=e.length-1;-1<=n&&!r;n--){if(r=0<=n?e[n]:"/",typeof r!="string")throw new TypeError("Arguments to path.resolve must be strings");if(!r)return"";t=r+"/"+t,r=r.charAt(0)==="/"}return t=Et(t.split("/").filter(i=>!!i),!r).join("/"),(r?"/":"")+t||"."},_e=e=>{var t=gt(e,0);return _t.decode(e.buffer?e.subarray(0,t):new Uint8Array(e.slice(0,t)))},He=[],fe=e=>{for(var t=0,r=0;r<e.length;++r){var n=e.charCodeAt(r);127>=n?t++:2047>=n?t+=2:55296<=n&&57343>=n?(t+=4,++r):t+=3}return t},B=(e,t,r,n)=>{if(!(0<n))return 0;var i=r;n=r+n-1;for(var a=0;a<e.length;++a){var u=e.codePointAt(a);if(127>=u){if(r>=n)break;t[r++]=u}else if(2047>=u){if(r+1>=n)break;t[r++]=192|u>>6,t[r++]=128|u&63}else if(65535>=u){if(r+2>=n)break;t[r++]=224|u>>12,t[r++]=128|u>>6&63,t[r++]=128|u&63}else{if(r+3>=n)break;t[r++]=240|u>>18,t[r++]=128|u>>12&63,t[r++]=128|u>>6&63,t[r++]=128|u&63,a++}}return t[r]=0,r-i},kt=[];function Mt(e,t){kt[e]={input:[],output:[],kb:t},it(e,yr)}var yr={open(e){var t=kt[e.node.nb];if(!t)throw new f(43);e.Va=t,e.seekable=!1},close(e){e.Va.kb.lb(e.Va)},lb(e){e.Va.kb.lb(e.Va)},read(e,t,r,n){if(!e.Va||!e.Va.kb.Qb)throw new f(60);for(var i=0,a=0;a<n;a++){try{var u=e.Va.kb.Qb(e.Va)}catch(c){throw new f(29)}if(u===void 0&&i===0)throw new f(6);if(u==null)break;i++,t[r+a]=u}return i&&(e.node.$a=Date.now()),i},write(e,t,r,n){if(!e.Va||!e.Va.kb.Hb)throw new f(60);try{for(var i=0;i<n;i++)e.Va.kb.Hb(e.Va,t[r+i])}catch(a){throw new f(29)}return n&&(e.node.Ua=e.node.Ta=Date.now()),i}},wr={Qb(){var r;e:{if(!He.length){var e=null;if((r=globalThis.window)!=null&&r.prompt&&(e=window.prompt("Input: "),e!==null&&(e+=`\n`)),!e){var t=null;break e}t=Array(fe(e)+1),e=B(e,t,0,t.length),t.length=e,He=t}t=He.shift()}return t},Hb(e,t){t===null||t===10?(Ye(_e(e.output)),e.output=[]):t!=0&&e.output.push(t)},lb(e){var t;0<((t=e.output)==null?void 0:t.length)&&(Ye(_e(e.output)),e.output=[])},Dc(){return{yc:25856,Ac:5,xc:191,zc:35387,wc:[3,28,127,21,4,0,1,0,17,19,26,0,18,15,23,22,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}},Ec(){return 0},Fc(){return[24,80]}},dr={Hb(e,t){t===null||t===10?(ee(_e(e.output)),e.output=[]):t!=0&&e.output.push(t)},lb(e){var t;0<((t=e.output)==null?void 0:t.length)&&(ee(_e(e.output)),e.output=[])}},m={Za:null,ab(){return m.createNode(null,"/",16895,0)},createNode(e,t,r,n){if((r&61440)===24576||(r&61440)===4096)throw new f(63);return m.Za||(m.Za={dir:{node:{Wa:m.La.Wa,Xa:m.La.Xa,mb:m.La.mb,rb:m.La.rb,Tb:m.La.Tb,xb:m.La.xb,vb:m.La.vb,Ib:m.La.Ib,wb:m.La.wb},stream:{Ya:m.Ma.Ya}},file:{node:{Wa:m.La.Wa,Xa:m.La.Xa},stream:{Ya:m.Ma.Ya,read:m.Ma.read,write:m.Ma.write,sb:m.Ma.sb,tb:m.Ma.tb}},link:{node:{Wa:m.La.Wa,Xa:m.La.Xa,eb:m.La.eb},stream:{}},Nb:{node:{Wa:m.La.Wa,Xa:m.La.Xa},stream:qr}}),r=Lt(e,t,r,n),U(r.mode)?(r.La=m.Za.dir.node,r.Ma=m.Za.dir.stream,r.Na={}):(r.mode&61440)===32768?(r.La=m.Za.file.node,r.Ma=m.Za.file.stream,r.Ra=0,r.Na=null):(r.mode&61440)===40960?(r.La=m.Za.link.node,r.Ma=m.Za.link.stream):(r.mode&61440)===8192&&(r.La=m.Za.Nb.node,r.Ma=m.Za.Nb.stream),r.$a=r.Ua=r.Ta=Date.now(),e&&(e.Na[t]=r,e.$a=e.Ua=e.Ta=r.$a),r},Cc(e){return e.Na?e.Na.subarray?e.Na.subarray(0,e.Ra):new Uint8Array(e.Na):new Uint8Array(0)},La:{Wa(e){var t={};return t.cc=(e.mode&61440)===8192?e.id:1,t.oc=e.id,t.mode=e.mode,t.rc=1,t.uid=0,t.nc=0,t.nb=e.nb,U(e.mode)?t.size=4096:(e.mode&61440)===32768?t.size=e.Ra:(e.mode&61440)===40960?t.size=e.link.length:t.size=0,t.$a=new Date(e.$a),t.Ua=new Date(e.Ua),t.Ta=new Date(e.Ta),t.Zb=4096,t.$b=Math.ceil(t.size/t.Zb),t},Xa(e,t){for(var r of["mode","atime","mtime","ctime"])t[r]!=null&&(e[r]=t[r]);t.size!==void 0&&(t=t.size,e.Ra!=t&&(t==0?(e.Na=null,e.Ra=0):(r=e.Na,e.Na=new Uint8Array(t),r&&e.Na.set(r.subarray(0,Math.min(t,e.Ra))),e.Ra=t)))},mb(){throw m.zb||(m.zb=new f(44),m.zb.stack="<generic error, no stack>"),m.zb},rb(e,t,r,n){return m.createNode(e,t,r,n)},Tb(e,t,r){try{var n=re(t,r)}catch(a){}if(n){if(U(e.mode))for(var i in n.Na)throw new f(55);rt(n)}delete e.parent.Na[e.name],t.Na[r]=e,e.name=r,t.Ta=t.Ua=e.parent.Ta=e.parent.Ua=Date.now()},xb(e,t){delete e.Na[t],e.Ta=e.Ua=Date.now()},vb(e,t){var r=re(e,t),n;for(n in r.Na)throw new f(55);delete e.Na[t],e.Ta=e.Ua=Date.now()},Ib(e){return[".","..",...Object.keys(e.Na)]},wb(e,t,r){return e=m.createNode(e,t,41471,0),e.link=r,e},eb(e){if((e.mode&61440)!==40960)throw new f(28);return e.link}},Ma:{read(e,t,r,n,i){var a=e.node.Na;if(i>=e.node.Ra)return 0;if(e=Math.min(e.node.Ra-i,n),8<e&&a.subarray)t.set(a.subarray(i,i+e),r);else for(n=0;n<e;n++)t[r+n]=a[i+n];return e},write(e,t,r,n,i,a){if(t.buffer===x.buffer&&(a=!1),!n)return 0;if(e=e.node,e.Ua=e.Ta=Date.now(),t.subarray&&(!e.Na||e.Na.subarray)){if(a)return e.Na=t.subarray(r,r+n),e.Ra=n;if(e.Ra===0&&i===0)return e.Na=t.slice(r,r+n),e.Ra=n;if(i+n<=e.Ra)return e.Na.set(t.subarray(r,r+n),i),n}a=i+n;var u=e.Na?e.Na.length:0;if(u>=a||(a=Math.max(a,u*(1048576>u?2:1.125)>>>0),u!=0&&(a=Math.max(a,256)),u=e.Na,e.Na=new Uint8Array(a),0<e.Ra&&e.Na.set(u.subarray(0,e.Ra),0)),e.Na.subarray&&t.subarray)e.Na.set(t.subarray(r,r+n),i);else for(a=0;a<n;a++)e.Na[i+a]=t[r+a];return e.Ra=Math.max(e.Ra,i+n),n},Ya(e,t,r){if(r===1?t+=e.position:r===2&&(e.node.mode&61440)===32768&&(t+=e.node.Ra),0>t)throw new f(28);return t},sb(e,t,r,n,i){if((e.node.mode&61440)!==32768)throw new f(43);if(e=e.node.Na,i&2||!e||e.buffer!==x.buffer){i=!0,n=65536*Math.ceil(t/65536);var a=Xt(65536,n);if(a&&O.fill(0,a,a+n),n=a,!n)throw new f(48);e&&((0<r||r+t<e.length)&&(e.subarray?e=e.subarray(r,r+t):e=Array.prototype.slice.call(e,r,r+t)),x.set(e,n))}else i=!1,n=e.byteOffset;return{tc:n,Ub:i}},tb(e,t,r,n){return m.Ma.write(e,t,0,n,r,!1),0}}},Nt=(e,t)=>{var r=0;return e&&(r|=365),t&&(r|=146),r},Ke=null,St={},he=[],vr=1,X=null,xt=!1,Rt=!0,f=class{constructor(e){H(this,"name","ErrnoError");this.Pa=e}},_r=class{constructor(){H(this,"qb",{});H(this,"node",null)}get flags(){return this.qb.flags}set flags(e){this.qb.flags=e}get position(){return this.qb.position}set position(e){this.qb.position=e}},gr=class{constructor(e,t,r,n){H(this,"La",{});H(this,"Ma",{});H(this,"ib",null);e||(e=this),this.parent=e,this.ab=e.ab,this.id=vr++,this.name=t,this.mode=r,this.nb=n,this.$a=this.Ua=this.Ta=Date.now()}get read(){return(this.mode&365)===365}set read(e){e?this.mode|=365:this.mode&=-366}get write(){return(this.mode&146)===146}set write(e){e?this.mode|=146:this.mode&=-147}};function Q(e,t={}){var c;if(!e)throw new f(44);(c=t.Bb)!=null||(t.Bb=!0),e.charAt(0)==="/"||(e="//"+e);var r=0;e:for(;40>r;r++){e=e.split("/").filter(v=>!!v);for(var n=Ke,i="/",a=0;a<e.length;a++){var u=a===e.length-1;if(u&&t.parent)break;if(e[a]!==".")if(e[a]==="..")if(i=qt(i),n===n.parent){e=i+"/"+e.slice(a+1).join("/"),r--;continue e}else n=n.parent;else{i=Je(i+"/"+e[a]);try{n=re(n,e[a])}catch(v){if((v==null?void 0:v.Pa)===44&&u&&t.sc)return{path:i};throw v}if(!n.ib||u&&!t.Bb||(n=n.ib.root),(n.mode&61440)===40960&&(!u||t.hb)){if(!n.La.eb)throw new f(52);n=n.La.eb(n),n.charAt(0)==="/"||(n=qt(i)+"/"+n),e=n+"/"+e.slice(a+1).join("/");continue e}}}return{path:i,node:n}}throw new f(32)}function et(e){for(var t;;){if(e===e.parent)return e=e.ab.Sb,t?e[e.length-1]!=="/"?`${e}/${t}`:e+t:e;t=t?`${e.name}/${t}`:e.name,e=e.parent}}function tt(e,t){for(var r=0,n=0;n<t.length;n++)r=(r<<5)-r+t.charCodeAt(n)|0;return(e+r>>>0)%X.length}function rt(e){var t=tt(e.parent.id,e.name);if(X[t]===e)X[t]=e.jb;else for(t=X[t];t;){if(t.jb===e){t.jb=e.jb;break}t=t.jb}}function re(e,t){var r=U(e.mode)?(r=pe(e,"x"))?r:e.La.mb?0:2:54;if(r)throw new f(r);for(r=X[tt(e.id,t)];r;r=r.jb){var n=r.name;if(r.parent.id===e.id&&n===t)return r}return e.La.mb(e,t)}function Lt(e,t,r,n){return e=new gr(e,t,r,n),t=tt(e.parent.id,e.name),e.jb=X[t],X[t]=e}function U(e){return(e&61440)===16384}function pe(e,t){return Rt?0:t.includes("r")&&!(e.mode&292)||t.includes("w")&&!(e.mode&146)||t.includes("x")&&!(e.mode&73)?2:0}function Tt(e,t){if(!U(e.mode))return 54;try{return re(e,t),20}catch(r){}return pe(e,"wx")}function Ot(e,t,r){try{var n=re(e,t)}catch(i){return i.Pa}if(e=pe(e,"wx"))return e;if(r){if(!U(n.mode))return 54;if(n===n.parent||et(n)==="/")return 10}else if(U(n.mode))return 31;return 0}function xe(e){if(!e)throw new f(63);return e}function P(e){if(e=he[e],!e)throw new f(8);return e}function Pt(e,t=-1){if(e=Object.assign(new _r,e),t==-1)e:{for(t=0;4096>=t;t++)if(!he[t])break e;throw new f(33)}return e.bb=t,he[t]=e}function Er(e,t=-1){var r,n;return e=Pt(e,t),(n=(r=e.Ma)==null?void 0:r.Bc)==null||n.call(r,e),e}function nt(e,t,r){var n=e==null?void 0:e.Ma.Xa;e=n?e:t,n!=null||(n=t.La.Xa),xe(n),n(e,r)}var qr={open(e){var t,r;e.Ma=St[e.node.nb].Ma,(r=(t=e.Ma).open)==null||r.call(t,e)},Ya(){throw new f(70)}};function it(e,t){St[e]={Ma:t}}function Ut(e,t){var r=t==="/";if(r&&Ke)throw new f(10);if(!r&&t){var n=Q(t,{Bb:!1});if(t=n.path,n=n.node,n.ib)throw new f(10);if(!U(n.mode))throw new f(54)}t={type:e,Gc:{},Sb:t,qc:[]},e=e.ab(t),e.ab=t,t.root=e,r?Ke=e:n&&(n.ib=t,n.ab&&n.ab.qc.push(t))}function Re(e,t,r){var n=Q(e,{parent:!0}).node;if(e=Se(e),!e)throw new f(28);if(e==="."||e==="..")throw new f(20);var i=Tt(n,e);if(i)throw new f(i);if(!n.La.rb)throw new f(63);return n.La.rb(n,e,t,r)}function Ar(e,t=438){return Re(e,t&4095|32768,0)}function $(e,t=511){return Re(e,t&1023|16384,0)}function Le(e,t,r){typeof r=="undefined"&&(r=t,t=438),Re(e,t|8192,r)}function ot(e,t){if(!mr(e))throw new f(44);var r=Q(t,{parent:!0}).node;if(!r)throw new f(44);t=Se(t);var n=Tt(r,t);if(n)throw new f(n);if(!r.La.wb)throw new f(63);r.La.wb(r,t,e)}function It(e){var t=Q(e,{parent:!0}).node;e=Se(e);var r=re(t,e),n=Ot(t,e,!0);if(n)throw new f(n);if(!t.La.vb)throw new f(63);if(r.ib)throw new f(10);t.La.vb(t,e),rt(r)}function Qt(e){var t=Q(e,{parent:!0}).node;if(!t)throw new f(44);e=Se(e);var r=re(t,e),n=Ot(t,e,!1);if(n)throw new f(n);if(!t.La.xb)throw new f(63);if(r.ib)throw new f(10);t.La.xb(t,e),rt(r)}function ge(e,t){return e=Q(e,{hb:!t}).node,xe(e.La.Wa)(e)}function Dt(e,t,r,n){nt(e,t,{mode:r&4095|t.mode&-4096,Ta:Date.now(),dc:n})}function Te(e,t){e=typeof e=="string"?Q(e,{hb:!0}).node:e,Dt(null,e,t)}function zt(e,t,r){if(U(t.mode))throw new f(31);if((t.mode&61440)!==32768)throw new f(28);var n=pe(t,"w");if(n)throw new f(n);nt(e,t,{size:r,timestamp:Date.now()})}function ce(e,t,r=438){if(e==="")throw new f(44);if(typeof t=="string"){var n={r:0,"r+":2,w:577,"w+":578,a:1089,"a+":1090}[t];if(typeof n=="undefined")throw Error(`Unknown file open mode: ${t}`);t=n}if(r=t&64?r&4095|32768:0,typeof e=="object")n=e;else{var i=e.endsWith("/"),a=Q(e,{hb:!(t&131072),sc:!0});n=a.node,e=a.path}if(a=!1,t&64)if(n){if(t&128)throw new f(20)}else{if(i)throw new f(31);n=Re(e,r|511,0),a=!0}if(!n)throw new f(44);if((n.mode&61440)===8192&&(t&=-513),t&65536&&!U(n.mode))throw new f(54);if(!a&&(n?(n.mode&61440)===40960?i=32:(i=["r","w","rw"][t&3],t&512&&(i+="w"),i=U(n.mode)&&(i!=="r"||t&576)?31:pe(n,i)):i=44,i))throw new f(i);return t&512&&!a&&(i=n,i=typeof i=="string"?Q(i,{hb:!0}).node:i,zt(null,i,0)),t=Pt({node:n,path:et(n),flags:t&-131713,seekable:!0,position:0,Ma:n.Ma,uc:[],error:!1}),t.Ma.open&&t.Ma.open(t),a&&Te(n,r&511),t}function at(e){if(e.bb===null)throw new f(8);e.Eb&&(e.Eb=null);try{e.Ma.close&&e.Ma.close(e)}catch(t){throw t}finally{he[e.bb]=null}e.bb=null}function Wt(e,t,r){if(e.bb===null)throw new f(8);if(!e.seekable||!e.Ma.Ya)throw new f(70);if(r!=0&&r!=1&&r!=2)throw new f(28);e.position=e.Ma.Ya(e,t,r),e.uc=[]}function jt(e,t,r,n,i){if(0>n||0>i)throw new f(28);if(e.bb===null)throw new f(8);if((e.flags&2097155)===1)throw new f(8);if(U(e.node.mode))throw new f(31);if(!e.Ma.read)throw new f(28);var a=typeof i!="undefined";if(!a)i=e.position;else if(!e.seekable)throw new f(70);return t=e.Ma.read(e,t,r,n,i),a||(e.position+=t),t}function Bt(e,t,r,n,i){if(0>n||0>i)throw new f(28);if(e.bb===null)throw new f(8);if((e.flags&2097155)===0)throw new f(8);if(U(e.node.mode))throw new f(31);if(!e.Ma.write)throw new f(28);e.seekable&&e.flags&1024&&Wt(e,0,2);var a=typeof i!="undefined";if(!a)i=e.position;else if(!e.seekable)throw new f(70);return t=e.Ma.write(e,t,r,n,i,void 0),a||(e.position+=t),t}function kr(e){var t=t||0,r="binary";r!=="utf8"&&r!=="binary"&&le(`Invalid encoding type "${r}"`),t=ce(e,t),e=ge(e).size;var n=new Uint8Array(e);return jt(t,n,0,e,0),r==="utf8"&&(n=_e(n)),at(t),n}function G(e,t,r){var a;e=Je("/dev/"+e);var n=Nt(!!t,!!r);(a=G.Rb)!=null||(G.Rb=64);var i=G.Rb++<<8|0;it(i,{open(u){u.seekable=!1},close(){var u;(u=r==null?void 0:r.buffer)!=null&&u.length&&r(10)},read(u,c,v,d){for(var _=0,R=0;R<d;R++){try{var be=t()}catch(Ht){throw new f(29)}if(be===void 0&&_===0)throw new f(6);if(be==null)break;_++,c[v+R]=be}return _&&(u.node.$a=Date.now()),_},write(u,c,v,d){for(var _=0;_<d;_++)try{r(c[v+_])}catch(R){throw new f(29)}return d&&(u.node.Ua=u.node.Ta=Date.now()),_}}),Le(e,n,i)}var A={};function ne(e,t,r){if(t.charAt(0)==="/")return t;if(e=e===-100?"/":P(e).path,t.length==0){if(!r)throw new f(44);return e}return e+"/"+t}function Oe(e,t){q[e>>2]=t.cc,q[e+4>>2]=t.mode,q[e+8>>2]=t.rc,q[e+12>>2]=t.uid,q[e+16>>2]=t.nc,q[e+20>>2]=t.nb,z[e+24>>3]=BigInt(t.size),N[e+32>>2]=4096,N[e+36>>2]=t.$b;var r=t.$a.getTime(),n=t.Ua.getTime(),i=t.Ta.getTime();return z[e+40>>3]=BigInt(Math.floor(r/1e3)),q[e+48>>2]=r%1e3*1e6,z[e+56>>3]=BigInt(Math.floor(n/1e3)),q[e+64>>2]=n%1e3*1e6,z[e+72>>3]=BigInt(Math.floor(i/1e3)),q[e+80>>2]=i%1e3*1e6,z[e+88>>3]=BigInt(t.oc),0}var Pe=void 0,Ue=()=>{var e=N[+Pe>>2];return Pe+=4,e},st=0,Mr=[0,31,60,91,121,152,182,213,244,274,305,335],Nr=[0,31,59,90,120,151,181,212,243,273,304,334],Ee={},$t=e=>{if(!(e instanceof yt||e=="unwind"))throw e},Vt=e=>{var t;throw Xe=e,Ne||0<st||((t=s.onExit)==null||t.call(s,e),Me=!0),new yt(e)},Sr=e=>{if(!Me)try{e()}catch(t){$t(t)}finally{if(!(Ne||0<st))try{Xe=e=Xe,Vt(e)}catch(t){$t(t)}}},ut={},Ft=()=>{var n,i;if(!lt){var e={USER:"web_user",LOGNAME:"web_user",PATH:"/",PWD:"/",HOME:"/home/web_user",LANG:((i=(n=globalThis.navigator)==null?void 0:n.language)!=null?i:"C").replace("-","_")+".UTF-8",_:T||"./this.program"},t;for(t in ut)ut[t]===void 0?delete e[t]:e[t]=ut[t];var r=[];for(t in e)r.push(`${t}=${e[t]}`);lt=r}return lt},lt,xr=(e,t,r,n)=>{var i={string:d=>{var _=0;if(d!=null&&d!==0){_=fe(d)+1;var R=oe(_);B(d,O,R,_),_=R}return _},array:d=>{var _=oe(d.length);return x.set(d,_),_}};e=s["_"+e];var a=[],u=0;if(n)for(var c=0;c<n.length;c++){var v=i[r[c]];v?(u===0&&(u=ze()),a[c]=v(n[c])):a[c]=n[c]}return r=e(...a),r=(function(d){return u!==0&&De(u),t==="string"?S(d):t==="boolean"?!!d:d})(r)},Ie=e=>{var t=fe(e)+1,r=Qe(t);return r&&B(e,O,r,t),r},ie,ft=[],Z=e=>{ie.delete(J.get(e)),J.set(e,null),ft.push(e)},Ct=e=>{let t=e.length;return[t%128|128,t>>7,...e]},Rr={i:127,p:127,j:126,f:125,d:124,e:111},Yt=e=>Ct(Array.from(e,t=>Rr[t])),qe=(e,t)=>{if(!ie){ie=new WeakMap;var r=J.length;if(ie)for(var n=0;n<0+r;n++){var i=J.get(n);i&&ie.set(i,n)}}if(r=ie.get(e)||0)return r;r=ft.length?ft.pop():J.grow(1);try{J.set(r,e)}catch(a){if(!(a instanceof TypeError))throw a;t=Uint8Array.of(0,97,115,109,1,0,0,0,1,...Ct([1,96,...Yt(t.slice(1)),...Yt(t[0]==="v"?"":t[0])]),2,7,1,1,101,1,102,0,0,7,5,1,1,102,0,0),t=new WebAssembly.Module(t),t=new WebAssembly.Instance(t,{e:{f:e}}).exports.f,J.set(r,t)}return ie.set(e,r),r};if(X=Array(4096),Ut(m,"/"),$("/tmp"),$("/home"),$("/home/web_user"),(function(){$("/dev"),it(259,{read:()=>0,write:(n,i,a,u)=>u,Ya:()=>0}),Le("/dev/null",259),Mt(1280,wr),Mt(1536,dr),Le("/dev/tty",1280),Le("/dev/tty1",1536);var e=new Uint8Array(1024),t=0,r=()=>(t===0&&(At(e),t=e.byteLength),e[--t]);G("random",r),G("urandom",r),$("/dev/shm"),$("/dev/shm/tmp")})(),(function(){$("/proc");var e=$("/proc/self");$("/proc/self/fd"),Ut({ab(){var t=Lt(e,"fd",16895,73);return t.Ma={Ya:m.Ma.Ya},t.La={mb(r,n){r=+n;var i=P(r);return r={parent:null,ab:{Sb:"fake"},La:{eb:()=>i.path},id:r+1},r.parent=r},Ib(){return Array.from(he.entries()).filter(([,r])=>r).map(([r])=>r.toString())}},t}},"/proc/self/fd")})(),s.noExitRuntime&&(Ne=s.noExitRuntime),s.print&&(Ye=s.print),s.printErr&&(ee=s.printErr),s.wasmBinary&&(me=s.wasmBinary),s.thisProgram&&(T=s.thisProgram),s.preInit)for(typeof s.preInit=="function"&&(s.preInit=[s.preInit]);0<s.preInit.length;)s.preInit.shift()();s.stackSave=()=>ze(),s.stackRestore=e=>De(e),s.stackAlloc=e=>oe(e),s.cwrap=(e,t,r,n)=>{var i=!r||r.every(a=>a==="number"||a==="boolean");return t!=="string"&&i&&!n?s["_"+e]:(...a)=>xr(e,t,r,a)},s.addFunction=qe,s.removeFunction=Z,s.UTF8ToString=S,s.stringToNewUTF8=Ie,s.writeArrayToMemory=(e,t)=>{x.set(e,t)};var Qe,Ae,Xt,Gt,De,oe,ze,We,J,Lr={a:(e,t,r,n)=>le(`Assertion failed: ${S(e)}, at: `+[t?S(t):"unknown filename",r,n?S(n):"unknown function"]),i:function(e,t){try{return e=S(e),Te(e,t),0}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},L:function(e,t,r){try{if(t=S(t),t=ne(e,t),r&-8)return-28;var n=Q(t,{hb:!0}).node;return n?(e="",r&4&&(e+="r"),r&2&&(e+="w"),r&1&&(e+="x"),e&&pe(n,e)?-2:0):-44}catch(i){if(typeof A=="undefined"||i.name!=="ErrnoError")throw i;return-i.Pa}},j:function(e,t){try{var r=P(e);return Dt(r,r.node,t,!1),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},h:function(e){try{var t=P(e);return nt(t,t.node,{timestamp:Date.now(),dc:!1}),0}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},b:function(e,t,r){Pe=r;try{var n=P(e);switch(t){case 0:var i=Ue();if(0>i)break;for(;he[i];)i++;return Er(n,i).bb;case 1:case 2:return 0;case 3:return n.flags;case 4:return i=Ue(),n.flags|=i,0;case 12:return i=Ue(),ye[i+0>>1]=2,0;case 13:case 14:return 0}return-28}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return-a.Pa}},g:function(e,t){try{var r=P(e),n=r.node,i=r.Ma.Wa;e=i?r:n,i!=null||(i=n.La.Wa),xe(i);var a=i(e);return Oe(t,a)}catch(u){if(typeof A=="undefined"||u.name!=="ErrnoError")throw u;return-u.Pa}},H:function(e,t){t=-9007199254740992>t||9007199254740992<t?NaN:Number(t);try{if(isNaN(t))return-61;var r=P(e);if(0>t||(r.flags&2097155)===0)throw new f(28);return zt(r,r.node,t),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},G:function(e,t){try{if(t===0)return-28;var r=fe("/")+1;return t<r?-68:(B("/",O,e,t),r)}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},K:function(e,t){try{return e=S(e),Oe(t,ge(e,!0))}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},C:function(e,t,r){try{return t=S(t),t=ne(e,t),$(t,r),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},J:function(e,t,r,n){try{t=S(t);var i=n&256;return t=ne(e,t,n&4096),Oe(r,i?ge(t,!0):ge(t))}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return-a.Pa}},x:function(e,t,r,n){Pe=n;try{t=S(t),t=ne(e,t);var i=n?Ue():0;return ce(t,r,i).bb}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return-a.Pa}},v:function(e,t,r,n){try{if(t=S(t),t=ne(e,t),0>=n)return-28;var i=Q(t).node;if(!i)throw new f(44);if(!i.La.eb)throw new f(28);var a=i.La.eb(i),u=Math.min(n,fe(a)),c=x[r+u];return B(a,O,r,n+1),x[r+u]=c,u}catch(v){if(typeof A=="undefined"||v.name!=="ErrnoError")throw v;return-v.Pa}},u:function(e){try{return e=S(e),It(e),0}catch(t){if(typeof A=="undefined"||t.name!=="ErrnoError")throw t;return-t.Pa}},f:function(e,t){try{return e=S(e),Oe(t,ge(e))}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},r:function(e,t,r){try{if(t=S(t),t=ne(e,t),r)if(r===512)It(t);else return-28;else Qt(t);return 0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},q:function(e,t,r){try{t=S(t),t=ne(e,t,!0);var n=Date.now(),i,a;if(r){var u=q[r>>2]+4294967296*N[r+4>>2],c=N[r+8>>2];c==1073741823?i=n:c==1073741822?i=null:i=1e3*u+c/1e6,r+=16,u=q[r>>2]+4294967296*N[r+4>>2],c=N[r+8>>2],c==1073741823?a=n:c==1073741822?a=null:a=1e3*u+c/1e6}else a=i=n;if((a!=null?a:i)!==null){e=i;var v=Q(t,{hb:!0}).node;xe(v.La.Xa)(v,{$a:e,Ua:a})}return 0}catch(d){if(typeof A=="undefined"||d.name!=="ErrnoError")throw d;return-d.Pa}},m:()=>le(""),l:()=>{Ne=!1,st=0},A:function(e,t){e=-9007199254740992>e||9007199254740992<e?NaN:Number(e),e=new Date(1e3*e),N[t>>2]=e.getSeconds(),N[t+4>>2]=e.getMinutes(),N[t+8>>2]=e.getHours(),N[t+12>>2]=e.getDate(),N[t+16>>2]=e.getMonth(),N[t+20>>2]=e.getFullYear()-1900,N[t+24>>2]=e.getDay();var r=e.getFullYear();N[t+28>>2]=(r%4!==0||r%100===0&&r%400!==0?Nr:Mr)[e.getMonth()]+e.getDate()-1|0,N[t+36>>2]=-(60*e.getTimezoneOffset()),r=new Date(e.getFullYear(),6,1).getTimezoneOffset();var n=new Date(e.getFullYear(),0,1).getTimezoneOffset();N[t+32>>2]=(r!=n&&e.getTimezoneOffset()==Math.min(n,r))|0},y:function(e,t,r,n,i,a,u){i=-9007199254740992>i||9007199254740992<i?NaN:Number(i);try{var c=P(n);if((t&2)!==0&&(r&2)===0&&(c.flags&2097155)!==2)throw new f(2);if((c.flags&2097155)===1)throw new f(2);if(!c.Ma.sb)throw new f(43);if(!e)throw new f(28);var v=c.Ma.sb(c,e,i,t,r),d=v.tc;return N[a>>2]=v.Ub,q[u>>2]=d,0}catch(_){if(typeof A=="undefined"||_.name!=="ErrnoError")throw _;return-_.Pa}},z:function(e,t,r,n,i,a){a=-9007199254740992>a||9007199254740992<a?NaN:Number(a);try{var u=P(i);if(r&2){if((u.node.mode&61440)!==32768)throw new f(43);n&2||u.Ma.tb&&u.Ma.tb(u,O.slice(e,e+t),a,t,n)}}catch(c){if(typeof A=="undefined"||c.name!=="ErrnoError")throw c;return-c.Pa}},n:(e,t)=>{if(Ee[e]&&(clearTimeout(Ee[e].id),delete Ee[e]),!t)return 0;var r=setTimeout(()=>{delete Ee[e],Sr(()=>Gt(e,performance.now()))},t);return Ee[e]={id:r,Hc:t},0},B:(e,t,r,n)=>{var i=new Date().getFullYear(),a=new Date(i,0,1).getTimezoneOffset();i=new Date(i,6,1).getTimezoneOffset(),q[e>>2]=60*Math.max(a,i),N[t>>2]=+(a!=i),t=u=>{var c=Math.abs(u);return`UTC${0<=u?"-":"+"}${String(Math.floor(c/60)).padStart(2,"0")}${String(c%60).padStart(2,"0")}`},e=t(a),t=t(i),i<a?(B(e,O,r,17),B(t,O,n,17)):(B(e,O,n,17),B(t,O,r,17))},d:()=>Date.now(),s:()=>2147483648,c:()=>performance.now(),o:e=>{var t=O.length;if(e>>>=0,2147483648<e)return!1;for(var r=1;4>=r;r*=2){var n=t*(1+.2/r);n=Math.min(n,e+100663296);e:{n=(Math.min(2147483648,65536*Math.ceil(Math.max(e,n)/65536))-We.buffer.byteLength+65535)/65536|0;try{We.grow(n),mt();var i=1;break e}catch(a){}i=void 0}if(i)return!0}return!1},E:(e,t)=>{var r=0,n=0,i;for(i of Ft()){var a=t+r;q[e+n>>2]=a,r+=B(i,O,a,1/0)+1,n+=4}return 0},F:(e,t)=>{var r=Ft();q[e>>2]=r.length,e=0;for(var n of r)e+=fe(n)+1;return q[t>>2]=e,0},e:function(e){try{var t=P(e);return at(t),0}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return r.Pa}},p:function(e,t){try{var r=P(e);return x[t]=r.Va?2:U(r.mode)?3:(r.mode&61440)===40960?7:4,ye[t+2>>1]=0,z[t+8>>3]=BigInt(0),z[t+16>>3]=BigInt(0),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return n.Pa}},w:function(e,t,r,n){try{e:{var i=P(e);e=t;for(var a,u=t=0;u<r;u++){var c=q[e>>2],v=q[e+4>>2];e+=8;var d=jt(i,x,c,v,a);if(0>d){var _=-1;break e}if(t+=d,d<v)break;typeof a!="undefined"&&(a+=d)}_=t}return q[n>>2]=_,0}catch(R){if(typeof A=="undefined"||R.name!=="ErrnoError")throw R;return R.Pa}},D:function(e,t,r,n){t=-9007199254740992>t||9007199254740992<t?NaN:Number(t);try{if(isNaN(t))return 61;var i=P(e);return Wt(i,t,r),z[n>>3]=BigInt(i.position),i.Eb&&t===0&&r===0&&(i.Eb=null),0}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return a.Pa}},I:function(e){var r,n;try{var t=P(e);return(n=(r=t.Ma)==null?void 0:r.lb)==null?void 0:n.call(r,t)}catch(i){if(typeof A=="undefined"||i.name!=="ErrnoError")throw i;return i.Pa}},t:function(e,t,r,n){try{e:{var i=P(e);e=t;for(var a,u=t=0;u<r;u++){var c=q[e>>2],v=q[e+4>>2];e+=8;var d=Bt(i,x,c,v,a);if(0>d){var _=-1;break e}if(t+=d,d<v)break;typeof a!="undefined"&&(a+=d)}_=t}return q[n>>2]=_,0}catch(R){if(typeof A=="undefined"||R.name!=="ErrnoError")throw R;return R.Pa}},k:Vt};function ht(){function e(){var i;if(s.calledRun=!0,!Me){if(!s.noFSInit&&!xt){var t,r;xt=!0,t!=null||(t=s.stdin),r!=null||(r=s.stdout),n!=null||(n=s.stderr),t?G("stdin",t):ot("/dev/tty","/dev/stdin"),r?G("stdout",null,r):ot("/dev/tty","/dev/stdout"),n?G("stderr",null,n):ot("/dev/tty1","/dev/stderr"),ce("/dev/stdin",0),ce("/dev/stdout",1),ce("/dev/stderr",1)}if(pt.N(),Rt=!1,(i=s.onRuntimeInitialized)==null||i.call(s),s.postRun)for(typeof s.postRun=="function"&&(s.postRun=[s.postRun]);s.postRun.length;){var n=s.postRun.shift();dt.push(n)}wt(dt)}}if(0<te)de=ht;else{if(s.preRun)for(typeof s.preRun=="function"&&(s.preRun=[s.preRun]);s.preRun.length;)cr();wt(vt),0<te?de=ht:s.setStatus?(s.setStatus("Running..."),setTimeout(()=>{setTimeout(()=>s.setStatus(""),1),e()},1)):e()}}var pt;return(async function(){var r;function e(n){var i;return n=pt=n.exports,s._sqlite3_free=n.P,s._sqlite3_value_text=n.Q,s._sqlite3_prepare_v2=n.R,s._sqlite3_step=n.S,s._sqlite3_reset=n.T,s._sqlite3_exec=n.U,s._sqlite3_finalize=n.V,s._sqlite3_column_name=n.W,s._sqlite3_column_text=n.X,s._sqlite3_column_type=n.Y,s._sqlite3_errmsg=n.Z,s._sqlite3_clear_bindings=n._,s._sqlite3_value_blob=n.$,s._sqlite3_value_bytes=n.aa,s._sqlite3_value_double=n.ba,s._sqlite3_value_int=n.ca,s._sqlite3_value_type=n.da,s._sqlite3_result_blob=n.ea,s._sqlite3_result_double=n.fa,s._sqlite3_result_error=n.ga,s._sqlite3_result_int=n.ha,s._sqlite3_result_int64=n.ia,s._sqlite3_result_null=n.ja,s._sqlite3_result_text=n.ka,s._sqlite3_aggregate_context=n.la,s._sqlite3_column_count=n.ma,s._sqlite3_data_count=n.na,s._sqlite3_column_blob=n.oa,s._sqlite3_column_bytes=n.pa,s._sqlite3_column_double=n.qa,s._sqlite3_bind_blob=n.ra,s._sqlite3_bind_double=n.sa,s._sqlite3_bind_int=n.ta,s._sqlite3_bind_text=n.ua,s._sqlite3_bind_parameter_index=n.va,s._sqlite3_sql=n.wa,s._sqlite3_normalized_sql=n.xa,s._sqlite3_changes=n.ya,s._sqlite3_close_v2=n.za,s._sqlite3_create_function_v2=n.Aa,s._sqlite3_update_hook=n.Ba,s._sqlite3_open=n.Ca,Qe=s._malloc=n.Da,Ae=s._free=n.Ea,s._RegisterExtensionFunctions=n.Fa,Xt=n.Ga,Gt=n.Ha,De=n.Ia,oe=n.Ja,ze=n.Ka,We=n.M,J=n.O,mt(),te--,(i=s.monitorRunDependencies)==null||i.call(s,te),te==0&&de&&(n=de,de=null,n()),pt}te++,(r=s.monitorRunDependencies)==null||r.call(s,te);var t={a:Lr};return s.instantiateWasm?new Promise(n=>{s.instantiateWasm(t,(i,a)=>{n(e(i,a))})}):(we!=null||(we=s.locateFile?s.locateFile("sql-wasm-browser.wasm",K):K+"sql-wasm-browser.wasm"),e((await pr(t)).instance))})(),ht(),M}),Be)};typeof Ve=="object"&&typeof ke=="object"?(ke.exports=$e,ke.exports.default=$e):typeof define=="function"&&define.amd?define([],function(){return $e}):typeof Ve=="object"&&(Ve.Module=$e)});var lr=cn(sr(),1);var se={sqlCharacters:32768,rows:5e3,columns:64,cellCharacters:1e5,resultCharacters:2e6,queryMilliseconds:5e3,initializeMilliseconds:2e4,databaseBytes:134217728};function bn(y){var C,V;if(!y.trim()||y.length>se.sqlCharacters)throw new Error("Enter a SQL query of at most 32,768 characters.");let b="",E=0,M="",L=-1,s=!0;for(let T=0;T<y.length;T++){let k=y[T],K=y[T+1];if(b){k===b&&(K===b&&b!=="]"?T++:b="");continue}if(k==="-"&&K==="-"){let Y=y.indexOf(`\n`,T+2);T=Y<0?y.length:Y;continue}if(k==="/"&&K==="*"){let Y=y.indexOf("*/",T+2);if(Y<0)throw new Error("Unclosed SQL comment.");T=Y+1;continue}if(!/\\s/.test(k)){if(L>=0){s=!1;break}if(!M&&/[a-z]/i.test(k)&&(M=(V=(C=/^[a-z]+/i.exec(y.slice(T)))==null?void 0:C[0].toUpperCase())!=null?V:""),k==="\'"||k===\'"\'||k==="`"||k==="[")b=k==="["?"]":k;else if(k==="(")E++;else if(k===")"){if(--E<0)throw new Error("Unbalanced SQL parentheses.")}else if(k===";"){if(E!==0)throw new Error("Use a single SELECT query.");L=T}}}if(b||E!==0)throw new Error("Unclosed SQL string or parentheses.");if(!s||!["SELECT","WITH","VALUES"].includes(M))throw new Error("Analysis accepts one read-only SELECT, WITH or VALUES query.");return y.slice(0,L<0?y.length:L).trim()}function ur(y,b){let E=bn(b.sql);y.run("PRAGMA query_only = ON");let M=y.prepare(`SELECT * FROM (\n${E}\n) LIMIT ${se.rows+1}`);try{M.bind(b.params);let L=M.getColumnNames();if(L.length>se.columns)throw new Error("Query returned too many columns (maximum 64).");let s=[],C=0,V=!1;for(;M.step();){if(s.length===se.rows){V=!0;break}let T=M.get().map(k=>{if(k instanceof Uint8Array)return`[BLOB: ${k.byteLength} bytes]`;if(typeof k=="string"){if(k.length>se.cellCharacters)throw new Error("A result cell exceeds the text limit.");C+=k.length}else C+=16;return k});if(C>se.resultCharacters)throw new Error("Query result exceeds the size limit. Narrow your query.");s.push(T)}return{columns:L,rows:s,truncated:V}}finally{M.free()}}var Fe=self,ue=null;Fe.onmessage=y=>{let b=y.data;(async()=>{try{if(b.kind==="initialize"){let E=await(0,lr.default)({wasmBinary:b.wasm});ue==null||ue.close(),ue=new E.Database(new Uint8Array(b.bytes)),ue.run("PRAGMA query_only = ON"),Fe.postMessage({id:b.id,ok:!0})}else{if(!ue)throw new Error("Analytical snapshot is not initialized.");let E=ur(ue,b.query);Fe.postMessage({id:b.id,ok:!0,result:E})}}catch(E){Fe.postMessage({id:b.id,ok:!1,error:E instanceof Error?E.message:String(E)})}})()};})();\n';
+var analytics_worker_default = '(()=>{var on=Object.create;var bt=Object.defineProperty;var an=Object.getOwnPropertyDescriptor;var sn=Object.getOwnPropertyNames;var un=Object.getPrototypeOf,ln=Object.prototype.hasOwnProperty;var fn=(y,b,E)=>b in y?bt(y,b,{enumerable:!0,configurable:!0,writable:!0,value:E}):y[b]=E;var hn=(y,b)=>()=>(b||y((b={exports:{}}).exports,b),b.exports);var pn=(y,b,E,M)=>{if(b&&typeof b=="object"||typeof b=="function")for(let L of sn(b))!ln.call(y,L)&&L!==E&&bt(y,L,{get:()=>b[L],enumerable:!(M=an(b,L))||M.enumerable});return y};var cn=(y,b,E)=>(E=y!=null?on(un(y)):{},pn(b||!y||!y.__esModule?bt(E,"default",{value:y,enumerable:!0}):E,y));var H=(y,b,E)=>fn(y,typeof b!="symbol"?b+"":b,E);var sr=hn((Fe,ke)=>{var Be=void 0,$e=function(y){return Be||(Be=new Promise(function(b,E){var Zt,Jt;var M=typeof y!="undefined"?y:{},L=M.onAbort;M.onAbort=function(e){E(new Error(e)),L&&L(e)},M.postRun=M.postRun||[],M.postRun.push(function(){b(M)}),ke=void 0;var s;s||(s=typeof M!="undefined"?M:{});var C=!!globalThis.window,F=!!globalThis.WorkerGlobalScope;s.onRuntimeInitialized=function(){function e(o,l){switch(typeof l){case"boolean":rn(o,l?1:0);break;case"number":Kr(o,l);break;case"string":en(o,l,-1,-1);break;case"object":if(l===null)nr(o);else if(l.length!=null){var h=Qe(l.length);x.set(l,h),tn(o,h,l.length,-1),Ae(h)}else je(o,"Wrong API use : tried to return a value of an unknown type ("+l+").",-1);break;default:nr(o)}}function t(o,l){for(var h=[],p=0;p<o;p+=1){var w=V(l+4*p,"i32"),g=Xr(w);if(g===1||g===2)w=Hr(w);else if(g===3)w=Zr(w);else if(g===4){g=w,w=Gr(g),g=Jr(g);for(var W=new Uint8Array(w),D=0;D<w;D+=1)W[D]=x[g+D];w=W}else w=null;h.push(w)}return h}function r(o,l){this.Qa=o,this.db=l,this.Oa=1,this.yb=[]}function n(o,l){if(this.db=l,this.ob=Ie(o),this.ob===null)throw Error("Unable to allocate memory for the SQL string");this.ub=this.ob,this.gb=this.Fb=null}function i(o){if(this.filename="dbfile_"+(4294967295*Math.random()>>>0),o!=null){var l=this.filename,h="/",p=l;if(h&&(h=typeof h=="string"?h:et(h),p=l?Je(h+"/"+l):h),l=Nt(!0,!0),p=Ar(p,l),o){if(typeof o=="string"){h=Array(o.length);for(var w=0,g=o.length;w<g;++w)h[w]=o.charCodeAt(w);o=h}Te(p,l|146),h=ce(p,577),Bt(h,o,0,o.length,0),at(h),Te(p,l)}}this.handleError(c(this.filename,a)),this.db=V(a,"i32"),or(this.db),this.pb={},this.Sa={}}var a=oe(4),u=s.cwrap,c=u("sqlite3_open","number",["string","number"]),v=u("sqlite3_close_v2","number",["number"]),d=u("sqlite3_exec","number",["number","string","number","number","number"]),_=u("sqlite3_changes","number",["number"]),R=u("sqlite3_prepare_v2","number",["number","string","number","number","number"]),be=u("sqlite3_sql","string",["number"]),Ht=u("sqlite3_normalized_sql","string",["number"]),Kt=u("sqlite3_prepare_v2","number",["number","number","number","number","number"]),Tr=u("sqlite3_bind_text","number",["number","number","number","number","number"]),er=u("sqlite3_bind_blob","number",["number","number","number","number","number"]),Or=u("sqlite3_bind_double","number",["number","number","number"]),Pr=u("sqlite3_bind_int","number",["number","number","number"]),Ur=u("sqlite3_bind_parameter_index","number",["number","string"]),Ir=u("sqlite3_step","number",["number"]),Qr=u("sqlite3_errmsg","string",["number"]),Dr=u("sqlite3_column_count","number",["number"]),zr=u("sqlite3_data_count","number",["number"]),Wr=u("sqlite3_column_double","number",["number","number"]),tr=u("sqlite3_column_text","string",["number","number"]),jr=u("sqlite3_column_blob","number",["number","number"]),Br=u("sqlite3_column_bytes","number",["number","number"]),$r=u("sqlite3_column_type","number",["number","number"]),Fr=u("sqlite3_column_name","string",["number","number"]),Vr=u("sqlite3_reset","number",["number"]),Cr=u("sqlite3_clear_bindings","number",["number"]),Yr=u("sqlite3_finalize","number",["number"]),rr=u("sqlite3_create_function_v2","number","number string number number number number number number number".split(" ")),Xr=u("sqlite3_value_type","number",["number"]),Gr=u("sqlite3_value_bytes","number",["number"]),Zr=u("sqlite3_value_text","string",["number"]),Jr=u("sqlite3_value_blob","number",["number"]),Hr=u("sqlite3_value_double","number",["number"]),Kr=u("sqlite3_result_double","",["number","number"]),nr=u("sqlite3_result_null","",["number"]),en=u("sqlite3_result_text","",["number","string","number","number"]),tn=u("sqlite3_result_blob","",["number","number","number","number"]),rn=u("sqlite3_result_int","",["number","number"]),je=u("sqlite3_result_error","",["number","string","number"]),ir=u("sqlite3_aggregate_context","number",["number","number"]),or=u("RegisterExtensionFunctions","number",["number"]),ar=u("sqlite3_update_hook","number",["number","number","number"]);r.prototype.bind=function(o){if(!this.Qa)throw"Statement closed";return this.reset(),Array.isArray(o)?this.Wb(o):o!=null&&typeof o=="object"?this.Xb(o):!0},r.prototype.step=function(){if(!this.Qa)throw"Statement closed";this.Oa=1;var o=Ir(this.Qa);switch(o){case 100:return!0;case 101:return!1;default:throw this.db.handleError(o)}},r.prototype.Pb=function(o){return o==null&&(o=this.Oa,this.Oa+=1),Wr(this.Qa,o)},r.prototype.hc=function(o){if(o==null&&(o=this.Oa,this.Oa+=1),o=tr(this.Qa,o),typeof BigInt!="function")throw Error("BigInt is not supported");return BigInt(o)},r.prototype.mc=function(o){return o==null&&(o=this.Oa,this.Oa+=1),tr(this.Qa,o)},r.prototype.getBlob=function(o){o==null&&(o=this.Oa,this.Oa+=1);var l=Br(this.Qa,o);o=jr(this.Qa,o);for(var h=new Uint8Array(l),p=0;p<l;p+=1)h[p]=x[o+p];return h},r.prototype.get=function(o,l){l=l||{},o!=null&&this.bind(o)&&this.step(),o=[];for(var h=zr(this.Qa),p=0;p<h;p+=1)switch($r(this.Qa,p)){case 1:var w=l.useBigInt?this.hc(p):this.Pb(p);o.push(w);break;case 2:o.push(this.Pb(p));break;case 3:o.push(this.mc(p));break;case 4:o.push(this.getBlob(p));break;default:o.push(null)}return o},r.prototype.Db=function(){for(var o=[],l=Dr(this.Qa),h=0;h<l;h+=1)o.push(Fr(this.Qa,h));return o},r.prototype.Ob=function(o,l){o=this.get(o,l),l=this.Db();for(var h={},p=0;p<l.length;p+=1)h[l[p]]=o[p];return h},r.prototype.lc=function(){return be(this.Qa)},r.prototype.ic=function(){return Ht(this.Qa)},r.prototype.Jb=function(o){return o!=null&&this.bind(o),this.step(),this.reset()},r.prototype.Lb=function(o,l){l==null&&(l=this.Oa,this.Oa+=1),o=Ie(o),this.yb.push(o),this.db.handleError(Tr(this.Qa,l,o,-1,0))},r.prototype.Vb=function(o,l){l==null&&(l=this.Oa,this.Oa+=1);var h=Qe(o.length);x.set(o,h),this.yb.push(h),this.db.handleError(er(this.Qa,l,h,o.length,0))},r.prototype.Kb=function(o,l){l==null&&(l=this.Oa,this.Oa+=1),this.db.handleError((o===(o|0)?Pr:Or)(this.Qa,l,o))},r.prototype.Yb=function(o){o==null&&(o=this.Oa,this.Oa+=1),er(this.Qa,o,0,0,0)},r.prototype.Mb=function(o,l){switch(l==null&&(l=this.Oa,this.Oa+=1),typeof o){case"string":this.Lb(o,l);return;case"number":this.Kb(o,l);return;case"bigint":this.Lb(o.toString(),l);return;case"boolean":this.Kb(o+0,l);return;case"object":if(o===null){this.Yb(l);return}if(o.length!=null){this.Vb(o,l);return}}throw"Wrong API use : tried to bind a value of an unknown type ("+o+")."},r.prototype.Xb=function(o){var l=this;return Object.keys(o).forEach(function(h){var p=Ur(l.Qa,h);p!==0&&l.Mb(o[h],p)}),!0},r.prototype.Wb=function(o){for(var l=0;l<o.length;l+=1)this.Mb(o[l],l+1);return!0},r.prototype.reset=function(){return this.Cb(),Cr(this.Qa)===0&&Vr(this.Qa)===0},r.prototype.Cb=function(){for(var o;(o=this.yb.pop())!==void 0;)Ae(o)},r.prototype.cb=function(){this.Cb();var o=Yr(this.Qa)===0;return delete this.db.pb[this.Qa],this.Qa=0,o},n.prototype.next=function(){if(this.ob===null)return{done:!0};if(this.gb!==null&&(this.gb.cb(),this.gb=null),!this.db.db)throw this.Ab(),Error("Database closed");var o=ze(),l=oe(4);ve(a),ve(l);try{this.db.handleError(Kt(this.db.db,this.ub,-1,a,l)),this.ub=V(l,"i32");var h=V(a,"i32");return h===0?(this.Ab(),{done:!0}):(this.gb=new r(h,this.db),this.db.pb[h]=this.gb,{value:this.gb,done:!1})}catch(p){throw this.Fb=S(this.ub),this.Ab(),p}finally{De(o)}},n.prototype.Ab=function(){Ae(this.ob),this.ob=null},n.prototype.jc=function(){return this.Fb!==null?this.Fb:S(this.ub)},typeof Symbol=="function"&&typeof Symbol.iterator=="symbol"&&(n.prototype[Symbol.iterator]=function(){return this}),i.prototype.Jb=function(o,l){if(!this.db)throw"Database closed";if(l){o=this.Gb(o,l);try{o.step()}finally{o.cb()}}else this.handleError(d(this.db,o,0,0,a));return this},i.prototype.exec=function(o,l,h){if(!this.db)throw"Database closed";var p=null,w=null,g=null;try{g=w=Ie(o);var W=oe(4);for(o=[];V(g,"i8")!==0;){ve(a),ve(W),this.handleError(Kt(this.db,g,-1,a,W));var D=V(a,"i32");if(g=V(W,"i32"),D!==0){var I=null;for(p=new r(D,this),l!=null&&p.bind(l);p.step();)I===null&&(I={columns:p.Db(),values:[]},o.push(I)),I.values.push(p.get(null,h));p.cb()}}return o}catch(j){throw p&&p.cb(),j}finally{w&&Ae(w)}},i.prototype.ec=function(o,l,h,p,w){typeof l=="function"&&(p=h,h=l,l=void 0),o=this.Gb(o,l);try{for(;o.step();)h(o.Ob(null,w))}finally{o.cb()}if(typeof p=="function")return p()},i.prototype.Gb=function(o,l){if(ve(a),this.handleError(R(this.db,o,-1,a,0)),o=V(a,"i32"),o===0)throw"Nothing to prepare";var h=new r(o,this);return l!=null&&h.bind(l),this.pb[o]=h},i.prototype.pc=function(o){return new n(o,this)},i.prototype.fc=function(){Object.values(this.pb).forEach(function(l){l.cb()}),Object.values(this.Sa).forEach(Z),this.Sa={},this.handleError(v(this.db));var o=kr(this.filename);return this.handleError(c(this.filename,a)),this.db=V(a,"i32"),or(this.db),o},i.prototype.close=function(){this.db!==null&&(Object.values(this.pb).forEach(function(o){o.cb()}),Object.values(this.Sa).forEach(Z),this.Sa={},this.fb&&(Z(this.fb),this.fb=void 0),this.handleError(v(this.db)),Qt("/"+this.filename),this.db=null)},i.prototype.handleError=function(o){if(o===0)return null;throw o=Qr(this.db),Error(o)},i.prototype.kc=function(){return _(this.db)},i.prototype.bc=function(o,l){Object.prototype.hasOwnProperty.call(this.Sa,o)&&(Z(this.Sa[o]),delete this.Sa[o]);var h=qe(function(p,w,g){w=t(w,g);try{var W=l.apply(null,w)}catch(D){je(p,D,-1);return}e(p,W)},"viii");return this.Sa[o]=h,this.handleError(rr(this.db,o,l.length,1,0,h,0,0,0)),this},i.prototype.ac=function(o,l){var h=l.init||function(){return null},p=l.finalize||function(I){return I},w=l.step;if(!w)throw"An aggregate function must have a step function in "+o;var g={};Object.hasOwnProperty.call(this.Sa,o)&&(Z(this.Sa[o]),delete this.Sa[o]),l=o+"__finalize",Object.hasOwnProperty.call(this.Sa,l)&&(Z(this.Sa[l]),delete this.Sa[l]);var W=qe(function(I,j,ct){var ae=ir(I,1);Object.hasOwnProperty.call(g,ae)||(g[ae]=h()),j=t(j,ct),j=[g[ae]].concat(j);try{g[ae]=w.apply(null,j)}catch(nn){delete g[ae],je(I,nn,-1)}},"viii"),D=qe(function(I){var j=ir(I,1);try{var ct=p(g[j])}catch(ae){delete g[j],je(I,ae,-1);return}e(I,ct),delete g[j]},"vi");return this.Sa[o]=W,this.Sa[l]=D,this.handleError(rr(this.db,o,w.length-1,1,0,0,W,D,0)),this},i.prototype.vc=function(o){return this.fb&&(ar(this.db,0,0),Z(this.fb),this.fb=void 0),o?(this.fb=qe(function(l,h,p,w,g){switch(h){case 18:l="insert";break;case 23:l="update";break;case 9:l="delete";break;default:throw"unknown operationCode in updateHook callback: "+h}if(p=S(p),w=S(w),g>Number.MAX_SAFE_INTEGER)throw"rowId too big to fit inside a Number";o(l,p,w,Number(g))},"viiiij"),ar(this.db,this.fb,0),this):this},r.prototype.bind=r.prototype.bind,r.prototype.step=r.prototype.step,r.prototype.get=r.prototype.get,r.prototype.getColumnNames=r.prototype.Db,r.prototype.getAsObject=r.prototype.Ob,r.prototype.getSQL=r.prototype.lc,r.prototype.getNormalizedSQL=r.prototype.ic,r.prototype.run=r.prototype.Jb,r.prototype.reset=r.prototype.reset,r.prototype.freemem=r.prototype.Cb,r.prototype.free=r.prototype.cb,n.prototype.next=n.prototype.next,n.prototype.getRemainingSQL=n.prototype.jc,i.prototype.run=i.prototype.Jb,i.prototype.exec=i.prototype.exec,i.prototype.each=i.prototype.ec,i.prototype.prepare=i.prototype.Gb,i.prototype.iterateStatements=i.prototype.pc,i.prototype.export=i.prototype.fc,i.prototype.close=i.prototype.close,i.prototype.handleError=i.prototype.handleError,i.prototype.getRowsModified=i.prototype.kc,i.prototype.create_function=i.prototype.bc,i.prototype.create_aggregate=i.prototype.ac,i.prototype.updateHook=i.prototype.vc,s.Database=i};var T="./this.program",k=(Jt=(Zt=globalThis.document)==null?void 0:Zt.currentScript)==null?void 0:Jt.src;F&&(k=self.location.href);var K="",Y,Ce;if(C||F){try{K=new URL(".",k).href}catch(e){}F&&(Ce=e=>{var t=new XMLHttpRequest;return t.open("GET",e,!1),t.responseType="arraybuffer",t.send(null),new Uint8Array(t.response)}),Y=async e=>{if(e=await fetch(e,{credentials:"same-origin"}),e.ok)return e.arrayBuffer();throw Error(e.status+" : "+e.url)}}var Ye=console.log.bind(console),ee=console.error.bind(console),me,Me=!1,Xe,x,O,ye,N,q,Ge,Ze,z;function mt(){var e=We.buffer;x=new Int8Array(e),ye=new Int16Array(e),O=new Uint8Array(e),new Uint16Array(e),N=new Int32Array(e),q=new Uint32Array(e),Ge=new Float32Array(e),Ze=new Float64Array(e),z=new BigInt64Array(e),new BigUint64Array(e)}function le(e){var t;throw(t=s.onAbort)==null||t.call(s,e),e="Aborted("+e+")",ee(e),Me=!0,new WebAssembly.RuntimeError(e+". Build with -sASSERTIONS for more info.")}var we;async function fr(e){if(!me)try{var t=await Y(e);return new Uint8Array(t)}catch(r){}if(e==we&&me)e=new Uint8Array(me);else if(Ce)e=Ce(e);else throw"both async and sync fetching of the wasm failed";return e}async function hr(e,t){try{var r=await fr(e);return await WebAssembly.instantiate(r,t)}catch(n){ee(`failed to asynchronously prepare wasm: ${n}`),le(n)}}async function pr(e){var t=we;if(!me)try{var r=fetch(t,{credentials:"same-origin"});return await WebAssembly.instantiateStreaming(r,e)}catch(n){ee(`wasm streaming compile failed: ${n}`),ee("falling back to ArrayBuffer instantiation")}return hr(t,e)}class yt{constructor(t){H(this,"name","ExitStatus");this.message=`Program terminated with exit(${t})`,this.status=t}}var wt=e=>{for(;0<e.length;)e.shift()(s)},dt=[],vt=[],cr=()=>{var e=s.preRun.shift();vt.push(e)},te=0,de=null;function V(e,t="i8"){switch(t.endsWith("*")&&(t="*"),t){case"i1":return x[e];case"i8":return x[e];case"i16":return ye[e>>1];case"i32":return N[e>>2];case"i64":return z[e>>3];case"float":return Ge[e>>2];case"double":return Ze[e>>3];case"*":return q[e>>2];default:le(`invalid type for getValue: ${t}`)}}var Ne=!0;function ve(e){var t="i32";switch(t.endsWith("*")&&(t="*"),t){case"i1":x[e]=0;break;case"i8":x[e]=0;break;case"i16":ye[e>>1]=0;break;case"i32":N[e>>2]=0;break;case"i64":z[e>>3]=BigInt(0);break;case"float":Ge[e>>2]=0;break;case"double":Ze[e>>3]=0;break;case"*":q[e>>2]=0;break;default:le(`invalid type for setValue: ${t}`)}}var _t=new TextDecoder,gt=(e,t,r,n)=>{if(r=t+r,n)return r;for(;e[t]&&!(t>=r);)++t;return t},S=(e,t,r)=>e?_t.decode(O.subarray(e,gt(O,e,t,r))):"",Et=(e,t)=>{for(var r=0,n=e.length-1;0<=n;n--){var i=e[n];i==="."?e.splice(n,1):i===".."?(e.splice(n,1),r++):r&&(e.splice(n,1),r--)}if(t)for(;r;r--)e.unshift("..");return e},Je=e=>{var t=e.charAt(0)==="/",r=e.slice(-1)==="/";return(e=Et(e.split("/").filter(n=>!!n),!t).join("/"))||t||(e="."),e&&r&&(e+="/"),(t?"/":"")+e},qt=e=>{var t=/^(\\/?|)([\\s\\S]*?)((?:\\.{1,2}|[^\\/]+?|)(\\.[^.\\/]*|))(?:[\\/]*)$/.exec(e).slice(1);return e=t[0],t=t[1],!e&&!t?".":(t&&(t=t.slice(0,-1)),e+t)},Se=e=>e&&e.match(/([^\\/]+|\\/)\\/*$/)[1],br=()=>e=>crypto.getRandomValues(e),At=e=>{(At=br())(e)},mr=(...e)=>{for(var t="",r=!1,n=e.length-1;-1<=n&&!r;n--){if(r=0<=n?e[n]:"/",typeof r!="string")throw new TypeError("Arguments to path.resolve must be strings");if(!r)return"";t=r+"/"+t,r=r.charAt(0)==="/"}return t=Et(t.split("/").filter(i=>!!i),!r).join("/"),(r?"/":"")+t||"."},_e=e=>{var t=gt(e,0);return _t.decode(e.buffer?e.subarray(0,t):new Uint8Array(e.slice(0,t)))},He=[],fe=e=>{for(var t=0,r=0;r<e.length;++r){var n=e.charCodeAt(r);127>=n?t++:2047>=n?t+=2:55296<=n&&57343>=n?(t+=4,++r):t+=3}return t},B=(e,t,r,n)=>{if(!(0<n))return 0;var i=r;n=r+n-1;for(var a=0;a<e.length;++a){var u=e.codePointAt(a);if(127>=u){if(r>=n)break;t[r++]=u}else if(2047>=u){if(r+1>=n)break;t[r++]=192|u>>6,t[r++]=128|u&63}else if(65535>=u){if(r+2>=n)break;t[r++]=224|u>>12,t[r++]=128|u>>6&63,t[r++]=128|u&63}else{if(r+3>=n)break;t[r++]=240|u>>18,t[r++]=128|u>>12&63,t[r++]=128|u>>6&63,t[r++]=128|u&63,a++}}return t[r]=0,r-i},kt=[];function Mt(e,t){kt[e]={input:[],output:[],kb:t},it(e,yr)}var yr={open(e){var t=kt[e.node.nb];if(!t)throw new f(43);e.Va=t,e.seekable=!1},close(e){e.Va.kb.lb(e.Va)},lb(e){e.Va.kb.lb(e.Va)},read(e,t,r,n){if(!e.Va||!e.Va.kb.Qb)throw new f(60);for(var i=0,a=0;a<n;a++){try{var u=e.Va.kb.Qb(e.Va)}catch(c){throw new f(29)}if(u===void 0&&i===0)throw new f(6);if(u==null)break;i++,t[r+a]=u}return i&&(e.node.$a=Date.now()),i},write(e,t,r,n){if(!e.Va||!e.Va.kb.Hb)throw new f(60);try{for(var i=0;i<n;i++)e.Va.kb.Hb(e.Va,t[r+i])}catch(a){throw new f(29)}return n&&(e.node.Ua=e.node.Ta=Date.now()),i}},wr={Qb(){var r;e:{if(!He.length){var e=null;if((r=globalThis.window)!=null&&r.prompt&&(e=window.prompt("Input: "),e!==null&&(e+=`\n`)),!e){var t=null;break e}t=Array(fe(e)+1),e=B(e,t,0,t.length),t.length=e,He=t}t=He.shift()}return t},Hb(e,t){t===null||t===10?(Ye(_e(e.output)),e.output=[]):t!=0&&e.output.push(t)},lb(e){var t;0<((t=e.output)==null?void 0:t.length)&&(Ye(_e(e.output)),e.output=[])},Dc(){return{yc:25856,Ac:5,xc:191,zc:35387,wc:[3,28,127,21,4,0,1,0,17,19,26,0,18,15,23,22,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}},Ec(){return 0},Fc(){return[24,80]}},dr={Hb(e,t){t===null||t===10?(ee(_e(e.output)),e.output=[]):t!=0&&e.output.push(t)},lb(e){var t;0<((t=e.output)==null?void 0:t.length)&&(ee(_e(e.output)),e.output=[])}},m={Za:null,ab(){return m.createNode(null,"/",16895,0)},createNode(e,t,r,n){if((r&61440)===24576||(r&61440)===4096)throw new f(63);return m.Za||(m.Za={dir:{node:{Wa:m.La.Wa,Xa:m.La.Xa,mb:m.La.mb,rb:m.La.rb,Tb:m.La.Tb,xb:m.La.xb,vb:m.La.vb,Ib:m.La.Ib,wb:m.La.wb},stream:{Ya:m.Ma.Ya}},file:{node:{Wa:m.La.Wa,Xa:m.La.Xa},stream:{Ya:m.Ma.Ya,read:m.Ma.read,write:m.Ma.write,sb:m.Ma.sb,tb:m.Ma.tb}},link:{node:{Wa:m.La.Wa,Xa:m.La.Xa,eb:m.La.eb},stream:{}},Nb:{node:{Wa:m.La.Wa,Xa:m.La.Xa},stream:qr}}),r=Lt(e,t,r,n),U(r.mode)?(r.La=m.Za.dir.node,r.Ma=m.Za.dir.stream,r.Na={}):(r.mode&61440)===32768?(r.La=m.Za.file.node,r.Ma=m.Za.file.stream,r.Ra=0,r.Na=null):(r.mode&61440)===40960?(r.La=m.Za.link.node,r.Ma=m.Za.link.stream):(r.mode&61440)===8192&&(r.La=m.Za.Nb.node,r.Ma=m.Za.Nb.stream),r.$a=r.Ua=r.Ta=Date.now(),e&&(e.Na[t]=r,e.$a=e.Ua=e.Ta=r.$a),r},Cc(e){return e.Na?e.Na.subarray?e.Na.subarray(0,e.Ra):new Uint8Array(e.Na):new Uint8Array(0)},La:{Wa(e){var t={};return t.cc=(e.mode&61440)===8192?e.id:1,t.oc=e.id,t.mode=e.mode,t.rc=1,t.uid=0,t.nc=0,t.nb=e.nb,U(e.mode)?t.size=4096:(e.mode&61440)===32768?t.size=e.Ra:(e.mode&61440)===40960?t.size=e.link.length:t.size=0,t.$a=new Date(e.$a),t.Ua=new Date(e.Ua),t.Ta=new Date(e.Ta),t.Zb=4096,t.$b=Math.ceil(t.size/t.Zb),t},Xa(e,t){for(var r of["mode","atime","mtime","ctime"])t[r]!=null&&(e[r]=t[r]);t.size!==void 0&&(t=t.size,e.Ra!=t&&(t==0?(e.Na=null,e.Ra=0):(r=e.Na,e.Na=new Uint8Array(t),r&&e.Na.set(r.subarray(0,Math.min(t,e.Ra))),e.Ra=t)))},mb(){throw m.zb||(m.zb=new f(44),m.zb.stack="<generic error, no stack>"),m.zb},rb(e,t,r,n){return m.createNode(e,t,r,n)},Tb(e,t,r){try{var n=re(t,r)}catch(a){}if(n){if(U(e.mode))for(var i in n.Na)throw new f(55);rt(n)}delete e.parent.Na[e.name],t.Na[r]=e,e.name=r,t.Ta=t.Ua=e.parent.Ta=e.parent.Ua=Date.now()},xb(e,t){delete e.Na[t],e.Ta=e.Ua=Date.now()},vb(e,t){var r=re(e,t),n;for(n in r.Na)throw new f(55);delete e.Na[t],e.Ta=e.Ua=Date.now()},Ib(e){return[".","..",...Object.keys(e.Na)]},wb(e,t,r){return e=m.createNode(e,t,41471,0),e.link=r,e},eb(e){if((e.mode&61440)!==40960)throw new f(28);return e.link}},Ma:{read(e,t,r,n,i){var a=e.node.Na;if(i>=e.node.Ra)return 0;if(e=Math.min(e.node.Ra-i,n),8<e&&a.subarray)t.set(a.subarray(i,i+e),r);else for(n=0;n<e;n++)t[r+n]=a[i+n];return e},write(e,t,r,n,i,a){if(t.buffer===x.buffer&&(a=!1),!n)return 0;if(e=e.node,e.Ua=e.Ta=Date.now(),t.subarray&&(!e.Na||e.Na.subarray)){if(a)return e.Na=t.subarray(r,r+n),e.Ra=n;if(e.Ra===0&&i===0)return e.Na=t.slice(r,r+n),e.Ra=n;if(i+n<=e.Ra)return e.Na.set(t.subarray(r,r+n),i),n}a=i+n;var u=e.Na?e.Na.length:0;if(u>=a||(a=Math.max(a,u*(1048576>u?2:1.125)>>>0),u!=0&&(a=Math.max(a,256)),u=e.Na,e.Na=new Uint8Array(a),0<e.Ra&&e.Na.set(u.subarray(0,e.Ra),0)),e.Na.subarray&&t.subarray)e.Na.set(t.subarray(r,r+n),i);else for(a=0;a<n;a++)e.Na[i+a]=t[r+a];return e.Ra=Math.max(e.Ra,i+n),n},Ya(e,t,r){if(r===1?t+=e.position:r===2&&(e.node.mode&61440)===32768&&(t+=e.node.Ra),0>t)throw new f(28);return t},sb(e,t,r,n,i){if((e.node.mode&61440)!==32768)throw new f(43);if(e=e.node.Na,i&2||!e||e.buffer!==x.buffer){i=!0,n=65536*Math.ceil(t/65536);var a=Xt(65536,n);if(a&&O.fill(0,a,a+n),n=a,!n)throw new f(48);e&&((0<r||r+t<e.length)&&(e.subarray?e=e.subarray(r,r+t):e=Array.prototype.slice.call(e,r,r+t)),x.set(e,n))}else i=!1,n=e.byteOffset;return{tc:n,Ub:i}},tb(e,t,r,n){return m.Ma.write(e,t,0,n,r,!1),0}}},Nt=(e,t)=>{var r=0;return e&&(r|=365),t&&(r|=146),r},Ke=null,St={},he=[],vr=1,X=null,xt=!1,Rt=!0,f=class{constructor(e){H(this,"name","ErrnoError");this.Pa=e}},_r=class{constructor(){H(this,"qb",{});H(this,"node",null)}get flags(){return this.qb.flags}set flags(e){this.qb.flags=e}get position(){return this.qb.position}set position(e){this.qb.position=e}},gr=class{constructor(e,t,r,n){H(this,"La",{});H(this,"Ma",{});H(this,"ib",null);e||(e=this),this.parent=e,this.ab=e.ab,this.id=vr++,this.name=t,this.mode=r,this.nb=n,this.$a=this.Ua=this.Ta=Date.now()}get read(){return(this.mode&365)===365}set read(e){e?this.mode|=365:this.mode&=-366}get write(){return(this.mode&146)===146}set write(e){e?this.mode|=146:this.mode&=-147}};function Q(e,t={}){var c;if(!e)throw new f(44);(c=t.Bb)!=null||(t.Bb=!0),e.charAt(0)==="/"||(e="//"+e);var r=0;e:for(;40>r;r++){e=e.split("/").filter(v=>!!v);for(var n=Ke,i="/",a=0;a<e.length;a++){var u=a===e.length-1;if(u&&t.parent)break;if(e[a]!==".")if(e[a]==="..")if(i=qt(i),n===n.parent){e=i+"/"+e.slice(a+1).join("/"),r--;continue e}else n=n.parent;else{i=Je(i+"/"+e[a]);try{n=re(n,e[a])}catch(v){if((v==null?void 0:v.Pa)===44&&u&&t.sc)return{path:i};throw v}if(!n.ib||u&&!t.Bb||(n=n.ib.root),(n.mode&61440)===40960&&(!u||t.hb)){if(!n.La.eb)throw new f(52);n=n.La.eb(n),n.charAt(0)==="/"||(n=qt(i)+"/"+n),e=n+"/"+e.slice(a+1).join("/");continue e}}}return{path:i,node:n}}throw new f(32)}function et(e){for(var t;;){if(e===e.parent)return e=e.ab.Sb,t?e[e.length-1]!=="/"?`${e}/${t}`:e+t:e;t=t?`${e.name}/${t}`:e.name,e=e.parent}}function tt(e,t){for(var r=0,n=0;n<t.length;n++)r=(r<<5)-r+t.charCodeAt(n)|0;return(e+r>>>0)%X.length}function rt(e){var t=tt(e.parent.id,e.name);if(X[t]===e)X[t]=e.jb;else for(t=X[t];t;){if(t.jb===e){t.jb=e.jb;break}t=t.jb}}function re(e,t){var r=U(e.mode)?(r=pe(e,"x"))?r:e.La.mb?0:2:54;if(r)throw new f(r);for(r=X[tt(e.id,t)];r;r=r.jb){var n=r.name;if(r.parent.id===e.id&&n===t)return r}return e.La.mb(e,t)}function Lt(e,t,r,n){return e=new gr(e,t,r,n),t=tt(e.parent.id,e.name),e.jb=X[t],X[t]=e}function U(e){return(e&61440)===16384}function pe(e,t){return Rt?0:t.includes("r")&&!(e.mode&292)||t.includes("w")&&!(e.mode&146)||t.includes("x")&&!(e.mode&73)?2:0}function Tt(e,t){if(!U(e.mode))return 54;try{return re(e,t),20}catch(r){}return pe(e,"wx")}function Ot(e,t,r){try{var n=re(e,t)}catch(i){return i.Pa}if(e=pe(e,"wx"))return e;if(r){if(!U(n.mode))return 54;if(n===n.parent||et(n)==="/")return 10}else if(U(n.mode))return 31;return 0}function xe(e){if(!e)throw new f(63);return e}function P(e){if(e=he[e],!e)throw new f(8);return e}function Pt(e,t=-1){if(e=Object.assign(new _r,e),t==-1)e:{for(t=0;4096>=t;t++)if(!he[t])break e;throw new f(33)}return e.bb=t,he[t]=e}function Er(e,t=-1){var r,n;return e=Pt(e,t),(n=(r=e.Ma)==null?void 0:r.Bc)==null||n.call(r,e),e}function nt(e,t,r){var n=e==null?void 0:e.Ma.Xa;e=n?e:t,n!=null||(n=t.La.Xa),xe(n),n(e,r)}var qr={open(e){var t,r;e.Ma=St[e.node.nb].Ma,(r=(t=e.Ma).open)==null||r.call(t,e)},Ya(){throw new f(70)}};function it(e,t){St[e]={Ma:t}}function Ut(e,t){var r=t==="/";if(r&&Ke)throw new f(10);if(!r&&t){var n=Q(t,{Bb:!1});if(t=n.path,n=n.node,n.ib)throw new f(10);if(!U(n.mode))throw new f(54)}t={type:e,Gc:{},Sb:t,qc:[]},e=e.ab(t),e.ab=t,t.root=e,r?Ke=e:n&&(n.ib=t,n.ab&&n.ab.qc.push(t))}function Re(e,t,r){var n=Q(e,{parent:!0}).node;if(e=Se(e),!e)throw new f(28);if(e==="."||e==="..")throw new f(20);var i=Tt(n,e);if(i)throw new f(i);if(!n.La.rb)throw new f(63);return n.La.rb(n,e,t,r)}function Ar(e,t=438){return Re(e,t&4095|32768,0)}function $(e,t=511){return Re(e,t&1023|16384,0)}function Le(e,t,r){typeof r=="undefined"&&(r=t,t=438),Re(e,t|8192,r)}function ot(e,t){if(!mr(e))throw new f(44);var r=Q(t,{parent:!0}).node;if(!r)throw new f(44);t=Se(t);var n=Tt(r,t);if(n)throw new f(n);if(!r.La.wb)throw new f(63);r.La.wb(r,t,e)}function It(e){var t=Q(e,{parent:!0}).node;e=Se(e);var r=re(t,e),n=Ot(t,e,!0);if(n)throw new f(n);if(!t.La.vb)throw new f(63);if(r.ib)throw new f(10);t.La.vb(t,e),rt(r)}function Qt(e){var t=Q(e,{parent:!0}).node;if(!t)throw new f(44);e=Se(e);var r=re(t,e),n=Ot(t,e,!1);if(n)throw new f(n);if(!t.La.xb)throw new f(63);if(r.ib)throw new f(10);t.La.xb(t,e),rt(r)}function ge(e,t){return e=Q(e,{hb:!t}).node,xe(e.La.Wa)(e)}function Dt(e,t,r,n){nt(e,t,{mode:r&4095|t.mode&-4096,Ta:Date.now(),dc:n})}function Te(e,t){e=typeof e=="string"?Q(e,{hb:!0}).node:e,Dt(null,e,t)}function zt(e,t,r){if(U(t.mode))throw new f(31);if((t.mode&61440)!==32768)throw new f(28);var n=pe(t,"w");if(n)throw new f(n);nt(e,t,{size:r,timestamp:Date.now()})}function ce(e,t,r=438){if(e==="")throw new f(44);if(typeof t=="string"){var n={r:0,"r+":2,w:577,"w+":578,a:1089,"a+":1090}[t];if(typeof n=="undefined")throw Error(`Unknown file open mode: ${t}`);t=n}if(r=t&64?r&4095|32768:0,typeof e=="object")n=e;else{var i=e.endsWith("/"),a=Q(e,{hb:!(t&131072),sc:!0});n=a.node,e=a.path}if(a=!1,t&64)if(n){if(t&128)throw new f(20)}else{if(i)throw new f(31);n=Re(e,r|511,0),a=!0}if(!n)throw new f(44);if((n.mode&61440)===8192&&(t&=-513),t&65536&&!U(n.mode))throw new f(54);if(!a&&(n?(n.mode&61440)===40960?i=32:(i=["r","w","rw"][t&3],t&512&&(i+="w"),i=U(n.mode)&&(i!=="r"||t&576)?31:pe(n,i)):i=44,i))throw new f(i);return t&512&&!a&&(i=n,i=typeof i=="string"?Q(i,{hb:!0}).node:i,zt(null,i,0)),t=Pt({node:n,path:et(n),flags:t&-131713,seekable:!0,position:0,Ma:n.Ma,uc:[],error:!1}),t.Ma.open&&t.Ma.open(t),a&&Te(n,r&511),t}function at(e){if(e.bb===null)throw new f(8);e.Eb&&(e.Eb=null);try{e.Ma.close&&e.Ma.close(e)}catch(t){throw t}finally{he[e.bb]=null}e.bb=null}function Wt(e,t,r){if(e.bb===null)throw new f(8);if(!e.seekable||!e.Ma.Ya)throw new f(70);if(r!=0&&r!=1&&r!=2)throw new f(28);e.position=e.Ma.Ya(e,t,r),e.uc=[]}function jt(e,t,r,n,i){if(0>n||0>i)throw new f(28);if(e.bb===null)throw new f(8);if((e.flags&2097155)===1)throw new f(8);if(U(e.node.mode))throw new f(31);if(!e.Ma.read)throw new f(28);var a=typeof i!="undefined";if(!a)i=e.position;else if(!e.seekable)throw new f(70);return t=e.Ma.read(e,t,r,n,i),a||(e.position+=t),t}function Bt(e,t,r,n,i){if(0>n||0>i)throw new f(28);if(e.bb===null)throw new f(8);if((e.flags&2097155)===0)throw new f(8);if(U(e.node.mode))throw new f(31);if(!e.Ma.write)throw new f(28);e.seekable&&e.flags&1024&&Wt(e,0,2);var a=typeof i!="undefined";if(!a)i=e.position;else if(!e.seekable)throw new f(70);return t=e.Ma.write(e,t,r,n,i,void 0),a||(e.position+=t),t}function kr(e){var t=t||0,r="binary";r!=="utf8"&&r!=="binary"&&le(`Invalid encoding type "${r}"`),t=ce(e,t),e=ge(e).size;var n=new Uint8Array(e);return jt(t,n,0,e,0),r==="utf8"&&(n=_e(n)),at(t),n}function G(e,t,r){var a;e=Je("/dev/"+e);var n=Nt(!!t,!!r);(a=G.Rb)!=null||(G.Rb=64);var i=G.Rb++<<8|0;it(i,{open(u){u.seekable=!1},close(){var u;(u=r==null?void 0:r.buffer)!=null&&u.length&&r(10)},read(u,c,v,d){for(var _=0,R=0;R<d;R++){try{var be=t()}catch(Ht){throw new f(29)}if(be===void 0&&_===0)throw new f(6);if(be==null)break;_++,c[v+R]=be}return _&&(u.node.$a=Date.now()),_},write(u,c,v,d){for(var _=0;_<d;_++)try{r(c[v+_])}catch(R){throw new f(29)}return d&&(u.node.Ua=u.node.Ta=Date.now()),_}}),Le(e,n,i)}var A={};function ne(e,t,r){if(t.charAt(0)==="/")return t;if(e=e===-100?"/":P(e).path,t.length==0){if(!r)throw new f(44);return e}return e+"/"+t}function Oe(e,t){q[e>>2]=t.cc,q[e+4>>2]=t.mode,q[e+8>>2]=t.rc,q[e+12>>2]=t.uid,q[e+16>>2]=t.nc,q[e+20>>2]=t.nb,z[e+24>>3]=BigInt(t.size),N[e+32>>2]=4096,N[e+36>>2]=t.$b;var r=t.$a.getTime(),n=t.Ua.getTime(),i=t.Ta.getTime();return z[e+40>>3]=BigInt(Math.floor(r/1e3)),q[e+48>>2]=r%1e3*1e6,z[e+56>>3]=BigInt(Math.floor(n/1e3)),q[e+64>>2]=n%1e3*1e6,z[e+72>>3]=BigInt(Math.floor(i/1e3)),q[e+80>>2]=i%1e3*1e6,z[e+88>>3]=BigInt(t.oc),0}var Pe=void 0,Ue=()=>{var e=N[+Pe>>2];return Pe+=4,e},st=0,Mr=[0,31,60,91,121,152,182,213,244,274,305,335],Nr=[0,31,59,90,120,151,181,212,243,273,304,334],Ee={},$t=e=>{if(!(e instanceof yt||e=="unwind"))throw e},Ft=e=>{var t;throw Xe=e,Ne||0<st||((t=s.onExit)==null||t.call(s,e),Me=!0),new yt(e)},Sr=e=>{if(!Me)try{e()}catch(t){$t(t)}finally{if(!(Ne||0<st))try{Xe=e=Xe,Ft(e)}catch(t){$t(t)}}},ut={},Vt=()=>{var n,i;if(!lt){var e={USER:"web_user",LOGNAME:"web_user",PATH:"/",PWD:"/",HOME:"/home/web_user",LANG:((i=(n=globalThis.navigator)==null?void 0:n.language)!=null?i:"C").replace("-","_")+".UTF-8",_:T||"./this.program"},t;for(t in ut)ut[t]===void 0?delete e[t]:e[t]=ut[t];var r=[];for(t in e)r.push(`${t}=${e[t]}`);lt=r}return lt},lt,xr=(e,t,r,n)=>{var i={string:d=>{var _=0;if(d!=null&&d!==0){_=fe(d)+1;var R=oe(_);B(d,O,R,_),_=R}return _},array:d=>{var _=oe(d.length);return x.set(d,_),_}};e=s["_"+e];var a=[],u=0;if(n)for(var c=0;c<n.length;c++){var v=i[r[c]];v?(u===0&&(u=ze()),a[c]=v(n[c])):a[c]=n[c]}return r=e(...a),r=(function(d){return u!==0&&De(u),t==="string"?S(d):t==="boolean"?!!d:d})(r)},Ie=e=>{var t=fe(e)+1,r=Qe(t);return r&&B(e,O,r,t),r},ie,ft=[],Z=e=>{ie.delete(J.get(e)),J.set(e,null),ft.push(e)},Ct=e=>{let t=e.length;return[t%128|128,t>>7,...e]},Rr={i:127,p:127,j:126,f:125,d:124,e:111},Yt=e=>Ct(Array.from(e,t=>Rr[t])),qe=(e,t)=>{if(!ie){ie=new WeakMap;var r=J.length;if(ie)for(var n=0;n<0+r;n++){var i=J.get(n);i&&ie.set(i,n)}}if(r=ie.get(e)||0)return r;r=ft.length?ft.pop():J.grow(1);try{J.set(r,e)}catch(a){if(!(a instanceof TypeError))throw a;t=Uint8Array.of(0,97,115,109,1,0,0,0,1,...Ct([1,96,...Yt(t.slice(1)),...Yt(t[0]==="v"?"":t[0])]),2,7,1,1,101,1,102,0,0,7,5,1,1,102,0,0),t=new WebAssembly.Module(t),t=new WebAssembly.Instance(t,{e:{f:e}}).exports.f,J.set(r,t)}return ie.set(e,r),r};if(X=Array(4096),Ut(m,"/"),$("/tmp"),$("/home"),$("/home/web_user"),(function(){$("/dev"),it(259,{read:()=>0,write:(n,i,a,u)=>u,Ya:()=>0}),Le("/dev/null",259),Mt(1280,wr),Mt(1536,dr),Le("/dev/tty",1280),Le("/dev/tty1",1536);var e=new Uint8Array(1024),t=0,r=()=>(t===0&&(At(e),t=e.byteLength),e[--t]);G("random",r),G("urandom",r),$("/dev/shm"),$("/dev/shm/tmp")})(),(function(){$("/proc");var e=$("/proc/self");$("/proc/self/fd"),Ut({ab(){var t=Lt(e,"fd",16895,73);return t.Ma={Ya:m.Ma.Ya},t.La={mb(r,n){r=+n;var i=P(r);return r={parent:null,ab:{Sb:"fake"},La:{eb:()=>i.path},id:r+1},r.parent=r},Ib(){return Array.from(he.entries()).filter(([,r])=>r).map(([r])=>r.toString())}},t}},"/proc/self/fd")})(),s.noExitRuntime&&(Ne=s.noExitRuntime),s.print&&(Ye=s.print),s.printErr&&(ee=s.printErr),s.wasmBinary&&(me=s.wasmBinary),s.thisProgram&&(T=s.thisProgram),s.preInit)for(typeof s.preInit=="function"&&(s.preInit=[s.preInit]);0<s.preInit.length;)s.preInit.shift()();s.stackSave=()=>ze(),s.stackRestore=e=>De(e),s.stackAlloc=e=>oe(e),s.cwrap=(e,t,r,n)=>{var i=!r||r.every(a=>a==="number"||a==="boolean");return t!=="string"&&i&&!n?s["_"+e]:(...a)=>xr(e,t,r,a)},s.addFunction=qe,s.removeFunction=Z,s.UTF8ToString=S,s.stringToNewUTF8=Ie,s.writeArrayToMemory=(e,t)=>{x.set(e,t)};var Qe,Ae,Xt,Gt,De,oe,ze,We,J,Lr={a:(e,t,r,n)=>le(`Assertion failed: ${S(e)}, at: `+[t?S(t):"unknown filename",r,n?S(n):"unknown function"]),i:function(e,t){try{return e=S(e),Te(e,t),0}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},L:function(e,t,r){try{if(t=S(t),t=ne(e,t),r&-8)return-28;var n=Q(t,{hb:!0}).node;return n?(e="",r&4&&(e+="r"),r&2&&(e+="w"),r&1&&(e+="x"),e&&pe(n,e)?-2:0):-44}catch(i){if(typeof A=="undefined"||i.name!=="ErrnoError")throw i;return-i.Pa}},j:function(e,t){try{var r=P(e);return Dt(r,r.node,t,!1),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},h:function(e){try{var t=P(e);return nt(t,t.node,{timestamp:Date.now(),dc:!1}),0}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},b:function(e,t,r){Pe=r;try{var n=P(e);switch(t){case 0:var i=Ue();if(0>i)break;for(;he[i];)i++;return Er(n,i).bb;case 1:case 2:return 0;case 3:return n.flags;case 4:return i=Ue(),n.flags|=i,0;case 12:return i=Ue(),ye[i+0>>1]=2,0;case 13:case 14:return 0}return-28}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return-a.Pa}},g:function(e,t){try{var r=P(e),n=r.node,i=r.Ma.Wa;e=i?r:n,i!=null||(i=n.La.Wa),xe(i);var a=i(e);return Oe(t,a)}catch(u){if(typeof A=="undefined"||u.name!=="ErrnoError")throw u;return-u.Pa}},H:function(e,t){t=-9007199254740992>t||9007199254740992<t?NaN:Number(t);try{if(isNaN(t))return-61;var r=P(e);if(0>t||(r.flags&2097155)===0)throw new f(28);return zt(r,r.node,t),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},G:function(e,t){try{if(t===0)return-28;var r=fe("/")+1;return t<r?-68:(B("/",O,e,t),r)}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},K:function(e,t){try{return e=S(e),Oe(t,ge(e,!0))}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},C:function(e,t,r){try{return t=S(t),t=ne(e,t),$(t,r),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},J:function(e,t,r,n){try{t=S(t);var i=n&256;return t=ne(e,t,n&4096),Oe(r,i?ge(t,!0):ge(t))}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return-a.Pa}},x:function(e,t,r,n){Pe=n;try{t=S(t),t=ne(e,t);var i=n?Ue():0;return ce(t,r,i).bb}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return-a.Pa}},v:function(e,t,r,n){try{if(t=S(t),t=ne(e,t),0>=n)return-28;var i=Q(t).node;if(!i)throw new f(44);if(!i.La.eb)throw new f(28);var a=i.La.eb(i),u=Math.min(n,fe(a)),c=x[r+u];return B(a,O,r,n+1),x[r+u]=c,u}catch(v){if(typeof A=="undefined"||v.name!=="ErrnoError")throw v;return-v.Pa}},u:function(e){try{return e=S(e),It(e),0}catch(t){if(typeof A=="undefined"||t.name!=="ErrnoError")throw t;return-t.Pa}},f:function(e,t){try{return e=S(e),Oe(t,ge(e))}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return-r.Pa}},r:function(e,t,r){try{if(t=S(t),t=ne(e,t),r)if(r===512)It(t);else return-28;else Qt(t);return 0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return-n.Pa}},q:function(e,t,r){try{t=S(t),t=ne(e,t,!0);var n=Date.now(),i,a;if(r){var u=q[r>>2]+4294967296*N[r+4>>2],c=N[r+8>>2];c==1073741823?i=n:c==1073741822?i=null:i=1e3*u+c/1e6,r+=16,u=q[r>>2]+4294967296*N[r+4>>2],c=N[r+8>>2],c==1073741823?a=n:c==1073741822?a=null:a=1e3*u+c/1e6}else a=i=n;if((a!=null?a:i)!==null){e=i;var v=Q(t,{hb:!0}).node;xe(v.La.Xa)(v,{$a:e,Ua:a})}return 0}catch(d){if(typeof A=="undefined"||d.name!=="ErrnoError")throw d;return-d.Pa}},m:()=>le(""),l:()=>{Ne=!1,st=0},A:function(e,t){e=-9007199254740992>e||9007199254740992<e?NaN:Number(e),e=new Date(1e3*e),N[t>>2]=e.getSeconds(),N[t+4>>2]=e.getMinutes(),N[t+8>>2]=e.getHours(),N[t+12>>2]=e.getDate(),N[t+16>>2]=e.getMonth(),N[t+20>>2]=e.getFullYear()-1900,N[t+24>>2]=e.getDay();var r=e.getFullYear();N[t+28>>2]=(r%4!==0||r%100===0&&r%400!==0?Nr:Mr)[e.getMonth()]+e.getDate()-1|0,N[t+36>>2]=-(60*e.getTimezoneOffset()),r=new Date(e.getFullYear(),6,1).getTimezoneOffset();var n=new Date(e.getFullYear(),0,1).getTimezoneOffset();N[t+32>>2]=(r!=n&&e.getTimezoneOffset()==Math.min(n,r))|0},y:function(e,t,r,n,i,a,u){i=-9007199254740992>i||9007199254740992<i?NaN:Number(i);try{var c=P(n);if((t&2)!==0&&(r&2)===0&&(c.flags&2097155)!==2)throw new f(2);if((c.flags&2097155)===1)throw new f(2);if(!c.Ma.sb)throw new f(43);if(!e)throw new f(28);var v=c.Ma.sb(c,e,i,t,r),d=v.tc;return N[a>>2]=v.Ub,q[u>>2]=d,0}catch(_){if(typeof A=="undefined"||_.name!=="ErrnoError")throw _;return-_.Pa}},z:function(e,t,r,n,i,a){a=-9007199254740992>a||9007199254740992<a?NaN:Number(a);try{var u=P(i);if(r&2){if((u.node.mode&61440)!==32768)throw new f(43);n&2||u.Ma.tb&&u.Ma.tb(u,O.slice(e,e+t),a,t,n)}}catch(c){if(typeof A=="undefined"||c.name!=="ErrnoError")throw c;return-c.Pa}},n:(e,t)=>{if(Ee[e]&&(clearTimeout(Ee[e].id),delete Ee[e]),!t)return 0;var r=setTimeout(()=>{delete Ee[e],Sr(()=>Gt(e,performance.now()))},t);return Ee[e]={id:r,Hc:t},0},B:(e,t,r,n)=>{var i=new Date().getFullYear(),a=new Date(i,0,1).getTimezoneOffset();i=new Date(i,6,1).getTimezoneOffset(),q[e>>2]=60*Math.max(a,i),N[t>>2]=+(a!=i),t=u=>{var c=Math.abs(u);return`UTC${0<=u?"-":"+"}${String(Math.floor(c/60)).padStart(2,"0")}${String(c%60).padStart(2,"0")}`},e=t(a),t=t(i),i<a?(B(e,O,r,17),B(t,O,n,17)):(B(e,O,n,17),B(t,O,r,17))},d:()=>Date.now(),s:()=>2147483648,c:()=>performance.now(),o:e=>{var t=O.length;if(e>>>=0,2147483648<e)return!1;for(var r=1;4>=r;r*=2){var n=t*(1+.2/r);n=Math.min(n,e+100663296);e:{n=(Math.min(2147483648,65536*Math.ceil(Math.max(e,n)/65536))-We.buffer.byteLength+65535)/65536|0;try{We.grow(n),mt();var i=1;break e}catch(a){}i=void 0}if(i)return!0}return!1},E:(e,t)=>{var r=0,n=0,i;for(i of Vt()){var a=t+r;q[e+n>>2]=a,r+=B(i,O,a,1/0)+1,n+=4}return 0},F:(e,t)=>{var r=Vt();q[e>>2]=r.length,e=0;for(var n of r)e+=fe(n)+1;return q[t>>2]=e,0},e:function(e){try{var t=P(e);return at(t),0}catch(r){if(typeof A=="undefined"||r.name!=="ErrnoError")throw r;return r.Pa}},p:function(e,t){try{var r=P(e);return x[t]=r.Va?2:U(r.mode)?3:(r.mode&61440)===40960?7:4,ye[t+2>>1]=0,z[t+8>>3]=BigInt(0),z[t+16>>3]=BigInt(0),0}catch(n){if(typeof A=="undefined"||n.name!=="ErrnoError")throw n;return n.Pa}},w:function(e,t,r,n){try{e:{var i=P(e);e=t;for(var a,u=t=0;u<r;u++){var c=q[e>>2],v=q[e+4>>2];e+=8;var d=jt(i,x,c,v,a);if(0>d){var _=-1;break e}if(t+=d,d<v)break;typeof a!="undefined"&&(a+=d)}_=t}return q[n>>2]=_,0}catch(R){if(typeof A=="undefined"||R.name!=="ErrnoError")throw R;return R.Pa}},D:function(e,t,r,n){t=-9007199254740992>t||9007199254740992<t?NaN:Number(t);try{if(isNaN(t))return 61;var i=P(e);return Wt(i,t,r),z[n>>3]=BigInt(i.position),i.Eb&&t===0&&r===0&&(i.Eb=null),0}catch(a){if(typeof A=="undefined"||a.name!=="ErrnoError")throw a;return a.Pa}},I:function(e){var r,n;try{var t=P(e);return(n=(r=t.Ma)==null?void 0:r.lb)==null?void 0:n.call(r,t)}catch(i){if(typeof A=="undefined"||i.name!=="ErrnoError")throw i;return i.Pa}},t:function(e,t,r,n){try{e:{var i=P(e);e=t;for(var a,u=t=0;u<r;u++){var c=q[e>>2],v=q[e+4>>2];e+=8;var d=Bt(i,x,c,v,a);if(0>d){var _=-1;break e}if(t+=d,d<v)break;typeof a!="undefined"&&(a+=d)}_=t}return q[n>>2]=_,0}catch(R){if(typeof A=="undefined"||R.name!=="ErrnoError")throw R;return R.Pa}},k:Ft};function ht(){function e(){var i;if(s.calledRun=!0,!Me){if(!s.noFSInit&&!xt){var t,r;xt=!0,t!=null||(t=s.stdin),r!=null||(r=s.stdout),n!=null||(n=s.stderr),t?G("stdin",t):ot("/dev/tty","/dev/stdin"),r?G("stdout",null,r):ot("/dev/tty","/dev/stdout"),n?G("stderr",null,n):ot("/dev/tty1","/dev/stderr"),ce("/dev/stdin",0),ce("/dev/stdout",1),ce("/dev/stderr",1)}if(pt.N(),Rt=!1,(i=s.onRuntimeInitialized)==null||i.call(s),s.postRun)for(typeof s.postRun=="function"&&(s.postRun=[s.postRun]);s.postRun.length;){var n=s.postRun.shift();dt.push(n)}wt(dt)}}if(0<te)de=ht;else{if(s.preRun)for(typeof s.preRun=="function"&&(s.preRun=[s.preRun]);s.preRun.length;)cr();wt(vt),0<te?de=ht:s.setStatus?(s.setStatus("Running..."),setTimeout(()=>{setTimeout(()=>s.setStatus(""),1),e()},1)):e()}}var pt;return(async function(){var r;function e(n){var i;return n=pt=n.exports,s._sqlite3_free=n.P,s._sqlite3_value_text=n.Q,s._sqlite3_prepare_v2=n.R,s._sqlite3_step=n.S,s._sqlite3_reset=n.T,s._sqlite3_exec=n.U,s._sqlite3_finalize=n.V,s._sqlite3_column_name=n.W,s._sqlite3_column_text=n.X,s._sqlite3_column_type=n.Y,s._sqlite3_errmsg=n.Z,s._sqlite3_clear_bindings=n._,s._sqlite3_value_blob=n.$,s._sqlite3_value_bytes=n.aa,s._sqlite3_value_double=n.ba,s._sqlite3_value_int=n.ca,s._sqlite3_value_type=n.da,s._sqlite3_result_blob=n.ea,s._sqlite3_result_double=n.fa,s._sqlite3_result_error=n.ga,s._sqlite3_result_int=n.ha,s._sqlite3_result_int64=n.ia,s._sqlite3_result_null=n.ja,s._sqlite3_result_text=n.ka,s._sqlite3_aggregate_context=n.la,s._sqlite3_column_count=n.ma,s._sqlite3_data_count=n.na,s._sqlite3_column_blob=n.oa,s._sqlite3_column_bytes=n.pa,s._sqlite3_column_double=n.qa,s._sqlite3_bind_blob=n.ra,s._sqlite3_bind_double=n.sa,s._sqlite3_bind_int=n.ta,s._sqlite3_bind_text=n.ua,s._sqlite3_bind_parameter_index=n.va,s._sqlite3_sql=n.wa,s._sqlite3_normalized_sql=n.xa,s._sqlite3_changes=n.ya,s._sqlite3_close_v2=n.za,s._sqlite3_create_function_v2=n.Aa,s._sqlite3_update_hook=n.Ba,s._sqlite3_open=n.Ca,Qe=s._malloc=n.Da,Ae=s._free=n.Ea,s._RegisterExtensionFunctions=n.Fa,Xt=n.Ga,Gt=n.Ha,De=n.Ia,oe=n.Ja,ze=n.Ka,We=n.M,J=n.O,mt(),te--,(i=s.monitorRunDependencies)==null||i.call(s,te),te==0&&de&&(n=de,de=null,n()),pt}te++,(r=s.monitorRunDependencies)==null||r.call(s,te);var t={a:Lr};return s.instantiateWasm?new Promise(n=>{s.instantiateWasm(t,(i,a)=>{n(e(i,a))})}):(we!=null||(we=s.locateFile?s.locateFile("sql-wasm-browser.wasm",K):K+"sql-wasm-browser.wasm"),e((await pr(t)).instance))})(),ht(),M}),Be)};typeof Fe=="object"&&typeof ke=="object"?(ke.exports=$e,ke.exports.default=$e):typeof define=="function"&&define.amd?define([],function(){return $e}):typeof Fe=="object"&&(Fe.Module=$e)});var lr=cn(sr(),1);var se={sqlCharacters:32768,rows:5e3,columns:64,cellCharacters:1e5,resultCharacters:2e6,queryMilliseconds:5e3,initializeMilliseconds:2e4,databaseBytes:134217728};function bn(y){var C,F;if(!y.trim()||y.length>se.sqlCharacters)throw new Error("Enter a SQL query of at most 32,768 characters.");let b="",E=0,M="",L=-1,s=!0;for(let T=0;T<y.length;T++){let k=y[T],K=y[T+1];if(b){k===b&&(K===b&&b!=="]"?T++:b="");continue}if(k==="-"&&K==="-"){let Y=y.indexOf(`\n`,T+2);T=Y<0?y.length:Y;continue}if(k==="/"&&K==="*"){let Y=y.indexOf("*/",T+2);if(Y<0)throw new Error("Unclosed SQL comment.");T=Y+1;continue}if(!/\\s/.test(k)){if(L>=0){s=!1;break}if(!M&&/[a-z]/i.test(k)&&(M=(F=(C=/^[a-z]+/i.exec(y.slice(T)))==null?void 0:C[0].toUpperCase())!=null?F:""),k==="\'"||k===\'"\'||k==="`"||k==="[")b=k==="["?"]":k;else if(k==="(")E++;else if(k===")"){if(--E<0)throw new Error("Unbalanced SQL parentheses.")}else if(k===";"){if(E!==0)throw new Error("Use a single SELECT query.");L=T}}}if(b||E!==0)throw new Error("Unclosed SQL string or parentheses.");if(!s||!["SELECT","WITH","VALUES"].includes(M))throw new Error("Analysis accepts one read-only SELECT, WITH or VALUES query.");return y.slice(0,L<0?y.length:L).trim()}function ur(y,b){let E=bn(b.sql);y.run("PRAGMA query_only = ON");let M=y.prepare(`SELECT * FROM (\n${E}\n) LIMIT ${se.rows+1}`);try{M.bind(b.params);let L=M.getColumnNames();if(L.length>se.columns)throw new Error("Query returned too many columns (maximum 64).");let s=[],C=0,F=!1;for(;M.step();){if(s.length===se.rows){F=!0;break}let T=M.get().map(k=>{if(k instanceof Uint8Array)return`[BLOB: ${k.byteLength} bytes]`;if(typeof k=="string"){if(k.length>se.cellCharacters)throw new Error("A result cell exceeds the text limit.");C+=k.length}else C+=16;return k});if(C>se.resultCharacters)throw new Error("Query result exceeds the size limit. Narrow your query.");s.push(T)}return{columns:L,rows:s,truncated:F}}finally{M.free()}}var Ve=self,ue=null;Ve.onmessage=y=>{let b=y.data;(async()=>{try{if(b.kind==="initialize"){let E=await(0,lr.default)({wasmBinary:b.wasm,locateFile:()=>""});ue==null||ue.close(),ue=new E.Database(new Uint8Array(b.bytes)),ue.run("PRAGMA query_only = ON"),Ve.postMessage({id:b.id,ok:!0})}else{if(!ue)throw new Error("Analytical snapshot is not initialized.");let E=ur(ue,b.query);Ve.postMessage({id:b.id,ok:!0,result:E})}}catch(E){Ve.postMessage({id:b.id,ok:!1,error:E instanceof Error?E.message:String(E)})}})()};})();\n';
 
 // src/analytics/client.ts
 var AnalyticsClient = class {
@@ -70889,7 +71277,7 @@ var AnalyticsClient = class {
 };
 
 // src/analytics/inline-analysis.ts
-var import_obsidian37 = require("obsidian");
+var import_obsidian38 = require("obsidian");
 var InlineAnalysis = class extends InlineReading {
   constructor(container2, plugin, source, client) {
     super(container2, plugin);
@@ -70900,7 +71288,7 @@ var InlineAnalysis = class extends InlineReading {
   render() {
     return this.loadContent(async () => {
       const { settings } = this.plugin;
-      const spec = parseAnalysis(this.source, (0, import_obsidian37.moment)().format("YYYY-MM-DD"), settings.firstDayOfWeek);
+      const spec = parseAnalysis(this.source, (0, import_obsidian38.moment)().format("YYYY-MM-DD"), settings.firstDayOfWeek);
       const result = await this.client.query(settings.databasePath, spec);
       return () => {
         var _a;
@@ -70931,7 +71319,7 @@ function storedJournalFolder(value) {
 function storedText(value, fallback) {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
-var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
+var ExaminedHumanPlugin = class extends import_obsidian39.Plugin {
   constructor() {
     super(...arguments);
     this.dailyLogModal = null;
@@ -70954,7 +71342,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   async onload() {
     var _a, _b, _c, _d;
     await this.loadSettings();
-    (0, import_obsidian38.addIcon)(STOA_ICON, STOA_ICON_SVG);
+    (0, import_obsidian39.addIcon)(STOA_ICON, STOA_ICON_SVG);
     this.database = new ExaminedHumanDatabase(this.app);
     this.logger = new LoggerService(
       this.app,
@@ -71071,13 +71459,13 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
     (_b = (_a = this.app.workspace).onLayoutReady) == null ? void 0 : _b.call(_a, () => {
       for (const leaf of this.app.workspace.getLeavesOfType("examined-human-weekly-assessment")) void leaf.setViewState({ type: COMMITMENTS_VIEW_TYPE, active: false });
-      void this.discoverForms().catch((error3) => new import_obsidian38.Notice("EH Form discovery: " + String(error3))).then(() => this.ensureDashboardSidebar()).catch((error3) => new import_obsidian38.Notice(`Could not create EH sidebar: ${String(error3)}`));
+      void this.discoverForms().catch((error3) => new import_obsidian39.Notice("EH Form discovery: " + String(error3))).then(() => this.ensureDashboardSidebar()).catch((error3) => new import_obsidian39.Notice(`Could not create EH sidebar: ${String(error3)}`));
     });
     (_d = (_c = this.app.workspace).onLayoutReady) == null ? void 0 : _d.call(_c, () => {
       if (this.settings.lastSeenReleaseNotes === RELEASE_NOTES_ID) return;
       new ReleaseNotesModal(this.app, () => {
         this.settings.lastSeenReleaseNotes = RELEASE_NOTES_ID;
-        void this.saveSettings().catch((error3) => new import_obsidian38.Notice(`Could not save release-note preference: ${String(error3)}`));
+        void this.saveSettings().catch((error3) => new import_obsidian39.Notice(`Could not save release-note preference: ${String(error3)}`));
       }).open();
     });
     this.sourceMonitor = new SourceMonitor({
@@ -71086,7 +71474,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
         if (authoritative) this.database = new ExaminedHumanDatabase(this.app);
         return this.database.contentSignature(this.settings.databasePath);
       },
-      day: () => (0, import_obsidian38.moment)().format("YYYY-MM-DD"),
+      day: () => (0, import_obsidian39.moment)().format("YYYY-MM-DD"),
       changed: (message) => this.notifySourceUpdates(message)
     });
     void this.sourceMonitor.check(true);
@@ -71119,8 +71507,8 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       changedFile(oldPath);
       changedFile(file.path);
-      if (file instanceof import_obsidian38.TFolder || file instanceof import_obsidian38.TFile && file.extension === "md") {
-        void this.logger.followEngagementNoteRename(this.settings.databasePath, oldPath, file.path).catch((error3) => new import_obsidian38.Notice(`EH linked note path was not updated: ${String(error3)}`, 1e4));
+      if (file instanceof import_obsidian39.TFolder || file instanceof import_obsidian39.TFile && file.extension === "md") {
+        void this.logger.followEngagementNoteRename(this.settings.databasePath, oldPath, file.path).catch((error3) => new import_obsidian39.Notice(`EH linked note path was not updated: ${String(error3)}`, 1e4));
       }
     }));
     this.register(() => {
@@ -71186,7 +71574,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
         3650
       ),
       firstDayOfWeek: boundedInteger(stored == null ? void 0 : stored.firstDayOfWeek, 1, 0, 6),
-      birthday: typeof (stored == null ? void 0 : stored.birthday) === "string" && isIsoDate(stored.birthday) && stored.birthday <= (0, import_obsidian38.moment)().format("YYYY-MM-DD") ? stored.birthday : "",
+      birthday: typeof (stored == null ? void 0 : stored.birthday) === "string" && isIsoDate(stored.birthday) && stored.birthday <= (0, import_obsidian39.moment)().format("YYYY-MM-DD") ? stored.birthday : "",
       mealCalorieLimitKcal: 0,
       dailyCalorieLimitKcal: 0,
       minimumProteinG: 0,
@@ -71231,10 +71619,10 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   async discoverFormsWithNotice() {
     try {
       const result = await this.discoverForms();
-      new import_obsidian38.Notice(`Found ${result.forms.length} EH Form${result.forms.length === 1 ? "" : "s"}; scanned ${result.scannedFileCount} changed file${result.scannedFileCount === 1 ? "" : "s"} and reused ${result.reusedFileCount} cached file${result.reusedFileCount === 1 ? "" : "s"}.`, 8e3);
+      new import_obsidian39.Notice(`Found ${result.forms.length} EH Form${result.forms.length === 1 ? "" : "s"}; scanned ${result.scannedFileCount} changed file${result.scannedFileCount === 1 ? "" : "s"} and reused ${result.reusedFileCount} cached file${result.reusedFileCount === 1 ? "" : "s"}.`, 8e3);
       await this.refreshViews();
     } catch (error3) {
-      new import_obsidian38.Notice(`EH Form discovery stopped: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      new import_obsidian39.Notice(`EH Form discovery stopped: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
     }
   }
   async syncTodayPlanningFromDailyForm() {
@@ -71247,7 +71635,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     } catch (error3) {
       const message = error3 instanceof Error ? error3.message : String(error3);
       if (message !== this.lastTodayPlanningSyncError) {
-        new import_obsidian38.Notice(`Today's Daily Form could not be projected: ${message}`, 12e3);
+        new import_obsidian39.Notice(`Today's Daily Form could not be projected: ${message}`, 12e3);
         this.lastTodayPlanningSyncError = message;
       }
     } finally {
@@ -71255,7 +71643,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     }
   }
   async performTodayPlanningSync() {
-    const today = (0, import_obsidian38.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
     const discovery = await this.discoverForms();
     const matches33 = discovery.forms.filter((form) => form.kind === "daily" && form.date === today);
     if (matches33.length > 1) {
@@ -71265,7 +71653,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
     if (matches33.length === 1) {
       const discovered = matches33[0];
       const file = this.app.vault.getAbstractFileByPath(discovered.filePath);
-      if (!(file instanceof import_obsidian38.TFile)) throw new Error(`Daily Form was not found: ${discovered.filePath}`);
+      if (!(file instanceof import_obsidian39.TFile)) throw new Error(`Daily Form was not found: ${discovered.filePath}`);
       const sourceText = await this.app.vault.read(file);
       const dailyForms = formsInText(file, sourceText, ["daily"]);
       if (dailyForms.length !== 1 || dailyForms[0].date !== today) {
@@ -71309,7 +71697,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
       await this.saveSettings();
       return true;
     } catch (error3) {
-      new import_obsidian38.Notice(
+      new import_obsidian39.Notice(
         `The form import succeeded, but its EH form status could not be updated: ${error3 instanceof Error ? error3.message : String(error3)}`,
         12e3
       );
@@ -71330,7 +71718,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
       await this.saveSettings();
       return "removed";
     } catch (error3) {
-      new import_obsidian38.Notice(
+      new import_obsidian39.Notice(
         `The form was imported successfully, but its source block was retained: ${error3 instanceof Error ? error3.message : String(error3)}`,
         12e3
       );
@@ -71339,7 +71727,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   }
   async activeForm(kind) {
     const file = this.app.workspace.getActiveFile();
-    if (!(file instanceof import_obsidian38.TFile)) throw new Error("Open a Markdown note that contains the form you want to import.");
+    if (!(file instanceof import_obsidian39.TFile)) throw new Error("Open a Markdown note that contains the form you want to import.");
     const sourceText = await this.app.vault.read(file);
     const matches33 = formsInText(file, sourceText, [kind]);
     if (matches33.length === 0) throw new Error(`The active note contains no EH ${kind === "daily" ? "Daily" : kind === "weekly" ? "Weekly" : "Budget"} Form.`);
@@ -71349,7 +71737,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   async importActiveForm(kind) {
     try {
       const { file, sourceText, form } = await this.activeForm(kind);
-      const today = (0, import_obsidian38.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
       const noteDate = form.date;
       const request = dailyRequest(this.settings, {
         noteDate,
@@ -71381,6 +71769,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
         explanation: future ? "Review the form below. It cannot become a canonical Daily receipt until its date has ended." : `Review the complete assessment below. Confirmation writes a durable canonical Daily receipt with a backup.${this.settings.removeFormAfterDailyImport ? " The exact imported Daily Form will then be removed from this note." : ""}`,
         confirmLabel: "Import daily assessment",
         inspection,
+        partialInspection: inspection.ready ? null : await this.database.reviewDaily(request).catch(() => null),
         commitmentRecords,
         entryActions: inspection.imported ? void 0 : makeDailyEntryActions(this, noteDate, file.path, () => this.importActiveForm("daily"), sourceText),
         dayColumnWidth: this.settings.dayColumnWidth,
@@ -71398,17 +71787,17 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
               preferredTarget,
               onStaged: async () => this.importActiveForm("daily")
             });
-          }).catch((error3) => new import_obsidian38.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4));
+          }).catch((error3) => new import_obsidian39.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4));
         }
       });
       if (!confirmed) return;
       const result = await this.logger.importHistoricalDaily({ ...request, expectedDatabaseChecksum: inspection.databaseChecksum });
       await this.markImportedEhFormFileIfComplete(file);
       const cleanup = await this.removeImportedFormAfterImport(file, "daily", sourceText);
-      new import_obsidian38.Notice(`${result.replaced ? "Day replaced successfully." : "Imported successfully."}${cleanup === "removed" ? " Source form removed." : ""}`, 8e3);
+      new import_obsidian39.Notice(`${result.replaced ? "Day replaced successfully." : "Imported successfully."}${cleanup === "removed" ? " Source form removed." : ""}`, 8e3);
       await this.refreshViews();
     } catch (error3) {
-      new import_obsidian38.Notice(`EH Form import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      new import_obsidian39.Notice(`EH Form import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
     }
   }
   async activateView() {
@@ -71459,7 +71848,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
   openDashboard(type, newTab = false) {
     const navigation = this.dashboardNavigation.then(async () => {
       await navigateToDashboard(this.app.workspace, type, newTab);
-      if (import_obsidian38.Platform.isMobile) this.app.workspace.rightSplit.collapse();
+      if (import_obsidian39.Platform.isMobile) this.app.workspace.rightSplit.collapse();
     });
     this.dashboardNavigation = navigation.catch(() => {
     });
@@ -71487,7 +71876,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
       const leaf = await this.ensureDashboardSidebar();
       if (leaf) await this.app.workspace.revealLeaf(leaf);
     } catch (error3) {
-      new import_obsidian38.Notice(`Could not open EH sidebar: ${String(error3)}`);
+      new import_obsidian39.Notice(`Could not open EH sidebar: ${String(error3)}`);
     }
   }
   async refreshViews() {
@@ -71504,7 +71893,7 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
    * legacy planning synchronization or the persistent writer on a check. */
   async refreshDraftViews(change) {
     try {
-      const today = (0, import_obsidian38.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
       const records = await loadCommitmentPortfolio(this.app, this, change.date, change.date, today, false, change.commitmentId, change);
       const types = [DASHBOARD_SIDEBAR_VIEW_TYPE, COMMITMENTS_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
       for (const leaf of types.flatMap((type) => this.app.workspace.getLeavesOfType(type))) {
@@ -71519,14 +71908,14 @@ var ExaminedHumanPlugin = class extends import_obsidian38.Plugin {
         this.dailyLogModal.draftSourceChanged(change.sourcePath);
       }
     } catch (error3) {
-      new import_obsidian38.Notice("Confirmation was staged, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
+      new import_obsidian39.Notice("Confirmation was staged, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
     }
   }
   async performAuthoritativeRefresh() {
     var _a, _b;
     if (this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE).length > 0) {
       await this.syncTodayPlanningFromDailyForm();
-    } else await this.discoverForms().catch((error3) => new import_obsidian38.Notice("EH Form discovery: " + String(error3)));
+    } else await this.discoverForms().catch((error3) => new import_obsidian39.Notice("EH Form discovery: " + String(error3)));
     this.database = new ExaminedHumanDatabase(this.app);
     this.analytics.invalidate();
     await ((_a = this.sourceMonitor) == null ? void 0 : _a.acknowledge());

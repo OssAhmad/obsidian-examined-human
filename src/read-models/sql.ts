@@ -7,12 +7,17 @@ export function queryRows(
   sql: string,
   params: SqlValue[] = [],
 ): Record<string, SqlValue>[] {
+  return [...iterateQueryRows(db, sql, params)];
+}
+
+/** Stream large aggregates without first allocating an array of every row. */
+export function* iterateQueryRows(
+  db: Database, sql: string, params: SqlValue[] = [],
+): Generator<Record<string, SqlValue>> {
   const statement = db.prepare(sql);
   try {
     statement.bind(params);
-    const result: Record<string, SqlValue>[] = [];
-    while (statement.step()) result.push(statement.getAsObject());
-    return result;
+    while (statement.step()) yield statement.getAsObject();
   } finally {
     statement.free();
   }

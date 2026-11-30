@@ -1,6 +1,6 @@
 # Releasing
 
-Before starting, read `docs/ARCHITECTURE.md`, confirm the working tree contains no database or `data.json`, and validate a representative database without printing private content.
+Before starting, read `docs/ARCHITECTURE.md` and [community review](COMMUNITY-REVIEW.md), confirm the working tree contains no database or `data.json`, and validate a representative database without printing private content.
 
 1. Update the same semantic version (`x.y.z`) in `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`.
 2. Add release notes to `CHANGELOG.md`.
@@ -8,9 +8,9 @@ Before starting, read `docs/ARCHITECTURE.md`, confirm the working tree contains 
 4. Run `npm run release:check`.
 5. Install `main.js`, `manifest.json`, and `styles.css` into a development vault and smoke-test settings, connection, scrolling, zoom, overlaps, details, colors, and warnings.
 6. Commit and push the reviewed changes to the default branch.
-7. Create a GitHub Release whose tag exactly matches `manifest.json` (no `v` prefix).
-8. Attach `main.js`, `manifest.json`, and `styles.css` to the release. Never attach `data.json` or a database.
+7. Create and push a GitHub Release tag whose name exactly matches `manifest.json` (no `v` prefix). Pushing a matching tag (or running `.github/workflows/release-artifacts.yml` manually) runs the pinned CI build, attests build provenance for `main.js`, `manifest.json`, and `styles.css`, and uploads the exact verified artifact set.
+8. Attach the attested `main.js`, `manifest.json`, and `styles.css` from the matching CI run to the GitHub Release (never build separately on a dirty working tree, and never attach `data.json` or a database). Verify provenance with `gh attestation verify` if desired.
 
 For the owner's test vault, deploy only `main.js`, `manifest.json`, and `styles.css` from this checkout to `C:\Users\Azimi\ossaFiles\vaults\ossaWaxVault\.obsidian\plugins\examined-human`. Verify artifact hashes after copying and verify that the existing plugin `data.json` is unchanged. Python is a maintenance-tool dependency only; the plugin runtime has no Python dependency.
 
-For the initial Community directory submission, sign in at `community.obsidian.md`, link GitHub, choose **Plugins → New plugin**, and submit this repository URL. Later updates are distributed from GitHub Releases automatically.
+Examined Human already has a Community directory listing. New versions are distributed from matching GitHub Releases. Review the current official submission requirements and developer policies before publishing; a local build or release check is not a directory review or approval.

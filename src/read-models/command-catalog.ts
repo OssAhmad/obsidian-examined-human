@@ -2,6 +2,7 @@ import type { Database } from 'sql.js';
 import { queryRows, validateSchemaContract } from './sql.ts';
 import { nullableNumber, nullableText } from './values.ts';
 import { hasMedicalSchema, queryHealthCatalog, type HealthCatalogEntry, type HealthCatalogKind } from './medical.ts';
+import { definitions, hasCommitmentSchema, type CommitmentDefinition } from '../commitments/definitions.ts';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 
 export interface FoodLibraryRecord {
@@ -30,6 +31,8 @@ export interface CommandCatalog {
   engagementTypes: string[];
   engagementStatuses: string[];
   sessionTypes?: string[];
+  commitmentDefinitions?: CommitmentDefinition[];
+  hierarchyAvailable?: boolean;
 }
 
 export interface CommandEngagementRecord {
@@ -148,6 +151,8 @@ export function queryCommandCatalog(db: Database): CommandCatalog {
   const healthAvailable = hasMedicalSchema(db);
   const healthEntries = (kind: HealthCatalogKind): HealthCatalogEntry[] => healthAvailable ? queryHealthCatalog(db, kind) : [];
   return {
+    commitmentDefinitions: hasCommitmentSchema(db) ? definitions(db) : undefined,
+    hierarchyAvailable: hasEngagementHierarchy(db),
     health: {
       available: healthAvailable,
       entries: {

@@ -2,6 +2,7 @@ import { moment, Platform } from 'obsidian';
 import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { startOfWeek } from '../commitments/schedule.ts';
 import { loadDailyReport, loadWeeklyReport } from './assessment-loaders.ts';
+import { disposeHeatmaps } from '../heatmap/render.ts';
 import { renderDailyAssessmentReport } from '../daily/DailyAssessmentReport.ts';
 import { formatWeekRange, renderWeeklyAssessment } from './WeeklyAssessmentReport.ts';
 import { buildWeeklyNoteList } from './weekly-note-index.ts';
@@ -167,6 +168,7 @@ export class InlineAssessment extends InlineReading {
         this.title.setText('Engagement report');
         const host = this.content.createDiv({ cls: 'examined-human-engagement-report' });
         renderEngagementReport(app, host, report, selected, today, this.plugin);
+        return () => disposeHeatmaps(host);
       };
     });
   }

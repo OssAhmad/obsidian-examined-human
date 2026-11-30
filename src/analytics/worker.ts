@@ -13,7 +13,7 @@ worker.onmessage = event => {
   void (async () => {
     try {
       if (request.kind === 'initialize') {
-        const SQL = await initSqlJs({ wasmBinary: request.wasm });
+        const SQL = await initSqlJs({ wasmBinary: request.wasm, locateFile: () => '' });
         db?.close();
         db = new SQL.Database(new Uint8Array(request.bytes));
         db.run('PRAGMA query_only = ON');

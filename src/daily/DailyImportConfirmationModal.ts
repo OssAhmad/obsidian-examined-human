@@ -1,6 +1,6 @@
 import { App, Modal } from 'obsidian';
 import type { DailyInspection } from '../logger/daily-note.ts';
-import { renderDailyAssessmentReport, reportFromInspection } from './DailyAssessmentReport.ts';
+import { renderDailyAssessmentReport, reportFromInspection, reportWithDailyDiagnostics } from './DailyAssessmentReport.ts';
 import type { UnresolvedReference } from '../commands/unresolved-references.ts';
 import { renderDailyReplacementWarning } from './DailyReplacementWarning.ts';
 import type { DailyEntryActions } from './daily-entry-ui.ts';
@@ -11,6 +11,7 @@ export interface DailyImportConfirmationOptions {
   explanation: string;
   confirmLabel: string;
   inspection: DailyInspection;
+  partialInspection?: DailyInspection | null;
   dayColumnWidth?: number;
   sessionColors: Record<string, string>;
   initialScrollHour: number;
@@ -45,7 +46,9 @@ class DailyImportConfirmationModal extends Modal {
     this.contentEl.createEl('p', { text: this.options.explanation });
     const replacement = this.options.inspection.replacement;
     if (replacement) renderDailyReplacementWarning(this.contentEl, replacement);
-    const report = reportFromInspection(this.options.inspection);
+    const strict = this.options.inspection;
+    const partial = !strict.ready && this.options.partialInspection;
+    const report = reportWithDailyDiagnostics(reportFromInspection(partial || strict), strict, Boolean(partial));
     report.commitmentRecords=this.options.commitmentRecords;
     const edit=this.options.entryActions;
     const rendered = renderDailyAssessmentReport(this.app, this.contentEl, report, {

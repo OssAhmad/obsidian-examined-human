@@ -6,6 +6,18 @@ import { readFileSync } from "fs";
 
 const prod = process.argv[2] === "production";
 
+// Normalize line endings for embedded SQL assets so Windows and Linux
+// checkouts produce identical main.js release artifacts.
+const normalizeSqlLineEndings = {
+  name: "eh-normalize-sql",
+  setup(build) {
+    build.onLoad({ filter: /\.sql$/ }, (args) => ({
+      contents: readFileSync(args.path, "utf8").replaceAll("\r\n", "\n"),
+      loader: "text",
+    }));
+  },
+};
+
 // Bundle the isolated browser worker into main.js. The plugin deployment
 // remains limited to main.js, manifest.json and styles.css.
 const analyticsWorker = {
@@ -27,7 +39,7 @@ const analyticsWorker = {
 const context = await esbuild.context({
   entryPoints: [fileURLToPath(new URL("src/main.ts", import.meta.url))],
   bundle: true,
-  plugins: [analyticsWorker],
+  plugins: [normalizeSqlLineEndings, analyticsWorker],
   external: [
     "obsidian",
     "electron",
@@ -50,7 +62,9 @@ const context = await esbuild.context({
   logLevel: "info",
   sourcemap: prod ? false : "inline",
   treeShaking: true,
-  banner: { js: `/*! Bundled third-party notices\n${readFileSync(new URL('./THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8').replaceAll('*/', '* /')}\n*/` },
+  banner: {
+    js: `/*! Bundled third-party notices\n${readFileSync(new URL("./THIRD_PARTY_NOTICES.md", import.meta.url), "utf8").replaceAll("\r\n", "\n").replaceAll("*/", "* /")}\n*/`,
+  },
   loader: {
     ".wasm": "binary",
     ".sql": "text",

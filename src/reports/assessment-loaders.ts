@@ -1,5 +1,5 @@
 import { TFile, type App } from 'obsidian';
-import { reportFromAssessment, reportFromInspection } from '../daily/DailyAssessmentReport.ts';
+import { reportFromAssessment, reportFromInspection, reportWithDailyDiagnostics } from '../daily/DailyAssessmentReport.ts';
 import type { FormWorkflowServices } from '../plugin-services.ts';
 import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
 import type { WeeklyNoteListItem } from './weekly-note-index.ts';
@@ -23,18 +23,21 @@ export async function loadDailyReport(app: App, plugin: FormWorkflowServices, da
         noteDate: date, todayDate: today,
         fileName: file.name, filePath: file.path, sourceText: await app.vault.read(file),
       });
-      const inspection = await plugin.logger.inspectDaily(request).catch(() => null);
+      let failure: string | undefined;
+      const inspection = await plugin.logger.inspectDaily(request).catch((error: unknown) => {
+        failure = 'Validation could not complete: ' + String(error);
+        return null;
+      });
       displayedSource=request.sourceText;
-      const preview = inspection?.ready ? inspection : await plugin.database.reviewDaily(request);
+      const preview = inspection?.ready ? inspection : await plugin.database.reviewDaily(request).catch(() => null);
       if (preview) {
         parsedPreview=true;
         report = reportFromInspection(preview);
-        report.errors = [];
         if (!inspection?.ready) {
-          report.warnings = ['Partial review of an unimported Daily Form. Open Daily Assessment for import errors.'];
           for (const event of report.events) event.pendingReview = true;
         }
-      } else report.warnings = ['No pending rows could be reviewed. Open Daily Assessment for import errors.'];
+      }
+      report = reportWithDailyDiagnostics(report, inspection, Boolean(preview && !inspection?.ready), failure);
     }
   }
   try{report.commitmentRecords=await loadCommitmentPortfolio(app,plugin,date,date,today);}catch{/* Older schemas and optional commitment data must not break a daily report. */}

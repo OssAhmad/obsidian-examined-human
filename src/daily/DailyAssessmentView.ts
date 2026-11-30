@@ -19,6 +19,7 @@ import {
   renderDailyAssessmentReport,
   reportFromAssessment,
   reportFromInspection,
+  reportWithDailyDiagnostics,
 } from './DailyAssessmentReport.ts';
 
 export const EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE = 'examined-human-daily-assessment';
@@ -33,6 +34,7 @@ export class DailyAssessmentView extends ReadingView {
   private assessment: DailyAssessmentQueryResult | null = null;
   private inspection: DailyInspection | null = null;
   private pendingReview: DailyInspection | null = null;
+  private validationFailure: string | undefined;
   private loggerOutput: string | null = null;
   private renderGeneration = 0;
   private actionButton: HTMLButtonElement | null = null;
@@ -124,6 +126,7 @@ export class DailyAssessmentView extends ReadingView {
       this.inspection = null;
       this.displayedSource = undefined;
       this.pendingReview = null;
+      this.validationFailure = undefined;
       if (this.selectedItem && this.selectedItem.status !== 'imported') {
         const noteFile = this.app.vault.getAbstractFileByPath(this.selectedItem.filePath);
         if (noteFile instanceof TFile) {
@@ -140,9 +143,9 @@ export class DailyAssessmentView extends ReadingView {
           try {
             this.inspection = await this.plugin.logger.inspectDaily(request);
           } catch (error) {
-            this.loggerOutput = error instanceof Error ? error.message : String(error);
+            this.validationFailure = error instanceof Error ? error.message : String(error);
           }
-          if (!this.inspection?.ready) this.pendingReview = await this.plugin.database.reviewDaily(request);
+          if (!this.inspection?.ready) this.pendingReview = await this.plugin.database.reviewDaily(request).catch(() => null);
         }
       }
       try{this.commitments=this.selectedDate?await loadCommitmentPortfolio(this.app,this.plugin,this.selectedDate,this.selectedDate,today):[];}
@@ -169,15 +172,14 @@ export class DailyAssessmentView extends ReadingView {
     const main = body.createEl('main', { cls: 'examined-human-daily-main' });
     if (!this.readOnly) this.renderValidation(main);
     const preview = this.inspection?.ready ? this.inspection : this.pendingReview;
-    const report = preview
+    let report = preview
       ? reportFromInspection(preview)
       : reportFromAssessment(this.selectedItem.date, this.assessment);
+    if (this.inspection || this.validationFailure || this.pendingReview) report = reportWithDailyDiagnostics(report, this.inspection, Boolean(this.pendingReview), this.validationFailure);
     report.commitmentRecords=this.commitments;
     const edit=report.imported?undefined:makeDailyEntryActions(this.plugin,this.selectedItem.date,this.selectedItem.filePath||undefined,undefined,this.displayedSource);
     if(edit&&!this.selectedItem.filePath)main.createEl('button',{text:'Create Daily Form'}).addEventListener('click',edit.create);
     if (preview) {
-      report.errors = [];
-      report.warnings = [];
       if (preview === this.pendingReview) {
         for (const event of report.events) event.pendingReview = true;
       }
@@ -292,12 +294,6 @@ export class DailyAssessmentView extends ReadingView {
       badge.setText(this.inspection.ready ? item.date>=moment().format('YYYY-MM-DD')?'Valid draft · assessment only':'Ready for confirmation' : 'Needs attention');
       this.renderCompleteness(section, this.inspection);
       this.renderUnresolvedReferences(section);
-      if (this.inspection.warnings.length > 0) {
-        this.renderMessageList(section, 'Warnings', this.inspection.warnings, 'is-warning');
-      }
-      if (this.inspection.errors.length > 0) {
-        this.renderCopyableOutput(section, 'Validation errors', this.inspection.errors.join('\n\n'));
-      }
     }
     if (this.loggerOutput) this.renderCopyableOutput(section, 'Logger output', this.loggerOutput);
   }
@@ -381,19 +377,15 @@ export class DailyAssessmentView extends ReadingView {
     if (missing.length > 0) metricState.createDiv({ text: missing.join(', ') });
   }
 
-  private renderMessageList(container: HTMLElement, label: string, messages: string[], className: string): void {
-    const callout = container.createDiv({ cls: `examined-human-daily-validation-callout ${className}` });
-    callout.createEl('strong', { text: label });
-    const list = callout.createEl('ul');
-    for (const message of messages) list.createEl('li', { text: message });
-  }
 
   private renderCopyableOutput(container: HTMLElement, label: string, output: string): void {
     const block = container.createDiv({ cls: 'examined-human-daily-output-block' });
     const header = block.createDiv({ cls: 'examined-human-daily-output-header' });
     header.createEl('strong', { text: label });
     header.createEl('button', { text: 'Copy', cls: 'examined-human-toolbar-button' }).addEventListener('click', () => {
-      void navigator.clipboard.writeText(output).then(() => new Notice('Copied logger output.'));
+      void navigator.clipboard.writeText(output)
+        .then(() => new Notice('Copied logger output.'))
+        .catch(() => new Notice('Could not copy logger output.'));
     });
     const textarea = block.createEl('textarea', { cls: 'examined-human-daily-output', attr: { readonly: 'true', rows: '7' } });
     textarea.value = output;
@@ -424,8 +416,12 @@ export class DailyAssessmentView extends ReadingView {
       });
       const inspection = await this.plugin.logger.inspectDaily(request);
       this.inspection = inspection;
+      this.displayedSource = sourceText;
+      this.validationFailure = undefined;
+      this.pendingReview = null;
       if (!inspection.ready) {
-        this.loggerOutput = inspection.errors.join('\n\n');
+        if (!inspection.imported) this.pendingReview = await this.plugin.database.reviewDaily(request).catch(() => null);
+        this.loggerOutput = null;
         this.renderDashboard();
         new Notice('Failed. Look at the errors in the assessment.', 10000);
         return;

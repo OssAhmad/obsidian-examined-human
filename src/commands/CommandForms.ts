@@ -1,4 +1,5 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
+import { formatNamedCommand } from '../forms/command-fields.ts';
 import { stageAdminCommands } from './command-staging.ts';
 import type { DailyNoteListItem } from '../daily/daily-note-index.ts';
 import type {
@@ -397,6 +398,10 @@ class EntityEditorModal extends Modal {
   private address = '';
   private notes = '';
   private aliases = '';
+  private parent = '';
+  private color = '';
+  private emoji = '';
+  private linkedNote = '';
 
   constructor(app: App, private options: EntityEditorOptions) {
     super(app);
@@ -409,6 +414,8 @@ class EntityEditorModal extends Modal {
         this.type = engagement.type; this.status = engagement.status;
         this.startDate = engagement.startDate ?? ''; this.targetDate = engagement.targetDate ?? '';
         this.completionDate = engagement.completionDate ?? ''; this.notes = engagement.notes ?? '';
+        this.parent = options.catalog.engagements.find(item => item.id === engagement.parentId)?.name ?? '';
+        this.color = engagement.color ?? ''; this.emoji = engagement.emoji ?? ''; this.linkedNote = engagement.linkedNotePath ?? '';
       } else if (options.kind === 'exercise') {
         this.category = (entity as CommandExerciseRecord).category ?? '';
       } else {
@@ -427,7 +434,7 @@ class EntityEditorModal extends Modal {
     this.contentEl.createEl('h2', { text: this.options.entity ? `Edit ${label}` : `Create ${label}` });
     new Setting(this.contentEl).setName(`Canonical ${label} name`)
       .addText((text) => text.setValue(this.name).onChange((value) => { this.name = value; }));
-    if (this.options.kind === 'engagement') this.renderEngagement();
+    if (this.options.kind === 'engagement') { this.renderEngagement(); this.renderEngagementMetadata(); }
     if (this.options.kind === 'exercise') this.renderExercise();
     if (this.options.kind === 'account') this.renderAccount();
     new Setting(this.contentEl).setName('Aliases (optional)')
@@ -461,6 +468,18 @@ class EntityEditorModal extends Modal {
       .addTextArea((text) => text.setValue(this.notes).onChange((value) => { this.notes = value; }));
   }
 
+  private renderEngagementMetadata(): void {
+    if (!this.options.catalog.hierarchyAvailable) return;
+    new Setting(this.contentEl).setName('Parent engagement').addDropdown(dropdown => {
+      dropdown.addOption('', 'No parent');
+      for (const item of this.options.catalog.engagements) if (item.id !== this.options.entity?.id) dropdown.addOption(item.name, item.name);
+      dropdown.setValue(this.parent).onChange(value => { this.parent = value; });
+    });
+    new Setting(this.contentEl).setName('Color').setDesc('Optional #RRGGBB; blank uses the default.').addText(text => text.setValue(this.color).onChange(value => { this.color = value; }));
+    new Setting(this.contentEl).setName('Emoji').addText(text => text.setValue(this.emoji).onChange(value => { this.emoji = value; }));
+    new Setting(this.contentEl).setName('Linked note').setDesc('Optional vault-relative Markdown path.').addText(text => text.setValue(this.linkedNote).onChange(value => { this.linkedNote = value; }));
+  }
+
   private renderExercise(): void {
     new Setting(this.contentEl).setName('Category (optional)')
       .addText((text) => text.setValue(this.category).onChange((value) => { this.category = value; }));
@@ -486,12 +505,29 @@ class EntityEditorModal extends Modal {
     const aliases = this.aliasList();
     const priorName = this.options.entity?.name ?? name;
     if (this.options.kind === 'engagement') {
-      if (!this.options.entity) {
-        const commands = [`ENGAGEMENT_CREATE | ${name} | ${commandValue(this.type, 'Engagement type')} | ${commandValue(this.status, 'Status')} | ${commandValue(this.notes, 'Notes', true)}`];
-        if (aliases) commands.push(`ENGAGEMENT_ALIAS_ADD | ${name} | ${aliases}`);
-        return commands;
+      const existing = this.options.entity as CommandEngagementRecord | undefined;
+      const fields = new Map<string, string | null>();
+      const add = (key: string, next: string, before: string | null | undefined) => {
+        if (next !== (before ?? '')) fields.set(key, next || null);
+      };
+      if (existing) add('name', name, existing.name);
+      add('type', commandValue(this.type, 'Engagement type'), existing?.type);
+      add('status', commandValue(this.status, 'Status'), existing?.status);
+      add('start_date', this.startDate, existing?.startDate);
+      add('target_date', this.targetDate, existing?.targetDate);
+      add('completion_date', this.completionDate, existing?.completionDate);
+      add('notes', this.notes, existing?.notes);
+      if (this.options.catalog.hierarchyAvailable) {
+        add('parent', this.parent, this.options.catalog.engagements.find(item => item.id === existing?.parentId)?.name);
+        add('color', this.color, existing?.color);
+        add('emoji', this.emoji, existing?.emoji);
+        add('linked_note_path', this.linkedNote, existing?.linkedNotePath);
       }
-      return [`ENGAGEMENT_UPDATE | ${priorName} | ${name} | ${commandValue(this.type, 'Engagement type')} | ${commandValue(this.status, 'Status')} | ${commandValue(this.startDate, 'Start date', true)} | ${commandValue(this.targetDate, 'Target date', true)} | ${commandValue(this.completionDate, 'Completion date', true)} | ${commandValue(this.notes, 'Notes', true)} | ${aliases}`];
+      const priorAliases = existing?.aliases ?? [];
+      const allAliases = [...new Set([...priorAliases, ...this.aliases.split(',').map(alias => alias.trim()).filter(Boolean)])];
+      if (allAliases.length > priorAliases.length) fields.set('aliases', '[' + allAliases.join(', ') + ']');
+      if (!fields.size) throw new Error('No engagement changes to stage.');
+      return [formatNamedCommand(existing ? 'ENGAGEMENT_UPDATE' : 'ENGAGEMENT_CREATE', priorName, fields)];
     }
     if (this.options.kind === 'exercise') {
       if (!this.options.entity) {

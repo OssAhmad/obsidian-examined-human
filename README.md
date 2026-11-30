@@ -1,5 +1,7 @@
 # Examined Human
 
+*For my dear RayRay.*
+
 Examined Human is a local-first Obsidian plugin for planning, recording, and reviewing a life through one connected body of information.
 
 You write ordinary Markdown forms. Examined Human validates them, asks for confirmation before importing them, and turns the resulting history into a calendar and a set of dashboards for time, commitments, money, food, exercise, milestones, and health records.
@@ -8,7 +10,9 @@ The connecting idea is an **engagement**: anything you meaningfully engage with,
 
 Examined Human runs on desktop and mobile. Your notes and database remain in your vault. It does not require an account, server, Python installation, or cloud service.
 
-> Current release: **0.9.6**
+**Access and privacy.** EH discovers opted-in Markdown forms using Obsidian’s vault file index and reads eligible forms; the optional Journal-folder mode searches that folder. It writes only within the vault through the guarded workflows described below. Copy buttons write their displayed diagnostics or configuration to the system clipboard only when clicked. SQLite runs via bundled SQL.js WebAssembly (with in-memory linear memory); the binary is supplied locally, including to the isolated analytical worker. EH does not intentionally send vault data over the network or depend on a remote API.
+
+> Manifest version: **0.9.8**
 > Requires Obsidian **1.8.7 or newer**
 
 This README is the user manual and feature reference. The current working build includes features under review; see [CHANGELOG.md](CHANGELOG.md) for changes awaiting release. A version number alone does not identify which review features are installed.
@@ -22,6 +26,7 @@ This README is the user manual and feature reference. The current working build 
 - [Switch dashboards and understand what they show](#dashboard-guide)
 - [Keep or remove imported forms](#what-to-do-with-forms-after-importing)
 - [Troubleshoot setup and health features](#troubleshooting-the-first-setup)
+- [Ready-to-use report examples](docs/EXAMPLE-REPORTS.md) and [analytics reference](docs/ANALYTICS.md)
 - [Developer documentation](DEVELOPMENT.md)
 
 ## What you can do with it
@@ -157,7 +162,7 @@ The current Daily templates intentionally omit `sleep_hours`, `calories`, `prote
 
 An empty database knows the allowed general types, but it does not know the names from your life. Before logging sessions, create at least one engagement. Add the other kinds of records only when you intend to use their sections:
 
-- an **engagement** is required for sessions, commitments, milestones, transactions, and commitments;
+- an **engagement** is required for sessions, commitments, milestones, and transactions;
 - an **account** is required for transactions;
 - a **food** is required for meal rows;
 - an **exercise** is required for structured Exercise Details;
@@ -493,6 +498,8 @@ When a form refers to an unknown engagement, food, exercise, or account, Daily A
 
 For an unimported date, use **Create Daily Form** when none exists, or the **+** buttons to stage sessions, food, transactions, exercises, medication and symptoms. Click or drag an empty part of the timeline to prefill the session interval. Select existing rows to edit or delete their exact source lines. Catalog suggestions include canonical names and aliases; an unknown name remains a draft and blocks strict import until resolved. Manual commitment confirmations are staged under the Daily Form's Commitments section. If the note changes after the report or dialog opens, refresh instead of overwriting it. Imported dates are read-only here; a full confirmed reimport is required to correct canonical facts. Embedded reports remain read-only.
 
+The shared **Validation errors** card lists every strict parser/import diagnostic in numbered order, with a copy button. It appears in the Daily Assessment dashboard, the Calendar Daily Log, active-file assessment confirmation and inline Daily reports. Valid draft rows can still be reviewed; a partial preview never authorizes import.
+
 Use it to answer: **Is this day ready to import, and what exactly happened that day?**
 
 ### Historical Weekly Assessment
@@ -511,6 +518,8 @@ COMMITMENT_CREATE | Math weekly | 2026-11-28.. | recursive(Mathematics) | weekly
 COMMITMENT_CREATE | Read | 2026-11-28.. | Reading | daily | manual @ 1900-2200
 COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | manual
 ```
+
+In **Command Center → Engagements**, use the existing editor to stage a parent, optional linked Markdown note path, color or emoji alongside ordinary engagement attributes. In **Command Center → Commitments**, search for an existing commitment, expand its definition, and stage an update, discontinuation or succession; the Create button stages a new definition. Enter only changed fields for updates (use `null` to clear an optional attribute). These actions preview and confirm Markdown Admin Events; nothing is canonical until a valid full Daily import. Active semantic commitments must be superseded rather than rewritten.
 
 Named updates preserve omitted fields; `null` clears an optional value, and JSON-style quotes protect delimiters in text values. The old positional catalog commands remain supported. Commitments support `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), `yearly` (whole calendar year), and `yearly on MM-DD` (annual anniversary), inclusive date bounds and a blank end for indefinite recurrence. Weekly schedules capture the default first day of week (Monday unless changed in Settings); append `week_start=Sat` to override it. One-off commitments replace separate appointments; optional `planned_start=09:00 | planned_end=10:00` identifies a planned time, not logged activity.
 

@@ -15,6 +15,8 @@ const wasm = await readFile(require.resolve('sql.js/dist/sql-wasm.wasm'));
 const workerCode = (await build({ entryPoints: ['src/analytics/worker.ts'], bundle:true, write:false, platform:'browser', format:'iife', target:'es2018' })).outputFiles[0].text;
 const worker = new Worker(
   'const { parentPort } = require("node:worker_threads");\n' +
+  'globalThis.fetch = () => { throw new Error("Unexpected network fetch inside analytical worker."); };\n' +
+  'globalThis.XMLHttpRequest = function () { throw new Error("Unexpected XMLHttpRequest inside analytical worker."); };\n' +
   'globalThis.self = { postMessage: m => parentPort.postMessage(m), location: { href: "blob:local-test" } };\n' +
   'globalThis.importScripts = () => {};\n' + workerCode +
   '\nparentPort.on("message", data => self.onmessage({ data }));',

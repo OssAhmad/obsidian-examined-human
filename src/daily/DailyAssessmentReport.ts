@@ -34,6 +34,8 @@ export interface DailyAssessmentReport {
   date: string;
   imported: boolean;
   ready: boolean;
+  partial?: boolean;
+  validationChecked?: boolean;
   errors: string[];
   warnings: string[];
   completeness: DashboardCompleteness | null;
@@ -149,6 +151,7 @@ export function reportFromInspection(inspection: DailyInspection): DailyAssessme
     date: inspection.date,
     imported: inspection.imported,
     ready: inspection.ready,
+    validationChecked: true,
     errors: [...inspection.errors],
     warnings: [...inspection.warnings],
     completeness: inspection.completeness,
@@ -171,6 +174,20 @@ export function reportFromInspection(inspection: DailyInspection): DailyAssessme
     transactions: previewTransactions(inspection.preview.transactions),
     exercises: previewExercises(inspection.preview.exercises),
     commitmentResults: inspection.commitmentResults,
+  };
+}
+
+/** Keep strict validation separate from the forgiving display-only preview. */
+export function reportWithDailyDiagnostics(
+  report: DailyAssessmentReport, strict: DailyInspection | null, partial: boolean, failure?: string,
+): DailyAssessmentReport {
+  return {
+    ...report,
+    ready: strict?.ready === true && !failure,
+    partial,
+    validationChecked: true,
+    errors: [...(strict?.errors ?? report.errors), ...(failure ? [failure] : [])],
+    warnings: [...new Set([...(strict?.warnings ?? []), ...report.warnings])],
   };
 }
 
@@ -235,14 +252,14 @@ function renderBlockers(
 ): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-validation' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
-  heading.createEl('h3', { text: 'Assessment needs attention' });
+  heading.createEl('h3', { text: 'Validation errors' });
   heading.createSpan({ cls: 'examined-human-daily-status-badge is-blocked', text: 'Import blocked' });
   section.createDiv({
     cls: 'examined-human-daily-validation-note',
-    text: 'The report is hidden until its hard errors are resolved. No database write has occurred.',
+    text: report.partial ? 'Partial review of an unimported Daily Form: only valid rows are shown. Import remains blocked. No database write has occurred.' : 'Resolve all errors before importing. No database write has occurred.',
   });
   const references = unresolvedReferencesFromErrors(report.errors);
-  if (references.length > 0) {
+  if (references.length > 0 && options.onResolveReference) {
     const panel = section.createDiv({ cls: 'examined-human-unresolved-references' });
     panel.createEl('h4', { text: 'Resolve references' });
     for (const reference of references) {
@@ -255,10 +272,11 @@ function renderBlockers(
       }
     }
   }
-  renderMessages(section, 'Validation errors', report.errors, 'is-error');
+  const list = section.createEl('ol', { cls: 'examined-human-daily-validation-callout is-error eh-daily-error-list' });
+  for (const error of report.errors) list.createEl('li', { text: error });
   const copy = section.createEl('button', { text: 'Copy errors', cls: 'examined-human-toolbar-button' });
   copy.addEventListener('click', () => {
-    void navigator.clipboard.writeText(report.errors.join('\n\n')).then(() => new Notice('Copied validation errors.'));
+    void navigator.clipboard.writeText(report.errors.map((error, index) => (index + 1) + '. ' + error).join('\n\n')).then(() => new Notice('Copied validation errors.')).catch(() => new Notice('Could not copy validation errors.'));
   });
 }
 
@@ -531,9 +549,9 @@ export function renderDailyAssessmentReport(
   options: DailyAssessmentReportRenderOptions,
 ): boolean {
   const blockers=report.errors.length>0;
-  if (blockers) {
+  if (blockers && !report.partial) {
     renderBlockers(container, report, options);
-    if(!options.entryActions)return false;
+    return false;
   }
   renderMessages(container, 'Assessment warnings', report.warnings, 'is-warning');
   renderMetrics(container, report.metrics);
@@ -594,5 +612,11 @@ export function renderDailyAssessmentReport(
       details.createEl('button',{text:section}).addEventListener('click',()=>edit.open(section,{choose:true}));
   }
   renderNotes(fullWidth, report);
+  if (blockers) renderBlockers(fullWidth, report, options);
+  else if (report.validationChecked) {
+    const section = fullWidth.createEl('section', { cls: 'examined-human-daily-validation' });
+    section.createEl('h3', { text: 'Validation errors' });
+    section.createDiv({ cls: 'examined-human-daily-validation-note', text: 'No validation errors.' });
+  }
   return !blockers;
 }

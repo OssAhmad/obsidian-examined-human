@@ -8,6 +8,8 @@ The 0.9.9 development build is under review. Current scope is tracked in the [ro
 
 - Engagement hierarchy and native commitments with stored closing-date results, manual Markdown confirmations, provisional progress, shared heatmaps, and display-only Calendar projections.
 - Foldable, configurable sidebar, in-place Daily staging, milestone timeline and native/SQL inline analysis with optional colors.
+- Command Center engagement metadata and commitment lifecycle forms; stage named Admin Events without a direct database write.
+- Shared numbered Daily validation card and practical tested report examples.
 
 ### Changed
 
@@ -18,6 +20,9 @@ The 0.9.9 development build is under review. Current scope is tracked in the [ro
 
 ### Fixed
 
+- Mount only visible/nearby rows of the 100-year weekly heatmap; release collapsed commitment details and stream engagement activity aggregates rather than retaining all session rows. Initialize SQLite WASM once.
+
+- Close the staged Markdown read/modify race using atomic source comparison, and accept all supported commitment creation options together.
 - Preserve the Calendar duration for legacy records with a missing or nonnumeric stored duration by using their valid time interval.
 - Patch manual-check cards in place instead of refreshing entire views; keep milestone scrolling inside the milestone card and remove duplicate heatmap tooltips.
 

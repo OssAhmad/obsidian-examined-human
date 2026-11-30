@@ -510,6 +510,7 @@ export default class ExaminedHumanPlugin extends Plugin {
             : `Review the complete assessment below. Confirmation writes a durable canonical Daily receipt with a backup.${this.settings.removeFormAfterDailyImport ? ' The exact imported Daily Form will then be removed from this note.' : ''}`,
           confirmLabel: 'Import daily assessment',
           inspection,
+          partialInspection: inspection.ready ? null : await this.database.reviewDaily(request).catch(() => null),
           commitmentRecords,
           entryActions:inspection.imported?undefined:makeDailyEntryActions(this,noteDate,file.path,()=>this.importActiveForm('daily'),sourceText),
           dayColumnWidth: this.settings.dayColumnWidth,

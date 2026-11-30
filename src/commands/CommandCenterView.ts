@@ -1,5 +1,6 @@
 import { ReadingView } from '../refresh/reading-view.ts';
 import { Modal, moment, Notice, Setting, TFile, WorkspaceLeaf } from 'obsidian';
+import { renderCommitmentCommands } from './CommitmentCommandForms.ts';
 import { openEntityEditor, openFoodEditor } from './CommandForms.ts';
 import { chooseUnimportedDailyNote, stageAdminCommands } from './command-staging.ts';
 import { confirmAction } from '../ui/ActionConfirmationModal.ts';
@@ -16,7 +17,7 @@ import { HEALTH_CATALOG_LABELS, openHealthEditor } from './HealthCommandForms.ts
 import type { HealthCatalogEntry, HealthCatalogKind } from '../read-models/medical.ts';
 
 export const EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE = 'examined-human-command-center';
-type CommandCenterTab = 'foods' | 'engagements' | 'exercises' | 'accounts' | 'health' | 'valuation' | 'batch';
+type CommandCenterTab = 'foods' | 'commitments' | 'engagements' | 'exercises' | 'accounts' | 'health' | 'valuation' | 'batch';
 
 function number(value: number | null, digits = 1): string {
   return value == null ? '—' : new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
@@ -123,6 +124,7 @@ export class CommandCenterView extends ReadingView {
     const tabDefinitions: Array<[CommandCenterTab, string, number | null]> = [
       ['foods', 'Foods', this.foods.length],
       ['engagements', 'Engagements', this.catalog?.engagements.length ?? null],
+      ['commitments', 'Commitments', this.catalog?.commitmentDefinitions?.length ?? null],
       ['exercises', 'Exercises', this.catalog?.exercises.length ?? null],
       ['accounts', 'Accounts', this.catalog?.accounts.length ?? null],
       ['health', 'Health', this.catalog?.health?.available
@@ -135,6 +137,10 @@ export class CommandCenterView extends ReadingView {
       button.addEventListener('click', () => { this.activeTab = tab; this.selectedEntityId = null; this.search = ''; this.render(); });
     }
 
+    if (this.activeTab === 'commitments') {
+      if (this.catalog) renderCommitmentCommands(this.contentEl, this.plugin, this.catalog, async () => this.refresh());
+      return;
+    }
     if (this.activeTab === 'health') {
       this.renderHealthTab();
       return;
@@ -185,7 +191,7 @@ export class CommandCenterView extends ReadingView {
       actions.createEl('button', { cls: 'mod-cta', text: 'Stage valuation rates' }).addEventListener('click', () => {
         new ValuationRateStageModal(this.app, this.plugin, async () => this.refresh()).open();
       });
-    } else if (this.activeTab !== 'batch' && catalog) {
+    } else if (this.activeTab !== 'batch' && this.activeTab !== 'commitments' && catalog) {
       const kind = this.activeTab === 'engagements' ? 'engagement' : this.activeTab === 'exercises' ? 'exercise' : 'account';
       actions.createEl('button', { cls: 'mod-cta', text: `Add ${kind}` }).addEventListener('click', () => {
         openEntityEditor(this.app, { plugin: this.plugin, catalog, kind, onStaged: async () => this.refresh() });
@@ -345,6 +351,11 @@ export class CommandCenterView extends ReadingView {
       ? [
         ['Type', entity.type], ['Status', entity.status], ['Started', entity.startDate ?? '—'],
         ['Target', entity.targetDate ?? '—'], ['Completed', entity.completionDate ?? '—'],
+        ...(this.catalog?.hierarchyAvailable ? [
+          ['Parent', this.catalog.engagements.find(row => row.id === entity.parentId)?.name ?? '—'],
+          ['Children', String(entity.childIds?.length ?? 0)], ['Color', entity.color ?? '—'],
+          ['Emoji', entity.emoji ?? '—'], ['Linked note', entity.linkedNotePath ?? '—'],
+        ] as Array<[string, string]> : []),
       ]
       : 'currency' in entity
         ? [['Type', entity.type ?? '—'], ['Currency', entity.currency ?? '—'], ['Address', entity.address ?? '—']]

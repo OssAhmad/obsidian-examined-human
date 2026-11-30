@@ -15,6 +15,12 @@ export default defineConfig([
     rules: {
       // Examined Human and SQLite are intentional technical acronyms in user-facing text.
       'obsidianmd/ui/sentence-case': 'off',
+      // Match the directory scorecard type-safety checks.
+      '@typescript-eslint/no-unsafe-member-access': 'error',
+      '@typescript-eslint/no-unsafe-call': 'error',
+      '@typescript-eslint/no-unsafe-assignment': 'error',
+      '@typescript-eslint/no-unsafe-argument': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
     },
   },
 ]);

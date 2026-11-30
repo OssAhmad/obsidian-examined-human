@@ -3,7 +3,7 @@
   "name": "Examined Human",
   "version": "0.9.8",
   "minAppVersion": "1.8.7",
-  "description": "Personal dashboards and guarded native data import on desktop and mobile. For my dear RayRay.",
+  "description": "Review personal activity, commitments, finances, nutrition, exercise, and health using local dashboards and validated Markdown imports.",
   "author": "OssAhmad",
   "authorUrl": "https://ossahmad.org/resume",
   "isDesktopOnly": false

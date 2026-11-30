@@ -1,4 +1,5 @@
 import { moment, WorkspaceLeaf } from 'obsidian';
+import { disposeHeatmaps } from '../heatmap/render.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { resolveDateRange } from '../analytics/spec.ts';
 import { renderPeriodControl } from '../dashboards/dashboard-range.ts';
@@ -42,7 +43,7 @@ export class EngagementDashboardView extends ReadingView {
   async onClose(): Promise<void> {
     this.generation++;
     this.stopReadingUpdates();
-    this.contentEl.empty();
+    disposeHeatmaps(this.contentEl);this.contentEl.empty();
     this.panel = null;
   }
 
@@ -64,7 +65,7 @@ export class EngagementDashboardView extends ReadingView {
       });
     } catch (error) {
       if (generation !== this.generation) return;
-      panel.empty();
+      disposeHeatmaps(panel);panel.empty();
       panel.setAttribute('aria-busy', 'false');
       panel.createDiv({ cls: 'examined-human-error', text: error instanceof Error ? error.message : String(error) });
       return;
@@ -80,12 +81,12 @@ export class EngagementDashboardView extends ReadingView {
       this.renderReport(replacement,report,engagement,today);
       try{
         const records=await loadCommitmentPortfolio(this.app,this.plugin,start??addIsoDays(today,-3650),end,today,true);
-        if(generation!==this.generation){replacement.remove();return;}
+        if(generation!==this.generation){disposeHeatmaps(replacement);replacement.remove();return;}
         this.renderContextualCommitments(replacement,records,engagement,today,start,end);
       }catch(error){replacement.createDiv({cls:'eh-commitment-muted',text:'Commitments unavailable: '+String(error)});}
     }
     else replacement.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No engagements found.' });
-    for (const child of Array.from(panel.children)) if (child !== replacement) child.remove();
+    for (const child of Array.from(panel.children)) if (child !== replacement) { disposeHeatmaps(child);child.remove(); }
     panel.setAttribute('aria-busy', 'false');
   }
 
@@ -197,7 +198,13 @@ export class EngagementDashboardView extends ReadingView {
       details.createEl('summary',{text:record.name+' · '+record.lifecycle});
       const ongoing=record.outcomes.find(o=>o.state==='open');if(ongoing)renderOutcome(details,record,ongoing,{manualDate:today,onManual:today>=record.start&&hasManualCondition(record.condition)?
         ()=>recordManualConfirmation(this.plugin,today,record.id,record.name,undefined,undefined,record.condition):undefined});
-      const mountDetails=()=>{if(details.open&&!details.dataset.loaded){details.dataset.loaded='yes';renderCommitmentDetails(details,record,{app:this.app,services:this.plugin,today,from,through});}};
+      let detailsHost:HTMLElement|null=null;
+      const mountDetails=()=>{
+        if(details.open&&!detailsHost){
+          detailsHost=details.createDiv();
+          renderCommitmentDetails(detailsHost,record,{app:this.app,services:this.plugin,today,from,through});
+        } else if(!details.open&&detailsHost){disposeHeatmaps(detailsHost);detailsHost.remove();detailsHost=null;}
+      };
       details.open=this.expandedCommitments.has(record.id);mountDetails();
       details.addEventListener('toggle',()=>{if(details.open)this.expandedCommitments.add(record.id);else this.expandedCommitments.delete(record.id);mountDetails();});
     }

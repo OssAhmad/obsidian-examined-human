@@ -1,4 +1,5 @@
 import { moment, WorkspaceLeaf } from 'obsidian';
+import { disposeHeatmaps } from '../heatmap/render.ts';
 import { COMMITMENTS_VIEW_TYPE } from '../sidebar/dashboard-navigation.ts';
 import type { CommandServices } from '../plugin-services.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
@@ -23,10 +24,10 @@ export class CommitmentsView extends ReadingView {
   getIcon(): string { return 'list-checks'; }
   protected sourceNotePath():string[]{return this.plugin.knownForms().filter(f=>f.kind==='daily').map(f=>f.filePath);}
   async onOpen(): Promise<void> { this.startReadingUpdates();await this.refresh(); }
-  async onClose(): Promise<void> { this.generation++;this.stopReadingUpdates();this.contentEl.empty(); }
+  async onClose(): Promise<void> { this.generation++;this.stopReadingUpdates();disposeHeatmaps(this.contentEl);this.contentEl.empty(); }
   protected async refreshContent(): Promise<void> {
     const generation=++this.generation;
-    this.contentEl.empty();this.contentEl.addClass('examined-human-domain-view');
+    disposeHeatmaps(this.contentEl);this.contentEl.empty();this.contentEl.addClass('examined-human-domain-view');
     const header=this.contentEl.createDiv({cls:'examined-human-toolbar'});
     header.createEl('h2',{text:'Commitments'});
     const controls=header.createDiv({cls:'examined-human-toolbar-actions'});
@@ -45,7 +46,7 @@ export class CommitmentsView extends ReadingView {
       const records=await loadCommitmentPortfolio(this.app,this.plugin,from,through,today,true);
       if(generation!==this.generation)return;
       const draw=()=>{
-        list.empty();
+        disposeHeatmaps(list);list.empty();
         const needle=this.search.trim().toLowerCase();
         const filtered=records.filter(r=>[r.name,...r.scopeNames].some(n=>n.toLowerCase().includes(needle))&&
           (this.status==='all'||this.status==='archived'&&['expired','discontinued','superseded'].includes(r.lifecycle)||r.lifecycle===this.status)&&
@@ -58,7 +59,13 @@ export class CommitmentsView extends ReadingView {
           const open=record.outcomes.find(o=>o.state==='open');
           if(open)renderOutcome(card,record,open,{compact:true,manualDate:today,onManual:today>=record.start&&hasManualCondition(record.condition)?
             ()=>recordManualConfirmation(this.plugin,today,record.id,record.name,undefined,undefined,record.condition):undefined});
-          const mountDetails=()=>{if(card.open&&!card.dataset.loaded){card.dataset.loaded='yes';renderCommitmentDetails(card,record,{app:this.app,services:this.plugin,today,from:range?.from??null,through:range?.to??today});}};
+          let detailsHost:HTMLElement|null=null;
+          const mountDetails=()=>{
+            if(card.open&&!detailsHost){
+              detailsHost=card.createDiv();
+              renderCommitmentDetails(detailsHost,record,{app:this.app,services:this.plugin,today,from:range?.from??null,through:range?.to??today});
+            } else if(!card.open&&detailsHost){disposeHeatmaps(detailsHost);detailsHost.remove();detailsHost=null;}
+          };
           card.open=this.expanded.has(record.id);mountDetails();
           card.addEventListener('toggle',()=>{if(card.open)this.expanded.add(record.id);else this.expanded.delete(record.id);mountDetails();});
         }

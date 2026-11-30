@@ -6,6 +6,7 @@ import {
   formatTimeOfDay,
   sessionFooterText,
   shouldShowSessionTypeFooter,
+  UNKNOWN_TYPE_COLOR,
 } from '../events.ts';
 import { SessionDetailsModal } from './SessionDetailsModal.ts';
 import type { VisualEventPosition } from './visual-stack.ts';
@@ -32,7 +33,10 @@ export function createSessionElement(
   element.style.height = `${vertical.durationMinutes * pxPerMinute}px`;
   element.style.left = `calc(${overlapColumn * 100 / overlapCount}% + 2px)`;
   element.style.width = `calc(${100 / overlapCount}% - 4px)`;
-  element.style.setProperty('--examined-human-event-color', event.projectionColor || colorForSession(event, sessionColors));
+  element.style.setProperty(
+    '--examined-human-event-color',
+    event.dataWarning ? UNKNOWN_TYPE_COLOR : (event.projectionColor || colorForSession(event, sessionColors)),
+  );
   const plannedSourceLabel = event.planningSource === 'commitment' ? 'virtual commitment projection'
     : event.pendingReview ? 'unimported Daily Form session'
     : 'planned journal session';

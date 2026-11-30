@@ -408,7 +408,10 @@ export class LoggerService {
       if (await sha256Text(current) !== preview.sourceChecksum) {
         throw new Error(`${preview.fileName} changed during preview. Refresh and retry; no note was written.`);
       }
-      await this.app.vault.modify(file, preview.updatedText);
+      await this.app.vault.process(file, latest => {
+        if (latest !== current) throw new Error(preview.fileName + ' changed during preview. Refresh and retry; no note was written.');
+        return preview.updatedText;
+      });
       return preview;
     });
   }

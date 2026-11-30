@@ -92,13 +92,18 @@ test('active-file command and Daily Assessment both require the full replacement
 test('invalid or future assessments cannot expose a destructive confirmation button', async () => {
   for (const blocked of ['invalid', 'future']) {
     const inspection = preview();
-    if (blocked === 'invalid') { inspection.ready = false; inspection.errors = ['Invalid transaction']; }
+    if (blocked === 'invalid') { inspection.ready = false; inspection.errors = ['Invalid transaction', 'Invalid exercise row']; }
     const { pending, modal } = await openModal(() => confirmDailyImport({}, {
       title: 'Review day', explanation: 'Review', confirmLabel: 'Import', inspection,
       sessionColors: {}, initialScrollHour: 8, valuationLabel: 'USD',
       canConfirm: blocked !== 'future', blockedReason: blocked === 'future' ? 'Future date' : undefined,
     }));
     assert.equal(modal.contentEl.all().some((element) => element.tag === 'button' && element.textContent.startsWith('Delete and reimport')), false);
+    if (blocked === 'invalid') {
+      const list = modal.contentEl.all().filter(el => el.tag === 'ol' && el.className.includes('eh-daily-error-list'));
+      assert.equal(list.length, 1);
+      assert.deepEqual(list[0].children.map(el => el.textContent), inspection.errors);
+    }
     modal.close();
     assert.equal(await pending, false);
   }
