@@ -1,4 +1,5 @@
 import type { Database, SqlValue } from 'sql.js';
+import { queryRows as rows, hasTableColumns as hasColumns } from '../read-models/sql.ts';
 import type { MealInspection } from './meals.ts';
 
 export type MealImportLifecycle = 'ephemeral' | 'finalized';
@@ -55,23 +56,6 @@ const REQUIRED_COLUMNS: Record<string, string[]> = {
   ],
   food_aliases: ['id', 'food_id', 'alias'],
 };
-
-function rows(db: Database, sql: string, params: SqlValue[] = []): Record<string, SqlValue>[] {
-  const statement = db.prepare(sql);
-  try {
-    statement.bind(params);
-    const result: Record<string, SqlValue>[] = [];
-    while (statement.step()) result.push(statement.getAsObject());
-    return result;
-  } finally {
-    statement.free();
-  }
-}
-
-function hasColumns(db: Database, table: string, required: string[]): boolean {
-  const available = new Set(rows(db, `PRAGMA table_info("${table}")`).map((row) => String(row.name)));
-  return required.every((column) => available.has(column));
-}
 
 function requireIsoDate(value: string, label: string): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`${label} must use YYYY-MM-DD.`);

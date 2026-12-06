@@ -286,3 +286,46 @@ test('exercise dashboard counts typed workouts and sessions with structured exer
     db.close();
   }
 });
+
+test('bounded finance reads only window rows and carries prior balances, markers and coverage forward', () => {
+  const db = fixture();
+  try {
+    db.run(`
+      INSERT INTO accounts (id, name, currency) VALUES (3, 'Wallet', 'USD');
+      INSERT INTO transactions (account_id, date, amount, category, description) VALUES
+        (1, '2019-12-30', 100, '1', char(160) || '[EH OPENING BALANCE] old'),
+        (1, '2019-12-31', 5, '1', char(9) || '[EH Reconciliation] old'),
+        (1, '2020-01-01', -50, '1', 'Transfer out'),
+        (3, '2020-01-01', 50, '1', 'Transfer in'),
+        (2, '2020-01-01', -8, '01', 'Uncovered'),
+        (1, '2020-01-01', -3, ' 1 ', 'Linked');
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<12000)
+        INSERT INTO transactions(account_id,date,amount)
+        SELECT 1, date('2020-01-01', '+' || ((i-1)/6) || ' days'), 1 FROM n;
+    `);
+    const original = db.prepare.bind(db);
+    let mapped = 0;
+    db.prepare = (sql, ...args) => {
+      const statement = original(sql, ...args);
+      if (sql.includes('LEFT JOIN engagements AS engagement') && sql.includes('FROM transactions AS transaction_row')) {
+        const getRow = statement.getAsObject.bind(statement);
+        statement.getAsObject = () => { mapped++; return getRow(); };
+      }
+      return statement;
+    };
+    const result = queryFinancialDashboard(db, '2020-01-01', '2020-01-01',
+      { label: 'USD', referenceUnit: 'USD', includeLegacyBudget: false });
+    assert.equal(result.transactionCount, 10);
+    assert.equal(mapped, 10);
+    assert.equal(result.linkedTransactionCount, 3);
+    const cash = result.accounts.find(account => account.accountId === 1);
+    assert.equal(cash.balance, 58);
+    assert.equal(cash.openingBalance, 100);
+    assert.equal(cash.reconciliationAdjustment, 5);
+    assert.equal(cash.transferOut, 50);
+    assert.equal(result.explorer.missingFlowValuationTransactionCount, 1);
+    assert.deepEqual(result.explorer.balanceHistory, [
+      { date: '2020-01-01', nativeBalance: null, valuationBalance: 108, missingAccountCount: 1 },
+    ]);
+  } finally { db.close(); }
+});

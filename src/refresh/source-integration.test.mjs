@@ -1,6 +1,7 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createSchemaV1Database } from '../../test-support/database.mjs';
 const { default: ExaminedHumanPlugin } = await import('../main.ts');
 const { ExaminedHumanDatabase } = await import('../examined-human-database.ts');
 const { DailyAssessmentView } = await import('../daily/DailyAssessmentView.ts');
@@ -82,4 +83,55 @@ test('analytical snapshots reject a source that changes during the read', async 
     readBinary: async () => { mtime++; return new Uint8Array([1]).buffer; },
   } } });
   await assert.rejects(db.analysisSnapshot('EH.db'), /changed while taking/);
+});
+
+test('refresh readers and the source signature share one snapshot until the next refresh', async () => {
+  const db = createSchemaV1Database();
+  const date = '2026-07-14';
+  const empty = db.export();
+  db.run('INSERT INTO daily_metrics(date, mood) VALUES (?, ?)', [date, 4]);
+  const changed = db.export();
+  db.close();
+  let bytes = empty;
+  let reads = 0;
+  const reader = new ExaminedHumanDatabase({ vault: { adapter: {
+    stat: async () => null,
+    readBinary: async () => { reads++; return bytes.slice().buffer; },
+  } } });
+  await reader.withRefreshSnapshot('EH.db', async () => {
+    await reader.contentSignature('./EH.db');
+    bytes = changed;
+    const [, assessment] = await Promise.all([
+      reader.dailyNoteIndex('EH.db'),
+      reader.dailyAssessment('EH.db', date, date),
+      reader.commitmentPortfolio('EH.db', date, date, date),
+    ]);
+    assert.equal(assessment.metrics?.mood, null);
+  });
+  assert.equal(reads, 1);
+  await reader.withRefreshSnapshot('EH.db', async () => {
+    const assessment = await reader.dailyAssessment('EH.db', date, date);
+    assert.equal(assessment.metrics?.mood, 4);
+  });
+  assert.equal(reads, 2);
+});
+
+test('Calendar with no applicable projections loads only the visible notes', async () => {
+  const db = createSchemaV1Database();
+  const bytes = db.export();
+  db.close();
+  const date = '2026-07-14';
+  const through = '2026-07-20';
+  const ranges = [];
+  const reader = new ExaminedHumanDatabase({ vault: { adapter: {
+    stat: async () => null,
+    readBinary: async () => bytes.slice().buffer,
+  } } });
+  const result = await reader.sessionsBetween('EH.db', date, through, date, true, async (from, end) => {
+    ranges.push([from, end]);
+    return new Map();
+  }, { now: 480, earliest: 480, latest: 1080 });
+  assert.deepEqual(ranges, [[date, through]]);
+  assert.deepEqual(result.events, []);
+  assert.equal(result.projection, undefined);
 });

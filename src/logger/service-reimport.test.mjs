@@ -1,7 +1,7 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { TFile, TFolder } from '../../test-support/obsidian-stub.mjs';
+import { assertSafeWriteFailures, persistenceVault } from '../../test-support/persistence-vault.mjs';
 import { replacementDatabase, replacementInput } from '../../test-support/daily-reimport.mjs';
 import { SQL } from '../../test-support/database.mjs';
 import { writeHistoricalDailyNote } from './daily-note.ts';
@@ -9,49 +9,14 @@ import { queryRows } from '../read-models/sql.ts';
 
 const { LoggerService } = await import('./service.ts');
 
-function harness() {
+function harness(retention = 0) {
   const db = replacementDatabase();
   const input = replacementInput();
   writeHistoricalDailyNote(db, input);
   const original = db.export();
   db.close();
-  const state = {
-    bytes: original.slice(), text: input.sourceText.replace('original workout', 'replacement workout'),
-    backups: new Map(), folders: new Set(), writes: 0, walSize: 0,
-    failBackup: false, failVerification: false, corruptNextRead: false, onBackup: null,
-  };
-  const source = new TFile(input.filePath);
-  const database = new TFile('EH.db');
-  const app = { vault: {
-    getAbstractFileByPath(path) {
-      return path === database.path ? database : path === source.path ? source
-        : state.folders.has(path) ? new TFolder(path) : null;
-    },
-    async read() { return state.text; },
-    async readBinary() {
-      if (state.corruptNextRead) { state.corruptNextRead = false; return new Uint8Array([1, 2]).buffer; }
-      return state.bytes.slice().buffer;
-    },
-    async modifyBinary(_file, bytes) {
-      state.bytes = new Uint8Array(bytes).slice();
-      state.writes++;
-      if (state.failVerification && state.writes === 1) state.corruptNextRead = true;
-    },
-    async createFolder(path) { state.folders.add(path); },
-    adapter: {
-      async stat(path) {
-        if (path.endsWith('-wal')) return state.walSize ? { type: 'file', size: state.walSize } : null;
-        return state.folders.has(path) ? { type: 'folder' } : null;
-      },
-      async exists(path) { return state.backups.has(path) || state.folders.has(path); },
-      async writeBinary(path, bytes) {
-        if (state.failBackup) throw new Error('simulated backup failure');
-        state.backups.set(path, new Uint8Array(bytes).slice());
-        if (state.onBackup) await state.onBackup();
-      },
-    },
-  } };
-  const service = new LoggerService(app, 'test');
+  const { app, state } = persistenceVault({ original, filePath: input.filePath, text: input.sourceText.replace('original workout', 'replacement workout') });
+  const service = new LoggerService(app, 'test', () => retention);
   const request = { ...input, databasePath: 'EH.db', sourceText: state.text, replaceExisting: true };
   return { service, request, state, original };
 }
@@ -107,12 +72,26 @@ test('database edits, note edits, WAL, and backup failure all refuse replacement
   }
 });
 
-test('failed post-write verification restores the original database and retains its backup', async () => {
-  const { service, request, state, original } = harness();
-  const preview = await service.inspectDaily(request);
-  state.failVerification = true;
-  await assert.rejects(service.importHistoricalDaily({ ...request, expectedDatabaseChecksum: preview.databaseChecksum }), /original was restored/);
-  assert.deepEqual(state.bytes, original);
-  assert.equal(state.backups.size, 1);
-  assert.deepEqual([...state.backups.values()][0], original);
+test('Daily import preserves the file on uncertain writes and blocks unsound backups', async () => {
+  await assertSafeWriteFailures(harness, (service, request) => service.inspectDaily(request),
+    (service, request) => service.importHistoricalDaily(request));
+});
+
+test('unverified creation leaves the file in place, including when a WAL appears', async () => {
+  for (const failure of ['changed', 'unreadable', 'wal']) {
+    const { app, state } = persistenceVault({ filePath: 'Journal/example.md' });
+    const service = new LoggerService(app, 'test');
+    let afterWrite;
+    state.onWrite = () => {
+      if (failure === 'changed') state.bytes = Uint8Array.of(1, 2, 3);
+      if (failure === 'unreadable') state.failRead = true;
+      if (failure === 'wal') state.walSize = 100;
+      afterWrite = state.bytes.slice();
+    };
+    await assert.rejects(service.createDatabase('EH.db'), /creation could not be verified/);
+    assert.equal(state.writes, 1);
+    assert.equal(state.trashes, 0);
+    assert.deepEqual(state.bytes, afterWrite);
+    if (failure === 'wal') assert.equal(state.reads, 0);
+  }
 });

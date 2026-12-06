@@ -62,6 +62,7 @@ test('backup retention ignores unrelated files and protects the backup created b
     `${directory}/EH.before-daily-import-20260822111640323.db`,
     `${directory}/Other.before-daily-import-20260822111740323.db`,
     `${directory}/EH.manual-copy.db`,
+    `${directory}/EH.before-user-copy-20260101000000000.db`,
     `${directory}/nested/EH.before-daily-import-20260822111840323.db`,
   ];
   assert.deepEqual(pluginBackupRetentionPlan('data/EH.db', files, 2, protectedPath), [files[1]]);

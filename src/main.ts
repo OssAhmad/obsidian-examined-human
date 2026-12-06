@@ -40,6 +40,7 @@ import { InlineAssessment } from './reports/inline-assessment.ts';
 import { makeDailyEntryActions } from './daily/daily-entry-ui.ts';
 import { dailyRequest } from './daily/request.ts';
 import { loadCommitmentPortfolio, patchRenderedCommitments } from './commitments/presentation.ts';
+import { loadDailyCommitments, loadDailyPreview } from './reports/assessment-loaders.ts';
 import type { DraftCommitmentChange } from './plugin-services.ts';
 import { AnalyticsClient } from './analytics/client.ts';
 import { isIsoDate } from './domain/date.ts';
@@ -190,7 +191,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     this.sourceMonitor = new SourceMonitor({
       fingerprint: async () => `${this.settings.databasePath}:${await this.database.fingerprint(this.settings.databasePath)}`,
       signature: async (authoritative) => {
-        if (authoritative) this.database = new ExaminedHumanDatabase(this.app);
+        if (authoritative && !this.refreshPromise) this.database = new ExaminedHumanDatabase(this.app);
         return this.database.contentSignature(this.settings.databasePath);
       },
       day: () => moment().format('YYYY-MM-DD'),
@@ -401,7 +402,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       noteDate: today,
       note,
     });
-    if (result.changed) this.database = new ExaminedHumanDatabase(this.app);
+    if (result.changed && !this.refreshPromise) this.database = new ExaminedHumanDatabase(this.app);
   }
 
   async markImportedEhFormFileIfComplete(file: TFile): Promise<boolean> {
@@ -488,7 +489,8 @@ export default class ExaminedHumanPlugin extends Plugin {
           noteDate, todayDate: today, fileName: file.name, filePath: file.path, sourceText,
           replaceExisting: true,
         });
-        const inspection = await this.logger.inspectDaily(request);
+        const { inspection, partial, failure } = await loadDailyPreview(this, request);
+        if (!inspection) throw new Error(failure ?? 'Daily validation could not complete.');
         const temporalState: DailyNoteListItem['temporalState'] = noteDate < today
           ? 'overdue'
           : noteDate === today ? 'current' : 'future';
@@ -502,8 +504,7 @@ export default class ExaminedHumanPlugin extends Plugin {
           sourceState: null,
         };
         const future = noteDate >= today;
-        let commitmentRecords:Awaited<ReturnType<typeof loadCommitmentPortfolio>>|undefined;
-        try{commitmentRecords=await loadCommitmentPortfolio(this.app,this,noteDate,noteDate,today);}catch{/* Older schema */}
+        const commitmentRecords = await loadDailyCommitments(this.app, this, noteDate, today);
         const confirmed = await confirmDailyImport(this.app, {
           title: inspection.replacement ? `Reimport daily assessment — ${noteDate}` : `${dailyAssessmentTitle(noteDate, today)} — ${noteDate}`,
           explanation: future
@@ -511,7 +512,7 @@ export default class ExaminedHumanPlugin extends Plugin {
             : `Review the complete assessment below. Confirmation writes a durable canonical Daily receipt with a backup.${this.settings.removeFormAfterDailyImport ? ' The exact imported Daily Form will then be removed from this note.' : ''}`,
           confirmLabel: 'Import daily assessment',
           inspection,
-          partialInspection: inspection.ready ? null : await this.database.reviewDaily(request).catch(() => null),
+          partialInspection: partial,
           commitmentRecords,
           entryActions:inspection.imported?undefined:makeDailyEntryActions(this,noteDate,file.path,()=>this.importActiveForm('daily'),sourceText),
           dayColumnWidth: this.settings.dayColumnWidth,
@@ -674,18 +675,21 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   private async performAuthoritativeRefresh(): Promise<void> {
-    // Recreate the source boundary before every global/manual refresh. ExaminedHumanDatabase
-    // never retains an open SQLite database, but this also discards any future
-    // per-instance state and makes the physical vault file authoritative.
-    // Resolve today's optional projection before readers load and before the
-    // shared baseline is acknowledged, avoiding a second notification for our
-    // own refresh-triggered write.
+    // Reconcile today before opening the shared read-only refresh snapshot.
     if (this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE).length > 0) {
       await this.syncTodayPlanningFromDailyForm();
     } else await this.discoverForms().catch(error=>new Notice('EH Form discovery: '+String(error)));
     this.database = new ExaminedHumanDatabase(this.app);
     this.analytics.invalidate();
-    await this.sourceMonitor?.acknowledge();
+    const database = this.database;
+    const path = this.settings.databasePath;
+    await database.withRefreshSnapshot(path, async () => {
+      await this.sourceMonitor?.acknowledge(() => database.contentSignature(path));
+      await this.redrawViews();
+    });
+  }
+
+  private async redrawViews(): Promise<void> {
     const calendarRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE)
       .map(async (leaf) => {
         if (leaf.view instanceof TimelineView) await leaf.view.refresh();
@@ -724,8 +728,8 @@ export default class ExaminedHumanPlugin extends Plugin {
     const commitmentRefreshes = this.app.workspace.getLeavesOfType(COMMITMENTS_VIEW_TYPE).map(async leaf => {
       if (leaf.view instanceof CommitmentsView) await leaf.view.refresh();
     });
-    await Promise.all([
-      ...Array.from(this.inlineRefreshers, refresh => refresh()),
+    const results = await Promise.allSettled([
+      ...Array.from(this.inlineRefreshers, async refresh => refresh()),
       this.dailyLogModal?.refresh(),
       ...navigationRefreshes,
       ...commitmentRefreshes,
@@ -738,5 +742,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       ...nutritionRefreshes,
       ...exerciseRefreshes,
     ]);
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 }

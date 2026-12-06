@@ -33,8 +33,8 @@ export class SourceMonitor {
   }
 
   /** Capture the source about to be rendered; later changes still notify. */
-  acknowledge(): Promise<void> {
-    return this.enqueue(() => this.probe(true, false));
+  acknowledge(signature?: () => Promise<string>): Promise<void> {
+    return this.enqueue(() => this.probe(true, false, signature));
   }
 
   private enqueue(operation: () => Promise<void>): Promise<void> {
@@ -43,7 +43,7 @@ export class SourceMonitor {
     return run;
   }
 
-  private async probe(authoritative: boolean, notify: boolean): Promise<void> {
+  private async probe(authoritative: boolean, notify: boolean, readSignature?: () => Promise<string>): Promise<void> {
     const day = this.access.day();
     let fingerprint: string;
     try {
@@ -55,7 +55,7 @@ export class SourceMonitor {
     let signature: string;
     let message = 'Updated data available';
     try {
-      signature = await this.access.signature(authoritative);
+      signature = await (readSignature ? readSignature() : this.access.signature(authoritative));
     } catch (error) {
       signature = `unavailable:${String(error)}`;
       message = 'Database unavailable or awaiting a WAL checkpoint';

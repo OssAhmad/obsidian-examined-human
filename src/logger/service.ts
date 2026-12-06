@@ -26,6 +26,8 @@ import {
 } from './planning.ts';
 import {
   backupDirectoryForDatabase,
+  databaseBackupPath,
+  type BackupLabel,
   ensureStorageFolder,
   pluginBackupRetentionPlan,
   type StorageEntryType,
@@ -175,7 +177,7 @@ export class LoggerService {
       if (!databasePath.toLowerCase().endsWith('.db')) {
         throw new Error('The database path must end in .db.');
       }
-      if (this.app.vault.getAbstractFileByPath(databasePath)) {
+      if (this.app.vault.getAbstractFileByPath(databasePath) || await this.app.vault.adapter.exists(databasePath)) {
         throw new Error(`Refusing to overwrite an existing vault file: ${databasePath}`);
       }
       const slash = databasePath.lastIndexOf('/');
@@ -194,14 +196,16 @@ export class LoggerService {
         db.close();
       }
 
-      const file = await this.app.vault.createBinary(databasePath, arrayBufferFrom(bytes));
+      const expectedChecksum = await sha256Bytes(bytes);
+      await this.assertNoUncheckpointedWal(databasePath);
+      if (await this.app.vault.adapter.exists(databasePath)) {
+        throw new Error(`Refusing to overwrite an existing vault file: ${databasePath}`);
+      }
       try {
-        await this.verifyWrittenDatabase(file, bytes);
+        const file = await this.app.vault.createBinary(databasePath, arrayBufferFrom(bytes));
+        await this.verifyWrittenDatabase(databasePath, file, expectedChecksum);
       } catch (error) {
-        await this.app.fileManager.trashFile(file);
-        throw new Error(
-          `The new database failed verification and was removed. ${error instanceof Error ? error.message : String(error)}`,
-        );
+        throw new Error(`Database creation could not be verified. Inspect ${databasePath} before retrying. ${String(error)}`);
       }
       return { databasePath, byteLength: bytes.byteLength, schemaVersion: 1 };
     });
@@ -438,8 +442,7 @@ export class LoggerService {
   ): Promise<T> {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
     const file = this.requireFile(databasePath, 'Examined Human database');
-    await this.assertNoUncheckpointedWal(databasePath);
-    const bytes = new Uint8Array(await this.app.vault.readBinary(file));
+    const bytes = await this.readDatabaseBytes(databasePath, file);
     const databaseChecksum = await sha256Bytes(bytes);
     const SQL = await getSqlJs();
     const db = new SQL.Database(bytes);
@@ -453,7 +456,7 @@ export class LoggerService {
 
   private async mutateDatabase<T>(
     databasePathSetting: string,
-    backupLabel: string,
+    backupLabel: BackupLabel,
     operation: (db: Database) => T,
     durability: DatabaseMutationDurability | ((value: T) => DatabaseMutationDurability) = 'durable',
     enforceForeignKeysDuringMutation = true,
@@ -462,8 +465,7 @@ export class LoggerService {
   ): Promise<{ value: T; backupPath: string | null; databasePath: string; backupsPruned: number; backupRetentionWarning: string | null }> {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
     const databaseFile = this.requireFile(databasePath, 'Examined Human database');
-    await this.assertNoUncheckpointedWal(databasePath);
-    const originalBytes = new Uint8Array(await this.app.vault.readBinary(databaseFile));
+    const originalBytes = await this.readDatabaseBytes(databasePath, databaseFile);
     const originalChecksum = await sha256Bytes(originalBytes);
     if (expectedDatabaseChecksum && originalChecksum !== expectedDatabaseChecksum) {
       throw new Error('The database changed after preview. Review and confirm the action again; no data was written.');
@@ -473,30 +475,29 @@ export class LoggerService {
     try {
       const value = runDatabaseTransaction(db, operation, enforceForeignKeysDuringMutation);
       const stagedBytes = db.export();
-      await this.assertNoUncheckpointedWal(databasePath);
-      const currentBytes = new Uint8Array(await this.app.vault.readBinary(databaseFile));
+      const stagedChecksum = await sha256Bytes(stagedBytes);
+      const currentBytes = await this.readDatabaseBytes(databasePath, databaseFile);
       if (await sha256Bytes(currentBytes) !== originalChecksum) {
         throw new Error('EH.db changed during validation. Refresh and retry; no data was written.');
       }
       const resolvedDurability = typeof durability === 'function' ? durability(value) : durability;
       const backupPath = shouldCreateDatabaseBackup(resolvedDurability)
-        ? await this.createBackup(databasePath, originalBytes, backupLabel)
+        ? await this.createBackup(databasePath, originalBytes, originalChecksum, backupLabel)
         : null;
       if (beforePersist) await beforePersist();
-      // Backup storage can yield to external writers. Recheck immediately before
-      // replacement as well as before backup creation.
-      await this.assertNoUncheckpointedWal(databasePath);
-      if (await sha256Bytes(new Uint8Array(await this.app.vault.readBinary(databaseFile))) !== originalChecksum) {
+      // These adapter calls cannot lock out external writers. Recheck after
+      // backup and note validation, and preserve the file if verification fails.
+      if (await sha256Bytes(await this.readDatabaseBytes(databasePath, databaseFile)) !== originalChecksum) {
         throw new Error('EH.db changed before replacement. Refresh and retry; no data was written.');
       }
-      await this.app.vault.modifyBinary(databaseFile, arrayBufferFrom(stagedBytes));
+      await this.assertNoUncheckpointedWal(databasePath);
+      this.assertDatabaseFile(databasePath, databaseFile);
       try {
-        await this.verifyWrittenDatabase(databaseFile, stagedBytes);
+        await this.app.vault.modifyBinary(databaseFile, arrayBufferFrom(stagedBytes));
+        await this.verifyWrittenDatabase(databasePath, databaseFile, stagedChecksum);
       } catch (error) {
-        await this.app.vault.modifyBinary(databaseFile, arrayBufferFrom(originalBytes));
-        throw new Error(
-          `The staged database failed post-write verification and the original was restored. ${error instanceof Error ? error.message : String(error)}`,
-        );
+        const recovery = backupPath ? ` Verified backup: ${backupPath}.` : '';
+        throw new Error(`The database write could not be verified. Inspect ${databasePath} before retrying.${recovery} ${String(error)}`);
       }
       const retention = backupPath
         ? await this.pruneBackups(databasePath, backupPath)
@@ -531,21 +532,16 @@ export class LoggerService {
     return file;
   }
 
-  private async createBackup(databasePath: string, bytes: Uint8Array, label = 'meals'): Promise<string> {
-    const slash = databasePath.lastIndexOf('/');
-    const fileName = slash >= 0 ? databasePath.slice(slash + 1) : databasePath;
-    const dot = fileName.lastIndexOf('.');
-    const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-    const extension = dot > 0 ? fileName.slice(dot) : '.db';
-    const backupDirectory = normalizePath(backupDirectoryForDatabase(databasePath));
-    await this.ensureFolder(backupDirectory);
-    const backupPath = normalizePath(
-      `${backupDirectory}/${stem}.before-${label}-${backupTimestamp()}${extension}`,
-    );
-    if (await this.app.vault.adapter.exists(backupPath)) {
+  private async createBackup(databasePath: string, bytes: Uint8Array<ArrayBuffer>, checksum: string, label: BackupLabel): Promise<string> {
+    await this.ensureFolder(normalizePath(backupDirectoryForDatabase(databasePath)));
+    const backupPath = normalizePath(databaseBackupPath(databasePath, label, backupTimestamp()));
+    const adapter = this.app.vault.adapter;
+    if (await adapter.exists(backupPath)) {
       throw new Error(`Refusing to overwrite an existing database backup: ${backupPath}`);
     }
-    await this.app.vault.adapter.writeBinary(backupPath, arrayBufferFrom(bytes));
+    await adapter.writeBinary(backupPath, arrayBufferFrom(bytes));
+    const savedChecksum = await sha256Bytes(new Uint8Array(await adapter.readBinary(backupPath)));
+    if (savedChecksum !== checksum) throw new Error(`Database backup failed verification: ${backupPath}`);
     return backupPath;
   }
 
@@ -594,13 +590,26 @@ export class LoggerService {
     }, path);
   }
 
-  private async verifyWrittenDatabase(file: TFile, expectedBytes: Uint8Array): Promise<void> {
-    const writtenBytes = new Uint8Array(await this.app.vault.readBinary(file));
-    const [writtenChecksum, expectedChecksum] = await Promise.all([
-      sha256Bytes(writtenBytes),
-      sha256Bytes(expectedBytes),
-    ]);
-    if (writtenChecksum !== expectedChecksum) throw new Error('The database bytes do not match the staged write.');
+  private assertDatabaseFile(path: string, file: TFile): void {
+    if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) {
+      throw new Error(`Database file changed identity: ${path}`);
+    }
+  }
+
+  private async readDatabaseBytes(path: string, file: TFile): Promise<Uint8Array<ArrayBuffer>> {
+    await this.assertNoUncheckpointedWal(path);
+    this.assertDatabaseFile(path, file);
+    const bytes = new Uint8Array(await this.app.vault.readBinary(file));
+    await this.assertNoUncheckpointedWal(path);
+    this.assertDatabaseFile(path, file);
+    return bytes;
+  }
+
+  private async verifyWrittenDatabase(path: string, file: TFile, expectedChecksum: string): Promise<void> {
+    const writtenBytes = await this.readDatabaseBytes(path, file);
+    if (await sha256Bytes(writtenBytes) !== expectedChecksum) {
+      throw new Error('The database bytes do not match the staged write.');
+    }
     const SQL = await getSqlJs();
     const verification = new SQL.Database(writtenBytes);
     try {

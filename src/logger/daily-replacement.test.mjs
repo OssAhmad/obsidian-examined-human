@@ -148,3 +148,39 @@ test('ambiguous or unrecognized replacement sections cannot silently discard old
     }
   } finally { db.close(); }
 });
+
+test('replacement refuses cross-date and undated ownership in the preview and writer', () => {
+  const cases = [
+    ["UPDATE engagement_milestones SET date='2026-08-21'", /milestone.*disagree/],
+    ["UPDATE engagement_milestones SET date=NULL", /milestone.*unknown/],
+    [`INSERT INTO sessions(engagement_id,date,start_time,end_time) VALUES(1,'2026-08-21','08:00','09:00');
+      UPDATE engagement_milestones SET session_id=(SELECT MAX(id) FROM sessions)`, /milestone.*disagree/],
+    [null, /planning projection.*disagree/, ['2026-08-20', '2026-08-21']],
+    [null, /planning projection.*disagree/, ['2026-08-21', '2026-08-20']],
+  ];
+  for (const [statement, error, dates] of cases) {
+    const db = replacementDatabase();
+    try {
+      const input = replacementInput();
+      writeHistoricalDailyNote(db, input);
+      if (statement) db.run(statement);
+      else {
+        const [ownerDay, sessionDay] = dates;
+        db.run("UPDATE note_sources SET note_date=? WHERE note_date=?", [ownerDay, input.noteDate]);
+        db.run(`INSERT INTO planned_sessions (source_note_id, source_ordinal, date, start_time, end_time,
+          duration_minutes, session_type_raw, engagement_raw)
+          SELECT id, 100, ?, '08:00', '09:00', 60, '', 'Practice' FROM note_sources WHERE note_date=?`, [sessionDay, ownerDay]);
+        assert.equal(queryRows(db, 'SELECT count(*) AS count FROM planned_sessions')[0].count, 1);
+      }
+      const snapshot = () => ['sessions', 'engagement_milestones', 'note_sources', 'planned_sessions', 'imported_notes']
+        .map(table => queryRows(db, 'SELECT * FROM ' + table));
+      const before = snapshot();
+      const request = { ...input, replaceExisting: true };
+      const inspection = inspectDailyNote(db, request);
+      assert.equal(inspection.ready, false);
+      assert.match(inspection.errors.join('\n'), error);
+      assert.throws(() => writeHistoricalDailyNote(db, request), error);
+      assert.deepEqual(snapshot(), before);
+    } finally { db.close(); }
+  }
+});

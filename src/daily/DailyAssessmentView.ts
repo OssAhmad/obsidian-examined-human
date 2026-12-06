@@ -14,7 +14,7 @@ import { unresolvedReferencesFromErrors } from '../commands/unresolved-reference
 import { isIsoDate } from '../domain/date.ts';
 import { makeDailyEntryActions, DAILY_EDIT_SECTIONS } from './daily-entry-ui.ts';
 import { dailyRequest } from './request.ts';
-import { loadCommitmentPortfolio } from '../commitments/presentation.ts';
+import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import {
   renderDailyAssessmentReport,
@@ -145,16 +145,15 @@ export class DailyAssessmentView extends ReadingView {
             sourceText,
             replaceExisting: true,
           });
-          try {
-            this.inspection = await this.plugin.logger.inspectDaily(request);
-          } catch (error) {
-            this.validationFailure = error instanceof Error ? error.message : String(error);
-          }
-          if (!this.inspection?.ready) this.pendingReview = await this.plugin.database.reviewDaily(request).catch(() => null);
+          const preview = await loadDailyPreview(this.plugin, request);
+          this.inspection = preview.inspection;
+          this.pendingReview = preview.partial;
+          this.validationFailure = preview.failure;
         }
       }
-      try{this.commitments=this.selectedDate?await loadCommitmentPortfolio(this.app,this.plugin,this.selectedDate,this.selectedDate,today):[];}
-      catch{this.commitments=[];}
+      this.commitments = this.selectedDate
+        ? await loadDailyCommitments(this.app, this.plugin, this.selectedDate, today) ?? []
+        : [];
       if (generation !== this.renderGeneration) return;
       this.renderDashboard();
     } catch (error) {
@@ -195,13 +194,8 @@ export class DailyAssessmentView extends ReadingView {
     const sourceText = await this.app.vault.read(file);
     const request = dailyRequest(this.plugin.settings, { noteDate:item.date, todayDate:moment().format('YYYY-MM-DD'),
       fileName:item.fileName, filePath:item.filePath, sourceText, replaceExisting:true });
-    let failure: string | undefined;
-    const inspection = await this.plugin.logger.inspectDaily(request).catch((error: unknown) => {
-      failure = error instanceof Error ? error.message : String(error); return null;
-    });
-    if (!current() || inspection?.imported) return false;
-    const partial = inspection?.ready ? null : await this.plugin.database.reviewDaily(request).catch(() => null);
-    if (!current() || partial?.imported) return false;
+    const { inspection, partial, failure } = await loadDailyPreview(this.plugin, request);
+    if (!current() || inspection?.imported || partial?.imported) return false;
     const scroll = captureScrollState(this.contentEl);
     this.displayedSource = sourceText; this.inspection = inspection; this.pendingReview = partial;
     this.validationFailure = failure; this.loggerOutput = null;
@@ -459,13 +453,14 @@ export class DailyAssessmentView extends ReadingView {
         filePath: item.filePath,
         sourceText,
       });
-      const inspection = await this.plugin.logger.inspectDaily(request);
+      const { inspection, partial, failure } = await loadDailyPreview(this.plugin, request);
+      if (!inspection) throw new Error(failure ?? 'Daily validation could not complete.');
       this.inspection = inspection;
       this.displayedSource = sourceText;
       this.validationFailure = undefined;
       this.pendingReview = null;
       if (!inspection.ready) {
-        if (!inspection.imported) this.pendingReview = await this.plugin.database.reviewDaily(request).catch(() => null);
+        if (!inspection.imported) this.pendingReview = partial;
         this.loggerOutput = null;
         this.renderDashboard();
         new Notice('Failed. Look at the errors in the assessment.', 10000);

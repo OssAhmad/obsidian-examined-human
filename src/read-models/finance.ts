@@ -1,7 +1,6 @@
 import type { Database } from 'sql.js';
-import { queryRows as rows } from './sql.ts';
+import { iterateQueryRows, queryRows as rows, validateDashboardSchema } from './sql.ts';
 import { finiteNumber as nullableNumber, trimmedText as nullableText } from './values.ts';
-import { validateSchemaContract } from './sql.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
 
 export interface FinancialCurrencyRecord {
@@ -178,13 +177,6 @@ const FINANCIAL_DASHBOARD_COLUMNS: Record<string, string[]> = {
   valuation_rates: ['id', 'rate_set_id', 'source_ordinal', 'unit_key', 'unit_label', 'value'],
 };
 
-function validateDashboardSchema(db: Database, dashboard: string, contract: Record<string, string[]>): void {
-  validateSchemaContract(db, contract, {
-    missingSource: (table) => `${dashboard} requires table or view "${table}".`,
-    missingColumns: (table, missing) => `${dashboard} source "${table}" is missing: ${missing.join(', ')}.`,
-  });
-}
-
 export function queryFinancialDashboard(
   db: Database,
   startDate: string | null,
@@ -193,41 +185,66 @@ export function queryFinancialDashboard(
 ): FinancialDashboardQueryResult {
   validateDashboardSchema(db, 'Financial Dashboard', FINANCIAL_DASHBOARD_COLUMNS);
   const currencyExpression = `COALESCE(NULLIF(TRIM(account.currency), ''), 'Unspecified')`;
-  const linkJoin = `LEFT JOIN engagements AS engagement
-      ON CAST(engagement.id AS TEXT) = TRIM(CAST(transaction_row.category AS TEXT))`;
+  const activePlanRow = valuationOptions.includeLegacyBudget===false?undefined:rows(db, `
+    SELECT id, period_start, period_end, source_file_name, source_file_path, source_checksum
+    FROM budget_plans
+    WHERE period_start <= ? AND period_end >= ?
+    ORDER BY period_start DESC
+    LIMIT 1
+  `, [endDate, endDate])[0];
+  const budgetStart = activePlanRow ? String(activePlanRow.period_start) : null;
+  const ledgerStart = startDate && budgetStart && budgetStart < startDate ? budgetStart : startDate;
+  const category = 'TRIM(CAST(transaction_row.category AS TEXT))';
+  // SQLite's default trim removes only ASCII spaces. Use the same whitespace
+  // as the original JavaScript description marker check.
+  const descriptionWhitespace = '\u0009\u000A\u000B\u000C\u000D \u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
+  const descriptionMarker = 'LOWER(LTRIM(transaction_row.description, ?))';
+  const transactionKind = `CASE
+    WHEN ${descriptionMarker} GLOB '[[]eh opening balance]*' THEN 'opening_balance'
+    WHEN ${descriptionMarker} GLOB '[[]eh reconciliation]*' THEN 'reconciliation'
+    ELSE 'normal' END`;
+  const markerParams = [descriptionWhitespace, descriptionWhitespace];
   interface LedgerRow extends FinancialTransactionRecord {
     engagementId: number | null;
   }
-  const ledger = rows(db, `
+  const ledger = Array.from(iterateQueryRows(db, `
     SELECT transaction_row.id, transaction_row.account_id, transaction_row.date,
-           transaction_row.amount, transaction_row.description,
-           account.name AS account_name, account.type AS account_type,
+           transaction_row.amount, transaction_row.description, ${transactionKind} AS kind,
+           account.name AS account_name,
            ${currencyExpression} AS currency,
            engagement.id AS engagement_id, engagement.name AS engagement_name
     FROM transactions AS transaction_row
     JOIN accounts AS account ON account.id = transaction_row.account_id
-    ${linkJoin}
+    LEFT JOIN engagements AS engagement
+      ON engagement.id = CAST(${category} AS INTEGER)
+      AND CAST(engagement.id AS TEXT) = ${category}
+    WHERE transaction_row.date <= ? ${ledgerStart === null ? '' : 'AND transaction_row.date >= ?'}
     ORDER BY transaction_row.date, transaction_row.id
-  `).map((row): LedgerRow => {
-    const description = nullableText(row.description);
-    const marker = description?.trim().toLowerCase() ?? '';
-    const kind: FinancialTransactionRecord['kind'] = marker.startsWith('[eh opening balance]')
-      ? 'opening_balance'
-      : marker.startsWith('[eh reconciliation]') ? 'reconciliation' : 'normal';
-    return {
-      id: Number(row.id),
-      accountId: Number(row.account_id),
-      date: String(row.date),
-      amount: Number(row.amount),
-      currency: normalizeValuationUnit(String(row.currency)),
-      accountName: String(row.account_name),
-      engagementName: nullableText(row.engagement_name),
-      engagementId: nullableNumber(row.engagement_id),
-      description,
-      kind,
-      isTransfer: false,
-    };
-  });
+  `, [...markerParams, endDate, ...(ledgerStart === null ? [] : [ledgerStart])]), (row): LedgerRow => ({
+    id: Number(row.id),
+    accountId: Number(row.account_id),
+    date: String(row.date),
+    amount: Number(row.amount),
+    currency: normalizeValuationUnit(String(row.currency)),
+    accountName: String(row.account_name),
+    engagementName: nullableText(row.engagement_name),
+    engagementId: nullableNumber(row.engagement_id),
+    description: nullableText(row.description),
+    kind: row.kind === 'opening_balance' || row.kind === 'reconciliation' ? row.kind : 'normal',
+    isTransfer: false,
+  }));
+
+  const beforePeriod = startDate === null ? [] : rows(db, `
+    SELECT account_id, SUM(amount) AS balance, MAX(date) AS last_date,
+           SUM(CASE WHEN kind = 'opening_balance' THEN amount ELSE 0 END) AS opening_balance,
+           SUM(CASE WHEN kind = 'reconciliation' THEN amount ELSE 0 END) AS reconciliation
+    FROM (
+      SELECT account_id, amount, date, ${transactionKind} AS kind
+      FROM transactions AS transaction_row WHERE date < ? AND date <= ?
+    )
+    GROUP BY account_id
+  `, [...markerParams, startDate, endDate]);
+  const earlierByAccount = new Map(beforePeriod.map(row => [Number(row.account_id), row]));
 
   const transferGroups = new Map<string, LedgerRow[]>();
   for (const row of ledger) {
@@ -248,9 +265,7 @@ export function queryFinancialDashboard(
     }
   }
 
-  const asOfLedger = ledger.filter((row) => row.date <= endDate);
-  const inRange = (row: LedgerRow): boolean => (startDate == null || row.date >= startDate) && row.date <= endDate;
-  const rangeLedger = asOfLedger.filter(inRange);
+  const rangeLedger = startDate === null || startDate === ledgerStart ? ledger : ledger.filter(row => row.date >= startDate);
   const ordinary = (row: LedgerRow): boolean => row.kind === 'normal' && !row.isTransfer;
   const flowRows = rangeLedger.filter(ordinary);
   const aggregateFlow = <T extends { currency: string; amount: number }>(records: T[]): FinancialCurrencyRecord => ({
@@ -260,8 +275,8 @@ export function queryFinancialDashboard(
     outflow: records.reduce((sum, row) => sum + (row.amount < 0 ? -row.amount : 0), 0),
     net: records.reduce((sum, row) => sum + row.amount, 0),
   });
-  const groupBy = <T>(records: T[], keyFor: (record: T) => string): Map<string, T[]> => {
-    const grouped = new Map<string, T[]>();
+  const groupBy = <T, K>(records: T[], keyFor: (record: T) => K): Map<K, T[]> => {
+    const grouped = new Map<K, T[]>();
     for (const record of records) {
       const key = keyFor(record);
       const group = grouped.get(key) ?? [];
@@ -328,10 +343,13 @@ export function queryFinancialDashboard(
     FROM accounts AS account
     ORDER BY currency COLLATE NOCASE, name COLLATE NOCASE
   `);
+  const ledgersByAccount = groupBy(rangeLedger, row => row.accountId);
   const accounts = accountRows.map((row): FinancialAccountRecord => {
     const accountId = Number(row.id);
-    const accountLedger = asOfLedger.filter((entry) => entry.accountId === accountId);
-    const accountPeriodFlow = accountLedger.filter(inRange).filter(ordinary);
+    const accountLedger = ledgersByAccount.get(accountId) ?? [];
+    const earlier = earlierByAccount.get(accountId);
+    const balance = accountLedger.reduce((sum, entry) => sum + entry.amount, Number(earlier?.balance ?? 0));
+    const accountPeriodFlow = accountLedger.filter(ordinary);
     const record = aggregateFlow(accountPeriodFlow);
     const currency = normalizeValuationUnit(String(row.currency));
     const unitKey = normalizeValuationUnit(currency);
@@ -346,31 +364,24 @@ export function queryFinancialDashboard(
       accountType: nullableText(row.type),
       ...record,
       currency,
-      balance: accountLedger.reduce((sum, entry) => sum + entry.amount, 0),
-      openingBalance: accountLedger.filter((entry) => entry.kind === 'opening_balance').reduce((sum, entry) => sum + entry.amount, 0),
-      reconciliationAdjustment: accountLedger.filter((entry) => entry.kind === 'reconciliation').reduce((sum, entry) => sum + entry.amount, 0),
-      transferIn: accountLedger.filter(inRange).filter((entry) => entry.isTransfer && entry.amount > 0).reduce((sum, entry) => sum + entry.amount, 0),
-      transferOut: accountLedger.filter(inRange).filter((entry) => entry.isTransfer && entry.amount < 0).reduce((sum, entry) => sum + -entry.amount, 0),
-      lastActivityDate: accountLedger.length ? accountLedger[accountLedger.length - 1].date : null,
+      balance,
+      openingBalance: accountLedger.filter((entry) => entry.kind === 'opening_balance').reduce((sum, entry) => sum + entry.amount, Number(earlier?.opening_balance ?? 0)),
+      reconciliationAdjustment: accountLedger.filter((entry) => entry.kind === 'reconciliation').reduce((sum, entry) => sum + entry.amount, Number(earlier?.reconciliation ?? 0)),
+      transferIn: accountLedger.filter((entry) => entry.isTransfer && entry.amount > 0).reduce((sum, entry) => sum + entry.amount, 0),
+      transferOut: accountLedger.filter((entry) => entry.isTransfer && entry.amount < 0).reduce((sum, entry) => sum + -entry.amount, 0),
+      lastActivityDate: accountLedger.at(-1)?.date ?? nullableText(earlier?.last_date),
       valuationRate,
       valuationRateDate: valuationKind === 'reference' ? null : observedRate?.date ?? null,
-      valuationAmount: valuationRate == null ? null : accountLedger.reduce((sum, entry) => sum + entry.amount, 0) * valuationRate,
+      valuationAmount: valuationRate == null ? null : balance * valuationRate,
       valuationKind,
     };
   });
 
-  const activePlanRow = valuationOptions.includeLegacyBudget===false?undefined:rows(db, `
-    SELECT id, period_start, period_end, source_file_name, source_file_path, source_checksum
-    FROM budget_plans
-    WHERE period_start <= ? AND period_end >= ?
-    ORDER BY period_start DESC
-    LIMIT 1
-  `, [endDate, endDate])[0];
   let activeBudget: ActiveBudgetPlanRecord | null = null;
   if (activePlanRow) {
     const periodStart = String(activePlanRow.period_start);
     const periodEnd = String(activePlanRow.period_end);
-    const budgetLedger = asOfLedger.filter((row) => row.date >= periodStart && row.date <= periodEnd && ordinary(row));
+    const budgetLedger = ledger.filter((row) => row.date >= periodStart && row.date <= periodEnd && ordinary(row));
     const targetRows = rows(db, `
       SELECT target.id, target.currency, target.amount, target.engagement_id,
              target.engagement_raw, engagement.name AS engagement_name
@@ -454,10 +465,7 @@ export function queryFinancialDashboard(
   const selectedAccount = valuationOptions.selectedAccountId == null
     ? null
     : accounts.find((account) => account.accountId === valuationOptions.selectedAccountId) ?? null;
-  const explorerLedger = selectedAccount
-    ? asOfLedger.filter((row) => row.accountId === selectedAccount.accountId)
-    : asOfLedger;
-  const explorerRangeLedger = explorerLedger.filter(inRange);
+  const explorerRangeLedger = selectedAccount ? ledgersByAccount.get(selectedAccount.accountId) ?? [] : rangeLedger;
   const explorerFlowRows = explorerRangeLedger.filter(ordinary);
   const valuedFlow = (records: LedgerRow[]): {
     inflow: number;
@@ -516,23 +524,16 @@ export function queryFinancialDashboard(
     return rightActivity - leftActivity || left.engagementName.localeCompare(right.engagementName);
   });
 
-  const chartLedger = selectedAccount
-    ? asOfLedger.filter((row) => row.accountId === selectedAccount.accountId)
-    : asOfLedger;
-  const chartStart = startDate ?? chartLedger[0]?.date ?? endDate;
+  const chartStart = startDate ?? explorerRangeLedger[0]?.date ?? endDate;
   const balanceHistory: FinancialBalanceHistoryRecord[] = [];
-  if (chartLedger.length > 0) {
-    const balances = new Map<number, number>();
-    const rowsByDate = new Map<string, LedgerRow[]>();
-    for (const row of chartLedger) {
-      if (row.date < chartStart) {
-        balances.set(row.accountId, (balances.get(row.accountId) ?? 0) + row.amount);
-      } else {
-        const dated = rowsByDate.get(row.date) ?? [];
-        dated.push(row);
-        rowsByDate.set(row.date, dated);
-      }
-    }
+  const chartAccounts = selectedAccount ? [selectedAccount] : accounts;
+  const earlierBalances = new Map(chartAccounts.flatMap(({ accountId }) => {
+    const earlier = earlierByAccount.get(accountId);
+    return earlier ? [[accountId, Number(earlier.balance)] as const] : [];
+  }));
+  if (explorerRangeLedger.length || earlierBalances.size) {
+    const balances = earlierBalances;
+    const rowsByDate = groupBy(explorerRangeLedger, row => row.date);
     const cursor = new Date(`${chartStart}T00:00:00Z`);
     const finalDate = new Date(`${endDate}T00:00:00Z`);
     while (cursor <= finalDate) {
@@ -596,7 +597,7 @@ export function queryFinancialDashboard(
     dailyFlow,
     engagements,
     accounts,
-    recentTransactions: [...explorerRangeLedger].sort((left, right) => right.date.localeCompare(left.date) || right.id - left.id).slice(0, 24),
+    recentTransactions: explorerRangeLedger.slice(-24).reverse(),
     activeBudget,
     valuation,
     explorer,

@@ -1,4 +1,5 @@
-import type { Database, SqlValue } from 'sql.js';
+import type { Database } from 'sql.js';
+import { queryRows as rows } from '../read-models/sql.ts';
 import {
   assertFinanceFoundationSchema,
   assertOptionalSessionTypeSchema,
@@ -28,18 +29,6 @@ export interface SchemaV1UpgradePreview {
   needsCommitments: boolean;
   needsStreakPreference: boolean;
   needed: boolean;
-}
-
-function rows(db: Database, sql: string, params: SqlValue[] = []): Record<string, SqlValue>[] {
-  const statement = db.prepare(sql);
-  try {
-    statement.bind(params);
-    const result: Record<string, SqlValue>[] = [];
-    while (statement.step()) result.push(statement.getAsObject());
-    return result;
-  } finally {
-    statement.free();
-  }
 }
 
 export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {

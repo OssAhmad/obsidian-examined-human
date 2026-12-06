@@ -52,3 +52,10 @@ export function validateSchemaContract(
     if (missing.length > 0) throw new Error(messages.missingColumns(table, missing));
   }
 }
+
+export function validateDashboardSchema(db: Database, dashboard: string, contract: SchemaContract): void {
+  validateSchemaContract(db, contract, {
+    missingSource: (table) => `${dashboard} requires table or view "${table}".`,
+    missingColumns: (table, missing) => `${dashboard} source "${table}" is missing: ${missing.join(', ')}.`,
+  });
+}

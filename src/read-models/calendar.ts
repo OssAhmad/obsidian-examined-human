@@ -149,6 +149,7 @@ export function querySessions(
   todayDate = startDate,
   includePlanning = true,
   pendingSources?: PendingDailySources,
+  includeDetails = true,
 ): SessionQueryResult {
   validateSchema(db);
   const importedDates = includePlanning ? importedNoteDates(db, startDate, endDate) : new Set<string>();
@@ -215,8 +216,10 @@ export function querySessions(
     events.push(event);
   }
 
-  attachExerciseDetails(db, startDate, endDate, events);
-  attachMilestoneDetails(db, startDate, endDate, events);
+  if (includeDetails) {
+    attachExerciseDetails(db, startDate, endDate, events);
+    attachMilestoneDetails(db, startDate, endDate, events);
+  }
   if (includePlanning) {
     const storedDates = new Set(sourceRows.map(row => String(row.date)));
     for (const [date, text] of pendingSources ?? []) {

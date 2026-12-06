@@ -4,7 +4,22 @@ import type { FormWorkflowServices } from '../plugin-services.ts';
 import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
 import type { WeeklyNoteListItem } from './weekly-note-index.ts';
 import { loadCommitmentPortfolio } from '../commitments/presentation.ts';
+import type { DailyRequest } from '../logger/service.ts';
 import { dailyRequest } from '../daily/request.ts';
+
+export async function loadDailyPreview(plugin: Pick<FormWorkflowServices, 'database' | 'logger'>, request: DailyRequest) {
+  let failure: string | undefined;
+  const inspection = await plugin.logger.inspectDaily(request).catch((error: unknown) => {
+    failure = error instanceof Error ? error.message : String(error);
+    return null;
+  });
+  const partial = inspection?.ready ? null : await plugin.database.reviewDaily(request).catch(() => null);
+  return { sourceText: request.sourceText, inspection, partial, failure };
+}
+
+export function loadDailyCommitments(app: App, plugin: FormWorkflowServices, date: string, today: string) {
+  return loadCommitmentPortfolio(app, plugin, date, date, today).catch(() => undefined);
+}
 
 export async function loadDailyReport(app: App, plugin: FormWorkflowServices, date: string, today: string) {
   const settings = plugin.settings;
@@ -23,13 +38,9 @@ export async function loadDailyReport(app: App, plugin: FormWorkflowServices, da
         noteDate: date, todayDate: today,
         fileName: file.name, filePath: file.path, sourceText: await app.vault.read(file),
       });
-      let failure: string | undefined;
-      const inspection = await plugin.logger.inspectDaily(request).catch((error: unknown) => {
-        failure = 'Validation could not complete: ' + String(error);
-        return null;
-      });
-      displayedSource=request.sourceText;
-      const preview = inspection?.ready ? inspection : await plugin.database.reviewDaily(request).catch(() => null);
+      const { sourceText, inspection, partial, failure } = await loadDailyPreview(plugin, request);
+      displayedSource = sourceText;
+      const preview = inspection?.ready ? inspection : partial;
       if (preview) {
         parsedPreview=true;
         report = reportFromInspection(preview);
@@ -40,7 +51,7 @@ export async function loadDailyReport(app: App, plugin: FormWorkflowServices, da
       report = reportWithDailyDiagnostics(report, inspection, Boolean(preview && !inspection?.ready), failure);
     }
   }
-  try{report.commitmentRecords=await loadCommitmentPortfolio(app,plugin,date,date,today);}catch{/* Older schemas and optional commitment data must not break a daily report. */}
+  report.commitmentRecords = await loadDailyCommitments(app, plugin, date, today);
   return { report, sourcePath, displayedSource, parsedPreview };
 }
 

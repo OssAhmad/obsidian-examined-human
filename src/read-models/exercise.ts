@@ -1,13 +1,6 @@
 import type { Database, SqlValue } from 'sql.js';
-import { queryRows, validateSchemaContract } from './sql.ts';
+import { queryRows, validateDashboardSchema } from './sql.ts';
 import { nullableNumber, nullableText } from './values.ts';
-
-function validateDashboardSchema(db: Database, dashboard: string, contract: Record<string, string[]>): void {
-  validateSchemaContract(db, contract, {
-    missingSource: (table) => `${dashboard} requires table or view "${table}".`,
-    missingColumns: (table, missing) => `${dashboard} source "${table}" is missing: ${missing.join(', ')}.`,
-  });
-}
 
 const EXERCISE_DASHBOARD_COLUMNS: Record<string, string[]> = {
   sessions: ['id', 'engagement_id', 'date', 'duration_minutes', 'session_type_id', 'notes'],

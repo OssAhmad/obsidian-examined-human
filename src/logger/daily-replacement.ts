@@ -47,7 +47,7 @@ export function previewDailyReplacement(db: Database, date: string): DailyReplac
   };
 }
 
-export function deleteDailyRecords(db: Database, date: string): void {
+function assertDailyOwnership(db: Database, date: string): void {
   // A day cannot own records from another day merely because a milestone or
   // meal event connects them. Refuse ambiguous legacy links before deleting.
   if (queryRows(db, `SELECT 1 FROM engagement_measurements WHERE milestone_id IN (${milestones})
@@ -56,19 +56,23 @@ export function deleteDailyRecords(db: Database, date: string): void {
   }
   if (queryRows(db, `SELECT 1 FROM engagement_milestones AS milestone
       JOIN sessions AS session ON session.id = milestone.session_id
-      WHERE milestone.date = ?1 AND session.date <> ?1 LIMIT 1`, [date]).length) {
-    throw new Error('Replacement blocked: a milestone dated this day belongs to a session on another date. Resolve that link first.');
+      WHERE (milestone.date = ?1 OR session.date = ?1) AND milestone.date IS NOT session.date LIMIT 1`, [date]).length) {
+    throw new Error('Replacement blocked: a milestone and its owning session disagree about the date, or the milestone date is unknown. Resolve that link first.');
   }
   if (queryRows(db, `SELECT 1 FROM daily_meals AS item
       JOIN meal_events AS event ON event.id = item.meal_event_id
       WHERE (item.day = ?1 OR event.day = ?1) AND item.day <> event.day LIMIT 1`, [date]).length) {
     throw new Error('Replacement blocked: meal items and their meal event disagree about the date. Resolve those links first.');
   }
-  if (queryRows(db, `SELECT 1 FROM planned_sessions
-      WHERE source_note_id IN (SELECT id FROM note_sources WHERE note_date = ?1)
-      AND date <> ?1 LIMIT 1`, [date]).length) {
-    throw new Error('Replacement blocked: this day owns a planning projection for another date. Resolve that link first.');
+  if (queryRows(db, `SELECT 1 FROM planned_sessions AS session
+      JOIN note_sources AS source ON source.id = session.source_note_id
+      WHERE (session.date = ?1 OR source.note_date = ?1) AND session.date <> source.note_date LIMIT 1`, [date]).length) {
+    throw new Error('Replacement blocked: a planning projection and its owning note disagree about the date. Resolve that link first.');
   }
+}
+
+export function deleteDailyRecords(db: Database, date: string): void {
+  assertDailyOwnership(db, date);
   for (const [table, predicate] of Object.entries(REPLACEMENT_RECORDS)) {
     if(table==='commitment_confirmations'&&!hasTableColumns(db,table,['date']))continue;
     if (['medication_intakes', 'symptom_entries', 'daily_health'].includes(table) && !hasMedicalSchema(db)) continue;

@@ -16,6 +16,26 @@ export function backupDirectoryForDatabase(databasePath: string): string {
   return [directory, '.examined-human-backups'].filter(Boolean).join('/');
 }
 
+const BACKUP_LABELS = [
+  'daily-import', 'medical-import', 'schema-v1-upgrade', 'engagement-note-rename', 'milestones',
+  'meals', 'weekly-import', 'budget-plan', 'planning-sync', 'planning-date-sync',
+] as const;
+export type BackupLabel = typeof BACKUP_LABELS[number];
+
+function databaseFileParts(databasePath: string): { stem: string; extension: string } {
+  const slash = databasePath.lastIndexOf('/');
+  const fileName = slash >= 0 ? databasePath.slice(slash + 1) : databasePath;
+  const dot = fileName.lastIndexOf('.');
+  const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+  const extension = dot > 0 ? fileName.slice(dot) : '.db';
+  return { stem, extension };
+}
+
+export function databaseBackupPath(databasePath: string, label: BackupLabel, timestamp: string): string {
+  const { stem, extension } = databaseFileParts(databasePath);
+  return `${backupDirectoryForDatabase(databasePath)}/${stem}.before-${label}-${timestamp}${extension}`;
+}
+
 export function pluginBackupRetentionPlan(
   databasePath: string,
   files: string[],
@@ -24,14 +44,9 @@ export function pluginBackupRetentionPlan(
 ): string[] {
   const limit = Math.max(0, Math.floor(retentionLimit));
   if (limit === 0) return [];
-  const slash = databasePath.lastIndexOf('/');
-  const fileName = slash >= 0 ? databasePath.slice(slash + 1) : databasePath;
-  const dot = fileName.lastIndexOf('.');
-  const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-  const extension = dot > 0 ? fileName.slice(dot) : '.db';
-  const backupDirectory = backupDirectoryForDatabase(databasePath);
-  const prefix = `${backupDirectory}/`;
-  const pattern = new RegExp(`^${escapeRegExp(stem)}\\.before-[a-z0-9-]+-(\\d{17})${escapeRegExp(extension)}$`, 'i');
+  const { stem, extension } = databaseFileParts(databasePath);
+  const prefix = `${backupDirectoryForDatabase(databasePath)}/`;
+  const pattern = new RegExp(`^${escapeRegExp(stem)}\\.before-(?:${BACKUP_LABELS.join('|')})-(\\d{17})${escapeRegExp(extension)}$`);
   const candidates = files.flatMap((path) => {
     if (!path.startsWith(prefix)) return [];
     const baseName = path.slice(prefix.length);

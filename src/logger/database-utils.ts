@@ -1,4 +1,6 @@
-import type { Database, SqlValue } from 'sql.js';
+import type { Database } from 'sql.js';
+import { queryRows } from '../read-models/sql.ts';
+export { queryRows };
 export { addIsoDays, requireIsoDate } from '../domain/date.ts';
 
 export interface ResolvedEntity {
@@ -33,22 +35,6 @@ function aliasConfig(table: AliasEntityTable): readonly [string, string] {
     foods: ['food_aliases', 'food_id'],
   } as const;
   return aliases[table];
-}
-
-export function queryRows(
-  db: Database,
-  sql: string,
-  params: SqlValue[] = [],
-): Record<string, SqlValue>[] {
-  const statement = db.prepare(sql);
-  try {
-    statement.bind(params);
-    const result: Record<string, SqlValue>[] = [];
-    while (statement.step()) result.push(statement.getAsObject());
-    return result;
-  } finally {
-    statement.free();
-  }
 }
 
 export function lastInsertId(db: Database): number {

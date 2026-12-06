@@ -124,14 +124,12 @@ export class TimelineView extends ReadingView {
       const start = this.rangeStart.format('YYYY-MM-DD');
       const end = this.rangeEnd.format('YYYY-MM-DD');
       const today = moment().format('YYYY-MM-DD');
-      const pending = await readPendingDailySources(this.app, this.plugin.knownForms(),
-        this.showProjections?addIsoDays(start < today ? start : today,-366):start,
-        this.showProjections?addIsoDays(end,366):end);
       const now=moment();
       const earliest=(this.plugin.settings.projectionStartHour??7)*60,latest=(this.plugin.settings.projectionEndHour??22)*60;
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
-        start, end, today, true, pending,
+        start, end, today, true,
+        (from, through) => readPendingDailySources(this.app, this.plugin.knownForms(), from, through),
         this.showProjections ? {now:now.hours()*60+now.minutes(),earliest,latest:latest>earliest?latest:1440} : undefined,
       );
     } catch (error) {

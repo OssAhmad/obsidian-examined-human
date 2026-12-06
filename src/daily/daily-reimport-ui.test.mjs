@@ -13,6 +13,9 @@ globalThis.window = { requestAnimationFrame: (callback) => callback() };
 const { default: ExaminedHumanPlugin } = await import('../main.ts');
 const { DailyAssessmentView } = await import('./DailyAssessmentView.ts');
 const { confirmDailyImport } = await import('./DailyImportConfirmationModal.ts');
+const { LoggerService } = await import('../logger/service.ts');
+const { ExaminedHumanDatabase } = await import('../examined-human-database.ts');
+const { InlineAssessment } = await import('../reports/inline-assessment.ts');
 const { buildDailyNoteList } = await import('./daily-note-index.ts');
 
 function preview() {
@@ -27,8 +30,8 @@ function preview() {
 async function openModal(action) {
   Modal.opened = null;
   const pending = action();
-  for (let attempt = 0; !Modal.opened && attempt < 20; attempt++) await new Promise(setImmediate);
-  assert.ok(Modal.opened, 'import surface must open a confirmation dialog');
+  for (let attempt = 0; !Modal.opened && attempt < 50; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(Modal.opened, 'import surface must open a confirmation dialog. Last notice: ' + Notice.messages.at(-1));
   return { pending, modal: Modal.opened };
 }
 
@@ -116,4 +119,54 @@ test('Daily Assessment resolves a rediscovered replacement source and rejects am
   assert.equal(items[0].status, 'imported');
   assert.equal(items[0].filePath, descriptor.filePath);
   await assert.rejects(buildDailyNoteList({}, { importedNotes, noteSources: [] }, '2026-08-22', [descriptor, { ...descriptor, filePath: 'duplicate.md' }]), /Two EH Daily Forms/);
+});
+
+test('three Daily surfaces retain valid rows and strict diagnostics for the same malformed form', async () => {
+  const db = replacementDatabase();
+  const bytes = db.export();
+  db.close();
+  const input = replacementInput();
+  const file = new TFile(input.filePath);
+  const sourceText = input.sourceText.replace('Practice | original study', 'No Such Engagement | invalid session');
+  let writes = 0;
+  const app = {
+    vault: {
+      getAbstractFileByPath: path => path === input.filePath ? file : path === 'EH.db' ? databaseFile : null,
+      read: async () => sourceText,
+      cachedRead: async () => sourceText,
+      readBinary: async () => bytes.slice().buffer,
+      modifyBinary: async () => { writes++; },
+      adapter: { stat: async () => null, readBinary: async () => bytes.slice().buffer },
+    },
+  };
+  const databaseFile = new TFile('EH.db');
+  const plugin = new ExaminedHumanPlugin(app);
+  plugin.settings = { ...plugin.settings, databasePath: 'EH.db' };
+  plugin.database = new ExaminedHumanDatabase(app);
+  plugin.logger = new LoggerService(app, 'test');
+  plugin.knownForms = () => [{ kind: 'daily', date: input.noteDate, filePath: input.filePath, fileName: input.fileName }];
+  plugin.activeForm = async () => ({ file, sourceText, form: { date: input.noteDate } });
+  const assessment = new DailyAssessmentView({ app }, plugin);
+  await assessment.setState({ date: input.noteDate });
+  const embedded = new TestElement();
+  await new InlineAssessment(embedded, plugin, 'daily ' + input.noteDate).render();
+  const { pending, modal } = await openModal(() => plugin.importActiveForm('daily'));
+  const roots = [assessment.contentEl, modal.contentEl, embedded];
+  try {
+    const errors = roots.map(root => root.all().find(el => el.tag === 'ol' && el.className.includes('eh-daily-error-list'))
+      ?.children.map(el => el.textContent));
+    assert.match(errors[0]?.join(' '), /No Such Engagement/);
+    assert.deepEqual(errors[1], errors[0]);
+    assert.deepEqual(errors[2], errors[0]);
+    for (const root of roots) {
+      const sessionCards = root.all().filter(el => el.className.split(' ').includes('examined-human-event'));
+      assert.equal(sessionCards.length, 1);
+      assert.match(sessionCards[0].text(), /Practice/);
+      assert.ok(!root.all().some(el => el.tag === 'button' && /^import daily/i.test(el.textContent) && !el.disabled));
+    }
+  } finally {
+    modal.close();
+    await pending;
+  }
+  assert.equal(writes, 0);
 });

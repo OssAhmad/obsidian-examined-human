@@ -44,7 +44,35 @@ import { queryEngagementHeatmap, queryCommitmentHeatmap } from './read-models/he
 import type { HeatmapRange } from './heatmap/calendar.ts';
 import type { CommitmentDefinition } from './commitments/definitions.ts';
 
+interface RefreshSnapshot {
+  path: string;
+  bytes?: Promise<Uint8Array<ArrayBuffer>>;
+  database?: Promise<Database>;
+  operations: Set<Promise<unknown>>;
+}
+
 export class ExaminedHumanDatabase {
+  private snapshot: RefreshSnapshot | null = null;
+
+  async withRefreshSnapshot(path: string, refresh: () => Promise<void>): Promise<void> {
+    // Invalid settings still need to reach every view's normal error handling.
+    let normalizedPath: string;
+    try {
+      normalizedPath = this.normalizeVaultPath(path);
+    } catch {
+      return refresh();
+    }
+    const snapshot: RefreshSnapshot = { path: normalizedPath, operations: new Set() };
+    this.snapshot = snapshot;
+    try {
+      await refresh();
+    } finally {
+      this.snapshot = null;
+      await Promise.allSettled(snapshot.operations);
+      const database = await snapshot.database?.catch(() => undefined);
+      database?.close();
+    }
+  }
   constructor(private app: App) {}
 
   normalizeVaultPath(databasePath: string): string {
@@ -84,27 +112,35 @@ export class ExaminedHumanDatabase {
     endDate: string,
     todayDate: string,
     includePlanning = true,
-    pendingSources?: PendingDailySources,
+    pendingSources?: PendingDailySources | ((from: string, through: string) => Promise<PendingDailySources>),
     projectionOptions?: Pick<ProjectionOptions,'now'|'earliest'|'latest'>,
   ): Promise<SessionQueryResult> {
-    return this.withDatabase(
-      databasePath,
-      (db) => {
-        const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pendingSources);
-        if (projectionOptions && endDate >= todayDate) {
-          const from = startDate > todayDate ? startDate : todayDate;
-          const defs = queryCommitmentOccurrences(db, from, endDate, todayDate);
-          const start = addIsoDays(todayDate,-366);
-          const deadline = defs.flatMap(def=>def.outcomes.map(o=>o.end)).sort().at(-1) ?? endDate;
-          const extended = deadline>addIsoDays(endDate,366)?addIsoDays(endDate,366):deadline;
-          const data = querySessions(db, startDate < start ? startDate : start, extended, todayDate, true, pendingSources);
-          const engagements = queryRows(db,`SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db)?'e.color':'NULL'} AS color
-            FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map(row=>({id:Number(row.id),name:String(row.name),type:String(row.type),color:row.color==null?null:String(row.color)}));
-          result.projection = projectCommitments(defs, engagements, data.events, {from:startDate,through:endDate,today:todayDate,...projectionOptions});
-        }
-        return result;
-      },
-    );
+    return this.withDatabase(databasePath, async db => {
+      const defs = projectionOptions && endDate >= todayDate
+        ? queryCommitmentOccurrences(db, startDate > todayDate ? startDate : todayDate, endDate, todayDate)
+          .filter(def => def.scopeIds.length && def.outcomes.some(period =>
+            period.end >= todayDate && (period.state === 'open' || period.state === 'upcoming')))
+        : [];
+      const projectionStart = defs.length ? addIsoDays(todayDate, -366) : startDate;
+      const historyStart = startDate < projectionStart ? startDate : projectionStart;
+      const deadline = defs.flatMap(def => def.outcomes.filter(period =>
+        period.state === 'open' || period.state === 'upcoming').map(period => period.end)).sort().at(-1) ?? endDate;
+      const cap = defs.length ? addIsoDays(endDate, 366) : endDate;
+      const historyEnd = deadline > cap ? cap : deadline;
+      const pending = typeof pendingSources === 'function'
+        ? await pendingSources(historyStart, historyEnd > endDate ? historyEnd : endDate)
+        : pendingSources;
+      const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending);
+      if (projectionOptions && defs.length) {
+        const activity = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false).events;
+        const engagements = queryRows(db, `SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db)?'e.color':'NULL'} AS color
+          FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map(row => ({
+            id: Number(row.id), name: String(row.name), type: String(row.type), color: row.color == null ? null : String(row.color),
+          }));
+        result.projection = projectCommitments(defs, engagements, activity, {from:startDate,through:endDate,today:todayDate,...projectionOptions});
+      }
+      return result;
+    });
   }
 
 
@@ -212,17 +248,27 @@ export class ExaminedHumanDatabase {
   }
 
   async contentSignature(databasePath: string): Promise<string> {
-    const bytes = await this.readBytes(databasePath);
-    const digest = await crypto.subtle.digest('SHA-256', bytes.slice().buffer);
+    const bytes = await this.sourceBytes(this.normalizeVaultPath(databasePath));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
     const checksum = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
     return `${this.normalizeVaultPath(databasePath)}:${checksum}`;
   }
 
-  private async readBytes(databasePath: string): Promise<Uint8Array> {
+  private sourceBytes(path: string): Promise<Uint8Array<ArrayBuffer>> {
+    const snapshot = this.snapshot;
+    return snapshot?.path === path
+      ? snapshot.bytes ??= this.readBytes(path)
+      : this.readBytes(path);
+  }
+
+  private async readBytes(databasePath: string): Promise<Uint8Array<ArrayBuffer>> {
     const normalizedPath = this.normalizeVaultPath(databasePath);
     const walStats = await this.app.vault.adapter.stat(`${normalizedPath}-wal`);
     if (hasUncheckpointedWal(walStats?.size)) throw new Error(UNCHECKPOINTED_WAL_MESSAGE);
-    return new Uint8Array(await this.app.vault.adapter.readBinary(normalizedPath));
+    const bytes = new Uint8Array(await this.app.vault.adapter.readBinary(normalizedPath));
+    const after = await this.app.vault.adapter.stat(`${normalizedPath}-wal`);
+    if (hasUncheckpointedWal(after?.size)) throw new Error(UNCHECKPOINTED_WAL_MESSAGE);
+    return bytes;
   }
 
   /** Detached bytes only; the isolated analytical worker never sees the
@@ -239,13 +285,33 @@ export class ExaminedHumanDatabase {
     return bytes;
   }
 
-  private async withDatabase<T>(databasePath: string, operation: (db: Database) => T): Promise<T> {
-    const SQL = await getSqlJs();
-    const bytes = await this.readBytes(databasePath);
+  private async openDatabase(path: string): Promise<Database> {
+    const [SQL, bytes] = await Promise.all([getSqlJs(), this.sourceBytes(path)]);
     const db = new SQL.Database(bytes);
     try {
       db.run('PRAGMA query_only = ON');
-      return operation(db);
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  private async withDatabase<T>(databasePath: string, operation: (db: Database) => T | Promise<T>): Promise<T> {
+    const path = this.normalizeVaultPath(databasePath);
+    const snapshot = this.snapshot;
+    if (snapshot?.path === path) {
+      const pending = (snapshot.database ??= this.openDatabase(path)).then(operation);
+      snapshot.operations.add(pending);
+      try {
+        return await pending;
+      } finally {
+        snapshot.operations.delete(pending);
+      }
+    }
+    const db = await this.openDatabase(path);
+    try {
+      return await operation(db);
     } finally {
       db.close();
     }
