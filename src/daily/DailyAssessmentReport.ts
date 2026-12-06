@@ -1,5 +1,5 @@
 import type { DailyHealth } from '../logger/daily-health.ts';
-import { App, Notice } from 'obsidian';
+import { Platform, App, Notice } from 'obsidian';
 import type { DailyAssessmentQueryResult, DailyMealRecord, DailyMetricsRecord } from '../read-models/daily.ts';
 import type {
   DashboardCompleteness,
@@ -20,7 +20,7 @@ import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import { renderOutcome } from '../commitments/presentation.ts';
 import { hasManualCondition } from '../commitments/definitions.ts';
 
-const DAY_PX_PER_MINUTE = 0.8;
+const dayPxPerMinute = () => Platform.isMobile ? 0.6 : 0.8;
 
 export interface DailyReportExercise {
   name: string;
@@ -280,9 +280,11 @@ function renderBlockers(
   });
 }
 
-function renderMetrics(container: HTMLElement, metrics: DailyMetricsRecord | null): void {
+function renderMetrics(container: HTMLElement, metrics: DailyMetricsRecord | null, edit?: DailyEntryActions): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
-  section.createEl('h3', { text: 'Daily metrics' });
+  const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
+  heading.createEl('h3', { text: 'Daily metrics' });
+  if (edit) heading.createEl('button', { text: '+', attr: { type: 'button', 'aria-label': 'Edit daily metrics' } }).addEventListener('click', () => edit.openMetrics());
   const grid = section.createDiv({ cls: 'examined-human-daily-metrics-grid' });
   const definitions: Array<[string, string]> = [
     ['Mood', metrics?.mood == null ? '—' : String(metrics.mood)],
@@ -321,12 +323,13 @@ function renderTimeline(
   }
   const scroll = section.createDiv({ cls: 'examined-human-daily-timeline-scroll' });
   const grid = scroll.createDiv({ cls: 'examined-human-daily-timeline-grid' });
-  grid.style.height = `${1440 * DAY_PX_PER_MINUTE}px`;
-  grid.style.setProperty('--examined-human-px-per-minute', `${DAY_PX_PER_MINUTE}px`);
+  const pxPerMinute = dayPxPerMinute();
+  grid.style.height = `${1440 * pxPerMinute}px`;
+  grid.style.setProperty('--examined-human-px-per-minute', `${pxPerMinute}px`);
   const gutter = grid.createDiv({ cls: 'examined-human-daily-time-gutter' });
   const column = grid.createDiv({ cls: 'examined-human-day-column examined-human-daily-session-column' });
   if(edit){
-    const minute=(event:PointerEvent)=>Math.max(0,Math.min(1440,Math.round((event.clientY-column.getBoundingClientRect().top)/DAY_PX_PER_MINUTE/5)*5));
+    const minute=(event:PointerEvent)=>Math.max(0,Math.min(1440,Math.round((event.clientY-column.getBoundingClientRect().top)/pxPerMinute/5)*5));
     let selection:{minute:number;x:number;y:number;pointer:string}|null=null;
     column.addEventListener('pointerdown',event=>{
       if((event.target as HTMLElement).closest('button'))return;
@@ -341,12 +344,12 @@ function renderTimeline(
       else edit.open('Sessions',{start:Math.min(1435,start.minute)});
     });
   }
-  column.style.backgroundSize = `100% ${60 * DAY_PX_PER_MINUTE}px, 100% ${30 * DAY_PX_PER_MINUTE}px`;
+  column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
   for (let hour = 0; hour < 24; hour += 1) {
     const label = gutter.createDiv({ cls: 'examined-human-hour-label', text: `${String(hour).padStart(2, '0')}:00` });
-    label.style.top = `${hour * 60 * DAY_PX_PER_MINUTE}px`;
+    label.style.top = `${hour * 60 * pxPerMinute}px`;
   }
-  const visualPositions = layoutVisualStack(events, DAY_PX_PER_MINUTE);
+  const visualPositions = layoutVisualStack(events, pxPerMinute);
   for (const positioned of layoutOverlappingEvents(events)) {
     const vertical = visualPositions.get(positioned.event.id) ?? {
       startMinutes: positioned.event.startMinutes,
@@ -355,7 +358,7 @@ function renderTimeline(
     };
     column.appendChild(createSessionElement(
       app, positioned.event, positioned.column, positioned.columnCount, vertical,
-      DAY_PX_PER_MINUTE, options.sessionColors,edit?(event)=>{
+      pxPerMinute, options.sessionColors,edit?(event)=>{
         const ordinal=Number(/^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event.id)?.[1]);
         if(Number.isSafeInteger(ordinal)&&ordinal>0)edit.open('Sessions',{ordinal});
         else edit.open('Sessions',{choose:true});
@@ -363,7 +366,7 @@ function renderTimeline(
     ));
   }
   window.requestAnimationFrame(() => {
-    scroll.scrollTop = options.initialScrollHour * 60 * DAY_PX_PER_MINUTE;
+    scroll.scrollTop = options.initialScrollHour * 60 * pxPerMinute;
   });
 }
 
@@ -554,7 +557,7 @@ export function renderDailyAssessmentReport(
     return false;
   }
   renderMessages(container, 'Assessment warnings', report.warnings, 'is-warning');
-  renderMetrics(container, report.metrics);
+  renderMetrics(container, report.metrics, options.entryActions);
   const reportLayout = container.createDiv({ cls: 'examined-human-daily-report-layout' });
   if (options.dayColumnWidth != null) {
     reportLayout.style.setProperty('--examined-human-daily-day-width', `${options.dayColumnWidth}px`);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyDailyRowEdit,stagedDailyRows,minimalDailyForm} from './daily-row-edit.ts';
+import {applyDailyMetricsEdit,applyDailyRowEdit,stagedDailyRows,minimalDailyForm,readStagedDailyMetrics} from './daily-row-edit.ts';
 const date='2026-11-29';
 test('staging appends, edits and deletes exact rows without touching other text or line endings',()=>{
   const nl='\r\n';
@@ -28,4 +28,12 @@ test('confirmation selectors, grouped meal and medical rows remain separately ad
   assert.equal(stagedDailyRows(source,date,'Lunch').length,0);
   assert.throws(()=>applyDailyRowEdit(source,'2026-11-30',{section:'Sessions',line:'bad'}),/date changed/);
   assert.throws(()=>applyDailyRowEdit(source,date,{section:'Sessions',line:'##### Injected heading'}),/one nonempty/);
+});
+
+test('EH-0183: daily metrics read/write updates keys cleanly and validates numeric bounds',()=>{
+  const source=minimalDailyForm(date);
+  const edited=applyDailyMetricsEdit(source,date,{mood:'8',energy:'7',stress:'2',weight_kg:'71.5',notes:'Steady focus'});
+  assert.deepEqual(readStagedDailyMetrics(edited,date),{mood:'8',energy:'7',stress:'2',weight_kg:'71.5',notes:'Steady focus'});
+  assert.throws(()=>applyDailyMetricsEdit(source,date,{mood:'bad'}),/valid numeric/);
+  assert.throws(()=>applyDailyMetricsEdit(source,date,{weight_kg:'-5'}),/valid numeric/);
 });

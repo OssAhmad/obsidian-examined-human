@@ -5,6 +5,7 @@ import { TestElement } from '../../test-support/obsidian-dom.mjs';
 import { TFile, moment, Modal } from '../../test-support/obsidian-stub.mjs';
 const { DailyAssessmentView, DAILY_LOG_VIEW_TYPE } = await import('../daily/DailyAssessmentView.ts');
 const { TimelineView } = await import('./TimelineView.ts');
+const { bindRefreshButton } = await import('../refresh/refresh-button.ts');
 const { DailyLogModal } = await import('../daily/DailyLogModal.ts');
 const { default: ExaminedHumanPlugin } = await import('../main.ts');
 
@@ -198,4 +199,57 @@ test('staged rows revalidate just the mounted Daily report, retain navigation an
   assert.match(view.containerEl.text(), /Updated data available/, 'a draft refresh must not acknowledge a pending database update');
   assert.equal(await view.refreshStagedReport({ date: '2001-10-23', sourcePath: 'different.md', section: 'Sessions' }, []), false);
   assert.equal(view.contentEl.children[0], header);
+});
+
+test('EH-0182 & EH-0175: Calendar hides inline errors, exposes bottom-right Errors button only when present, and opens expandable summary', async () => {
+  const view = new TimelineView({ app: {} }, {
+    settings: { dayColumnWidth: 180, dismissedWarningKeys: [], databasePath: 'EH.db' },
+    async openDailyLog() {},
+  });
+  view.renderErrorsButton({ issues: [], overflowMinutes: 0, warningGroups: [], warnings: [] });
+  assert.equal(view.contentEl.all().some(el => el.className.includes('eh-calendar-errors-button')), false);
+
+  view.renderErrorsButton({
+    issues: ['Session 1 uses unknown type "chor".'],
+    overflowMinutes: 90,
+    warningGroups: [{
+      commitmentId: 1,
+      commitmentName: 'Wake up before 6 a.m.',
+      reason: 'Schedule window 05:00–07:00 does not overlap projection hours 07:00–22:00.',
+      dates: ['2026-12-01', '2026-12-02'],
+      count: 2,
+    }],
+    warnings: ['Wake up before 6 a.m. (2 dates, 2026-12-01–2026-12-02): Schedule window 05:00–07:00 does not overlap projection hours 07:00–22:00.'],
+  });
+  const btn = view.contentEl.all().find(el => el.className.includes('eh-calendar-errors-button'));
+  assert.ok(btn);
+  assert.equal(btn.textContent, 'Errors');
+  assert.equal(btn.dataset.errorCount, '2');
+  assert.ok(!view.contentEl.text().includes('Schedule window'), 'no inline projection error text in Calendar view');
+
+  btn.trigger('click');
+  const modal = Modal.opened;
+  assert.ok(modal);
+  assert.match(modal.contentEl.text(), /Calendar errors and warnings/);
+  assert.match(modal.contentEl.text(), /01:30 overlapping projected workload/);
+  assert.match(modal.contentEl.text(), /Wake up before 6 a.m\..*2 dates/);
+  assert.match(modal.contentEl.text(), /05:00–07:00.*07:00–22:00/);
+  assert.match(modal.contentEl.text(), /unknown type "chor"/);
+});
+
+test('EH-0185: bindRefreshButton responds to touch taps cleanly, prevents double trigger, and restores Refresh label', async () => {
+  const button = new TestElement('button', { text: 'Refresh' });
+  let calls = 0;
+  let finishRefresh;
+  bindRefreshButton(button, () => new Promise(resolve => { calls++; finishRefresh = resolve; }));
+  button.trigger('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 10, clientY: 10 });
+  button.trigger('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 18, clientY: 14 });
+  button.trigger('click');
+  assert.equal(calls, 1);
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, 'Refreshing…');
+  finishRefresh();
+  await new Promise(setImmediate);
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, 'Refresh');
 });

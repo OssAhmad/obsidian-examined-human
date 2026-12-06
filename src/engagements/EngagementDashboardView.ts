@@ -10,6 +10,7 @@ import { renderEngagementReport } from './engagement-panels.ts';
 import type { CommandServices } from '../plugin-services.ts';
 import type { EngagementDashboardQueryResult, EngagementDashboardSummaryRecord } from '../read-models/engagement.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { hasManualCondition } from '../commitments/definitions.ts';
 import { recordManualConfirmation } from '../daily/daily-entry-ui.ts';
 
@@ -96,7 +97,7 @@ export class EngagementDashboardView extends ReadingView {
     header.createEl('h2', { text: 'Engagements' });
     this.mountSearch(header);
     this.mountRange(header);
-    header.createEl('button', { text: 'Refresh' }).addEventListener('click', () => { void this.plugin.refreshViews(); });
+    bindRefreshButton(header.createEl('button', { text: 'Refresh' }), () => this.plugin.refreshViews());
     this.panel = this.contentEl.createEl('main', { cls: 'eh-engagement-content' });
   }
 

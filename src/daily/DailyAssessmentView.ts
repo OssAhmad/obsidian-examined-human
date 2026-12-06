@@ -1,4 +1,5 @@
 import { ReadingView } from '../refresh/reading-view.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { moment, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import type { DraftCommitmentChange, FormWorkflowServices } from '../plugin-services.ts';
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
@@ -256,8 +257,7 @@ export class DailyAssessmentView extends ReadingView {
     const dateInput=actions.createEl('input',{type:'date',value:this.selectedDate??'',attr:{'aria-label':'Daily Assessment date'}});
     dateInput.addEventListener('change',()=>{if(isIsoDate(dateInput.value)){this.selectedDate=dateInput.value;void this.refresh();}});
     if (this.readOnly) {
-      actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' })
-        .addEventListener('click', () => { void this.plugin.refreshViews(); });
+      bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
       return;
     }
     this.actionButton = actions.createEl('button', { cls: 'examined-human-toolbar-button mod-cta' });
@@ -286,8 +286,7 @@ export class DailyAssessmentView extends ReadingView {
         if (discoverButton.isConnected) { discoverButton.disabled = false; discoverButton.setText('Discover forms'); }
       });
     });
-    actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' })
-      .addEventListener('click', () => { void this.plugin.refreshViews(); });
+    bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
   }
 
   private renderSidebar(container: HTMLElement): void {

@@ -1,5 +1,6 @@
 import { moment, WorkspaceLeaf } from 'obsidian';
 import { ReadingView } from '../refresh/reading-view.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import type { DashboardServices } from '../plugin-services.ts';
 import type { MedicalDashboardItem } from '../read-models/medical.ts';
 import { recordsTable } from './MedicalForms.ts';
@@ -55,8 +56,7 @@ export class MedicalDashboardView extends ReadingView {
       const toolbar = this.contentEl.createDiv({ cls: 'examined-human-medical-toolbar' });
       toolbar.createEl('h2', { text: 'Medical Dashboard' });
       this.range=renderPeriodControl(toolbar,this.app,'medical',this.range,value=>{this.range=value;this.page=0;this.selectedKey=null;void this.refresh();});
-      toolbar.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' })
-        .addEventListener('click', () => { void this.plugin.refreshViews(); });
+      bindRefreshButton(toolbar.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
       if (index.needsMigration) {
         this.contentEl.createEl('p', { text: 'Enable medical records in Settings → Examined Human → General → Tools and maintenance → Update to schema v1.' });
         return;

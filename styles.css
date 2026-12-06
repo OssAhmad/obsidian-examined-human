@@ -21,6 +21,7 @@
 .examined-human-view {
   display: flex;
   flex-direction: column;
+  position: relative;
   height: 100%;
   min-height: 0;
   padding: 0;
@@ -33,13 +34,15 @@
   display: flex;
   flex: 0 0 auto;
   position: relative;
-  z-index: 10;
+  z-index: 25;
+  isolation: isolate;
   align-items: center;
   gap: 14px;
   min-height: 58px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
+  touch-action: manipulation;
 }
 
 .examined-human-toolbar-identity {
@@ -97,6 +100,17 @@
   min-height: 30px;
   padding: 3px 10px;
   white-space: nowrap;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.examined-human-update-notice button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.has-calendar-errors .examined-human-update-notice {
+  bottom: 58px;
 }
 
 .examined-human-zoom-button {
@@ -128,6 +142,8 @@
 
 .examined-human-scroll {
   position: relative;
+  z-index: 1;
+  isolation: isolate;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -148,7 +164,7 @@
   position: sticky;
   top: 0;
   box-sizing: border-box;
-  height: 58px;
+  height: var(--examined-human-header-height, 58px);
   border-right: 1px solid var(--background-modifier-border);
   border-bottom: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
@@ -639,16 +655,21 @@
 .is-mobile .examined-human-toolbar {
   flex-wrap: wrap;
   gap: 6px;
-  padding: 7px 8px;
+  min-height: 48px;
+  padding: 6px 8px;
 }
 
 .is-mobile .examined-human-toolbar-identity {
   min-width: 0;
-  flex: 1 1 180px;
+  flex: 1 1 150px;
 }
 
 .is-mobile .examined-human-toolbar-identity h2 {
-  font-size: 16px;
+  font-size: 14px;
+}
+
+.is-mobile .examined-human-status {
+  font-size: 11px;
 }
 
 .is-mobile .examined-human-toolbar-warning-host {
@@ -666,18 +687,74 @@
 .is-mobile .examined-human-toolbar-actions {
   margin-left: auto;
   justify-content: flex-end;
+  gap: 5px;
 }
 
 .is-mobile .examined-human-toolbar-button {
-  min-width: 36px;
-  min-height: 36px;
-  padding: 4px 8px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 6px 11px;
+  font-size: 12px;
+}
+
+.is-mobile .examined-human-zoom-button {
+  width: 38px;
+  font-size: 16px;
 }
 
 .is-mobile .examined-human-scroll {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: max(56px, env(safe-area-inset-bottom));
+}
+
+.is-mobile .examined-human-day-header {
+  padding: 4px 6px;
+}
+
+.is-mobile .examined-human-day-weekday {
+  font-size: 10px;
+}
+
+.is-mobile .examined-human-day-date {
+  font-size: 13px;
+}
+
+.is-mobile .examined-human-hour-label {
+  right: 5px;
+  font-size: 9px;
+}
+
+.is-mobile .examined-human-event {
+  padding: 2px 4px;
+  font-size: 10px;
+}
+
+.is-mobile .examined-human-daily-panel {
+  padding: 10px;
+}
+
+.is-mobile .examined-human-daily-timeline-scroll {
+  height: min(44vh, 380px);
+  min-height: 240px;
+}
+
+.is-mobile .examined-human-daily-metrics-grid {
+  gap: 6px;
+}
+
+.is-mobile .examined-human-domain-toolbar {
+  padding: 10px 12px;
+  gap: 10px;
+}
+
+.is-mobile .examined-human-domain-card,
+.is-mobile .examined-human-domain-panel {
+  padding: 11px 12px;
+}
+
+.is-mobile .examined-human-domain-metric-value {
+  font-size: 18px;
 }
 
 .examined-human-dashboard-days-input {
@@ -713,11 +790,23 @@
 @media (max-width: 760px) {
   .examined-human-toolbar {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
+    min-height: 48px;
+    padding: 6px 8px;
   }
 
   .examined-human-toolbar-identity {
     min-width: 0;
+  }
+
+  .examined-human-toolbar h2 {
+    font-size: 14px;
+  }
+
+  .examined-human-toolbar-button {
+    min-height: 38px;
+    padding: 5px 10px;
+    font-size: 12px;
   }
 
   .examined-human-toolbar-warning-host {
@@ -730,6 +819,11 @@
     width: 100%;
     max-width: none;
   }
+
+  .examined-human-daily-timeline-scroll {
+    height: min(44vh, 380px);
+    min-height: 240px;
+  }
 }
 
 /* Finance, nutrition, and exercise analytical dashboards */
@@ -741,7 +835,8 @@
 .examined-human-domain-toolbar {
   position: sticky;
   top: 0;
-  z-index: 5;
+  z-index: 25;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3671,9 +3766,38 @@
 .eh-entry-field { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .eh-entry-field > label { color: var(--text-muted); font-size: var(--font-ui-small); }
 .eh-entry-field > input { width: 100%; }
-.eh-entry-suggestions { display: flex; flex-wrap: wrap; gap: 4px; max-height: 120px; overflow-y: auto; }
+.eh-entry-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  padding: 3px;
+  background: var(--background-primary);
+}
+.eh-entry-suggestions:empty { display: none; }
 .eh-entry-suggestions button, .eh-entry-row-choice { height: auto; text-align: start; white-space: normal; }
-.eh-entry-suggestions button.is-selected { outline: 2px solid var(--interactive-accent); }
+.eh-entry-suggestion-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+}
+.eh-entry-suggestion-row:hover,
+.eh-entry-suggestions button.is-selected {
+  background: var(--background-modifier-hover);
+  outline: 1px solid var(--interactive-accent);
+}
+.eh-entry-suggestion-name { min-width: 0; overflow-wrap: anywhere; }
+.eh-entry-suggestion-unit { flex: 0 0 auto; font-size: var(--font-ui-smaller); }
 .eh-entry-row-choice { display: block; width: 100%; margin-block: 5px; padding: 6px; }
 .eh-editable-row { cursor: pointer; }
 .eh-editable-row:hover { background: var(--background-modifier-hover); }
@@ -3871,3 +3995,69 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 
 .eh-daily-error-list { white-space: pre-wrap; overflow-wrap: anywhere; padding-inline-start: 2em; }
 .eh-daily-error-list li + li { margin-top: 0.5em; }
+
+/* Calendar bottom-right Errors trigger (scaled separately on phone vs laptop) */
+.eh-calendar-errors-button {
+  position: absolute;
+  z-index: 18;
+  right: 14px;
+  bottom: 14px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-red) 55%, var(--background-modifier-border));
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  color: var(--text-error);
+  box-shadow: var(--shadow-s);
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.is-mobile .eh-calendar-errors-button {
+  right: 10px;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .eh-calendar-errors-button {
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    min-height: 36px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+  }
+}
+.eh-projection-warning-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.eh-calendar-errors-list {
+  padding-inline-start: 1.4em;
+  overflow-wrap: anywhere;
+}
+.eh-calendar-errors-list li + li {
+  margin-top: 4px;
+}
+
+/* Humane staging feedback (respects reduced motion) */
+.eh-staging-feedback {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-primary));
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  transition: opacity 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .eh-staging-feedback {
+    transition: none;
+  }
+}

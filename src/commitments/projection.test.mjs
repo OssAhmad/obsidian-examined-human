@@ -3,6 +3,7 @@ import test from 'node:test';
 import {projectCommitments,guessSessionMinutes} from './projection.ts';
 import {parseSchedule,calendarPeriod} from './schedule.ts';
 import {parseCondition} from './conditions.ts';
+import {addIsoDays} from '../domain/date.ts';
 
 const today='2026-11-29';
 const period={start:today,end:'2026-12-05',state:'open'};
@@ -53,4 +54,28 @@ test('overflow is explicitly reported without covering real activity',()=>{
   const result=projectCommitments([d],owners,[fact(today,480,540)],{...opts,latest:600});
   assert.ok(result.overflowMinutes>0);
   assert.ok(result.events.every(e=>e.date===today&&e.startMinutes>=540&&e.endMinutes<=600));
+});
+
+test('EH-0175: 91-day window aggregates infeasible schedule-window warnings and preserves feasible projections',()=>{
+  const windowToday='2026-12-04', from='2026-10-20', through='2027-01-18';
+  const wakeOutcomes=[];
+  for(let d='2026-12-01';d<=through;d=addIsoDays(d,1))wakeOutcomes.push({start:d,end:d,state:'open'});
+  const wake=def(1,'Wake up before 6 a.m.','sessions.count >= 1 @ 05:00-07:00',[2],{
+    start:'2026-12-01',schedule:parseSchedule('daily'),outcomes:wakeOutcomes,
+  });
+  const feasible=def(2,'Study Math','sessions.duration >= 2h',[2],{
+    start:'2026-12-04',schedule:parseSchedule('daily'),outcomes:[{start:'2026-12-04',end:'2026-12-04',state:'open'}],
+  });
+  const heavy=def(3,'Heavy overlap','sessions.duration >= 18h',[2],{
+    start:'2026-12-05',schedule:parseSchedule('daily'),outcomes:[{start:'2026-12-05',end:'2026-12-05',state:'open'}],
+  });
+  const result=projectCommitments([wake,feasible,heavy],owners,[],{from,through,today:windowToday,now:420,earliest:420,latest:1320});
+  assert.equal(result.warningGroups.length,1);
+  const wakeGroup=result.warningGroups.find(g=>g.commitmentId===1);
+  assert.ok(wakeGroup);
+  assert.equal(wakeGroup.count,46);
+  assert.match(wakeGroup.reason,/05:00–07:00.*07:00–22:00/);
+  assert.equal(result.warnings.length,1);
+  assert.ok(result.overflowMinutes>0);
+  assert.ok(result.events.some(e=>e.title==='Study Math'&&e.date==='2026-12-04'));
 });

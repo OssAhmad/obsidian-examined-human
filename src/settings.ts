@@ -1,6 +1,7 @@
 import { App, moment, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { DEFAULT_SESSION_COLORS, ENGAGEMENT_TYPES, SESSION_TYPES } from './events.ts';
 import type { FormDiscoveryCache, FormDiscoveryMode } from './forms/form-discovery.ts';
+import { DEFAULT_DAILY_NOTE_NAME_FORMAT, formatDailyNoteRelativePath, normalizeDailyNoteNameFormat } from './forms/daily-note-name.ts';
 import { DEFAULT_JOURNAL_FOLDER, normalizeJournalFolder } from './forms/journal-folder.ts';
 import { confirmAction } from './ui/ActionConfirmationModal.ts';
 import type ExaminedHumanPlugin from './main.ts';
@@ -11,6 +12,7 @@ import { isIsoDate } from './domain/date.ts';
 export interface ExaminedHumanSettings {
   databasePath: string;
   journalFolder: string;
+  dailyNoteNameFormat: string;
   formDiscoveryMode: FormDiscoveryMode;
   formDiscoveryCache: FormDiscoveryCache;
   mealCalorieLimitKcal: number;
@@ -39,6 +41,7 @@ export interface ExaminedHumanSettings {
 export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   databasePath: 'EH.db',
   journalFolder: DEFAULT_JOURNAL_FOLDER,
+  dailyNoteNameFormat: DEFAULT_DAILY_NOTE_NAME_FORMAT,
   formDiscoveryMode: 'tagged-vault',
   formDiscoveryCache: { version: 1, entries: {} },
   mealCalorieLimitKcal: 0,
@@ -173,6 +176,23 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
                 placeholder: DEFAULT_JOURNAL_FOLDER,
                 validate: (value: string) => {
                   try { normalizeJournalFolder(value); } catch (error) {
+                    return error instanceof Error ? error.message : String(error);
+                  }
+                },
+              },
+            },
+          ),
+          definition(
+            'daily-note-name-format',
+            'Daily note naming convention',
+            `Pattern used when creating new Daily Forms inside the Journal folder (for example YYYY-MM-DD or YYYY/MM/YYYY-MM-DD). Today: ${formatDailyNoteRelativePath(this.plugin?.settings?.journalFolder ?? DEFAULT_JOURNAL_FOLDER, this.plugin?.settings?.dailyNoteNameFormat ?? DEFAULT_DAILY_NOTE_NAME_FORMAT, moment().format('YYYY-MM-DD'))}.`,
+            {
+              control: {
+                type: 'text',
+                key: 'dailyNoteNameFormat',
+                placeholder: DEFAULT_DAILY_NOTE_NAME_FORMAT,
+                validate: (value: string) => {
+                  try { normalizeDailyNoteNameFormat(value); } catch (error) {
                     return error instanceof Error ? error.message : String(error);
                   }
                 },
@@ -365,6 +385,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
     switch (key as keyof ExaminedHumanSettings) {
       case 'databasePath': this.plugin.settings.databasePath = String(value).trim(); break;
       case 'journalFolder': this.plugin.settings.journalFolder = normalizeJournalFolder(String(value)); break;
+      case 'dailyNoteNameFormat': this.plugin.settings.dailyNoteNameFormat = normalizeDailyNoteNameFormat(String(value)); break;
       case 'formDiscoveryMode':
         this.plugin.settings.formDiscoveryMode = value === 'journal-folder' ? 'journal-folder' : 'tagged-vault';
         break;

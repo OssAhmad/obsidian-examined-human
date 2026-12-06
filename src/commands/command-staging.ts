@@ -2,6 +2,7 @@ import { moment, Notice, TFile } from 'obsidian';
 import { chooseAdminEventStageTarget, confirmAdminEventStage } from './AdminEventStageModal.ts';
 import { buildDailyNoteList, type DailyNoteListItem } from '../daily/daily-note-index.ts';
 import type { NoteStagingServices } from '../plugin-services.ts';
+import { announceStagingFeedback } from '../ui/staging-feedback.ts';
 
 export interface StageCommandsOptions {
   plugin: NoteStagingServices;
@@ -49,6 +50,8 @@ export async function stageAdminCommands(options: StageCommandsOptions): Promise
   });
   if (!await confirmAdminEventStage(options.plugin.app, preview)) return null;
   await options.plugin.logger.stageAdminEvent(preview);
-  new Notice(`${commands.length === 1 ? 'Command staged' : `${commands.length} commands staged`} in ${target.fileName}.`, 8000);
+  announceStagingFeedback(
+    `${commands.length === 1 ? 'Staged draft command' : `Staged ${commands.length} draft commands`} in ${target.fileName} (not yet imported to EH.db).`,
+  );
   return target;
 }

@@ -1,4 +1,5 @@
 import { ReadingView } from '../refresh/reading-view.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { moment, WorkspaceLeaf } from 'obsidian';
 import type { DashboardServices } from '../plugin-services.ts';
 import { renderPeriodControl } from './dashboard-range.ts';
@@ -303,8 +304,7 @@ export abstract class DashboardViewBase<T, TServices extends DashboardServices =
       this.period=value;this.endDateOverride=null;void this.refresh();
     });
     buildExtraControls?.(controls);
-    controls.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Refresh' })
-      .addEventListener('click', () => { void this.plugin.refreshViews(); });
+    bindRefreshButton(controls.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Refresh' }), () => this.plugin.refreshViews());
   }
 
   protected periodLabel(): string {

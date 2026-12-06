@@ -3,6 +3,7 @@ import { disposeHeatmaps } from '../heatmap/render.ts';
 import { COMMITMENTS_VIEW_TYPE } from '../sidebar/dashboard-navigation.ts';
 import type { CommandServices } from '../plugin-services.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { loadCommitmentPortfolio, renderCommitmentDetails, renderOutcome, commitmentScopeLabel } from './presentation.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { resolveDateRange } from '../analytics/spec.ts';
@@ -34,7 +35,7 @@ export class CommitmentsView extends ReadingView {
     const today=moment().format('YYYY-MM-DD');
     const selection=renderPeriodControl(controls,this.app,'commitments',this.range,(value)=>{this.range=value;void this.refresh();});
     this.range=selection;
-    controls.createEl('button',{text:'Refresh'}).addEventListener('click',()=>{void this.plugin.refreshViews();});
+    bindRefreshButton(controls.createEl('button',{text:'Refresh'}),()=>{void this.plugin.refreshViews();});
     const search=this.contentEl.createEl('input',{type:'search',placeholder:'Search commitment or engagement',value:this.search});
     const filters=this.contentEl.createDiv({cls:'eh-portfolio-filters'});
     const select=(items:string[],value:string,fn:(v:string)=>void)=>{const el=filters.createEl('select');for(const item of items)el.createEl('option',{text:item,value:item});el.value=value;el.addEventListener('change',()=>fn(el.value));return el;};

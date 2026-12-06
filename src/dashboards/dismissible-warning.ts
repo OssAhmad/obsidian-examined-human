@@ -7,6 +7,7 @@ export function renderDismissibleWarning(
   key: string,
   message: string,
   className: string,
+  onDismiss?: (permanent: boolean) => void,
 ): HTMLElement | null {
   if (plugin.settings.dismissedWarningKeys.includes(key)) return null;
 
@@ -27,6 +28,7 @@ export function renderDismissibleWarning(
         await plugin.saveSettings();
       }
       warning.remove();
+      onDismiss?.(true);
     })();
   });
   const close = actions.createEl('button', {
@@ -34,6 +36,6 @@ export function renderDismissibleWarning(
     attr: { 'aria-label': 'Close warning', title: 'Close warning' },
   });
   setIcon(close, 'x');
-  close.addEventListener('click', () => warning.remove());
+  close.addEventListener('click', () => { warning.remove(); onDismiss?.(false); });
   return warning;
 }

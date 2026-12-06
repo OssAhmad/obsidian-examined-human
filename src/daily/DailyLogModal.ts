@@ -4,6 +4,7 @@ import { renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
 import { loadDailyReport } from '../reports/assessment-loaders.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { makeDailyEntryActions } from './daily-entry-ui.ts';
 
 /** The calendar's read-only day report, presented over the unchanged calendar. */
@@ -88,8 +89,7 @@ export class DailyLogModal extends Modal {
     this.contentEl.empty();
     const header = this.contentEl.createDiv({ cls: 'examined-human-toolbar examined-human-daily-toolbar' });
     header.createEl('h2', { text: `Daily Log — ${moment(this.date, 'YYYY-MM-DD').format('ddd, MMM D, YYYY')}` });
-    header.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' })
-      .addEventListener('click', () => { void this.plugin.refreshViews(); });
+    bindRefreshButton(header.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
     this.noticeEl = this.contentEl.createDiv();
   }
 

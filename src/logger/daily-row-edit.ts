@@ -4,6 +4,9 @@ import { stageDailyFormSection } from './note-staging.ts';
 
 export const DAILY_EDIT_SECTIONS=['Sessions','Breakfast','Lunch','Dinner','Snacks','Transactions','Exercise Details','Medication','Symptoms','Commitments'] as const;
 export type DailyEditSection=typeof DAILY_EDIT_SECTIONS[number];
+export const DAILY_METRIC_KEYS = ['mood', 'energy', 'stress', 'weight_kg', 'notes'] as const;
+export type DailyMetricKey = (typeof DAILY_METRIC_KEYS)[number];
+export type DailyMetricValues = Record<DailyMetricKey, string>;
 export interface StagedDailyRow {section:DailyEditSection;ordinal:number;start:number;end:number;text:string}
 export interface DailyRowEdit {section:DailyEditSection;row?:StagedDailyRow;line:string|null}
 const meals=new Set(['Breakfast','Lunch','Dinner','Snacks']);
@@ -75,6 +78,68 @@ export function applyDailyRowEdit(source:string,date:string,edit:DailyRowEdit):s
   return stageDailyFormSection({sourceText:source,sectionName:edit.section,lines:[edit.line],
     missingFormMessage:'Missing Daily Form',missingFormEndMessage:'Missing END',createSectionIfMissing:true,createEntriesIfMissing:true,
     parentSectionName:edit.section==='Transactions'?'Financial':edit.section==='Medication'||edit.section==='Symptoms'?'Medical':undefined});
+}
+
+export function readStagedDailyMetrics(source: string, date: string): DailyMetricValues {
+  const form = formFor(source, date);
+  const values: DailyMetricValues = { mood: '', energy: '', stress: '', weight_kg: '', notes: '' };
+  const section = dailyFormSections(form.body).get('daily metrics');
+  if (!section) return values;
+  for (const line of section.content.split(/\r?\n/)) {
+    const match = /^([a-z_]+)\s*:\s*(.*)$/i.exec(line.trim());
+    if (!match) continue;
+    const key = match[1].toLowerCase() as DailyMetricKey;
+    if (DAILY_METRIC_KEYS.includes(key)) values[key] = match[2].trim();
+  }
+  return values;
+}
+
+export function applyDailyMetricsEdit(source: string, date: string, updates: Partial<DailyMetricValues>): string {
+  const form = formFor(source, date);
+  const nl = lineEndingFor(source);
+  const cleaned: Partial<DailyMetricValues> = {};
+  for (const key of DAILY_METRIC_KEYS) {
+    if (updates[key] === undefined) continue;
+    const value = updates[key].trim();
+    if (/[\r\n]/.test(value)) throw new Error(`Daily metric "${key}" must be a single line.`);
+    if (key !== 'notes' && value !== '') {
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed) || (key === 'weight_kg' && parsed < 0)) {
+        throw new Error(`Enter a valid numeric value for ${key}.`);
+      }
+    }
+    cleaned[key] = value;
+  }
+  const section = dailyFormSections(form.body).get('daily metrics');
+  if (!section) {
+    const dateMatch = /^date:[ \t]*\d{4}-\d{2}-\d{2}[ \t]*(?:\r\n|\n)?/im.exec(form.body);
+    const insertAt = form.bodyStart + (dateMatch ? dateMatch.index + dateMatch[0].length : 0);
+    const block = ['##### Daily Metrics', ...DAILY_METRIC_KEYS.map((key) => `${key}:${cleaned[key] ? ` ${cleaned[key]}` : ''}`), ''].join(nl);
+    const prefix = insertAt > 0 && !source.slice(0, insertAt).endsWith(nl) ? nl : '';
+    return source.slice(0, insertAt) + prefix + block + nl + source.slice(insertAt);
+  }
+  const contentStart = form.bodyStart + section.contentStart;
+  const contentEnd = form.bodyStart + section.contentEnd;
+  const rawContent = source.slice(contentStart, contentEnd);
+  const existingLines = rawContent ? rawContent.split(/\r\n|\n/) : [];
+  const seen = new Set<DailyMetricKey>();
+  const nextLines = existingLines.map((line) => {
+    const match = /^([a-z_]+)\s*:\s*(.*)$/i.exec(line.trim());
+    if (!match) return line;
+    const key = match[1].toLowerCase() as DailyMetricKey;
+    if (!DAILY_METRIC_KEYS.includes(key)) return line;
+    seen.add(key);
+    if (cleaned[key] === undefined) return line;
+    return `${key}:${cleaned[key] ? ` ${cleaned[key]}` : ''}`;
+  });
+  for (const key of DAILY_METRIC_KEYS) {
+    if (cleaned[key] !== undefined && !seen.has(key)) {
+      const line = `${key}:${cleaned[key] ? ` ${cleaned[key]}` : ''}`;
+      const insertIdx = nextLines.length > 0 && nextLines[nextLines.length - 1] === '' ? nextLines.length - 1 : nextLines.length;
+      nextLines.splice(insertIdx, 0, line);
+    }
+  }
+  return source.slice(0, contentStart) + nextLines.join(nl) + source.slice(contentEnd);
 }
 
 export function minimalDailyForm(date:string):string{

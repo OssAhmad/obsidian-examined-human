@@ -28,9 +28,9 @@ export function updateStreak(db: Database, def: CommitmentDefinition, through: s
     longest = Math.max(longest, local);
     last = end;
   }
-  const lastEnd = last ?? through;
+  const scanStart = last ? addIsoDays(last, 1) : def.start;
   let missing = false;
-  for (let d = addIsoDays(lastEnd, 1); d <= through; d = addIsoDays(d, 1))
+  for (let d = scanStart; d <= through; d = addIsoDays(d, 1))
     if (closingPeriod(def.schedule, d, def.weekStart, def.start, def.end, def.discontinued)) {
       missing = true;
       break;
@@ -92,14 +92,20 @@ function convertDays(days: number, successor: CommitmentDefinition, transition: 
   }
   return count;
 }
+/** Compute inherited streak and days from stored predecessor results without writing. */
+export function previewInheritedStreak(db: Database, successor: CommitmentDefinition): { count: number; days: number } {
+  const predecessors = definitions(db).filter(def => def.successor === successor.id && def.inherit);
+  if (!predecessors.length) return { count: successor.inherited, days: successor.inheritedDays };
+  const days = Math.max(...predecessors.map(def => inheritedDays(db, def, successor.start)));
+  return { count: convertDays(days, successor, successor.start), days };
+}
 /** Future successors capture their final inheritance at their first actual
  * closing evaluation, after predecessor periods have had a chance to close. */
 export function captureInitialInheritance(db: Database, successor: CommitmentDefinition): void {
   if (queryRows(db, 'SELECT 1 FROM commitment_results WHERE commitment_id=? LIMIT 1', [successor.id]).length) return;
   const predecessors = definitions(db).filter(def => def.successor === successor.id && def.inherit);
   if (!predecessors.length) return;
-  const days = Math.max(...predecessors.map(def => inheritedDays(db, def, successor.start)));
-  const count = convertDays(days, successor, successor.start);
+  const { count, days } = previewInheritedStreak(db, successor);
   db.run('UPDATE commitments SET inherited_streak=?,inherited_days=?,continuous_streak=? WHERE id=?',
     [count, days, count, successor.id]);
   successor.inherited = count;

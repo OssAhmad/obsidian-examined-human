@@ -1,4 +1,5 @@
 import { ReadingView } from '../refresh/reading-view.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { Modal, moment, Notice, Setting, TFile, WorkspaceLeaf } from 'obsidian';
 import { renderCommitmentCommands } from './CommitmentCommandForms.ts';
 import { colorForSession } from '../events.ts';
@@ -118,8 +119,7 @@ export class CommandCenterView extends ReadingView {
     });
     const actions = toolbar.createDiv({ cls: 'examined-human-toolbar-actions' });
     this.renderPrimaryAction(actions);
-    actions.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Refresh' })
-      .addEventListener('click', () => { void this.plugin.refreshViews(); });
+    bindRefreshButton(actions.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Refresh' }), () => this.plugin.refreshViews());
 
     const tabs = this.contentEl.createDiv({ cls: 'examined-human-command-tabs' });
     const tabDefinitions: Array<[CommandCenterTab, string, number | null]> = [

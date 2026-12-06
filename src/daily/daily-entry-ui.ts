@@ -1,6 +1,19 @@
 import { moment, Modal, Notice, TFile, TFolder, normalizePath, type App } from 'obsidian';
 import type { FormWorkflowServices, DashboardNavigationServices } from '../plugin-services.ts';
-import { DAILY_EDIT_SECTIONS, minimalDailyForm, stagedDailyRows, type DailyEditSection, type StagedDailyRow } from '../logger/daily-row-edit.ts';
+import {
+  DAILY_EDIT_SECTIONS,
+  DAILY_METRIC_KEYS,
+  applyDailyMetricsEdit,
+  minimalDailyForm,
+  readStagedDailyMetrics,
+  stagedDailyRows,
+  type DailyEditSection,
+  type DailyMetricKey,
+  type DailyMetricValues,
+  type StagedDailyRow,
+} from '../logger/daily-row-edit.ts';
+import { formatDailyNoteRelativePath } from '../forms/daily-note-name.ts';
+import { announceStagingFeedback, stagedCommitmentMessage, stagedDraftMessage } from '../ui/staging-feedback.ts';
 import { formatMinutesAsClock, SESSION_TYPES } from '../events.ts';
 import { parseSessionRowFields } from '../forms/session-row.ts';
 import type { CommandCatalog } from '../read-models/command-catalog.ts';
@@ -24,18 +37,32 @@ async function targetFor(plugin:Pick<ManualServices,'app'|'knownForms'>,date:str
   if(!(file instanceof TFile))throw new Error('Daily Form file not found.');
   return {file,text:await plugin.app.vault.read(file)};
 }
+async function ensureVaultFolder(app: App, folderPath: string): Promise<void> {
+  if (!folderPath) return;
+  const parts = folderPath.split('/').filter(Boolean);
+  let current = '';
+  for (const part of parts) {
+    current = current ? `${current}/${part}` : part;
+    const existing = app.vault.getAbstractFileByPath(current);
+    if (!existing) await app.vault.createFolder(current);
+    else if (!(existing instanceof TFolder)) throw new Error(`A note already exists at folder path ${current}.`);
+  }
+}
+
 export async function createDailyForm(plugin:EntryServices,date:string):Promise<void>{
   const index=await plugin.database.dailyNoteIndex(plugin.settings.databasePath);
   if(index.importedNotes.some(n=>n.date===date))throw new Error('An imported date cannot receive a new partial Daily Form.');
   if(plugin.knownForms().some(f=>f.kind==='daily'&&f.date===date))throw new Error('A Daily Form already exists for this date.');
   const folder=plugin.settings.journalFolder.trim();
   if(folder&&!(plugin.app.vault.getAbstractFileByPath(folder) instanceof TFolder))throw new Error('The configured Journal folder does not exist. Create it or select a different folder in EH Settings.');
-  const path=normalizePath((folder?folder+'/':'')+date+'.md');
+  const path=normalizePath(formatDailyNoteRelativePath(folder, plugin.settings.dailyNoteNameFormat, date));
+  const parentDir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  if (parentDir && parentDir !== folder) await ensureVaultFolder(plugin.app, parentDir);
   if(plugin.app.vault.getAbstractFileByPath(path))throw new Error('A note already exists at '+path+'. Add the EH Daily Form there using your template; it will not be overwritten.');
   await plugin.app.vault.create(path,minimalDailyForm(date));
   await plugin.discoverFormsWithNotice();
   await plugin.refreshViews();
-  new Notice('Created '+path);
+  announceStagingFeedback(`Created draft Daily Form at ${path} (not yet imported to EH.db).`);
 }
 function optionsFor(catalog:CommandCatalog,foods:Choice[],section:DailyEditSection):Field[]{
   const sessionTypes:readonly string[]=catalog.sessionTypes??SESSION_TYPES;
@@ -121,27 +148,36 @@ function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputE
   const input=wrap.createEl('input',{type:'text',value:initial,placeholder:field.placeholder??'',attr:{'aria-label':field.label}});
   if(!field.choices)return input;
   const choices=field.choices;
-  const dropdown=wrap.createDiv({cls:'eh-entry-suggestions'});
+  const dropdown=wrap.createDiv({cls:'eh-entry-suggestions',attr:{role:'listbox','aria-label':field.label+' suggestions'}});
   const warning=wrap.createDiv({cls:'eh-commitment-muted'});
   let active=-1,buttons:HTMLButtonElement[]=[];
   const selected=(raw:string)=>choices.some(c=>[c.name,...(c.aliases??[])].some(n=>n.toLowerCase()===raw.trim().toLowerCase()));
-  const draw=()=>{
+  const draw=(showAll=false)=>{
     dropdown.empty();buttons=[];active=-1;
     const needle=input.value.toLowerCase().trim();
     warning.setText(needle&&!selected(needle)?'This value is not in the database. You can stage it and resolve it with Command Center or Admin Events.':'');
-    if(!needle)return;
-    for(const choice of choices.filter(c=>[c.name,...(c.aliases??[])].some(n=>n.toLowerCase().includes(needle))).slice(0,10)){
-      const button=dropdown.createEl('button',{text:choice.name+(choice.unit?' · '+choice.unit:'')});
+    if(!needle&&!showAll)return;
+    const matches=(needle
+      ? choices.filter(c=>[c.name,...(c.aliases??[])].some(n=>n.toLowerCase().includes(needle)))
+      : choices).slice(0,15);
+    for(const choice of matches){
+      const button=dropdown.createEl('button',{cls:'eh-entry-suggestion-row',attr:{type:'button',role:'option'}});
+      button.createSpan({cls:'eh-entry-suggestion-name',text:choice.name});
+      if(choice.unit)button.createSpan({cls:'eh-entry-suggestion-unit eh-commitment-muted',text:choice.unit});
       button.addEventListener('mousedown',event=>event.preventDefault());
       button.addEventListener('click',()=>{input.value=choice.name;dropdown.empty();warning.setText('');input.focus();});
       buttons.push(button);
     }
   };
-  input.addEventListener('input',draw);
-  input.addEventListener('focus',draw);
+  input.addEventListener('input',()=>draw(false));
+  input.addEventListener('focus',()=>draw(true));
   input.addEventListener('blur',()=>window.setTimeout(()=>{if(!wrap.contains(input.ownerDocument.activeElement))dropdown.empty();},150));
   input.addEventListener('keydown',event=>{
-    if(event.key==='ArrowDown'&&buttons.length){event.preventDefault();active=(active+1)%buttons.length;buttons.forEach((b,i)=>b.toggleClass('is-selected',i===active));}
+    if((event.key==='ArrowDown'||event.key==='ArrowUp')&&buttons.length){
+      event.preventDefault();
+      active=event.key==='ArrowDown'?(active+1)%buttons.length:(active<=0?buttons.length-1:active-1);
+      buttons.forEach((b,i)=>{if(i===active)b.addClass('is-selected');else b.removeClass('is-selected');});
+    }
     if(event.key==='Enter'&&active>=0){event.preventDefault();buttons[active].click();}
     if(event.key==='Escape')dropdown.empty();
   });
@@ -189,7 +225,8 @@ class DailyRowModal extends Modal {
       try{
         await this.plugin.logger.stageDailyRow({databasePath:this.plugin.settings.databasePath,filePath:this.target.file.path,noteDate:this.date,
           sourceText:this.target.text,edit:{section:this.section,row:this.row,line}});
-        this.close();new Notice(line===null?'Staged row removed':'Saved to '+this.target.file.name);
+        this.close();
+        announceStagingFeedback(stagedDraftMessage(this.section, this.target.file.name, line === null));
         await this.plugin.refreshDraftViews({date:this.date,sourcePath:this.target.file.path,section:this.section,commitmentId:this.options.commitmentId});
         await this.options.onSaved?.();
       }catch(e){error.setText(String(e));save.disabled=false;}
@@ -199,6 +236,80 @@ class DailyRowModal extends Modal {
     actions.createEl('button',{text:'Cancel'}).addEventListener('click',()=>this.close());
   }
 }
+const METRIC_LABELS: Record<DailyMetricKey, { label: string; type: 'number' | 'text'; step?: string; placeholder?: string }> = {
+  mood: { label: 'Mood', type: 'number', step: 'any', placeholder: 'e.g. 7' },
+  energy: { label: 'Energy', type: 'number', step: 'any', placeholder: 'e.g. 7' },
+  stress: { label: 'Stress', type: 'number', step: 'any', placeholder: 'e.g. 3' },
+  weight_kg: { label: 'Weight (kg)', type: 'number', step: 'any', placeholder: 'e.g. 72.5' },
+  notes: { label: 'Daily notes', type: 'text', placeholder: 'Optional one-line note' },
+};
+
+class DailyMetricsModal extends Modal {
+  constructor(app: App, private plugin: ManualServices, private date: string, private target: Target, private options: EditorOptions) { super(app); }
+  onOpen(): void {
+    this.contentEl.createEl('h2', { text: `Daily Metrics · ${this.date}` });
+    const current = readStagedDailyMetrics(this.target.text, this.date);
+    const box = this.contentEl.createDiv({ cls: 'eh-entry-fields' });
+    const inputs = {} as Record<DailyMetricKey, HTMLInputElement>;
+    for (const key of DAILY_METRIC_KEYS) {
+      const meta = METRIC_LABELS[key];
+      const field = box.createDiv({ cls: 'eh-entry-field' });
+      field.createEl('label', { text: meta.label });
+      const attr: Record<string, string> = { 'aria-label': meta.label };
+      if (meta.step) attr.step = meta.step;
+      if (key === 'weight_kg') attr.min = '0';
+      inputs[key] = field.createEl('input', {
+        type: meta.type,
+        value: current[key],
+        placeholder: meta.placeholder ?? '',
+        attr,
+      });
+    }
+    const error = this.contentEl.createDiv({ cls: 'eh-inline-status' });
+    const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
+    const save = actions.createEl('button', { text: 'Stage', cls: 'mod-cta', attr: { type: 'button' } });
+    save.addEventListener('click', () => {
+      const values = {} as DailyMetricValues;
+      for (const key of DAILY_METRIC_KEYS) values[key] = inputs[key].value;
+      try {
+        applyDailyMetricsEdit(this.target.text, this.date, values);
+      } catch (caught) {
+        error.setText(caught instanceof Error ? caught.message : String(caught));
+        return;
+      }
+      save.disabled = true;
+      void this.plugin.logger.stageDailyMetrics({
+        databasePath: this.plugin.settings.databasePath,
+        filePath: this.target.file.path,
+        noteDate: this.date,
+        sourceText: this.target.text,
+        values,
+      }).then(async () => {
+        this.close();
+        announceStagingFeedback(stagedDraftMessage('Daily Metrics', this.target.file.name));
+        await this.plugin.refreshDraftViews({ date: this.date, sourcePath: this.target.file.path, section: 'Daily Metrics' });
+        await this.options.onSaved?.();
+      }).catch((caught) => {
+        error.setText(caught instanceof Error ? caught.message : String(caught));
+        save.disabled = false;
+      });
+    });
+    actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).addEventListener('click', () => this.close());
+  }
+}
+
+export async function openDailyMetricsEditor(plugin: EntryServices, date: string, options: EditorOptions = {}): Promise<void> {
+  try {
+    const target = await targetFor(plugin, date, options.preferredPath);
+    if (options.expectedSource !== undefined && target.text !== options.expectedSource) {
+      throw new Error('The source changed since this report was displayed. Refresh before editing.');
+    }
+    new DailyMetricsModal(plugin.app, plugin, date, target, options).open();
+  } catch (error) {
+    new Notice(String(error), 8000);
+  }
+}
+
 export async function openDailyEntryEditor(plugin:EntryServices,date:string,section:DailyEditSection,options:EditorOptions={}):Promise<void>{
   try{
     const target=await targetFor(plugin,date,options.preferredPath);
@@ -229,6 +340,7 @@ export async function openDailyEntryEditor(plugin:EntryServices,date:string,sect
 export function makeDailyEntryActions(plugin:EntryServices,date:string,preferredPath?:string,onSaved?:()=>Promise<void>|void,expectedSource?:string,onManualSaved=onSaved){
   return {
     open:(section:DailyEditSection,options:EditorOptions={})=>{void openDailyEntryEditor(plugin,date,section,{...options,preferredPath,onSaved,expectedSource});},
+    openMetrics:()=>{void openDailyMetricsEditor(plugin,date,{preferredPath,onSaved,expectedSource});},
     create:()=>{void createDailyForm(plugin,date).catch(e=>new Notice(String(e),8000));},
     manual:(id:number,name:string,condition?:Condition)=>recordManualConfirmation(plugin,date,id,name,preferredPath,onManualSaved,condition),
   };
@@ -250,6 +362,7 @@ async function performManualConfirmation(plugin:ManualServices|DashboardNavigati
     if(date===today&&matching.length===1){
       await plugin.logger.stageDailyRow({databasePath:plugin.settings.databasePath,filePath:target.file.path,noteDate:date,sourceText:target.text,
         edit:{section:'Commitments',row:matching[0],line:null}});
+      announceStagingFeedback(stagedCommitmentMessage(name, target.file.name, true));
       await plugin.refreshDraftViews({date,sourcePath:target.file.path,commitmentId:id});await onSaved?.();return;
     }
     if(date!==today||matching.length>1||condition&&!manualTimeAllowed(condition,time)){
@@ -259,6 +372,7 @@ async function performManualConfirmation(plugin:ManualServices|DashboardNavigati
     }
     await plugin.logger.stageDailyRow({databasePath:plugin.settings.databasePath,filePath:target.file.path,noteDate:date,sourceText:target.text,
       edit:{section:'Commitments',line:'#'+id+' | '+time}});
+    announceStagingFeedback(stagedCommitmentMessage(name, target.file.name, false));
     await plugin.refreshDraftViews({date,sourcePath:target.file.path,commitmentId:id});
     await onSaved?.();
   }catch(e){new Notice(String(e),8000);}

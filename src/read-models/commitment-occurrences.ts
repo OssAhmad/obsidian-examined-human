@@ -1,6 +1,7 @@
 import type { Database } from 'sql.js';
 import { definitions, hasCommitmentSchema, streakEligible } from '../commitments/definitions.ts';
 import { calendarPeriod, closingPeriod, type Period } from '../commitments/schedule.ts';
+import { previewInheritedStreak } from '../commitments/streaks.ts';
 import { engagementScopeIds } from '../domain/engagement-hierarchy.ts';
 import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { queryRows } from './sql.ts';
@@ -41,7 +42,10 @@ export function queryCommitmentOccurrences(db: Database, from: string, through: 
     }
     const lifecycle = def.start>today?'scheduled':def.discontinued&&def.discontinued<=today
       ? def.successor?'superseded':'discontinued':def.end&&def.end<today?'expired':'active';
-    return { ...def, lifecycle, domains: evidenceDomains(def.condition), streakEligible: streakEligible(def), scopeIds: engagementScopeIds(db, def.scopes), outcomes, streak: { local: missed ? 0 : Number(streak.local_streak),
-        longest: Number(streak.longest_streak), inherited: Number(streak.inherited_streak), continuous: missed ? 0 : Number(streak.continuous_streak) } };
+    const inherited = !latest && def.start <= today ? previewInheritedStreak(db, def).count : Number(streak.inherited_streak);
+    const local = missed ? 0 : Number(streak.local_streak);
+    const continuous = missed ? 0 : (!latest && def.start <= today ? inherited : Number(streak.continuous_streak));
+    return { ...def, lifecycle, domains: evidenceDomains(def.condition), streakEligible: streakEligible(def), scopeIds: engagementScopeIds(db, def.scopes), outcomes, streak: { local,
+        longest: Number(streak.longest_streak), inherited, continuous } };
   });
 }

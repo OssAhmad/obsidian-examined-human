@@ -1,4 +1,5 @@
 import { MarkdownRenderChild } from 'obsidian';
+import { bindRefreshButton } from './refresh-button.ts';
 import { captureScrollState, restoreScrollState } from './scroll-state.ts';
 import type { ReadingServices } from './reading-view.ts';
 
@@ -49,12 +50,9 @@ export abstract class InlineReading extends MarkdownRenderChild {
     this.refreshButton = header.createEl('button', { text: 'Refresh' });
     this.status = root.createDiv({ cls: 'eh-inline-status', attr: { role: 'status' } });
     this.content = root.createDiv({ cls: 'eh-inline-content' });
-    this.refreshButton.addEventListener('click', () => {
-      this.refreshButton.disabled = true;
-      void this.services.refreshViews().then(async () => {
-        if (!this.services.registerInlineRefresh) await this.render();
-      }).catch(error => this.status.setText(String(error))).finally(() => { this.refreshButton.disabled = false; });
-    });
+    bindRefreshButton(this.refreshButton, () => this.services.refreshViews().then(async () => {
+      if (!this.services.registerInlineRefresh) await this.render();
+    }).catch(error => this.status.setText(String(error))));
   }
 
   protected async loadContent(draw: () => Promise<() => void | (() => void)>): Promise<void> {

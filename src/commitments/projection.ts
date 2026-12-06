@@ -11,11 +11,19 @@ type SessionPredicate = Extract<Predicate, { kind: 'duration' | 'count' | 'disti
 export type ProjectionDefinition = CommitmentDefinition & { scopeIds: number[]; outcomes: Array<Period & { state: string }> };
 export interface ProjectionEngagement { id: number; name: string; type: string; color?: string | null }
 export interface ProjectionOptions { from: string; through: string; today: string; now: number; earliest: number; latest: number }
+export interface ProjectionWarningSummary {
+  commitmentId: number;
+  commitmentName: string;
+  reason: string;
+  dates: string[];
+  count: number;
+}
 export interface ProjectionResult {
   events: CalendarEvent[];
   reminders: Record<string, string[]>;
   overflowMinutes: number;
   warnings: string[];
+  warningGroups: ProjectionWarningSummary[];
 }
 
 function intersects(a: Interval, b: Interval): boolean { return a.start < b.end && b.start < a.end; }
@@ -73,13 +81,46 @@ export function guessSessionMinutes(history: readonly number[], seed: string): n
 }
 interface Demand { def: ProjectionDefinition; period: Period; predicate: SessionPredicate; ids: Set<number> }
 
+function placementFailureReason(
+  predicate: SessionPredicate,
+  remaining: number,
+  options: ProjectionOptions,
+  fixedStart: number | null,
+  fixedEnd: number | null,
+  eligibleCount: number,
+  first: string,
+  end: string,
+): string {
+  if (eligibleCount === 0) {
+    const ruleStart = Math.max(predicate.window?.start ?? 0, fixedStart ?? 0);
+    const ruleEnd = Math.min(predicate.window?.end ?? 1440, fixedEnd ?? 1440);
+    if (ruleEnd <= ruleStart) {
+      return 'Required time window and fixed planned window do not overlap.';
+    }
+    const overlapStart = Math.max(options.earliest, ruleStart);
+    const overlapEnd = Math.min(options.latest, ruleEnd);
+    if (overlapEnd <= overlapStart) {
+      return `Schedule window ${formatMinutesAsClock(ruleStart)}–${formatMinutesAsClock(ruleEnd)} does not overlap projection hours ${formatMinutesAsClock(options.earliest)}–${formatMinutesAsClock(options.latest)}.`;
+    }
+    if (first === options.today && end === options.today && options.now >= overlapEnd) {
+      return `Remaining projection window today is after ${formatMinutesAsClock(overlapEnd)}.`;
+    }
+    return 'No eligible projection window in range.';
+  }
+  const amount = predicate.kind === 'duration'
+    ? formatMinutesAsClock(Math.ceil(remaining))
+    : `${Math.ceil(remaining)} ${predicate.kind === 'count' ? 'sessions' : 'days'}`;
+  return `Insufficient free time (${amount} could not be placed).`;
+}
+
 /** Pure, display-only allocator. Real and staged sessions always own their
  * intervals. Overflow may overlap virtual allocations but never real facts. */
 export function projectCommitments(defs: ProjectionDefinition[], engagements: ProjectionEngagement[],
   observed: CalendarEvent[], options: ProjectionOptions): ProjectionResult {
-  const result: ProjectionResult = {events:[],reminders:{},overflowMinutes:0,warnings:[]};
+  const result: ProjectionResult = {events:[],reminders:{},overflowMinutes:0,warnings:[],warningGroups:[]};
   const byName = new Map(engagements.map(e=>[e.name,e.id]));
   const byId = new Map(engagements.map(e=>[e.id,e]));
+  const warningBuckets = new Map<string, { commitmentId: number; commitmentName: string; reason: string; dates: Set<string> }>();
   const actual: Activity[] = observed.flatMap(e => {
     const engagement = byName.get(e.engagementName);
     return engagement === undefined || e.planningSource === 'commitment' ? [] :
@@ -184,7 +225,28 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
       const next=required-sessionMeasure(activity,ids,period,predicate);
       remaining=chosen.overflow?Math.min(next,remaining-(predicate.kind==='duration'?duration:1)):next;
     }
-    if(remaining>0)result.warnings.push(`${def.name}: ${predicate.kind==='duration'?formatMinutesAsClock(Math.ceil(remaining)):`${Math.ceil(remaining)} ${predicate.kind==='count'?'sessions':'days'}`} could not be placed.`);
+    if(remaining>0) {
+      const reason=placementFailureReason(predicate,remaining,options,fixedStart,fixedEnd,eligible.length,first,end);
+      const key=`${def.id}\0${reason}`;
+      let bucket=warningBuckets.get(key);
+      if(!bucket){
+        bucket={commitmentId:def.id,commitmentName:def.name,reason,dates:new Set()};
+        warningBuckets.set(key,bucket);
+      }
+      if(eligible.length===0){
+        for(let date=first;date<=end;date=addIsoDays(date,1))bucket.dates.add(date);
+      } else {
+        bucket.dates.add(period.start===period.end?period.start:period.end);
+      }
+    }
   }
+  result.warningGroups=[...warningBuckets.values()].map(bucket=>{
+    const dates=[...bucket.dates].sort();
+    return {commitmentId:bucket.commitmentId,commitmentName:bucket.commitmentName,reason:bucket.reason,dates,count:dates.length};
+  });
+  result.warnings=result.warningGroups.map(group=>{
+    const span=group.dates.length<=1?(group.dates[0]??''):`${group.dates.length} dates, ${group.dates[0]}–${group.dates[group.dates.length-1]}`;
+    return `${group.commitmentName}${span?` (${span})`:''}: ${group.reason}`;
+  });
   return result;
 }

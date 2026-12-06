@@ -8,6 +8,7 @@ import {engagementScopeIds} from '../domain/engagement-hierarchy.ts';
 import {createCommitment,evaluateClosingCommitments,parseConfirmations,writeConfirmations,supersedeCommitments,discontinueCommitment} from './domain.ts';
 import {queryCommitmentOccurrences} from '../read-models/commitment-occurrences.ts';
 import {inspectDailyNote,writeHistoricalDailyNote,parseSessionInterval} from '../logger/daily-note.ts';
+import {minimalDailyForm} from '../logger/daily-row-edit.ts';
 import {parseCondition} from './conditions.ts';
 import {calendarPeriod,parseSchedule} from './schedule.ts';
 import {queryRows} from '../read-models/sql.ts';
@@ -178,5 +179,46 @@ test('streak display is explicit and does not alter historical counter storage',
     assert.equal(queryRows(db,'SELECT longest_streak FROM commitments WHERE id=?',[id])[0].longest_streak,9);
     assert.deepEqual(admin(db,'COMMITMENT_UPDATE | Practice | streak_enabled=auto'),[]);
     assert.equal(read()[0].streakEnabled,null);
+  } finally {db.close();}
+});
+
+test('EH-0176: staged COMMITMENT_SUPERSEDE handles import date != transition, straddling weekly boundary, lifecycle labels, and inheritance',()=>{
+  const db=replacementDatabase();
+  try {
+    // Weekly predecessor starts Saturday 2026-11-14 (weekStart=6 -> Sat..Fri).
+    createCommitment(db,['Old weekly','2026-11-14..','Practice','weekly','manual'],6);
+    const base=replacementInput();
+    const importDay=(date,commitLines,adminLines=[])=>{
+      const body=minimalDailyForm(date)
+        .replace('##### Sessions\nENTRIES:','##### Sessions\nENTRIES:\n09:00-10:00 | Practice | Session')
+        .replace('##### Commitments\nENTRIES:',['##### Commitments','ENTRIES:',...commitLines].join('\n'))
+        .replace('##### Admin Events\nENTRIES:',['##### Admin Events','ENTRIES:',...adminLines].join('\n'));
+      return writeHistoricalDailyNote(db,{...base,noteDate:date,todayDate:'2026-12-10',fileName:`${date}.md`,filePath:`${date}.md`,sourceText:body});
+    };
+    // Week 1 closes 2026-11-20 (passed).
+    importDay('2026-11-20',['Old weekly | 09:00']);
+    // Stage COMMITMENT_SUPERSEDE on 2026-11-22 with effective start 2026-11-25 (mid-week straddling 2026-11-21..2026-11-27).
+    importDay('2026-11-22',[],['COMMITMENT_SUPERSEDE | Old weekly | inherit=true | New weekly | 2026-11-25.. | Practice | weekly | manual | week_start=Sat']);
+
+    // Day before transition (2026-11-24): Old weekly is active, New weekly is scheduled.
+    const before=queryCommitmentOccurrences(db,'2026-11-14','2026-11-28','2026-11-24');
+    assert.equal(before.find(c=>c.name==='Old weekly').lifecycle,'active');
+    assert.equal(before.find(c=>c.name==='New weekly').lifecycle,'scheduled');
+    assert.equal(before.find(c=>c.name==='Old weekly').streak.local,1);
+
+    // Transition day (2026-11-25): Old weekly becomes superseded and stops closing; New weekly becomes active and previews inherited=1.
+    const onTransition=queryCommitmentOccurrences(db,'2026-11-14','2026-11-28','2026-11-25');
+    assert.equal(onTransition.find(c=>c.name==='Old weekly').lifecycle,'superseded');
+    assert.equal(onTransition.find(c=>c.name==='New weekly').lifecycle,'active');
+    assert.equal(onTransition.find(c=>c.name==='New weekly').streak.inherited,1);
+    assert.equal(onTransition.find(c=>c.name==='New weekly').streak.continuous,1);
+
+    // First closing date after transition (2026-11-27): only New weekly closes; Old weekly's straddling period was cancelled, recorded week 1 preserved.
+    const evals=importDay('2026-11-27',['New weekly | 09:00']).commitmentResults;
+    assert.deepEqual(evals.map(e=>e.name),['New weekly']);
+    assert.equal(evals[0].passed,true);
+    assert.equal(queryRows(db,"SELECT COUNT(*) AS n FROM commitment_results WHERE commitment_id=1")[0].n,1);
+    assert.deepEqual(queryRows(db,"SELECT inherited_streak,local_streak,continuous_streak FROM commitments WHERE name='New weekly'")[0],
+      {inherited_streak:1,local_streak:1,continuous_streak:2});
   } finally {db.close();}
 });

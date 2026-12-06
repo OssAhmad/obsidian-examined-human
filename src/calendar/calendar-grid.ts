@@ -1,4 +1,4 @@
-import { moment, Notice, type App } from 'obsidian';
+import { moment, Notice, Platform, type App } from 'obsidian';
 import type { CalendarDayState, CalendarEvent } from '../events.ts';
 import { layoutOverlappingEvents } from './overlap.ts';
 import { createSessionElement } from './session-element.ts';
@@ -6,24 +6,28 @@ import { SessionDetailsModal } from './SessionDetailsModal.ts';
 import { layoutVisualStack } from './visual-stack.ts';
 
 export const GUTTER_WIDTH = 68;
+export const MOBILE_GUTTER_WIDTH = 48;
 const HEADER_HEIGHT = 58;
+const MOBILE_HEADER_HEIGHT = 48;
 
 /** Shared fixed-range Calendar surface, independent of viewport/navigation. */
 export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: moment.Moment, rangeEnd: moment.Moment,
   eventsByDate: Map<string, CalendarEvent[]>, dayStates: Record<string, CalendarDayState>,
   dayWidth: number, pxPerMinute: number, sessionColors: Record<string, string>, openDailyLog: (date: string) => Promise<void>,
-  reminders: Record<string,string[]> = {}): HTMLElement {
+  reminders: Record<string,string[]> = {}, gutterWidth = GUTTER_WIDTH): HTMLElement {
     const days: moment.Moment[] = [];
     for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, 'day'); day.add(1, 'day'))
       days.push(day.clone());
 
     const scroll = parent.createDiv({ cls: 'examined-human-scroll' });
+    const headerHeight = Platform.isMobile ? MOBILE_HEADER_HEIGHT : HEADER_HEIGHT;
 
     const grid = scroll.createDiv({ cls: 'examined-human-grid' });
     grid.style.setProperty('--examined-human-day-width', `${dayWidth}px`);
     grid.style.setProperty('--examined-human-px-per-minute', `${pxPerMinute}px`);
-    grid.style.gridTemplateColumns = `${GUTTER_WIDTH}px repeat(${days.length}, ${dayWidth}px)`;
-    grid.style.gridTemplateRows = `${Object.keys(reminders).length?HEADER_HEIGHT+40:HEADER_HEIGHT}px ${1440 * pxPerMinute}px`;
+    grid.style.setProperty('--examined-human-header-height', `${headerHeight}px`);
+    grid.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
+    grid.style.gridTemplateRows = `${Object.keys(reminders).length ? headerHeight + 36 : headerHeight}px ${1440 * pxPerMinute}px`;
 
     const corner = grid.createDiv({ cls: 'examined-human-grid-corner' });
     corner.setText('Time');

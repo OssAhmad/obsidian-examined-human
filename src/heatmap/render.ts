@@ -66,7 +66,7 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
     caption.setText(grouping==='day'?`${year} · ${days.cells.length} days`:
       `${formatDashboardDate(range.from)} – ${formatDashboardDate(range.through)} · 100 × 52 weeks`);
     activeScrollKey=null;
-    scroller.toggleClass('is-life',grouping==='week');
+    if(grouping==='week')scroller.addClass('is-life');else scroller.removeClass('is-life');
     scroller.empty();details.setText('Select a square to inspect its date and records.');
     scroller.createDiv({text:'Loading heatmap…',cls:'eh-commitment-muted'});
     try{
@@ -88,9 +88,9 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
       const active=data.values.map(x=>x.minutes??0).filter(n=>n>0).sort((a,b)=>a-b);
       const scale=active[Math.ceil(active.length*0.95)-1]??1;
       let inspectedIndex=-1;
-      const drawCell=(parent:HTMLElement,index:number)=>{
+      const cellLabel=(index:number):string=>{
         const cell=days.cells[index];
-        if(!cell)return;
+        if(!cell)return '';
         const value=data.values[index]??{};
         const dateLabel=cell.start===cell.end?formatDashboardDate(cell.start):`${formatDashboardDate(cell.start)} – ${formatDashboardDate(cell.end)}`;
         const description=value.description??(value.observed?`${formatMinutesAsClock(value.minutes??0)} logged`:`No records for this ${grouping}`);
@@ -98,9 +98,41 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
         if(containsDate(cell,options.markers?.start))markerLabels.push('Started');
         if(containsDate(cell,options.markers?.target))markerLabels.push('Target date');
         if(containsDate(cell,options.markers?.complete))markerLabels.push('Completed');
-        const label=`${dateLabel} · ${description}${markerLabels.length?' · '+markerLabels.join(', '):''}`;
+        return `${dateLabel} · ${description}${markerLabels.length?' · '+markerLabels.join(', '):''}`;
+      };
+      const coordIndex=new Map<string,number>();
+      if(grouping==='day'){
+        for(let i=0;i<days.cells.length;i++){
+          const c=days.cells[i];coordIndex.set(`${c.row},${c.column}`,i);
+        }
+      }
+      const buttonsByIndex=new Map<number,HTMLButtonElement>();
+      const inspectCell=(index:number,focusCell=false)=>{
+        if(index<0||index>=days.cells.length)return;
+        const prior=buttonsByIndex.get(inspectedIndex);
+        inspectedIndex=index;
+        details.setText(cellLabel(index));
+        if(focusCell&&grouping==='week')windowed?.mount(Math.floor(index/52));
+        prior?.removeClass('is-inspected');
+        const target=buttonsByIndex.get(index);
+        target?.addClass('is-inspected');
+        if(focusCell){
+          target?.focus();
+          target?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+        }
+      };
+      const drawCell=(parent:HTMLElement,index:number)=>{
+        const cell=days.cells[index];
+        if(!cell)return;
+        const value=data.values[index]??{};
+        const markerLabels:string[]=[];
+        if(containsDate(cell,options.markers?.start))markerLabels.push('Started');
+        if(containsDate(cell,options.markers?.target))markerLabels.push('Target date');
+        if(containsDate(cell,options.markers?.complete))markerLabels.push('Completed');
+        const label=cellLabel(index);
         const square=parent.createEl('button',{cls:'eh-shared-heatmap-cell',attr:{type:'button','aria-label':label}});
         square.dataset.ehCellIndex=String(index);
+        buttonsByIndex.set(index,square);
         square.style.gridRow=String(grouping==='week'?1:cell.row+1);square.style.gridColumn=String(cell.column+1);
         if(intersectsRange(cell,options.from,options.through))square.addClass('is-period');
         if(containsDate(cell,options.today))square.addClass('is-current');
@@ -114,27 +146,33 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
           const intensity=minutes>0?Math.max(8,100*Math.min(1,(minutes/scale)**1.65)):0;
           square.style.setProperty('--eh-heatmap-intensity',intensity+'%');
         }
-        square.addEventListener('click',()=>{
-          inspectedIndex=index;details.setText(label);
-          grid.querySelector('.is-inspected')?.classList.remove('is-inspected');square.addClass('is-inspected');
-        });
+        square.addEventListener('click',()=>inspectCell(index));
       };
       if(grouping==='day')for(let index=0;index<days.cells.length;index++)drawCell(grid,index);
       else {
         windowed=mountWindowedHeatmapRows(grid,scroller,days.rows,(row,rowIndex)=>{
           for(let col=0;col<52;col++)drawCell(row,rowIndex*52+col);
         });
-        grid.addEventListener('keydown',event=>{
-          if(!(event.target instanceof HTMLElement))return;
-          const index=Number(event.target.dataset.ehCellIndex);
-          if(!Number.isInteger(index))return;
-          const delta=event.key==='ArrowDown'?52:event.key==='ArrowUp'?-52:event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
-          const next=index+delta;
-          if(!delta||next<0||next>=days.cells.length)return;
-          event.preventDefault();windowed?.mount(Math.floor(next/52));
-          grid.querySelector<HTMLElement>(`[data-eh-cell-index="${next}"]`)?.focus();
-        });
       }
+      grid.addEventListener('keydown',event=>{
+        const target=event.target as {dataset?:Record<string,string>} | null;
+        const index=Number(target?.dataset?.ehCellIndex);
+        if(!Number.isInteger(index))return;
+        let next=-1;
+        if(grouping==='week'){
+          const delta=event.key==='ArrowDown'?52:event.key==='ArrowUp'?-52:event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+          if(delta)next=index+delta;
+        }else{
+          const cell=days.cells[index];
+          if(!cell)return;
+          const dr=event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0;
+          const dc=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+          if(dr||dc)next=coordIndex.get(`${cell.row+dr},${cell.column+dc}`)??-1;
+        }
+        if(next<0||next>=days.cells.length)return;
+        event.preventDefault();
+        inspectCell(next,true);
+      });
       if(grouping==='week'){
         const key='eh-heatmap-scroll:'+options.key+':'+range.from;
         const previous:unknown=options.app.loadLocalStorage?.(key);

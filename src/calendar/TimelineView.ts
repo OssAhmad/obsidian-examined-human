@@ -1,11 +1,13 @@
 import { ReadingView } from '../refresh/reading-view.ts';
-import { moment, Notice, Platform, WorkspaceLeaf } from 'obsidian';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
+import { App, Modal, moment, Notice, Platform, WorkspaceLeaf } from 'obsidian';
 import { renderDismissibleWarning } from '../dashboards/dismissible-warning.ts';
 import type { TimelineServices } from '../plugin-services.ts';
 import type { CalendarDayState, CalendarEvent } from '../events.ts';
 import type { SessionQueryResult } from '../read-models/calendar.ts';
+import type { ProjectionWarningSummary } from '../commitments/projection.ts';
 import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
-import { GUTTER_WIDTH, renderCalendarGrid } from './calendar-grid.ts';
+import { GUTTER_WIDTH, MOBILE_GUTTER_WIDTH, renderCalendarGrid } from './calendar-grid.ts';
 import { DASHBOARD_WARNING_KEYS } from '../dashboards/warning-preferences.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { formatMinutesAsClock } from '../events.ts';
@@ -14,8 +16,115 @@ export const EXAMINED_HUMAN_CALENDAR_VIEW_TYPE = 'examined-human';
 
 const INITIAL_DAYS_EACH_SIDE = 45;
 const WINDOW_SHIFT_DAYS = 28;
-const BASE_PX_PER_MINUTE = 1.15;
+const DESKTOP_PX_PER_MINUTE = 1.15;
+const MOBILE_PX_PER_MINUTE = 0.78;
 const ZOOM_LEVELS = [0.7, 0.85, 1, 1.25, 1.5, 2];
+
+interface CalendarErrorState {
+  loadError?: string;
+  issues: string[];
+  overflowMinutes: number;
+  warningGroups: ProjectionWarningSummary[];
+  warnings: string[];
+}
+
+export function renderProjectionSummary(
+  container: HTMLElement,
+  overflowMinutes: number,
+  warningGroups: ProjectionWarningSummary[],
+  fallbackWarnings: string[] = [],
+): void {
+  const affectedCount = warningGroups.reduce((sum, group) => sum + group.count, 0);
+  const parts: string[] = [];
+  if (overflowMinutes > 0) parts.push(`${formatMinutesAsClock(overflowMinutes)} overlapping projected workload`);
+  if (warningGroups.length > 0) {
+    const primary = warningGroups[0];
+    parts.push(
+      warningGroups.length === 1
+        ? `${affectedCount} date${affectedCount === 1 ? '' : 's'} skipped for ${primary.commitmentName}: ${primary.reason}`
+        : `${affectedCount} projection conflict${affectedCount === 1 ? '' : 's'} across ${warningGroups.length} commitments`,
+    );
+  } else if (fallbackWarnings.length > 0) {
+    parts.push(`${fallbackWarnings.length} projection warning${fallbackWarnings.length === 1 ? '' : 's'}`);
+  }
+  const details = container.createEl('details', { cls: 'eh-projection-overload' });
+  details.createEl('summary', { text: parts.join(' · ') || 'Projection notice' });
+  if (warningGroups.length > 0) {
+    for (const group of warningGroups) {
+      const row = details.createDiv({ cls: 'eh-projection-warning-group' });
+      const span = group.dates.length <= 1
+        ? (group.dates[0] ?? '')
+        : `${group.count} dates (${group.dates[0]}–${group.dates[group.dates.length - 1]})`;
+      row.createEl('strong', { text: `${group.commitmentName}${span ? ` · ${span}` : ''}` });
+      row.createDiv({ text: group.reason });
+      if (group.dates.length > 1) {
+        const preview = group.dates.slice(0, 8).join(', ');
+        row.createDiv({
+          cls: 'eh-commitment-muted',
+          text: group.dates.length > 8 ? `Affected dates: ${preview}, +${group.dates.length - 8} more` : `Affected dates: ${preview}`,
+        });
+      }
+    }
+  } else {
+    for (const warning of fallbackWarnings) details.createDiv({ text: warning });
+  }
+}
+
+class CalendarErrorsModal extends Modal {
+  constructor(
+    app: App,
+    private plugin: TimelineServices,
+    private state: CalendarErrorState,
+    private onDismissed: () => void,
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass('eh-calendar-errors-modal');
+    this.contentEl.createEl('h2', { text: 'Calendar errors and warnings' });
+    if (this.state.loadError) {
+      const panel = this.contentEl.createDiv({ cls: 'examined-human-error-panel' });
+      panel.createEl('h3', { text: 'Could not open Examined Human database' });
+      panel.createDiv({ text: this.state.loadError });
+      panel.createEl('code', { text: this.plugin.settings?.databasePath || '(no path configured)' });
+      panel.createEl('p', { text: 'Set the vault-relative database path in Settings → Community plugins → Examined Human, then use Test connection.' });
+    }
+    if (this.state.overflowMinutes > 0 || this.state.warningGroups.length > 0 || this.state.warnings.length > 0) {
+      renderProjectionSummary(
+        this.contentEl,
+        this.state.overflowMinutes,
+        this.state.warningGroups,
+        this.state.warnings,
+      );
+    }
+    if (this.state.issues.length > 0) {
+      if (this.plugin.settings?.dismissedWarningKeys) {
+        renderDismissibleWarning(
+          this.contentEl,
+          this.plugin,
+          DASHBOARD_WARNING_KEYS.calendarDataQuality,
+          `${this.state.issues.length} calendar data warning${this.state.issues.length === 1 ? '' : 's'}`,
+          'examined-human-toolbar-warning',
+          (permanent) => {
+            if (permanent) {
+              this.close();
+              this.onDismissed();
+            }
+          },
+        );
+      }
+      const list = this.contentEl.createEl('ul', { cls: 'eh-calendar-errors-list' });
+      for (const issue of this.state.issues) list.createEl('li', { text: issue });
+    }
+    const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
+    actions.createEl('button', { text: 'Close', attr: { type: 'button' } }).addEventListener('click', () => this.close());
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
 
 interface ViewportState {
   centerDate: string;
@@ -33,7 +142,6 @@ export class TimelineView extends ReadingView {
   private zoomIndex = 2;
   private scrollEl: HTMLElement | null = null;
   private statusEl: HTMLElement | null = null;
-  private warningEl: HTMLElement | null = null;
   private renderGeneration = 0;
   private shifting = false;
   private scrollTimer: number | null = null;
@@ -101,7 +209,12 @@ export class TimelineView extends ReadingView {
   }
 
   private get pxPerMinute(): number {
-    return BASE_PX_PER_MINUTE * ZOOM_LEVELS[this.zoomIndex];
+    const base = Platform.isMobile ? MOBILE_PX_PER_MINUTE : DESKTOP_PX_PER_MINUTE;
+    return base * ZOOM_LEVELS[this.zoomIndex];
+  }
+
+  private get gutterWidth(): number {
+    return Platform.isMobile ? MOBILE_GUTTER_WIDTH : GUTTER_WIDTH;
   }
 
   private get dayWidth(): number {
@@ -116,6 +229,7 @@ export class TimelineView extends ReadingView {
     const viewport = options.viewport ?? this.captureViewport();
     this.contentEl.empty();
     this.contentEl.addClass('examined-human-view');
+    this.containerEl.removeClass('has-calendar-errors');
     this.renderHeader();
 
     const loading = this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Examined Human sessions…' });
@@ -148,13 +262,13 @@ export class TimelineView extends ReadingView {
       eventsByDate.set(event.date, dayEvents);
     }
 
-    this.renderWarnings(result.issues.map((issue) => issue.message));
-    if(result.projection?.overflowMinutes || result.projection?.warnings.length) {
-      const warning=this.contentEl.createDiv({cls:'eh-projection-overload',text:
-        `${formatMinutesAsClock(result.projection.overflowMinutes)} overlapping projected workload`});
-      for(const issue of result.projection.warnings)warning.createDiv({text:issue});
-    }
     this.renderGrid(eventsByDate, result.dayStates,result.projection?.reminders);
+    this.renderErrorsButton({
+      issues: result.issues.map((issue) => issue.message),
+      overflowMinutes: result.projection?.overflowMinutes ?? 0,
+      warningGroups: result.projection?.warningGroups ?? [],
+      warnings: result.projection?.warnings ?? [],
+    });
     if (this.statusEl) {
       const dayCount = this.rangeEnd.diff(this.rangeStart, 'days') + 1;
       const overdueCount = Object.values(result.dayStates).filter((state) => state.overdue).length;
@@ -166,7 +280,7 @@ export class TimelineView extends ReadingView {
       if (generation !== this.renderGeneration || !this.scrollEl) return;
       const centerDate = viewport?.centerDate ?? moment().format('YYYY-MM-DD');
       const centerIndex = moment(centerDate, 'YYYY-MM-DD', true).diff(this.rangeStart, 'days');
-      const desiredLeft = GUTTER_WIDTH + (centerIndex + (viewport?.dayFraction ?? 0.5)) * this.dayWidth - this.scrollEl.clientWidth / 2;
+      const desiredLeft = this.gutterWidth + (centerIndex + (viewport?.dayFraction ?? 0.5)) * this.dayWidth - this.scrollEl.clientWidth / 2;
       this.scrollEl.scrollLeft = Math.max(0, desiredLeft);
       this.scrollEl.scrollTop = Math.max(0, (viewport?.scrollMinute ?? this.plugin.settings.initialScrollHour * 60) * this.pxPerMinute);
       this.shifting = false;
@@ -179,46 +293,53 @@ export class TimelineView extends ReadingView {
     identity.createEl('h2', { text: 'Examined Human — Calendar' });
     this.statusEl = identity.createDiv({ cls: 'examined-human-status', text: 'Loading…' });
 
-    this.warningEl = header.createDiv({ cls: 'examined-human-toolbar-warning-host examined-human-hidden' });
-
     const actions = header.createDiv({ cls: 'examined-human-toolbar-actions' });
-    actions.createEl('button', { text: 'Today', cls: 'examined-human-toolbar-button' })
+    actions.createEl('button', { text: 'Today', cls: 'examined-human-toolbar-button', attr: { type: 'button' } })
       .addEventListener('click', () => { void this.goToToday(); });
-    actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button', attr: { 'aria-label': 'Refresh database' } })
-      .addEventListener('click', () => { void this.plugin.refreshViews(); });
-    const projection = actions.createEl('button', {text:this.showProjections?'Hide projections':'Show projections',attr:{'aria-pressed':String(this.showProjections)}});
+    bindRefreshButton(
+      actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button', attr: { 'aria-label': 'Refresh database' } }),
+      () => this.plugin.refreshViews(),
+    );
+    const projection = actions.createEl('button', {
+      text: this.showProjections ? 'Hide projections' : 'Show projections',
+      cls: 'examined-human-toolbar-button',
+      attr: { type: 'button', 'aria-pressed': String(this.showProjections) },
+    });
     projection.addEventListener('click',()=>{
       this.showProjections=!this.showProjections;
       this.app.saveLocalStorage?.('eh-calendar-projections',this.showProjections);
       void this.renderCalendar({viewport:this.captureViewport()});
     });
-    actions.createEl('button', { text: '−', cls: 'examined-human-toolbar-button examined-human-zoom-button', attr: { 'aria-label': 'Zoom out' } })
+    actions.createEl('button', { text: '−', cls: 'examined-human-toolbar-button examined-human-zoom-button', attr: { type: 'button', 'aria-label': 'Zoom out' } })
       .addEventListener('click', () => { void this.changeZoom(-1); });
-    actions.createEl('button', { text: '+', cls: 'examined-human-toolbar-button examined-human-zoom-button', attr: { 'aria-label': 'Zoom in' } })
+    actions.createEl('button', { text: '+', cls: 'examined-human-toolbar-button examined-human-zoom-button', attr: { type: 'button', 'aria-label': 'Zoom in' } })
       .addEventListener('click', () => { void this.changeZoom(1); });
   }
 
-  private renderWarnings(messages: string[]): void {
-    if (!this.warningEl || messages.length === 0) return;
-    const chorMessages = messages.filter((message) => message.includes('"chor"'));
-    const label = chorMessages.length > 0 && chorMessages.length === messages.length
-      ? `${chorMessages.length} “chor” session${chorMessages.length === 1 ? '' : 's'} — fix the type in EH.db`
-      : `${messages.length} calendar warning${messages.length === 1 ? '' : 's'}`;
-    const warning = renderDismissibleWarning(
-      this.warningEl,
-      this.plugin,
-      DASHBOARD_WARNING_KEYS.calendarDataQuality,
-      label,
-      'examined-human-toolbar-warning',
-    );
-    if (!warning) return;
-    this.warningEl.removeClass('examined-human-hidden');
-    warning.setAttribute('title', messages.join('\n'));
-
+  renderErrorsButton(input: CalendarErrorState): void {
+    const dismissed = this.plugin.settings?.dismissedWarningKeys?.includes(DASHBOARD_WARNING_KEYS.calendarDataQuality) ?? false;
+    const issues = dismissed ? [] : input.issues;
+    const chorMessages = issues.filter((message) => message.includes('"chor"'));
     if (chorMessages.length > 0 && !this.warningNoticeShown) {
       this.warningNoticeShown = true;
       new Notice(`Examined Human found ${chorMessages.length} session${chorMessages.length === 1 ? '' : 's'} with type "chor". Correct the data in EH.db.`, 10000);
     }
+    const count = (input.loadError ? 1 : 0) + issues.length + input.warningGroups.length + (input.warningGroups.length ? 0 : input.warnings.length) + (input.overflowMinutes > 0 && !input.warningGroups.length && !input.warnings.length ? 1 : 0);
+    if (count === 0) return;
+
+    this.containerEl.addClass('has-calendar-errors');
+    const state: CalendarErrorState = { ...input, issues };
+    const button = this.contentEl.createEl('button', {
+      text: 'Errors',
+      cls: 'eh-calendar-errors-button',
+      attr: { type: 'button', 'aria-label': `Errors (${count})` },
+    });
+    button.dataset.errorCount = String(count);
+    button.addEventListener('click', () => {
+      new CalendarErrorsModal(this.app, this.plugin, state, () => {
+        void this.renderCalendar({ viewport: this.captureViewport() });
+      }).open();
+    });
   }
 
   private renderGrid(
@@ -227,22 +348,27 @@ export class TimelineView extends ReadingView {
     reminders?: Record<string,string[]>,
   ): void {
     const scroll = renderCalendarGrid(this.contentEl, this.app, this.rangeStart, this.rangeEnd, eventsByDate, dayStates,
-      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date),reminders);
+      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date), reminders, this.gutterWidth);
     this.scrollEl = scroll;
     scroll.addEventListener('scroll', () => this.scheduleEdgeCheck(), { passive: true });
   }
 
   private renderError(error: unknown): void {
-    const panel = this.contentEl.createDiv({ cls: 'examined-human-error-panel' });
-    panel.createEl('h3', { text: 'Could not open Examined Human database' });
-    panel.createDiv({ text: error instanceof Error ? error.message : String(error) });
-    panel.createEl('code', { text: this.plugin.settings.databasePath || '(no path configured)' });
-    panel.createEl('p', { text: 'Set the vault-relative database path in Settings → Community plugins → Examined Human, then use Test connection.' });
+    const message = error instanceof Error ? error.message : String(error);
+    if (this.statusEl) this.statusEl.setText('Calendar unavailable');
+    this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Calendar could not load. Open Errors to inspect details.' });
+    this.renderErrorsButton({
+      loadError: message,
+      issues: [],
+      overflowMinutes: 0,
+      warningGroups: [],
+      warnings: [],
+    });
   }
 
   private captureViewport(): ViewportState | undefined {
     if (!this.scrollEl?.isConnected) return undefined;
-    const centerPixel = this.scrollEl.scrollLeft + this.scrollEl.clientWidth / 2 - GUTTER_WIDTH;
+    const centerPixel = this.scrollEl.scrollLeft + this.scrollEl.clientWidth / 2 - this.gutterWidth;
     const dayIndex = Math.max(0, Math.floor(centerPixel / this.dayWidth));
     return {
       centerDate: this.rangeStart.clone().add(dayIndex, 'days').format('YYYY-MM-DD'),

@@ -1,5 +1,6 @@
 import { ItemView, WorkspaceLeaf } from 'obsidian';
 import { captureScrollState, restoreScrollState } from './scroll-state.ts';
+import { bindRefreshButton } from './refresh-button.ts';
 
 export interface ReadingServices {
   refreshViews(): Promise<void>;
@@ -100,10 +101,7 @@ export abstract class ReadingView extends ItemView {
     });
     notice.createSpan({ text: `${this.pendingMessage}. Your current display is unchanged. ` });
     const button = notice.createEl('button', { text: 'Refresh' });
-    button.addEventListener('click', () => {
-      button.disabled = true;
-      void this.readingServices.refreshViews().finally(() => { button.disabled = false; });
-    });
+    bindRefreshButton(button, () => this.readingServices.refreshViews());
     this.noticeEl = notice;
   }
 }

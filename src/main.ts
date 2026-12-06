@@ -9,6 +9,7 @@ import { CommandCenterView, EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE } from './co
 import { EngagementDashboardView, EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE } from './engagements/EngagementDashboardView.ts';
 import { ExerciseDashboardView, EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE } from './dashboards/ExerciseDashboardView.ts';
 import { FinancialDashboardView, EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE } from './dashboards/FinancialDashboardView.ts';
+import { DEFAULT_DAILY_NOTE_NAME_FORMAT, normalizeDailyNoteNameFormat } from './forms/daily-note-name.ts';
 import { normalizeJournalFolder } from './forms/journal-folder.ts';
 import {
   cachedEhForms,
@@ -63,6 +64,15 @@ function storedJournalFolder(value: unknown): string {
     return normalizeJournalFolder(value);
   } catch {
     return DEFAULT_SETTINGS.journalFolder;
+  }
+}
+
+function storedDailyNoteNameFormat(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_DAILY_NOTE_NAME_FORMAT;
+  try {
+    return normalizeDailyNoteNameFormat(value);
+  } catch {
+    return DEFAULT_DAILY_NOTE_NAME_FORMAT;
   }
 }
 
@@ -280,6 +290,7 @@ export default class ExaminedHumanPlugin extends Plugin {
         ? Number(stored?.backupRetentionLimit)
         : DEFAULT_SETTINGS.backupRetentionLimit,
       journalFolder: storedJournalFolder(stored?.journalFolder),
+      dailyNoteNameFormat: storedDailyNoteNameFormat(stored?.dailyNoteNameFormat),
       formDiscoveryMode: stored?.formDiscoveryMode === 'journal-folder' ? 'journal-folder' : 'tagged-vault',
       formDiscoveryCache: sanitizeFormDiscoveryCache(stored?.formDiscoveryCache),
       dayColumnWidth: boundedInteger(stored?.dayColumnWidth, DEFAULT_SETTINGS.dayColumnWidth, 120, 280),
