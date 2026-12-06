@@ -24,9 +24,9 @@ eh_engagement_id: 65
 
 ## Todo
 
-- [ ] the forms are becoming redundant. I rather have a plugin write the data directly to the DB and keep every enteries editable. I think the import cycle we have right now is wholly redundant and useless. It does not increase user accuracy at all. We can make people enter data via daily form instead and make all imports a little more schlep having. and maybe even a manual daily review. but the current "write to .md then import" is both making a lot of code-bloat and stupid extra steps for the user.
+- [ ] EH-0184 the forms are becoming redundant. I rather have a plugin write the data directly to the DB and keep every enteries editable. I think the import cycle we have right now is wholly redundant and useless. It does not increase user accuracy at all. We can make people enter data via daily form instead and make all imports a little more schlep having. and maybe even a manual daily review. but the current "write to .md then import" is both making a lot of code-bloat and stupid extra steps for the user.
 
-- [ ] sometimes the refresh button does not work on phone and have to click it a lot
+- [ ] EH-0185 sometimes the refresh button does not work on phone and have to click it a lot
 
 - [ ] EH-0181 Scale all the different sections of the EH Plugin for phone and laptop differently. Currently it seems like phone just shows the same pixel amount for calendar and everything else but that should be scaled.
 
