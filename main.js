@@ -2568,12 +2568,12 @@ var MedicalConfirmation = class extends import_obsidian2.Modal {
     cancel.addEventListener("click", () => this.finish(false));
     const submit = actions.createEl("button", { text: p2.reportId ? "Delete old entries and reimport" : "Import report", cls: "mod-cta" });
     if (p2.reportId) {
-      this.contentEl.createEl("p", { cls: "examined-human-daily-confirm-warning", text: `Report ${p2.reportId}: ${p2.previousMeasurements} old measurements and ${p2.previousProcedures} old procedures will be replaced. Omitted entries are deleted. Shared catalogs and other reports are retained. A backup is created first.` });
+      this.contentEl.createEl("p", { cls: "examined-human-daily-confirm-warning", text: `Report ${p2.reportId}: ${p2.previousMeasurements} old measurements and ${p2.previousProcedures} old procedures will be replaced. Omitted entries are deleted. Shared catalogs and other reports are retained.` });
       submit.disabled = true;
       new import_obsidian2.Setting(this.contentEl).setName("I understand this replaces the complete report").addToggle((t) => t.onChange((v) => {
         submit.disabled = !v;
       }));
-    } else this.contentEl.createEl("p", { text: "Confirmation creates a durable report with a database backup. The source form is retained." });
+    } else this.contentEl.createEl("p", { text: "Confirmation saves the report to the database. The source form is retained." });
     submit.addEventListener("click", () => this.finish(true));
   }
   finish(value) {
@@ -9362,13 +9362,13 @@ var RELEASE_NOTES = [
   "The Calendar can display valid draft sessions (including future planned-session notes/instructions on cards, tooltips, and day logs) and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.",
   "Edit unimported daily sessions, foods, transactions, exercise details and health entries through the shared Daily assessment staging controls. These write reviewable Markdown only; historical imports still need explicit confirmation.",
   "Finance and Nutrition show general recorded facts rather than prescribed budget and diet workflows. The Medical Dashboard adds a common period selector and recorded observation counts.",
-  "Use Settings to configure projection hours, the first weekday, or advanced YAML sidebar sections. Update the database to schema v1 only through the reviewed, backup-protected Settings action.",
+  "Use Settings to configure projection hours, the first weekday, or advanced YAML sidebar sections. Update the database to schema v1 only through the reviewed Settings action.",
   "Click a Calendar date heading to open its Daily Log in a pop-up over the Calendar, including medication and symptoms, using the shared assessment report. Import controls stay in Daily Assessment.",
   "Fixed medical updates for older report tables with a separate person_id foreign key. Reports and linked measurements are preserved.",
   "Daily Assessment puts only the scrollable time summary beside the day timeline; food, finance, medical entries, and notes are full width below.",
   "The Stoic portico icon opens the EH sidebar with simple Lucide icons, colored selection accents, and a compact activity summary. Select a dashboard to switch in place; Ctrl/Cmd-click or use \u2197 to open another tab, including on mobile.",
   "Medical Dashboard now lists only imported EH Medical Forms in a left navigator with wrapping names and vertical-only scrolling. Entries retain their imported order.",
-  "Medical Forms support measurements, written findings, procedures, and confirmed report replacement with backups.",
+  "Medical Forms support measurements, written findings, procedures, and confirmed report replacement.",
   "Daily Forms now group Medication and Symptoms under Medical, and Transactions and Valuation Rates under Financial. Older flat forms remain supported.",
   "All database updates, including medical updates, use Settings \u2192 Examined Human \u2192 General \u2192 Tools and maintenance \u2192 Update to schema v1. The button shows Already updated when no updates remain.",
   "Command Center \u2192 Health lists measurements, symptoms, medications, procedures, units, value types, and aliases. Confirmed catalog changes save directly to the database.",
@@ -16768,201 +16768,6 @@ function dailyTimeTotals(events, grouping) {
   return [...totals].map(([label, minutes]) => ({ label, minutes })).sort((left, right) => right.minutes - left.minutes || left.label.localeCompare(right.label));
 }
 
-// src/calendar/overlap.ts
-function layoutOverlappingEvents(events) {
-  const sorted = events.filter((event3) => event3.kind === "timed").slice().sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes || a.id.localeCompare(b.id));
-  const result = [];
-  let group3 = [];
-  let groupEnd = -1;
-  const flush = () => {
-    if (group3.length === 0) return;
-    const columnEnds = [];
-    const placed = group3.map((event3) => {
-      let column = columnEnds.findIndex((end) => end <= event3.startMinutes);
-      if (column === -1) column = columnEnds.length;
-      columnEnds[column] = event3.endMinutes;
-      return { event: event3, column, columnCount: 0 };
-    });
-    for (const item of placed) item.columnCount = columnEnds.length;
-    result.push(...placed);
-    group3 = [];
-  };
-  for (const event3 of sorted) {
-    if (group3.length > 0 && event3.startMinutes >= groupEnd) flush();
-    group3.push(event3);
-    groupEnd = Math.max(groupEnd, event3.endMinutes);
-    if (group3.length === 1) groupEnd = event3.endMinutes;
-  }
-  flush();
-  return result;
-}
-
-// src/calendar/visual-stack.ts
-var DEFAULT_OPTIONS = {
-  normalMinHeightPx: 18,
-  compactMinHeightPx: 13,
-  normalGapPx: 2,
-  compactGapPx: 1,
-  toleranceMinutes: 10,
-  dayMinutes: 1440
-};
-function layoutVisualStack(events, pxPerMinute, options2 = {}) {
-  const settings = { ...DEFAULT_OPTIONS, ...options2 };
-  const sorted = events.slice().sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes || a.id.localeCompare(b.id));
-  const positions3 = /* @__PURE__ */ new Map();
-  const normalMinimumMinutes = settings.normalMinHeightPx / pxPerMinute;
-  const useFallback = (event3) => {
-    positions3.set(event3.id, {
-      startMinutes: event3.startMinutes,
-      durationMinutes: Math.max(event3.endMinutes - event3.startMinutes, normalMinimumMinutes),
-      stacked: false
-    });
-  };
-  const temporalGroups = [];
-  let group3 = [];
-  let groupEnd = -1;
-  for (const event3 of sorted) {
-    if (group3.length > 0 && event3.startMinutes >= groupEnd) {
-      temporalGroups.push(group3);
-      group3 = [];
-      groupEnd = -1;
-    }
-    group3.push(event3);
-    groupEnd = Math.max(groupEnd, event3.endMinutes);
-  }
-  if (group3.length > 0) temporalGroups.push(group3);
-  let singletonRun = [];
-  let previousBoundaryEnd;
-  const flushSingletonRun = (nextBoundaryStart) => {
-    if (singletonRun.length === 0) return;
-    layoutSingletonRun(
-      singletonRun,
-      positions3,
-      pxPerMinute,
-      settings,
-      previousBoundaryEnd,
-      nextBoundaryStart
-    );
-    previousBoundaryEnd = visualEnd(positions3, singletonRun[singletonRun.length - 1]);
-    singletonRun = [];
-  };
-  for (const temporalGroup of temporalGroups) {
-    if (temporalGroup.length === 1) {
-      singletonRun.push(temporalGroup[0]);
-      continue;
-    }
-    flushSingletonRun(Math.min(...temporalGroup.map((event3) => event3.startMinutes)));
-    for (const event3 of temporalGroup) useFallback(event3);
-    previousBoundaryEnd = Math.max(...temporalGroup.map((event3) => visualEnd(positions3, event3)));
-  }
-  flushSingletonRun();
-  return positions3;
-  function layoutSingletonRun(run, output2, scale2, stackSettings, outsidePreviousEnd, outsideNextStart) {
-    let index2 = 0;
-    let previousEnd = outsidePreviousEnd;
-    while (index2 < run.length) {
-      const first2 = run[index2];
-      let clusterEnd = index2;
-      let normalEnvelopeEnd = first2.startMinutes + Math.max(first2.endMinutes - first2.startMinutes, stackSettings.normalMinHeightPx / scale2);
-      while (clusterEnd + 1 < run.length) {
-        const next = run[clusterEnd + 1];
-        if (next.startMinutes >= normalEnvelopeEnd + stackSettings.normalGapPx / scale2) break;
-        clusterEnd += 1;
-        normalEnvelopeEnd = Math.max(
-          normalEnvelopeEnd,
-          next.startMinutes + Math.max(
-            next.endMinutes - next.startMinutes,
-            stackSettings.normalMinHeightPx / scale2
-          )
-        );
-      }
-      if (clusterEnd === index2) {
-        useFallback(first2);
-        previousEnd = visualEnd(output2, first2);
-        index2 += 1;
-        continue;
-      }
-      const cluster = run.slice(index2, clusterEnd + 1);
-      const nextStart = clusterEnd + 1 < run.length ? run[clusterEnd + 1].startMinutes : outsideNextStart;
-      const packed = tryPackCluster(cluster, scale2, stackSettings, previousEnd, nextStart);
-      if (packed) {
-        for (const [id2, position3] of packed) output2.set(id2, position3);
-      } else {
-        for (const event3 of cluster) useFallback(event3);
-      }
-      previousEnd = visualEnd(output2, cluster[cluster.length - 1]);
-      index2 = clusterEnd + 1;
-    }
-  }
-}
-function tryPackCluster(cluster, pxPerMinute, settings, previousBoundaryEnd, nextBoundaryStart) {
-  const minimumMinutes = settings.compactMinHeightPx / pxPerMinute;
-  const gapMinutes = settings.compactGapPx / pxPerMinute;
-  const candidates = [];
-  for (const event3 of cluster) {
-    const actualDuration = event3.endMinutes - event3.startMinutes;
-    const duration2 = Math.max(actualDuration, minimumMinutes);
-    const desiredStart = event3.startMinutes - (duration2 - actualDuration) / 2;
-    const prior = candidates[candidates.length - 1];
-    const preliminaryStart = prior ? Math.max(desiredStart, prior.preliminaryStart + prior.duration + gapMinutes) : desiredStart;
-    candidates.push({ event: event3, desiredStart, duration: duration2, preliminaryStart });
-  }
-  let lowerTranslation = Number.NEGATIVE_INFINITY;
-  let upperTranslation = Number.POSITIVE_INFINITY;
-  let centerShiftTotal = 0;
-  for (const candidate of candidates) {
-    const actualDuration = candidate.event.endMinutes - candidate.event.startMinutes;
-    const startShiftBeforeTranslation = candidate.preliminaryStart - candidate.event.startMinutes;
-    const endShiftBeforeTranslation = candidate.preliminaryStart + candidate.duration - (candidate.event.startMinutes + actualDuration);
-    lowerTranslation = Math.max(
-      lowerTranslation,
-      startShiftBeforeTranslation - settings.toleranceMinutes,
-      endShiftBeforeTranslation - settings.toleranceMinutes
-    );
-    upperTranslation = Math.min(
-      upperTranslation,
-      startShiftBeforeTranslation + settings.toleranceMinutes,
-      endShiftBeforeTranslation + settings.toleranceMinutes
-    );
-    centerShiftTotal += candidate.preliminaryStart + candidate.duration / 2 - (candidate.event.startMinutes + actualDuration / 2);
-  }
-  const first2 = candidates[0];
-  const last2 = candidates[candidates.length - 1];
-  upperTranslation = Math.min(upperTranslation, first2.preliminaryStart);
-  lowerTranslation = Math.max(
-    lowerTranslation,
-    last2.preliminaryStart + last2.duration - settings.dayMinutes
-  );
-  if (previousBoundaryEnd != null) {
-    upperTranslation = Math.min(
-      upperTranslation,
-      first2.preliminaryStart - previousBoundaryEnd - gapMinutes
-    );
-  }
-  if (nextBoundaryStart != null) {
-    lowerTranslation = Math.max(
-      lowerTranslation,
-      last2.preliminaryStart + last2.duration + gapMinutes - nextBoundaryStart
-    );
-  }
-  if (lowerTranslation > upperTranslation) return null;
-  const idealTranslation = centerShiftTotal / candidates.length;
-  const translation = Math.max(lowerTranslation, Math.min(upperTranslation, idealTranslation));
-  const result = /* @__PURE__ */ new Map();
-  for (const candidate of candidates) {
-    result.set(candidate.event.id, {
-      startMinutes: candidate.preliminaryStart - translation,
-      durationMinutes: candidate.duration,
-      stacked: true
-    });
-  }
-  return result;
-}
-function visualEnd(positions3, event3) {
-  const position3 = positions3.get(event3.id);
-  return position3 ? position3.startMinutes + position3.durationMinutes : event3.endMinutes;
-}
-
 // src/calendar/SessionDetailsModal.ts
 var import_obsidian5 = require("obsidian");
 var SessionDetailsModal = class extends import_obsidian5.Modal {
@@ -17137,9 +16942,234 @@ var SessionDetailsModal = class extends import_obsidian5.Modal {
   }
 };
 
+// src/calendar/overlap.ts
+function layoutOverlappingEvents(events) {
+  const positioned = events.filter((event3) => event3.kind === "timed" && event3.endMinutes > event3.startMinutes).sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes || a.id.localeCompare(b.id)).map((event3) => ({ event: event3, spans: [] }));
+  const boundaries = /* @__PURE__ */ new Map();
+  const boundary = (minute) => {
+    let change = boundaries.get(minute);
+    if (!change) {
+      change = { starts: [], ends: [] };
+      boundaries.set(minute, change);
+    }
+    return change;
+  };
+  for (const item of positioned) {
+    boundary(item.event.startMinutes).starts.push(item);
+    boundary(item.event.endMinutes).ends.push(item);
+  }
+  const active = /* @__PURE__ */ new Set();
+  let startMinutes = 0;
+  for (const [minute, change] of [...boundaries].sort(([a], [b]) => a - b)) {
+    let column = 0;
+    for (const item of active) {
+      const previous = item.spans.at(-1);
+      if ((previous == null ? void 0 : previous.column) === column && previous.columnCount === active.size) {
+        previous.endMinutes = minute;
+      } else {
+        item.spans.push({ startMinutes, endMinutes: minute, column, columnCount: active.size });
+      }
+      column += 1;
+    }
+    for (const item of change.ends) active.delete(item);
+    for (const item of change.starts) active.add(item);
+    startMinutes = minute;
+  }
+  return positioned;
+}
+
+// src/calendar/visual-stack.ts
+var DEFAULT_OPTIONS = {
+  normalMinHeightPx: 18,
+  compactMinHeightPx: 13,
+  normalGapPx: 2,
+  compactGapPx: 1,
+  toleranceMinutes: 10,
+  dayMinutes: 1440
+};
+function layoutVisualStack(events, pxPerMinute, options2 = {}) {
+  const settings = { ...DEFAULT_OPTIONS, ...options2 };
+  const sorted = events.slice().sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes || a.id.localeCompare(b.id));
+  const positions3 = /* @__PURE__ */ new Map();
+  const normalMinimumMinutes = settings.normalMinHeightPx / pxPerMinute;
+  const useFallback = (event3, nextOverlapStart = settings.dayMinutes) => {
+    positions3.set(event3.id, {
+      startMinutes: event3.startMinutes,
+      durationMinutes: Math.min(
+        nextOverlapStart - event3.startMinutes,
+        Math.max(event3.endMinutes - event3.startMinutes, normalMinimumMinutes)
+      ),
+      stacked: false
+    });
+  };
+  const temporalGroups = [];
+  let group3 = [];
+  let groupEnd = -1;
+  for (const event3 of sorted) {
+    if (group3.length > 0 && event3.startMinutes >= groupEnd) {
+      temporalGroups.push(group3);
+      group3 = [];
+      groupEnd = -1;
+    }
+    group3.push(event3);
+    groupEnd = Math.max(groupEnd, event3.endMinutes);
+  }
+  if (group3.length > 0) temporalGroups.push(group3);
+  let singletonRun = [];
+  let previousBoundaryEnd;
+  const flushSingletonRun = (nextBoundaryStart) => {
+    if (singletonRun.length === 0) return;
+    layoutSingletonRun(
+      singletonRun,
+      positions3,
+      pxPerMinute,
+      settings,
+      previousBoundaryEnd,
+      nextBoundaryStart
+    );
+    previousBoundaryEnd = visualEnd(positions3, singletonRun[singletonRun.length - 1]);
+    singletonRun = [];
+  };
+  for (const temporalGroup of temporalGroups) {
+    if (temporalGroup.length === 1) {
+      singletonRun.push(temporalGroup[0]);
+      continue;
+    }
+    flushSingletonRun(Math.min(...temporalGroup.map((event3) => event3.startMinutes)));
+    for (const event3 of temporalGroup) {
+      positions3.set(event3.id, {
+        startMinutes: event3.startMinutes,
+        durationMinutes: event3.endMinutes - event3.startMinutes,
+        stacked: false
+      });
+    }
+    previousBoundaryEnd = Math.max(...temporalGroup.map((event3) => event3.endMinutes));
+  }
+  flushSingletonRun();
+  return positions3;
+  function layoutSingletonRun(run, output2, scale2, stackSettings, outsidePreviousEnd, outsideNextStart) {
+    let index2 = 0;
+    let previousEnd = outsidePreviousEnd;
+    while (index2 < run.length) {
+      const first2 = run[index2];
+      let clusterEnd = index2;
+      let normalEnvelopeEnd = first2.startMinutes + Math.max(first2.endMinutes - first2.startMinutes, stackSettings.normalMinHeightPx / scale2);
+      while (clusterEnd + 1 < run.length) {
+        const next = run[clusterEnd + 1];
+        if (next.startMinutes >= normalEnvelopeEnd + stackSettings.normalGapPx / scale2) break;
+        clusterEnd += 1;
+        normalEnvelopeEnd = Math.max(
+          normalEnvelopeEnd,
+          next.startMinutes + Math.max(
+            next.endMinutes - next.startMinutes,
+            stackSettings.normalMinHeightPx / scale2
+          )
+        );
+      }
+      if (clusterEnd === index2) {
+        useFallback(first2, outsideNextStart);
+        previousEnd = visualEnd(output2, first2);
+        index2 += 1;
+        continue;
+      }
+      const cluster = run.slice(index2, clusterEnd + 1);
+      const nextStart = clusterEnd + 1 < run.length ? run[clusterEnd + 1].startMinutes : outsideNextStart;
+      const packed = tryPackCluster(cluster, scale2, stackSettings, previousEnd, nextStart);
+      if (packed) {
+        for (const [id2, position3] of packed) output2.set(id2, position3);
+      } else {
+        for (const event3 of cluster) useFallback(event3, outsideNextStart);
+      }
+      previousEnd = visualEnd(output2, cluster[cluster.length - 1]);
+      index2 = clusterEnd + 1;
+    }
+  }
+}
+function tryPackCluster(cluster, pxPerMinute, settings, previousBoundaryEnd, nextBoundaryStart) {
+  const minimumMinutes = settings.compactMinHeightPx / pxPerMinute;
+  const gapMinutes = settings.compactGapPx / pxPerMinute;
+  const candidates = [];
+  for (const event3 of cluster) {
+    const actualDuration = event3.endMinutes - event3.startMinutes;
+    const duration2 = Math.max(actualDuration, minimumMinutes);
+    const desiredStart = event3.startMinutes - (duration2 - actualDuration) / 2;
+    const prior = candidates[candidates.length - 1];
+    const preliminaryStart = prior ? Math.max(desiredStart, prior.preliminaryStart + prior.duration + gapMinutes) : desiredStart;
+    candidates.push({ event: event3, desiredStart, duration: duration2, preliminaryStart });
+  }
+  let lowerTranslation = Number.NEGATIVE_INFINITY;
+  let upperTranslation = Number.POSITIVE_INFINITY;
+  let centerShiftTotal = 0;
+  for (const candidate of candidates) {
+    const actualDuration = candidate.event.endMinutes - candidate.event.startMinutes;
+    const startShiftBeforeTranslation = candidate.preliminaryStart - candidate.event.startMinutes;
+    const endShiftBeforeTranslation = candidate.preliminaryStart + candidate.duration - (candidate.event.startMinutes + actualDuration);
+    lowerTranslation = Math.max(
+      lowerTranslation,
+      startShiftBeforeTranslation - settings.toleranceMinutes,
+      endShiftBeforeTranslation - settings.toleranceMinutes
+    );
+    upperTranslation = Math.min(
+      upperTranslation,
+      startShiftBeforeTranslation + settings.toleranceMinutes,
+      endShiftBeforeTranslation + settings.toleranceMinutes
+    );
+    centerShiftTotal += candidate.preliminaryStart + candidate.duration / 2 - (candidate.event.startMinutes + actualDuration / 2);
+  }
+  const first2 = candidates[0];
+  const last2 = candidates[candidates.length - 1];
+  upperTranslation = Math.min(upperTranslation, first2.preliminaryStart);
+  lowerTranslation = Math.max(
+    lowerTranslation,
+    last2.preliminaryStart + last2.duration - settings.dayMinutes
+  );
+  if (previousBoundaryEnd != null) {
+    upperTranslation = Math.min(
+      upperTranslation,
+      first2.preliminaryStart - previousBoundaryEnd - gapMinutes
+    );
+  }
+  if (nextBoundaryStart != null) {
+    lowerTranslation = Math.max(
+      lowerTranslation,
+      last2.preliminaryStart + last2.duration + gapMinutes - nextBoundaryStart
+    );
+  }
+  if (lowerTranslation > upperTranslation) return null;
+  const idealTranslation = centerShiftTotal / candidates.length;
+  const translation = Math.max(lowerTranslation, Math.min(upperTranslation, idealTranslation));
+  const result = /* @__PURE__ */ new Map();
+  for (const candidate of candidates) {
+    result.set(candidate.event.id, {
+      startMinutes: candidate.preliminaryStart - translation,
+      durationMinutes: candidate.duration,
+      stacked: true
+    });
+  }
+  return result;
+}
+function visualEnd(positions3, event3) {
+  const position3 = positions3.get(event3.id);
+  return position3 ? position3.startMinutes + position3.durationMinutes : event3.endMinutes;
+}
+
 // src/calendar/session-element.ts
-function createSessionElement(app, event3, overlapColumn, overlapCount, vertical, pxPerMinute, sessionColors, onSelect) {
-  var _a, _b, _c, _d, _e;
+function renderDaySessions(column, app, events, pxPerMinute, sessionColors, onSelect) {
+  var _a;
+  const positioned = layoutOverlappingEvents(events);
+  const packed = events.some((event3) => event3.planningSource === "commitment") ? void 0 : layoutVisualStack(positioned.map(({ event: event3 }) => event3), pxPerMinute);
+  for (const item of positioned) {
+    const { event: event3, spans } = item;
+    const vertical = spans.some((span) => span.columnCount > 1) ? null : (_a = packed == null ? void 0 : packed.get(event3.id)) != null ? _a : {
+      startMinutes: event3.startMinutes,
+      durationMinutes: event3.endMinutes - event3.startMinutes,
+      stacked: false
+    };
+    column.appendChild(createSessionElement(app, item, vertical, pxPerMinute, sessionColors, onSelect));
+  }
+}
+function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinute, sessionColors, onSelect) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
   const noteText = (_b = (_a = event3.notes) == null ? void 0 : _a.trim()) != null ? _b : "";
   const element3 = createEl("button");
   element3.className = [
@@ -17147,13 +17177,12 @@ function createSessionElement(app, event3, overlapColumn, overlapCount, vertical
     event3.dataWarning ? "examined-human-event--warning" : "",
     event3.planningSource === "commitment" ? "examined-human-event--projection" : "",
     noteText ? "examined-human-event--has-notes" : "",
-    vertical.stacked ? "examined-human-event--stacked" : ""
+    (vertical == null ? void 0 : vertical.stacked) ? "examined-human-event--stacked" : "",
+    vertical ? "" : "examined-human-event--segmented"
   ].filter(Boolean).join(" ");
   element3.type = "button";
-  element3.style.top = `${vertical.startMinutes * pxPerMinute}px`;
-  element3.style.height = `${vertical.durationMinutes * pxPerMinute}px`;
-  element3.style.left = `calc(${overlapColumn * 100 / overlapCount}% + 2px)`;
-  element3.style.width = `calc(${100 / overlapCount}% - 4px)`;
+  element3.style.top = `${((_c = vertical == null ? void 0 : vertical.startMinutes) != null ? _c : event3.startMinutes) * pxPerMinute}px`;
+  element3.style.height = `${((_d = vertical == null ? void 0 : vertical.durationMinutes) != null ? _d : event3.endMinutes - event3.startMinutes) * pxPerMinute}px`;
   element3.style.setProperty(
     "--examined-human-event-color",
     event3.dataWarning ? UNKNOWN_TYPE_COLOR : event3.projectionColor || colorForSession(event3, sessionColors)
@@ -17161,7 +17190,7 @@ function createSessionElement(app, event3, overlapColumn, overlapCount, vertical
   const plannedSourceLabel = event3.planningSource === "commitment" ? "virtual commitment projection" : event3.pendingReview ? "unimported Daily Form session" : "planned journal session";
   const sourceLabel = event3.sourceKind === "planned" ? `, ${plannedSourceLabel}` : "";
   const estimatedLabel = event3.timeEstimated ? ", estimated time" : "";
-  const milestoneCount = (_d = (_c = event3.milestoneDetails) == null ? void 0 : _c.length) != null ? _d : 0;
+  const milestoneCount = (_f = (_e = event3.milestoneDetails) == null ? void 0 : _e.length) != null ? _f : 0;
   const milestoneLabel = milestoneCount > 0 ? `, ${milestoneCount} milestone${milestoneCount === 1 ? "" : "s"} achieved` : "";
   element3.setAttribute(
     "aria-label",
@@ -17181,31 +17210,54 @@ function createSessionElement(app, event3, overlapColumn, overlapCount, vertical
   if (milestoneCount > 0) {
     tooltipLines.push(`${milestoneCount} milestone${milestoneCount === 1 ? "" : "s"} achieved`);
   }
-  tooltipLines.push(...(_e = event3.planningWarnings) != null ? _e : []);
+  tooltipLines.push(...(_g = event3.planningWarnings) != null ? _g : []);
   element3.title = tooltipLines.join("\n");
+  let content = element3;
+  let renderedHeightPx = ((_h = vertical == null ? void 0 : vertical.durationMinutes) != null ? _h : 0) * pxPerMinute;
+  if (!vertical) {
+    const contentIndex = spans.findIndex((span) => (span.endMinutes - span.startMinutes) * pxPerMinute >= 18);
+    spans.forEach((span, index2) => {
+      const piece = element3.createSpan({
+        cls: [
+          "examined-human-event-piece",
+          index2 > 0 ? "examined-human-event-piece--continued" : "",
+          index2 + 1 < spans.length ? "examined-human-event-piece--continues" : ""
+        ].filter(Boolean).join(" ")
+      });
+      const height2 = (span.endMinutes - span.startMinutes) * pxPerMinute;
+      piece.style.top = `${(span.startMinutes - event3.startMinutes) * pxPerMinute}px`;
+      piece.style.height = `${height2}px`;
+      piece.style.left = `${span.column * 100 / span.columnCount}%`;
+      piece.style.width = `${100 / span.columnCount}%`;
+      if (index2 === Math.max(0, contentIndex)) {
+        content = piece.createSpan({ cls: "examined-human-event-piece-content" });
+        renderedHeightPx = height2;
+      }
+    });
+  }
   const title = createSpan();
   title.className = "examined-human-event-title";
   title.textContent = event3.dataWarning ? `\u26A0 ${event3.title}` : event3.title;
-  element3.appendChild(title);
-  const renderedHeightPx = vertical.durationMinutes * pxPerMinute;
-  const showPlannedNotePreview = event3.sourceKind === "planned" && Boolean(noteText) && shouldShowSessionTypeFooter(renderedHeightPx, vertical.stacked);
+  content.appendChild(title);
+  const stacked = (_i = vertical == null ? void 0 : vertical.stacked) != null ? _i : false;
+  const showPlannedNotePreview = event3.sourceKind === "planned" && Boolean(noteText) && shouldShowSessionTypeFooter(renderedHeightPx, stacked);
   const showCompactNoteBadge = event3.sourceKind === "planned" && Boolean(noteText) && !showPlannedNotePreview;
   if (showCompactNoteBadge) {
-    const meta3 = element3.createSpan({ cls: "examined-human-event-meta" });
+    const meta3 = content.createSpan({ cls: "examined-human-event-meta" });
     meta3.createSpan({ cls: "examined-human-event-note-badge", text: "\u{1F4DD}", attr: { "aria-hidden": "true" } });
     meta3.createSpan({ cls: "examined-human-event-duration", text: formatMinutesAsClock(event3.durationMinutes) });
   } else {
     const duration2 = createSpan();
     duration2.className = "examined-human-event-duration";
     duration2.textContent = formatMinutesAsClock(event3.durationMinutes);
-    element3.appendChild(duration2);
+    content.appendChild(duration2);
   }
   if (showPlannedNotePreview) {
-    element3.createSpan({ cls: "examined-human-event-note", text: noteText });
+    content.createSpan({ cls: "examined-human-event-note", text: noteText });
   }
   const footerText = sessionFooterText(event3);
-  if (footerText && shouldShowSessionTypeFooter(renderedHeightPx, vertical.stacked)) {
-    element3.createSpan({ cls: "examined-human-event-type", text: footerText });
+  if (footerText && shouldShowSessionTypeFooter(renderedHeightPx, stacked)) {
+    content.createSpan({ cls: "examined-human-event-type", text: footerText });
   }
   element3.addEventListener("click", () => onSelect ? onSelect(event3) : new SessionDetailsModal(app, event3).open());
   return element3;
@@ -18310,7 +18362,6 @@ function renderMetrics(container2, metrics, edit) {
   }
 }
 function renderTimeline(app, container2, events, options2) {
-  var _a;
   const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
   const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
   heading.createEl("h3", { text: "Day timeline" });
@@ -18353,29 +18404,12 @@ function renderTimeline(app, container2, events, options2) {
     const label = gutter.createDiv({ cls: "examined-human-hour-label", text: `${String(hour).padStart(2, "0")}:00` });
     label.style.top = `${hour * 60 * pxPerMinute}px`;
   }
-  const visualPositions = layoutVisualStack(events, pxPerMinute);
-  for (const positioned of layoutOverlappingEvents(events)) {
-    const vertical = (_a = visualPositions.get(positioned.event.id)) != null ? _a : {
-      startMinutes: positioned.event.startMinutes,
-      durationMinutes: positioned.event.endMinutes - positioned.event.startMinutes,
-      stacked: false
-    };
-    column.appendChild(createSessionElement(
-      app,
-      positioned.event,
-      positioned.column,
-      positioned.columnCount,
-      vertical,
-      pxPerMinute,
-      options2.sessionColors,
-      edit ? (event3) => {
-        var _a2;
-        const ordinal = Number((_a2 = /^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event3.id)) == null ? void 0 : _a2[1]);
-        if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open("Sessions", { ordinal });
-        else edit.open("Sessions", { choose: true });
-      } : void 0
-    ));
-  }
+  renderDaySessions(column, app, events, pxPerMinute, options2.sessionColors, edit ? (event3) => {
+    var _a;
+    const ordinal = Number((_a = /^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event3.id)) == null ? void 0 : _a[1]);
+    if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open("Sessions", { ordinal });
+    else edit.open("Sessions", { choose: true });
+  } : void 0);
   window.requestAnimationFrame(() => {
     scroll.scrollTop = options2.initialScrollHour * 60 * pxPerMinute;
   });
@@ -19373,19 +19407,6 @@ function backupDirectoryForDatabase(databasePath) {
   const directory = slash >= 0 ? databasePath.slice(0, slash) : "";
   return [directory, ".examined-human-backups"].filter(Boolean).join("/");
 }
-var BACKUP_LABELS = [
-  "daily-import",
-  "medical-import",
-  "command-center",
-  "schema-v1-upgrade",
-  "engagement-note-rename",
-  "milestones",
-  "meals",
-  "weekly-import",
-  "budget-plan",
-  "planning-sync",
-  "planning-date-sync"
-];
 function databaseFileParts(databasePath) {
   const slash = databasePath.lastIndexOf("/");
   const fileName = slash >= 0 ? databasePath.slice(slash + 1) : databasePath;
@@ -19394,16 +19415,16 @@ function databaseFileParts(databasePath) {
   const extension3 = dot > 0 ? fileName.slice(dot) : ".db";
   return { stem, extension: extension3 };
 }
-function databaseBackupPath(databasePath, label, timestamp3) {
+function databaseBackupPath(databasePath, timestamp3) {
   const { stem, extension: extension3 } = databaseFileParts(databasePath);
-  return `${backupDirectoryForDatabase(databasePath)}/${stem}.before-${label}-${timestamp3}${extension3}`;
+  return `${backupDirectoryForDatabase(databasePath)}/${stem}.before-daily-import-${timestamp3}${extension3}`;
 }
 function pluginBackupRetentionPlan(databasePath, files, retentionLimit, protectedPath) {
   const limit3 = Math.max(0, Math.floor(retentionLimit));
   if (limit3 === 0) return [];
   const { stem, extension: extension3 } = databaseFileParts(databasePath);
   const prefix = `${backupDirectoryForDatabase(databasePath)}/`;
-  const pattern = new RegExp(`^${escapeRegExp2(stem)}\\.before-(?:${BACKUP_LABELS.join("|")})-(\\d{17})${escapeRegExp2(extension3)}$`);
+  const pattern = new RegExp(`^${escapeRegExp2(stem)}\\.before-daily-import-(\\d{17})${escapeRegExp2(extension3)}$`);
   const candidates = files.flatMap((path) => {
     if (!path.startsWith(prefix)) return [];
     const baseName = path.slice(prefix.length);
@@ -19438,11 +19459,6 @@ async function ensureStorageFolder(storage, path) {
       throw error3;
     }
   }
-}
-
-// src/logger/mutation-policy.ts
-function shouldCreateDatabaseBackup(durability) {
-  return durability === "durable";
 }
 
 // migrations/001_upgrade_v5_to_schema_v1.sql
@@ -19686,7 +19702,7 @@ function removeImportedFormBlock(input) {
 
 // src/logger/service.ts
 function backupMutationOutput(metadata) {
-  const lines = [metadata.backupPath ? `Backup: ${metadata.backupPath}` : "Backup: not created for this ephemeral-only write."];
+  const lines = [metadata.backupPath ? `Backup: ${metadata.backupPath}` : "Backup: automatic backups are limited to Daily imports."];
   if (metadata.backupsPruned > 0) {
     lines.push(`Backup retention: removed ${metadata.backupsPruned} older plugin backup${metadata.backupsPruned === 1 ? "" : "s"}.`);
   }
@@ -19744,12 +19760,8 @@ var LoggerService = class {
       const input = { ...request, sourceChecksum: await sha256Text(request.sourceText), pluginVersion: this.pluginVersion };
       return this.mutateDatabase(
         request.databasePath,
-        "medical-import",
         (db) => writeMedicalForm(db, input),
-        "durable",
-        true,
-        request.expectedDatabaseChecksum,
-        assertSource
+        { expectedDatabaseChecksum: request.expectedDatabaseChecksum, beforePersist: assertSource }
       );
     });
   }
@@ -19798,14 +19810,11 @@ var LoggerService = class {
       if (!expectedDatabaseChecksum) throw new Error("Preview and confirm the schema update before applying it.");
       const mutation = await this.mutateDatabase(
         databasePathSetting,
-        "schema-v1-upgrade",
         (db) => {
           if (!previewSchemaV1Upgrade(db).needed) throw new Error("Already updated.");
           return upgradeV5ToOfficialSchemaV1(db);
         },
-        "durable",
-        false,
-        expectedDatabaseChecksum
+        { enforceForeignKeys: false, expectedDatabaseChecksum }
       );
       return {
         ...mutation.value,
@@ -19830,12 +19839,12 @@ var LoggerService = class {
       const affected = (db) => hasEngagementHierarchy(db) ? queryRows(db, "SELECT id,linked_note_path FROM engagements WHERE linked_note_path IS NOT NULL").filter((row) => String(row.linked_note_path) === oldPath || String(row.linked_note_path).startsWith(oldPath + "/")) : [];
       const preview = await this.inspectDatabase(databasePath, (db, checksum) => ({ rows: affected(db), checksum }));
       if (!preview.rows.length) return;
-      await this.mutateDatabase(databasePath, "engagement-note-rename", (db) => {
+      await this.mutateDatabase(databasePath, (db) => {
         for (const row of affected(db)) db.run("UPDATE engagements SET linked_note_path=? WHERE id=?", [
           newPath + String(row.linked_note_path).slice(oldPath.length),
           row.id
         ]);
-      }, "durable", true, preview.checksum);
+      }, { expectedDatabaseChecksum: preview.checksum });
     });
   }
   importHistoricalDaily(request) {
@@ -19850,14 +19859,14 @@ var LoggerService = class {
       const input = await this.dailyInput(request);
       const mutation = await this.mutateDatabase(
         request.databasePath,
-        "daily-import",
         (db) => writeHistoricalDailyNote(db, input),
-        "durable",
-        true,
-        request.expectedDatabaseChecksum,
-        async () => {
-          if (await this.app.vault.read(source) !== request.sourceText) {
-            throw new Error("The Daily Form changed during import. Review it again; no data was written.");
+        {
+          createDailyBackup: true,
+          expectedDatabaseChecksum: request.expectedDatabaseChecksum,
+          beforePersist: async () => {
+            if (await this.app.vault.read(source) !== request.sourceText) {
+              throw new Error("The Daily Form changed during import. Review it again; no data was written.");
+            }
           }
         }
       );
@@ -19876,7 +19885,6 @@ var LoggerService = class {
       const input = await this.dailyInput(request);
       const mutation = await this.mutateDatabase(
         request.databasePath,
-        "milestones",
         (db) => reconcileImportedMilestones(db, input)
       );
       return {
@@ -19904,9 +19912,7 @@ var LoggerService = class {
       }
       const mutation = await this.mutateDatabase(
         request.databasePath,
-        "planning-date-sync",
-        (db) => syncPlanningDate(db, request.noteDate, note),
-        "ephemeral"
+        (db) => syncPlanningDate(db, request.noteDate, note)
       );
       return {
         ...mutation.value,
@@ -19930,11 +19936,8 @@ var LoggerService = class {
       if (!preview.databaseChecksum) throw new Error("Preview and confirm the commands before saving.");
       return this.mutateDatabase(
         preview.databasePath,
-        "command-center",
         (db) => executeAdminCommands(db, preview.commands, preview.date, preview.firstDayOfWeek),
-        "durable",
-        true,
-        preview.databaseChecksum
+        { expectedDatabaseChecksum: preview.databaseChecksum }
       );
     });
   }
@@ -20031,7 +20034,7 @@ var LoggerService = class {
       db.close();
     }
   }
-  async mutateDatabase(databasePathSetting, backupLabel, operation, durability = "durable", enforceForeignKeysDuringMutation = true, expectedDatabaseChecksum, beforePersist) {
+  async mutateDatabase(databasePathSetting, operation, { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist } = {}) {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
     const databaseFile = this.requireFile(databasePath, "Examined Human database");
     const originalBytes = await this.readDatabaseBytes(databasePath, databaseFile);
@@ -20042,15 +20045,14 @@ var LoggerService = class {
     const SQL = await getSqlJs();
     const db = new SQL.Database(originalBytes);
     try {
-      const value = runDatabaseTransaction(db, operation, enforceForeignKeysDuringMutation);
+      const value = runDatabaseTransaction(db, operation, enforceForeignKeys);
       const stagedBytes = db.export();
       const stagedChecksum = await sha256Bytes(stagedBytes);
       const currentBytes = await this.readDatabaseBytes(databasePath, databaseFile);
       if (await sha256Bytes(currentBytes) !== originalChecksum) {
         throw new Error("EH.db changed during validation. Refresh and retry; no data was written.");
       }
-      const resolvedDurability = typeof durability === "function" ? durability(value) : durability;
-      const backupPath = shouldCreateDatabaseBackup(resolvedDurability) ? await this.createBackup(databasePath, originalBytes, originalChecksum, backupLabel) : null;
+      const backupPath = createDailyBackup ? await this.createBackup(databasePath, originalBytes, originalChecksum) : null;
       if (beforePersist) await beforePersist();
       if (await sha256Bytes(await this.readDatabaseBytes(databasePath, databaseFile)) !== originalChecksum) {
         throw new Error("EH.db changed before replacement. Refresh and retry; no data was written.");
@@ -20091,9 +20093,9 @@ var LoggerService = class {
     if (!(file instanceof import_obsidian11.TFile)) throw new Error(`${label} was not found inside the vault: ${path}`);
     return file;
   }
-  async createBackup(databasePath, bytes, checksum, label) {
+  async createBackup(databasePath, bytes, checksum) {
     await this.ensureFolder((0, import_obsidian11.normalizePath)(backupDirectoryForDatabase(databasePath)));
-    const backupPath = (0, import_obsidian11.normalizePath)(databaseBackupPath(databasePath, label, backupTimestamp()));
+    const backupPath = (0, import_obsidian11.normalizePath)(databaseBackupPath(databasePath, backupTimestamp()));
     const adapter = this.app.vault.adapter;
     if (await adapter.exists(backupPath)) {
       throw new Error(`Refusing to overwrite an existing database backup: ${backupPath}`);
@@ -20301,13 +20303,13 @@ async function applyAdminCommands(options2) {
     explanation: `Database: ${preview.databasePath}. Default effective date: ${preview.date}.`,
     confirmLabel: "Apply to database",
     dryRunOutput: [...preview.commands, ...details].join("\n"),
-    warning: "Confirming saves the entire batch to the database and creates a verified backup."
+    warning: "Confirming saves the entire batch to the database."
   })) return false;
   if (normalizeVaultDatabasePath(plugin.settings.databasePath) !== preview.databasePath) {
     throw new Error("The configured database changed after preview. Review the commands again.");
   }
-  const result = await plugin.logger.applyConfirmedAdminCommands(preview);
-  new import_obsidian14.Notice(["Command Center changes saved.", ...backupMutationOutput(result)].join("\n"), 8e3);
+  await plugin.logger.applyConfirmedAdminCommands(preview);
+  new import_obsidian14.Notice("Command Center changes saved.", 8e3);
   return true;
 }
 
@@ -24714,6 +24716,7 @@ var GUTTER_WIDTH = 68;
 var MOBILE_GUTTER_WIDTH = 48;
 var HEADER_HEIGHT = 58;
 var MOBILE_HEADER_HEIGHT = 48;
+var RECENT_CALENDAR_COLUMNS = 4;
 function stagedDailySessionOrdinal(event3) {
   if (event3.sourceKind !== "planned" || event3.planningSource !== "daily-note" || !event3.pendingReview) return void 0;
   const match2 = /^pending:\d{4}-\d{2}-\d{2}:(\d+)$/.exec(event3.id);
@@ -24768,7 +24771,8 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
   grid.style.gridTemplateRows = `${Object.keys(reminders).length ? headerHeight + 36 : headerHeight}px ${1440 * pxPerMinute}px`;
   const corner = grid.createDiv({ cls: "examined-human-grid-corner" });
   corner.setText("Time");
-  const today = (0, import_obsidian30.moment)().format("YYYY-MM-DD");
+  const now = (0, import_obsidian30.moment)();
+  const today = now.format("YYYY-MM-DD");
   for (let index2 = 0; index2 < days.length; index2++) {
     const day = days[index2];
     const date = day.format("YYYY-MM-DD");
@@ -24819,6 +24823,41 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
     const label = hourGutter.createDiv({ cls: "examined-human-hour-label", text: `${String(hour).padStart(2, "0")}:00` });
     label.style.top = `${hour * 60 * pxPerMinute}px`;
   }
+  const columns = /* @__PURE__ */ new Map();
+  const recent = /* @__PURE__ */ new Set();
+  const openSession = (event3) => {
+    const onEditStaged = (stageActions == null ? void 0 : stageActions.onEditStagedSession) && stagedDailySessionOrdinal(event3) !== void 0 ? () => {
+      var _a2;
+      return (_a2 = stageActions.onEditStagedSession) == null ? void 0 : _a2.call(stageActions, event3);
+    } : void 0;
+    new SessionDetailsModal(app, event3, () => openDailyLog(event3.date), onEditStaged).open();
+  };
+  const Observer = (_e = (_d = scroll.ownerDocument) == null ? void 0 : _d.defaultView) == null ? void 0 : _e.IntersectionObserver;
+  const observer = Observer ? new Observer((entries2) => {
+    var _a2, _b2;
+    for (const entry of entries2) {
+      const state = columns.get(entry.target);
+      if (!state) continue;
+      if (!entry.isIntersecting) {
+        if (state.cards) recent.add(state);
+        continue;
+      }
+      recent.delete(state);
+      if (!state.cards) {
+        const column = entry.target;
+        state.cards = column.createDiv();
+        renderDaySessions(state.cards, app, state.events, pxPerMinute, sessionColors, openSession);
+      }
+    }
+    const active = scroll.ownerDocument.activeElement;
+    for (const state of recent) {
+      if (recent.size <= RECENT_CALENDAR_COLUMNS) break;
+      if ((_a2 = state.cards) == null ? void 0 : _a2.contains(active)) continue;
+      (_b2 = state.cards) == null ? void 0 : _b2.remove();
+      state.cards = void 0;
+      recent.delete(state);
+    }
+  }, { root: scroll, rootMargin: `0px ${2 * dayWidth}px` }) : null;
   for (let index2 = 0; index2 < days.length; index2++) {
     const day = days[index2];
     const date = day.format("YYYY-MM-DD");
@@ -24827,45 +24866,32 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
       cls: [
         "examined-human-day-column",
         `examined-human-day-column--${relation}`,
-        ((_d = dayStates[date]) == null ? void 0 : _d.overdue) ? "examined-human-day-column--awaiting" : ""
+        ((_f = dayStates[date]) == null ? void 0 : _f.overdue) ? "examined-human-day-column--awaiting" : ""
       ].filter(Boolean).join(" ")
     });
     column.style.setProperty("--examined-human-grid-column", String(index2 + 2));
     column.dataset.date = date;
     column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
-    const events = (_e = eventsByDate.get(date)) != null ? _e : [];
-    const visualPositions = events.some((event3) => event3.planningSource === "commitment") ? null : layoutVisualStack(events, pxPerMinute);
-    for (const positioned of layoutOverlappingEvents(events)) {
-      const vertical = (_f = visualPositions == null ? void 0 : visualPositions.get(positioned.event.id)) != null ? _f : {
-        startMinutes: positioned.event.startMinutes,
-        durationMinutes: positioned.event.endMinutes - positioned.event.startMinutes,
-        stacked: false
-      };
-      const eventElement = createSessionElement(
-        app,
-        positioned.event,
-        positioned.column,
-        positioned.columnCount,
-        vertical,
-        pxPerMinute,
-        sessionColors,
-        (event3) => {
-          const onEditStaged = (stageActions == null ? void 0 : stageActions.onEditStagedSession) && stagedDailySessionOrdinal(event3) !== void 0 ? () => {
-            var _a2;
-            return (_a2 = stageActions.onEditStagedSession) == null ? void 0 : _a2.call(stageActions, event3);
-          } : void 0;
-          new SessionDetailsModal(app, event3, () => openDailyLog(event3.date), onEditStaged).open();
-        }
-      );
-      column.appendChild(eventElement);
+    const events = eventsByDate.get(date);
+    if (events == null ? void 0 : events.length) {
+      if (observer) {
+        columns.set(column, { events });
+        observer.observe(column);
+      } else renderDaySessions(column, app, events, pxPerMinute, sessionColors, openSession);
     }
     if (relation === "today") {
-      const now = (0, import_obsidian30.moment)();
       const nowLine = column.createDiv({ cls: "examined-human-now-line" });
       nowLine.style.top = `${(now.hours() * 60 + now.minutes()) * pxPerMinute}px`;
     }
   }
-  return scroll;
+  return {
+    scroll,
+    dispose: () => {
+      observer == null ? void 0 : observer.disconnect();
+      columns.clear();
+      recent.clear();
+    }
+  };
 }
 
 // src/calendar/TimelineView.ts
@@ -24971,11 +24997,13 @@ var TimelineView = class extends ReadingView {
     this.rangeEnd = (0, import_obsidian31.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
     this.zoomIndex = 2;
     this.scrollEl = null;
+    this.lastScrollLeft = 0;
+    this.disposeGrid = null;
+    this.gridData = null;
     this.statusEl = null;
     this.renderGeneration = 0;
     this.shifting = false;
     this.scrollTimer = null;
-    this.resizeTimer = null;
     this.warningNoticeShown = false;
     this.showProjections = true;
     this.pendingSourcesForRender = /* @__PURE__ */ new Map();
@@ -24991,44 +25019,36 @@ var TimelineView = class extends ReadingView {
     return "calendar-clock";
   }
   sourceNotePath() {
-    const start = this.rangeStart.format("YYYY-MM-DD");
-    const end = this.rangeEnd.format("YYYY-MM-DD");
-    return this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date && form.date >= addIsoDays(start, -366) && form.date <= addIsoDays(end, 366)).map((form) => form.filePath);
+    const start = addIsoDays(this.rangeStart.format("YYYY-MM-DD"), -366);
+    const end = addIsoDays(this.rangeEnd.format("YYYY-MM-DD"), 366);
+    return this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date && form.date >= start && form.date <= end).map((form) => form.filePath);
   }
   scrollContext() {
     return `${this.getViewType()}:${this.rangeStart.format("YYYY-MM-DD")}`;
   }
   async onOpen() {
-    var _a, _b, _c;
+    var _a, _b;
     this.showProjections = ((_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-calendar-projections")) !== false;
     this.startReadingUpdates();
     this.contentEl.addClass("examined-human-view");
+    const generation = this.renderGeneration;
     await this.plugin.syncTodayPlanningFromDailyForm();
+    if (generation !== this.renderGeneration) return;
     await this.renderCalendar({
       viewport: {
         centerDate: (0, import_obsidian31.moment)().format("YYYY-MM-DD"),
         scrollMinute: this.plugin.settings.initialScrollHour * 60
       }
     });
-    const viewWindow = (_c = this.contentEl.ownerDocument) == null ? void 0 : _c.defaultView;
-    if (viewWindow) {
-      this.registerDomEvent(viewWindow, "resize", () => {
-        if (!import_obsidian31.Platform.isMobile) return;
-        if (this.resizeTimer != null) window.clearTimeout(this.resizeTimer);
-        this.resizeTimer = window.setTimeout(() => {
-          void this.refresh();
-        }, 150);
-      });
-    }
   }
   async onClose() {
+    this.renderGeneration++;
     this.stopReadingUpdates();
-    if (this.scrollTimer != null) window.clearTimeout(this.scrollTimer);
-    if (this.resizeTimer != null) window.clearTimeout(this.resizeTimer);
+    this.clearGrid();
+    this.gridData = null;
     this.contentEl.empty();
   }
   async refreshContent() {
-    await this.plugin.syncTodayPlanningFromDailyForm();
     await this.renderCalendar({ viewport: this.captureViewport() });
   }
   async refreshStagedCalendar(date) {
@@ -25052,22 +25072,23 @@ var TimelineView = class extends ReadingView {
     return this.plugin.settings.dayColumnWidth;
   }
   async renderCalendar(options2 = {}) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     const generation = ++this.renderGeneration;
-    const viewport2 = (_a = options2.viewport) != null ? _a : this.captureViewport();
-    this.contentEl.empty();
-    this.contentEl.addClass("examined-human-view");
-    this.containerEl.removeClass("has-calendar-errors");
-    this.renderHeader();
-    const loading = this.contentEl.createDiv({ cls: "examined-human-loading", text: "Loading Examined Human sessions\u2026" });
+    const { nextRange } = options2;
+    let viewport2 = (_a = options2.viewport) != null ? _a : this.captureViewport();
+    let loading;
+    if (!nextRange) {
+      this.resetCalendarContent();
+      loading = this.contentEl.createDiv({ cls: "examined-human-loading", text: "Loading Examined Human sessions\u2026" });
+    }
+    const start = ((_b = nextRange == null ? void 0 : nextRange.start) != null ? _b : this.rangeStart).format("YYYY-MM-DD");
+    const end = ((_c = nextRange == null ? void 0 : nextRange.end) != null ? _c : this.rangeEnd).format("YYYY-MM-DD");
     let result;
     let capturedPending = /* @__PURE__ */ new Map();
     try {
-      const start = this.rangeStart.format("YYYY-MM-DD");
-      const end = this.rangeEnd.format("YYYY-MM-DD");
       const today = (0, import_obsidian31.moment)().format("YYYY-MM-DD");
       const now = (0, import_obsidian31.moment)();
-      const earliest = ((_b = this.plugin.settings.projectionStartHour) != null ? _b : 7) * 60, latest = ((_c = this.plugin.settings.projectionEndHour) != null ? _c : 22) * 60;
+      const earliest = ((_d = this.plugin.settings.projectionStartHour) != null ? _d : 7) * 60, latest = ((_e = this.plugin.settings.projectionEndHour) != null ? _e : 22) * 60;
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
         start,
@@ -25082,26 +25103,45 @@ var TimelineView = class extends ReadingView {
       );
     } catch (error3) {
       if (generation !== this.renderGeneration) return;
-      loading.remove();
-      this.renderError(error3);
+      this.shifting = false;
+      if (nextRange) {
+        new import_obsidian31.Notice(`Could not load more Calendar days: ${error3 instanceof Error ? error3.message : String(error3)}`);
+      } else {
+        loading == null ? void 0 : loading.remove();
+        this.renderError(error3);
+      }
       return;
     }
     if (generation !== this.renderGeneration) return;
-    loading.remove();
-    this.pendingSourcesForRender = new Map(capturedPending);
-    this.importedDatesForRender = new Set((_d = result.importedDates) != null ? _d : []);
-    const eventsByDate = /* @__PURE__ */ new Map();
-    for (const event3 of [...result.events, ...(_f = (_e = result.projection) == null ? void 0 : _e.events) != null ? _f : []]) {
-      const dayEvents = (_g = eventsByDate.get(event3.date)) != null ? _g : [];
-      dayEvents.push(event3);
-      eventsByDate.set(event3.date, dayEvents);
+    this.shifting = false;
+    if (nextRange) {
+      viewport2 = (_f = this.captureViewport()) != null ? _f : viewport2;
+      if (viewport2 && (viewport2.centerDate < start || viewport2.centerDate > end)) {
+        this.scheduleEdgeCheck();
+        return;
+      }
+      this.rangeStart = nextRange.start;
+      this.rangeEnd = nextRange.end;
+      this.resetCalendarContent();
     }
-    this.renderGrid(eventsByDate, result.dayStates, (_h = result.projection) == null ? void 0 : _h.reminders);
+    loading == null ? void 0 : loading.remove();
+    this.pendingSourcesForRender = new Map(capturedPending);
+    this.importedDatesForRender = new Set((_g = result.importedDates) != null ? _g : []);
+    const eventsByDate = /* @__PURE__ */ new Map();
+    for (const events of [result.events, (_i = (_h = result.projection) == null ? void 0 : _h.events) != null ? _i : []]) {
+      for (const event3 of events) {
+        const dayEvents = eventsByDate.get(event3.date);
+        if (dayEvents) dayEvents.push(event3);
+        else eventsByDate.set(event3.date, [event3]);
+      }
+    }
+    this.gridData = { eventsByDate, dayStates: result.dayStates, reminders: (_j = result.projection) == null ? void 0 : _j.reminders };
+    this.renderGrid(eventsByDate, result.dayStates, this.gridData.reminders);
     this.renderErrorsButton({
       issues: result.issues.map((issue) => issue.message),
-      overflowMinutes: (_j = (_i = result.projection) == null ? void 0 : _i.overflowMinutes) != null ? _j : 0,
-      warningGroups: (_l = (_k = result.projection) == null ? void 0 : _k.warningGroups) != null ? _l : [],
-      warnings: (_n = (_m = result.projection) == null ? void 0 : _m.warnings) != null ? _n : []
+      overflowMinutes: (_l = (_k = result.projection) == null ? void 0 : _k.overflowMinutes) != null ? _l : 0,
+      warningGroups: (_n = (_m = result.projection) == null ? void 0 : _m.warningGroups) != null ? _n : [],
+      warnings: (_p = (_o = result.projection) == null ? void 0 : _o.warnings) != null ? _p : []
     });
     if (this.statusEl) {
       const dayCount = this.rangeEnd.diff(this.rangeStart, "days") + 1;
@@ -25109,16 +25149,15 @@ var TimelineView = class extends ReadingView {
       const overdueLabel = overdueCount > 0 ? ` \xB7 ${overdueCount} awaiting finalization` : "";
       this.statusEl.setText(`${result.events.length} sessions \xB7 ${dayCount} days loaded${overdueLabel}`);
     }
-    window.requestAnimationFrame(() => {
-      var _a2, _b2, _c2;
-      if (generation !== this.renderGeneration || !this.scrollEl) return;
-      const centerDate = (_a2 = viewport2 == null ? void 0 : viewport2.centerDate) != null ? _a2 : (0, import_obsidian31.moment)().format("YYYY-MM-DD");
-      const centerIndex = (0, import_obsidian31.moment)(centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
-      const desiredLeft = this.gutterWidth + (centerIndex + ((_b2 = viewport2 == null ? void 0 : viewport2.dayFraction) != null ? _b2 : 0.5)) * this.dayWidth - this.scrollEl.clientWidth / 2;
-      this.scrollEl.scrollLeft = Math.max(0, desiredLeft);
-      this.scrollEl.scrollTop = Math.max(0, ((_c2 = viewport2 == null ? void 0 : viewport2.scrollMinute) != null ? _c2 : this.plugin.settings.initialScrollHour * 60) * this.pxPerMinute);
-      this.shifting = false;
-    });
+    this.scheduleViewportRestore(viewport2);
+  }
+  resetCalendarContent() {
+    this.clearGrid();
+    this.gridData = null;
+    this.contentEl.empty();
+    this.contentEl.addClass("examined-human-view");
+    this.containerEl.removeClass("has-calendar-errors");
+    this.renderHeader();
   }
   renderHeader() {
     const header = this.contentEl.createDiv({ cls: "examined-human-toolbar" });
@@ -25144,12 +25183,8 @@ var TimelineView = class extends ReadingView {
       (_b = (_a = this.app).saveLocalStorage) == null ? void 0 : _b.call(_a, "eh-calendar-projections", this.showProjections);
       void this.renderCalendar({ viewport: this.captureViewport() });
     });
-    actions.createEl("button", { text: "\u2212", cls: "examined-human-toolbar-button examined-human-zoom-button", attr: { type: "button", "aria-label": "Zoom out" } }).addEventListener("click", () => {
-      void this.changeZoom(-1);
-    });
-    actions.createEl("button", { text: "+", cls: "examined-human-toolbar-button examined-human-zoom-button", attr: { type: "button", "aria-label": "Zoom in" } }).addEventListener("click", () => {
-      void this.changeZoom(1);
-    });
+    actions.createEl("button", { text: "\u2212", cls: "examined-human-toolbar-button examined-human-zoom-button", attr: { type: "button", "aria-label": "Zoom out" } }).addEventListener("click", () => this.changeZoom(-1));
+    actions.createEl("button", { text: "+", cls: "examined-human-toolbar-button examined-human-zoom-button", attr: { type: "button", "aria-label": "Zoom in" } }).addEventListener("click", () => this.changeZoom(1));
   }
   renderErrorsButton(input) {
     var _a, _b, _c;
@@ -25177,15 +25212,22 @@ var TimelineView = class extends ReadingView {
     });
   }
   renderGrid(eventsByDate, dayStates, reminders) {
+    var _a;
     const canEdit = Boolean(
       this.plugin.logger && typeof this.plugin.database.commandCatalog === "function"
     );
-    const isDateEligible = (date) => {
-      var _a, _b, _c, _d;
-      if (!canEdit || this.importedDatesForRender.has(date)) return false;
-      if (((_a = eventsByDate.get(date)) != null ? _a : []).some((event3) => event3.sourceKind === "actual")) return false;
-      return ((_d = (_c = (_b = this.plugin).knownForms) == null ? void 0 : _c.call(_b)) != null ? _d : []).filter((form) => form.kind === "daily" && form.date === date).length === 1;
+    const draftCounts = /* @__PURE__ */ new Map();
+    if (canEdit) {
+      for (const form of this.plugin.knownForms()) {
+        if (form.kind !== "daily" || !form.date) continue;
+        draftCounts.set(form.date, ((_a = draftCounts.get(form.date)) != null ? _a : 0) + 1);
+      }
+    }
+    const canStageDate = (date) => {
+      var _a2;
+      return !this.importedDatesForRender.has(date) && !((_a2 = eventsByDate.get(date)) != null ? _a2 : []).some((event3) => event3.sourceKind === "actual");
     };
+    const hasCurrentDraft = (date) => canStageDate(date) && this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date === date).length === 1;
     const editorServices = {
       app: this.app,
       settings: this.plugin.settings,
@@ -25197,17 +25239,17 @@ var TimelineView = class extends ReadingView {
     };
     const displayedSources = this.pendingSourcesForRender;
     const stageActions = canEdit ? {
-      canAddSession: isDateEligible,
+      canAddSession: (date) => draftCounts.get(date) === 1 && canStageDate(date),
       onAddSession: async (date, dayEvents) => {
-        var _a, _b;
-        if (!isDateEligible(date)) return;
+        var _a2, _b;
+        if (!hasCurrentDraft(date)) return;
         const nowMoment = (0, import_obsidian31.moment)();
         const slot = suggestAvailableSessionSlot(
           dayEvents,
           nowMoment.format("YYYY-MM-DD"),
           date,
           nowMoment.hours() * 60 + nowMoment.minutes(),
-          (_a = this.plugin.settings.initialScrollHour) != null ? _a : 7
+          (_a2 = this.plugin.settings.initialScrollHour) != null ? _a2 : 7
         );
         const generationBefore = this.renderGeneration;
         await openDailyEntryEditor(editorServices, date, "Sessions", {
@@ -25222,14 +25264,14 @@ var TimelineView = class extends ReadingView {
         });
       },
       onEditStagedSession: async (event3) => {
-        var _a;
-        if (!isDateEligible(event3.date)) return;
+        var _a2;
+        if (!hasCurrentDraft(event3.date)) return;
         const ordinal = stagedDailySessionOrdinal(event3);
         if (ordinal === void 0 || displayedSources.get(event3.date) == null) return;
         const generationBefore = this.renderGeneration;
         await openDailyEntryEditor(editorServices, event3.date, "Sessions", {
           ordinal,
-          expectedSource: (_a = displayedSources.get(event3.date)) != null ? _a : void 0,
+          expectedSource: (_a2 = displayedSources.get(event3.date)) != null ? _a2 : void 0,
           onSaved: async () => {
             if (this.renderGeneration === generationBefore) {
               await this.renderCalendar({ viewport: this.captureViewport() });
@@ -25238,7 +25280,7 @@ var TimelineView = class extends ReadingView {
         });
       }
     } : void 0;
-    const scroll = renderCalendarGrid(
+    const grid = renderCalendarGrid(
       this.contentEl,
       this.app,
       this.rangeStart,
@@ -25253,8 +25295,25 @@ var TimelineView = class extends ReadingView {
       this.gutterWidth,
       stageActions
     );
+    const { scroll } = grid;
     this.scrollEl = scroll;
-    scroll.addEventListener("scroll", () => this.scheduleEdgeCheck(), { passive: true });
+    this.disposeGrid = grid.dispose;
+    this.lastScrollLeft = scroll.scrollLeft;
+    scroll.addEventListener("scroll", () => {
+      if (scroll !== this.scrollEl || scroll.scrollLeft === this.lastScrollLeft) return;
+      this.lastScrollLeft = scroll.scrollLeft;
+      this.scheduleEdgeCheck();
+    }, { passive: true });
+  }
+  clearGrid() {
+    var _a, _b;
+    if (this.scrollTimer != null) window.clearTimeout(this.scrollTimer);
+    this.scrollTimer = null;
+    (_a = this.disposeGrid) == null ? void 0 : _a.call(this);
+    this.disposeGrid = null;
+    (_b = this.scrollEl) == null ? void 0 : _b.remove();
+    this.scrollEl = null;
+    this.pendingViewport = void 0;
   }
   renderError(error3) {
     const message = error3 instanceof Error ? error3.message : String(error3);
@@ -25270,6 +25329,7 @@ var TimelineView = class extends ReadingView {
   }
   captureViewport() {
     var _a;
+    if (this.pendingViewport) return this.pendingViewport;
     if (!((_a = this.scrollEl) == null ? void 0 : _a.isConnected)) return void 0;
     const centerPixel = this.scrollEl.scrollLeft + this.scrollEl.clientWidth / 2 - this.gutterWidth;
     const dayIndex = Math.max(0, Math.floor(centerPixel / this.dayWidth));
@@ -25278,6 +25338,24 @@ var TimelineView = class extends ReadingView {
       scrollMinute: this.scrollEl.scrollTop / this.pxPerMinute,
       dayFraction: centerPixel / this.dayWidth - dayIndex
     };
+  }
+  scheduleViewportRestore(viewport2 = {
+    centerDate: (0, import_obsidian31.moment)().format("YYYY-MM-DD"),
+    scrollMinute: this.plugin.settings.initialScrollHour * 60
+  }) {
+    const scroll = this.scrollEl;
+    if (!scroll) return;
+    this.pendingViewport = viewport2;
+    window.requestAnimationFrame(() => {
+      var _a;
+      if (scroll !== this.scrollEl) return;
+      this.pendingViewport = void 0;
+      const centerIndex = (0, import_obsidian31.moment)(viewport2.centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
+      const centerPixel = this.gutterWidth + (centerIndex + ((_a = viewport2.dayFraction) != null ? _a : 0.5)) * this.dayWidth;
+      scroll.scrollLeft = Math.max(0, centerPixel - scroll.clientWidth / 2);
+      scroll.scrollTop = Math.max(0, viewport2.scrollMinute * this.pxPerMinute);
+      this.lastScrollLeft = scroll.scrollLeft;
+    });
   }
   async goToToday() {
     const today = (0, import_obsidian31.moment)().startOf("day");
@@ -25290,17 +25368,21 @@ var TimelineView = class extends ReadingView {
       }
     });
   }
-  async changeZoom(direction) {
+  changeZoom(direction) {
     const next = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, this.zoomIndex + direction));
     if (next === this.zoomIndex) return;
     const viewport2 = this.captureViewport();
     this.zoomIndex = next;
-    await this.renderCalendar({ viewport: viewport2 });
+    if (!this.gridData) return;
+    this.clearGrid();
+    const { eventsByDate, dayStates, reminders } = this.gridData;
+    this.renderGrid(eventsByDate, dayStates, reminders);
+    this.scheduleViewportRestore(viewport2);
   }
   scheduleEdgeCheck() {
-    if (this.shifting || !this.scrollEl) return;
-    if (this.scrollTimer != null) window.clearTimeout(this.scrollTimer);
+    if (this.shifting || !this.scrollEl || this.scrollTimer != null) return;
     this.scrollTimer = window.setTimeout(() => {
+      this.scrollTimer = null;
       void this.shiftWindowAtEdge();
     }, 100);
   }
@@ -25311,11 +25393,13 @@ var TimelineView = class extends ReadingView {
     const nearRight = this.scrollEl.scrollLeft + this.scrollEl.clientWidth > this.scrollEl.scrollWidth - threshold;
     if (!nearLeft && !nearRight) return;
     this.shifting = true;
-    const viewport2 = this.captureViewport();
-    const direction = nearLeft ? -1 : 1;
-    this.rangeStart.add(direction * WINDOW_SHIFT_DAYS, "days");
-    this.rangeEnd.add(direction * WINDOW_SHIFT_DAYS, "days");
-    await this.renderCalendar({ viewport: viewport2 });
+    const offset = nearLeft ? -WINDOW_SHIFT_DAYS : WINDOW_SHIFT_DAYS;
+    await this.renderCalendar({
+      nextRange: {
+        start: this.rangeStart.clone().add(offset, "days"),
+        end: this.rangeEnd.clone().add(offset, "days")
+      }
+    });
   }
 };
 
@@ -25609,7 +25693,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian33.PluginSettingTab {
           definition(
             "backup-retention-limit",
             "Backup retention limit",
-            "Maximum newest EH-created database backups to keep. Use 0 to keep every backup.",
+            "Number of newest Daily import backups to keep. Use 0 to keep them all. Older backups from other actions are kept separately.",
             {
               control: {
                 type: "number",
@@ -25686,7 +25770,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian33.PluginSettingTab {
           definition(
             "schema-upgrade",
             "Update to schema v1",
-            "Apply all missing Schema v1 updates, including Medical Forms, with one reviewed update and verified backup.",
+            "Apply all missing Schema v1 updates, including Medical Forms, with one reviewed database update.",
             { render: (setting) => this.renderSchemaUpgrade(setting) }
           )
         ])
@@ -26004,7 +26088,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian33.PluginSettingTab {
           const confirmed = await confirmAction(this.app, {
             title: "Update to schema v1",
             explanation: "Apply all missing Schema v1 updates, including engagement hierarchy, commitments, streak preferences, Medical Forms, and Daily health.",
-            confirmLabel: "Back up and update",
+            confirmLabel: "Update to schema v1",
             dryRunOutput: `Current SQLite schema marker: v${preview.currentSchemaVersion}
 Target official schema marker: v${preview.targetSchemaVersion}
 Food Dictionary needed: ${preview.needsFoodDictionary ? "yes" : "already present"}
@@ -26016,11 +26100,11 @@ Medical Forms and Daily health needed: ${preview.needsMedicalFoundation ? "yes" 
 Single-owner medical records needed: ${preview.needsSingleOwnerMedical ? "yes" : "already present"}
 Engagement hierarchy and commitments needed: ${preview.needsCommitments ? "yes" : "already present"}
 Commitment streak preference needed: ${preview.needsStreakPreference ? "yes" : "already present"}`,
-            warning: "A backup, transaction, integrity checks, and post-write verification run before the updated database becomes the source of truth."
+            warning: "The upgrade uses a transaction and verifies the updated database. Save an independent copy before upgrading if you need a restore point."
           });
           if (!confirmed) return;
           const result = await this.plugin.logger.upgradeToOfficialSchemaV1(databasePath, preview.databaseChecksum);
-          new import_obsidian33.Notice(`Updated ${result.databasePath} to schema v1. ${result.backupPath ? `Backup: ${result.backupPath}` : ""}`, 12e3);
+          new import_obsidian33.Notice(`Updated ${result.databasePath} to schema v1.`, 12e3);
           await this.plugin.refreshViews();
           this.updateDeclarativeOrLegacy();
         } catch (error3) {
@@ -72257,7 +72341,7 @@ var InlineAssessment = class extends InlineReading {
             events.push(event3);
             days.set(event3.date, events);
           }
-          const scroll = renderCalendarGrid(
+          const { scroll, dispose } = renderCalendarGrid(
             host,
             app,
             (0, import_obsidian38.moment)(spec.date, "YYYY-MM-DD", true),
@@ -72274,6 +72358,7 @@ var InlineAssessment = class extends InlineReading {
           );
           scroll.dataset.ehScrollKey = "inline-calendar";
           scroll.scrollTop = settings.initialScrollHour * 60 * 1.15;
+          return dispose;
         };
       }
       if (spec.kind === "commitments") {

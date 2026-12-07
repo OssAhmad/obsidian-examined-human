@@ -339,6 +339,10 @@
   background-color: color-mix(in srgb, var(--interactive-accent) 2%, var(--background-primary));
 }
 
+.examined-human-grid > .examined-human-day-column {
+  contain: layout paint;
+}
+
 .examined-human-day-column--today {
   background-color: color-mix(in srgb, var(--interactive-accent) 5%, var(--background-primary));
   box-shadow: inset 2px 0 0 var(--interactive-accent), inset -2px 0 0 var(--interactive-accent);

@@ -145,6 +145,7 @@ interface ViewportState {
 interface RenderOptions {
   freshDraftDate?: string;
   viewport?: ViewportState;
+  nextRange?: { start: moment.Moment; end: moment.Moment };
 }
 
 interface CalendarGridData {
@@ -158,6 +159,7 @@ export class TimelineView extends ReadingView {
   private rangeEnd = moment().startOf('day').add(INITIAL_DAYS_EACH_SIDE, 'days');
   private zoomIndex = 2;
   private scrollEl: HTMLElement | null = null;
+  private pendingViewport: ViewportState | undefined;
   private lastScrollLeft = 0;
   private disposeGrid: (() => void) | null = null;
   private gridData: CalendarGridData | null = null;
@@ -249,20 +251,19 @@ export class TimelineView extends ReadingView {
 
   private async renderCalendar(options: RenderOptions = {}): Promise<void> {
     const generation = ++this.renderGeneration;
-    const viewport = options.viewport ?? this.captureViewport();
-    this.clearGrid();
-    this.gridData = null;
-    this.contentEl.empty();
-    this.contentEl.addClass('examined-human-view');
-    this.containerEl.removeClass('has-calendar-errors');
-    this.renderHeader();
+    const { nextRange } = options;
+    let viewport = options.viewport ?? this.captureViewport();
+    let loading: HTMLElement | undefined;
+    if (!nextRange) {
+      this.resetCalendarContent();
+      loading = this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Examined Human sessions…' });
+    }
 
-    const loading = this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Examined Human sessions…' });
+    const start = (nextRange?.start ?? this.rangeStart).format('YYYY-MM-DD');
+    const end = (nextRange?.end ?? this.rangeEnd).format('YYYY-MM-DD');
     let result: SessionQueryResult;
     let capturedPending: PendingDailySources = new Map();
     try {
-      const start = this.rangeStart.format('YYYY-MM-DD');
-      const end = this.rangeEnd.format('YYYY-MM-DD');
       const today = moment().format('YYYY-MM-DD');
       const now=moment();
       const earliest=(this.plugin.settings.projectionStartHour??7)*60,latest=(this.plugin.settings.projectionEndHour??22)*60;
@@ -278,12 +279,27 @@ export class TimelineView extends ReadingView {
     } catch (error) {
       if (generation !== this.renderGeneration) return;
       this.shifting = false;
-      loading.remove();
-      this.renderError(error);
+      if (nextRange) {
+        new Notice(`Could not load more Calendar days: ${error instanceof Error ? error.message : String(error)}`);
+      } else {
+        loading?.remove();
+        this.renderError(error);
+      }
       return;
     }
     if (generation !== this.renderGeneration) return;
-    loading.remove();
+    this.shifting = false;
+    if (nextRange) {
+      viewport = this.captureViewport() ?? viewport;
+      if (viewport && (viewport.centerDate < start || viewport.centerDate > end)) {
+        this.scheduleEdgeCheck();
+        return;
+      }
+      this.rangeStart = nextRange.start;
+      this.rangeEnd = nextRange.end;
+      this.resetCalendarContent();
+    }
+    loading?.remove();
     this.pendingSourcesForRender = new Map(capturedPending);
     this.importedDatesForRender = new Set(result.importedDates ?? []);
 
@@ -311,8 +327,16 @@ export class TimelineView extends ReadingView {
       this.statusEl.setText(`${result.events.length} sessions · ${dayCount} days loaded${overdueLabel}`);
     }
 
-    this.restoreViewport(viewport);
-    this.shifting = false;
+    this.scheduleViewportRestore(viewport);
+  }
+
+  private resetCalendarContent(): void {
+    this.clearGrid();
+    this.gridData = null;
+    this.contentEl.empty();
+    this.contentEl.addClass('examined-human-view');
+    this.containerEl.removeClass('has-calendar-errors');
+    this.renderHeader();
   }
 
   private renderHeader(): void {
@@ -460,6 +484,7 @@ export class TimelineView extends ReadingView {
     this.disposeGrid = null;
     this.scrollEl?.remove();
     this.scrollEl = null;
+    this.pendingViewport = undefined;
   }
 
   private renderError(error: unknown): void {
@@ -476,6 +501,7 @@ export class TimelineView extends ReadingView {
   }
 
   private captureViewport(): ViewportState | undefined {
+    if (this.pendingViewport) return this.pendingViewport;
     if (!this.scrollEl?.isConnected) return undefined;
     const centerPixel = this.scrollEl.scrollLeft + this.scrollEl.clientWidth / 2 - this.gutterWidth;
     const dayIndex = Math.max(0, Math.floor(centerPixel / this.dayWidth));
@@ -486,14 +512,22 @@ export class TimelineView extends ReadingView {
     };
   }
 
-  private restoreViewport(viewport?: ViewportState): void {
-    if (!this.scrollEl) return;
-    const centerDate = viewport?.centerDate ?? moment().format('YYYY-MM-DD');
-    const centerIndex = moment(centerDate, 'YYYY-MM-DD', true).diff(this.rangeStart, 'days');
-    const centerPixel = this.gutterWidth + (centerIndex + (viewport?.dayFraction ?? 0.5)) * this.dayWidth;
-    this.scrollEl.scrollLeft = Math.max(0, centerPixel - this.scrollEl.clientWidth / 2);
-    this.scrollEl.scrollTop = Math.max(0, (viewport?.scrollMinute ?? this.plugin.settings.initialScrollHour * 60) * this.pxPerMinute);
-    this.lastScrollLeft = this.scrollEl.scrollLeft;
+  private scheduleViewportRestore(viewport: ViewportState = {
+    centerDate: moment().format('YYYY-MM-DD'),
+    scrollMinute: this.plugin.settings.initialScrollHour * 60,
+  }): void {
+    const scroll = this.scrollEl;
+    if (!scroll) return;
+    this.pendingViewport = viewport;
+    window.requestAnimationFrame(() => {
+      if (scroll !== this.scrollEl) return;
+      this.pendingViewport = undefined;
+      const centerIndex = moment(viewport.centerDate, 'YYYY-MM-DD', true).diff(this.rangeStart, 'days');
+      const centerPixel = this.gutterWidth + (centerIndex + (viewport.dayFraction ?? 0.5)) * this.dayWidth;
+      scroll.scrollLeft = Math.max(0, centerPixel - scroll.clientWidth / 2);
+      scroll.scrollTop = Math.max(0, viewport.scrollMinute * this.pxPerMinute);
+      this.lastScrollLeft = scroll.scrollLeft;
+    });
   }
 
   private async goToToday(): Promise<void> {
@@ -517,12 +551,11 @@ export class TimelineView extends ReadingView {
     this.clearGrid();
     const { eventsByDate, dayStates, reminders } = this.gridData;
     this.renderGrid(eventsByDate, dayStates, reminders);
-    this.restoreViewport(viewport);
+    this.scheduleViewportRestore(viewport);
   }
 
   private scheduleEdgeCheck(): void {
-    if (this.shifting || !this.scrollEl) return;
-    if (this.scrollTimer != null) window.clearTimeout(this.scrollTimer);
+    if (this.shifting || !this.scrollEl || this.scrollTimer != null) return;
     this.scrollTimer = window.setTimeout(() => {
       this.scrollTimer = null;
       void this.shiftWindowAtEdge();
@@ -537,11 +570,13 @@ export class TimelineView extends ReadingView {
     if (!nearLeft && !nearRight) return;
 
     this.shifting = true;
-    const viewport = this.captureViewport();
-    const direction = nearLeft ? -1 : 1;
-    this.rangeStart.add(direction * WINDOW_SHIFT_DAYS, 'days');
-    this.rangeEnd.add(direction * WINDOW_SHIFT_DAYS, 'days');
-    await this.renderCalendar({ viewport });
+    const offset = nearLeft ? -WINDOW_SHIFT_DAYS : WINDOW_SHIFT_DAYS;
+    await this.renderCalendar({
+      nextRange: {
+        start: this.rangeStart.clone().add(offset, 'days'),
+        end: this.rangeEnd.clone().add(offset, 'days'),
+      },
+    });
   }
 
 

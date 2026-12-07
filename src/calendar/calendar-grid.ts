@@ -7,6 +7,7 @@ export const GUTTER_WIDTH = 68;
 export const MOBILE_GUTTER_WIDTH = 48;
 const HEADER_HEIGHT = 58;
 const MOBILE_HEADER_HEIGHT = 48;
+const RECENT_CALENDAR_COLUMNS = 4;
 
 export interface CalendarStageActions {
   canAddSession?: (date: string) => boolean;
@@ -17,6 +18,11 @@ export interface CalendarStageActions {
 export interface CalendarGrid {
   scroll: HTMLElement;
   dispose: () => void;
+}
+
+interface DayCards {
+  events: CalendarEvent[];
+  cards?: HTMLElement;
 }
 
 export function stagedDailySessionOrdinal(event: CalendarEvent): number | undefined {
@@ -150,11 +156,8 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       label.style.top = `${hour * 60 * pxPerMinute}px`;
     }
 
-    const columns = new Map<Element, {
-      events: CalendarEvent[];
-      cards?: HTMLElement;
-      nearby: boolean;
-    }>();
+    const columns = new Map<Element, DayCards>();
+    const recent = new Set<DayCards>();
     const openSession = (event: CalendarEvent) => {
       const onEditStaged = stageActions?.onEditStagedSession && stagedDailySessionOrdinal(event) !== undefined
         ? () => stageActions.onEditStagedSession?.(event)
@@ -166,17 +169,25 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       for (const entry of entries) {
         const state = columns.get(entry.target);
         if (!state) continue;
-        state.nearby = entry.isIntersecting;
-        if (state.nearby && !state.cards) {
+        if (!entry.isIntersecting) {
+          if (state.cards) recent.add(state);
+          continue;
+        }
+        recent.delete(state);
+        if (!state.cards) {
           const column = entry.target as HTMLElement;
           // A static wrapper lets the absolute-positioned cards use the day column.
           state.cards = column.createDiv();
           renderDaySessions(state.cards, app, state.events, pxPerMinute, sessionColors, openSession);
-        } else if (!state.nearby && state.cards
-          && !state.cards.contains(state.cards.ownerDocument.activeElement)) {
-          state.cards.remove();
-          state.cards = undefined;
         }
+      }
+      const active = scroll.ownerDocument.activeElement;
+      for (const state of recent) {
+        if (recent.size <= RECENT_CALENDAR_COLUMNS) break;
+        if (state.cards?.contains(active)) continue;
+        state.cards?.remove();
+        state.cards = undefined;
+        recent.delete(state);
       }
     }, { root: scroll, rootMargin: `0px ${2 * dayWidth}px` }) : null;
 
@@ -198,17 +209,8 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       const events = eventsByDate.get(date);
       if (events?.length) {
         if (observer) {
-          columns.set(column, { events, nearby: false });
+          columns.set(column, { events });
           observer.observe(column);
-          column.addEventListener('focusout', (event) => {
-            const state = columns.get(column);
-            if (!state?.cards || state.nearby) return;
-            const destination = event.relatedTarget;
-            const NodeClass = column.ownerDocument.defaultView?.Node;
-            if (NodeClass && destination instanceof NodeClass && state.cards.contains(destination)) return;
-            state.cards.remove();
-            state.cards = undefined;
-          });
         } else renderDaySessions(column, app, events, pxPerMinute, sessionColors, openSession);
       }
 
@@ -223,6 +225,7 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       dispose: () => {
         observer?.disconnect();
         columns.clear();
+        recent.clear();
       },
     };
 }

@@ -259,7 +259,7 @@ The sidebar extends `ReadingView`, participates in global explicit refresh and d
 
 ## Calendar window and scrolling
 
-The view initially loads 45 days before today, today, and 45 days after today (91 columns). As horizontal scrolling approaches either edge, the date window shifts by 28 days around the captured center date. Calendar and inline reports keep their date headers and full scroll width in place. They mount session cards in the viewport and two neighboring days on either side, releasing offscreen cards once they lose focus. Webviews without IntersectionObserver render all loaded cards.
+The view initially loads 45 days before today, today, and 45 days after today (91 columns). As horizontal scrolling approaches either edge, the old grid stays scrollable while the next window loads. The window shifts by 28 days and restores the latest center date and fractional offset on the new grid's first animation frame. Calendar and inline reports keep their date headers and full scroll width in place. They mount session cards in the viewport and two neighboring days on either side, retaining up to four recently visited offscreen columns for panning back. A focused session stays mounted. Webviews without IntersectionObserver render all loaded cards.
 
 Important constants are near the top of `TimelineView.ts`:
 

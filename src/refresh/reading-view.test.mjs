@@ -133,6 +133,49 @@ test('Calendar restores fractional horizontal offsets and ignores obsolete anima
   assert.equal(view.scrollEl.scrollLeft, 0, 'old frame must not touch a newer grid');
   current();
   assert.ok(Math.abs(view.scrollEl.scrollLeft - (1234.5 + 28 * 180)) < 0.001);
+  const minute = view.scrollEl.scrollTop / view.pxPerMinute;
+  view.changeZoom(1);
+  view.changeZoom(1);
+  flushFrames();
+  assert.ok(Math.abs(view.scrollEl.scrollLeft - (1234.5 + 28 * 180)) < 0.001);
+  assert.ok(Math.abs(view.scrollEl.scrollTop / view.pxPerMinute - minute) < 0.001);
+});
+
+test('Calendar keeps the grid scrollable while loading an adjacent range and restores the latest viewport', async () => {
+  const empty = { events: [], dayStates: {}, issues: [] };
+  let release;
+  let reads = 0;
+  const services = {
+    settings: { dayColumnWidth: 180, initialScrollHour: 7 }, knownForms: () => [],
+    database: { async sessionsBetween() {
+      if (++reads === 1) return empty;
+      return new Promise(resolve => { release = () => resolve(empty); });
+    } },
+  };
+  const view = new TimelineView({ app: {} }, services);
+  view.renderHeader = () => {};
+  view.renderGrid = () => {
+    view.scrollEl = view.contentEl.createDiv({ cls: 'examined-human-scroll' });
+    view.scrollEl.clientWidth = 800;
+    view.scrollEl.scrollWidth = 16448;
+  };
+
+  await view.renderCalendar();
+  flushFrames();
+  const original = view.scrollEl;
+  const start = view.rangeStart.format('YYYY-MM-DD');
+  original.scrollLeft = 205;
+  const shift = view.shiftWindowAtEdge();
+  assert.equal(view.scrollEl, original);
+  assert.equal(view.rangeStart.format('YYYY-MM-DD'), start);
+  original.scrollLeft = 305.5;
+  original.scrollTop = 513.25;
+  release();
+  await shift;
+  flushFrames();
+  assert.notEqual(view.scrollEl, original);
+  assert.ok(Math.abs(view.scrollEl.scrollLeft - (305.5 + 28 * 180)) < 0.001);
+  assert.ok(Math.abs(view.scrollEl.scrollTop - 513.25) < 0.001);
 });
 
 test('EH-0185: rapid second refresh after mid-refresh source update reruns and clears notice; failed render keeps notice', async () => {
