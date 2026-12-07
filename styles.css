@@ -3954,23 +3954,46 @@
 }
 .eh-entry-raw-editor[hidden] { display:none; }
 .eh-shared-heatmap-toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-block: 4px 9px; }
-.eh-shared-heatmap-scroll { overflow: auto; width:100%; max-width:100%; padding:4px; box-sizing:border-box; }
+.eh-shared-heatmap-scroll { container: eh-heatmap / inline-size; overflow: auto; width:100%; max-width:100%; padding:4px; box-sizing:border-box; }
 .eh-shared-heatmap-scroll.is-life { max-height: min(420px,50vh); overflow-y:auto; }
-.eh-shared-heatmap-body { display:flex; align-items:stretch; width:100%; min-width:0; gap:5px; }
-.eh-heatmap-day-labels { flex:0 0 27px; display:grid; grid-template-rows:repeat(7,minmax(0,1fr)); gap:3px; font-size: var(--font-ui-smaller); color:var(--text-muted); }
-.eh-heatmap-day-labels span { display:flex; align-items:center; }
+.eh-shared-heatmap-body {
+  --eh-year-cell: clamp(11px, 1.35cqi, 14px);
+  --eh-year-gap: 3px;
+  display:flex; align-items:flex-start; width:max-content; min-width:100%; gap:5px;
+}
+.eh-heatmap-day-labels {
+  position: sticky; left: 0; z-index: 2;
+  flex: 0 0 28px;
+  display: grid;
+  grid-template-rows: repeat(7, var(--eh-year-cell));
+  gap: var(--eh-year-gap);
+  padding-inline-end: 4px;
+  background: var(--eh-heatmap-surface, var(--background-primary));
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-muted);
+}
+.eh-heatmap-day-labels span { display:flex; align-items:center; height:var(--eh-year-cell); overflow:hidden; }
 .eh-shared-heatmap {
   display:grid; flex:1; min-width:0; position:relative;
   grid-template-columns:repeat(var(--eh-heatmap-columns),minmax(6px,1fr));
-  gap:3px; align-content:start;
+  gap:var(--eh-year-gap); align-content:start;
 }
-.eh-shared-heatmap.is-year { grid-template-rows:repeat(7,auto); }
+.eh-shared-heatmap.is-year {
+  flex: 0 0 auto;
+  grid-template-columns: repeat(var(--eh-heatmap-columns), var(--eh-year-cell));
+  grid-template-rows: repeat(7, var(--eh-year-cell));
+}
 .eh-shared-heatmap.is-life { display:flex; flex-direction:column; --eh-life-gap:3px; gap:var(--eh-life-gap); min-width:calc(364px + 51 * var(--eh-life-gap)); }
 .eh-life-row { display:grid; grid-template-columns:repeat(52,minmax(7px,1fr)); gap:var(--eh-life-gap); }
 /* A transparent grid item reserves the responsive row height even when the
    row has no mounted buttons, preserving continuous scroll geometry. */
 .eh-life-row::before { content:""; display:block; grid-row:1; grid-column:1; width:100%; aspect-ratio:1; pointer-events:none; }
-@media (max-width:600px) { .eh-shared-heatmap.is-life { --eh-life-gap:2px; } }
+.is-mobile .eh-shared-heatmap-body { --eh-year-cell: 12px; --eh-year-gap: 2px; }
+@media (max-width:600px) {
+  .eh-shared-heatmap-body { --eh-year-cell: 11px; --eh-year-gap: 2px; }
+  .eh-shared-heatmap.is-life { --eh-life-gap:2px; }
+}
 .eh-shared-heatmap .eh-shared-heatmap-cell {
   --eh-selected-glow: transparent;
   --eh-date-glow: transparent;
@@ -3991,7 +4014,7 @@
 .eh-shared-heatmap .eh-shared-heatmap-cell.is-empty { background:color-mix(in srgb,var(--background-modifier-border) 55%,var(--background-primary)); }
 .eh-shared-heatmap .eh-shared-heatmap-cell:hover,
 .eh-shared-heatmap .eh-shared-heatmap-cell:focus-visible,
-.eh-shared-heatmap .eh-shared-heatmap-cell.is-inspected { outline:1px solid color-mix(in srgb,var(--interactive-accent) 74%,transparent); outline-offset:1px; }
+.eh-shared-heatmap .eh-shared-heatmap-cell.is-inspected { position:relative; z-index:1; outline:2px solid var(--interactive-accent); outline-offset:1px; }
 .eh-heatmap-details { font-size:var(--font-ui-small); color:var(--text-muted); margin:7px 0 3px; min-height:1.4em; }
 .eh-commitment-heatmap-panel { margin-block:10px; }
 .eh-occurrence-history { max-height:250px; overflow-y:auto; margin-top:4px; }
@@ -3999,8 +4022,7 @@
 .eh-occurrence-line.is-passed > span:first-child { color:var(--color-green); }
 .eh-occurrence-line.is-failed > span:first-child { color:var(--text-error); }
 @media (max-width:600px) {
-  .eh-shared-heatmap { gap:2px; }
-  .eh-heatmap-day-labels { gap:2px; flex-basis:22px; font-size:9px; }
+  .eh-heatmap-day-labels { flex-basis:24px; font-size:9px; }
   .eh-entry-raw-editor { height:120px; }
   .eh-shared-heatmap-scroll.is-life { max-height:40vh; }
 }
@@ -4062,7 +4084,7 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 /* A long intrinsic timeline must not expand the report's grid or card. */
 .examined-human-engagement-report,
 .eh-engagement-content > .examined-human-engagement-report { min-width:0; max-width:100%; box-sizing:border-box; }
-.examined-human-engagement-panel { min-width:0; max-width:100%; box-sizing:border-box; }
+.examined-human-engagement-panel { --eh-heatmap-surface: var(--background-secondary); min-width:0; max-width:100%; box-sizing:border-box; }
 /* Optional, local presentation colors; absence of an option retains the theme. */
 .eh-inline-content { color:var(--eh-analysis-text,var(--text-normal)); }
 .eh-analysis-card { background:var(--eh-analysis-background,transparent); }

@@ -43,10 +43,13 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
   let year=typeof chosen==='number'&&Number.isInteger(chosen)&&chosen>=1&&chosen<=9999?chosen:anchorYear;
   let years=[...new Set([currentYear,year,anchorYear])].sort((a,b)=>a-b);
   let lifeAnchor=options.through;
-  let revision=0,activeScrollKey:string|null=null;
+  let revision=0,activeScrollKey:string|null=null,activePanKey:string|null=null;
   let windowed:WindowedHeatmapRows|null=null;
   activeHeatmaps.set(scroller,()=>{revision++;windowed?.dispose();windowed=null;activeHeatmaps.delete(scroller);});
-  scroller.addEventListener('scroll',()=>{if(activeScrollKey)options.app.saveLocalStorage?.(activeScrollKey,scroller.scrollTop);});
+  scroller.addEventListener('scroll',()=>{
+    if(activeScrollKey)options.app.saveLocalStorage?.(activeScrollKey,scroller.scrollTop);
+    if(activePanKey)options.app.saveLocalStorage?.(activePanKey,scroller.scrollLeft);
+  });
   const rememberYear=()=>options.app.saveLocalStorage?.('eh-heatmap-year:'+options.key+':'+anchorYear,year);
   const updateYearOptions=()=>{
     yearSelect.empty();
@@ -65,7 +68,7 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
     later.disabled=grouping==='day'?years.indexOf(year)===years.length-1:false;
     caption.setText(grouping==='day'?`${year} · ${days.cells.length} days`:
       `${formatDashboardDate(range.from)} – ${formatDashboardDate(range.through)} · 100 × 52 weeks`);
-    activeScrollKey=null;
+    activeScrollKey=null;activePanKey=null;
     if(grouping==='week')scroller.addClass('is-life');else scroller.removeClass('is-life');
     scroller.empty();details.setText('Select a square to inspect its date and records.');
     scroller.createDiv({text:'Loading heatmap…',cls:'eh-commitment-muted'});
@@ -106,16 +109,28 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
           const c=days.cells[i];coordIndex.set(`${c.row},${c.column}`,i);
         }
       }
+      const todayIndex=days.cells.findIndex(cell=>containsDate(cell,options.today));
+      let activeTabIndex=todayIndex>=0?todayIndex:0;
       const buttonsByIndex=new Map<number,HTMLButtonElement>();
+      const setCellTabIndex=(button:HTMLButtonElement,tabIndex:number)=>{
+        button.tabIndex=tabIndex;
+        button.setAttribute('tabindex',String(tabIndex));
+      };
       const inspectCell=(index:number,focusCell=false)=>{
         if(index<0||index>=days.cells.length)return;
+        const priorTab=buttonsByIndex.get(activeTabIndex);
+        activeTabIndex=index;
         const prior=buttonsByIndex.get(inspectedIndex);
         inspectedIndex=index;
         details.setText(cellLabel(index));
         if(focusCell&&grouping==='week')windowed?.mount(Math.floor(index/52));
+        if(priorTab&&priorTab!==buttonsByIndex.get(index))setCellTabIndex(priorTab,-1);
         prior?.removeClass('is-inspected');
         const target=buttonsByIndex.get(index);
-        target?.addClass('is-inspected');
+        if(target){
+          setCellTabIndex(target,0);
+          target.addClass('is-inspected');
+        }
         if(focusCell){
           target?.focus();
           target?.scrollIntoView?.({block:'nearest',inline:'nearest'});
@@ -131,6 +146,7 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
         if(containsDate(cell,options.markers?.complete))markerLabels.push('Completed');
         const label=cellLabel(index);
         const square=parent.createEl('button',{cls:'eh-shared-heatmap-cell',attr:{type:'button','aria-label':label}});
+        setCellTabIndex(square,index===activeTabIndex?0:-1);
         square.dataset.ehCellIndex=String(index);
         buttonsByIndex.set(index,square);
         square.style.gridRow=String(grouping==='week'?1:cell.row+1);square.style.gridColumn=String(cell.column+1);
@@ -160,14 +176,26 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
         if(!Number.isInteger(index))return;
         let next=-1;
         if(grouping==='week'){
-          const delta=event.key==='ArrowDown'?52:event.key==='ArrowUp'?-52:event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
-          if(delta)next=index+delta;
+          if(event.key==='Home')next=Math.floor(index/52)*52;
+          else if(event.key==='End')next=Math.min(days.cells.length-1,Math.floor(index/52)*52+51);
+          else {
+            const delta=event.key==='ArrowDown'?52:event.key==='ArrowUp'?-52:event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+            if(delta)next=index+delta;
+          }
         }else{
           const cell=days.cells[index];
           if(!cell)return;
-          const dr=event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0;
-          const dc=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
-          if(dr||dc)next=coordIndex.get(`${cell.row+dr},${cell.column+dc}`)??-1;
+          if(event.key==='Home')next=0;
+          else if(event.key==='End')next=days.cells.length-1;
+          else if(event.key==='ArrowDown'){
+            next=coordIndex.get(`${cell.row+1},${cell.column}`)??(index+1<days.cells.length?index+1:-1);
+          }else if(event.key==='ArrowUp'){
+            next=coordIndex.get(`${cell.row-1},${cell.column}`)??(index-1>=0?index-1:-1);
+          }else if(event.key==='ArrowRight'){
+            next=coordIndex.get(`${cell.row},${cell.column+1}`)??(cell.column+1<days.columns?days.cells.length-1:-1);
+          }else if(event.key==='ArrowLeft'){
+            next=coordIndex.get(`${cell.row},${cell.column-1}`)??(cell.column-1>=0?0:-1);
+          }
         }
         if(next<0||next>=days.cells.length)return;
         event.preventDefault();
@@ -176,13 +204,28 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
       if(grouping==='week'){
         const key='eh-heatmap-scroll:'+options.key+':'+range.from;
         const previous:unknown=options.app.loadLocalStorage?.(key);
-        const currentIndex=days.cells.findIndex(cell=>containsDate(cell,options.today));
-        const current=currentIndex<0?undefined:windowed?.rows[Math.floor(currentIndex/52)];
+        const current=todayIndex<0?undefined:windowed?.rows[Math.floor(todayIndex/52)];
         window.requestAnimationFrame(()=>{
           if(ticket!==revision||!scroller.isConnected)return;
           if(typeof previous==='number'&&Number.isFinite(previous))scroller.scrollTop=previous;
           else if(current?.isConnected)scroller.scrollTop=Math.max(0,current.offsetTop-scroller.clientHeight/2);
           activeScrollKey=key;
+        });
+      }else{
+        const panKey='eh-heatmap-pan:'+options.key+':'+year;
+        const previousPan:unknown=options.app.loadLocalStorage?.(panKey);
+        window.requestAnimationFrame(()=>{
+          if(ticket!==revision||!scroller.isConnected)return;
+          if(typeof previousPan==='number'&&Number.isFinite(previousPan)){
+            scroller.scrollLeft=previousPan;
+          }else if(todayIndex>=0&&scroller.scrollWidth>scroller.clientWidth){
+            const currentCell=buttonsByIndex.get(todayIndex);
+            const targetLeft=currentCell?.offsetLeft
+              ?currentCell.offsetLeft-scroller.clientWidth*0.65
+              :(days.cells[todayIndex].column/Math.max(1,days.columns))*scroller.scrollWidth-scroller.clientWidth*0.65;
+            scroller.scrollLeft=Math.max(0,Math.min(scroller.scrollWidth-scroller.clientWidth,targetLeft));
+          }
+          activePanKey=panKey;
         });
       }
     }catch(error){if(ticket===revision){scroller.empty();scroller.createDiv({cls:'eh-inline-status',text:'Heatmap unavailable: '+String(error)});}}

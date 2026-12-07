@@ -1,6 +1,7 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import {yearRange,lifeRange,heatmapGrid,containsDate,intersectsRange} from './calendar.ts';
 import {startOfWeek,weekday} from '../commitments/schedule.ts';
 const {renderSharedHeatmap}=await import('./render.ts');
@@ -79,6 +80,72 @@ test('EH-0179: arrow keys move across daily and weekly heatmap cells and update 
     assert.match(details.textContent, /No records for this week|logged/);
   } finally {
     if (priorObserver) globalThis.IntersectionObserver = priorObserver; else delete globalThis.IntersectionObserver;
+    if (priorWindow) globalThis.window = priorWindow; else delete globalThis.window;
+  }
+});
+
+test('EH-0186 & EH-0179: year grid keeps one Tab stop, navigates leap-year padding with Saturday start, and pans to today/saved scroll', async () => {
+  const priorWindow = globalThis.window;
+  const frames = [];
+  globalThis.window = { requestAnimationFrame: (cb) => { frames.push(cb); return frames.length; } };
+  try {
+    const store = {};
+    const app = { loadLocalStorage: (k) => store[k], saveLocalStorage: (k, v) => { store[k] = v; } };
+    const host = new TestElement();
+    renderSharedHeatmap(host, {
+      app, key: 'leap', today: '2024-12-01', from: '2024-01-01', through: '2024-12-01', firstDay: 6,
+      load: async (range) => {
+        const g = heatmapGrid(range, 6);
+        return { years: [2024, 2025], values: g.cells.map(() => ({ observed: false, minutes: 0 })) };
+      },
+    });
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+
+    const scroller = host.all().find(el => el.className.includes('eh-shared-heatmap-scroll'));
+    scroller.clientWidth = 300;
+    scroller.scrollWidth = 750;
+    frames.splice(0).forEach(cb => cb());
+    assert.ok(scroller.scrollLeft > 200, 'first narrow render of current year scrolls to reveal today');
+
+    // User pans manually and revisits/refreshes: pan position is preserved.
+    scroller.scrollLeft = 140;
+    scroller.trigger('scroll');
+    const yearSelect = host.all().find(el => el.tag === 'select' && el.attributes['aria-label'] === 'Heatmap year');
+    yearSelect.value = '2025'; yearSelect.trigger('change');
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    frames.splice(0).forEach(cb => cb());
+    yearSelect.value = '2024'; yearSelect.trigger('change');
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    const scroller2 = host.all().find(el => el.className.includes('eh-shared-heatmap-scroll'));
+    scroller2.clientWidth = 300; scroller2.scrollWidth = 750;
+    frames.splice(0).forEach(cb => cb());
+    assert.equal(scroller2.scrollLeft, 140, 'saved pan position survives year switch and refresh');
+
+    const grid = host.all().find(el => el.className.includes('eh-shared-heatmap is-year'));
+    const cells = host.all().filter(el => el.className.includes('eh-shared-heatmap-cell'));
+    assert.equal(cells.length, 366);
+    assert.equal(cells.filter(c => c.attributes.tabindex === '0').length, 1, 'exactly one Tab stop in year grid');
+
+    // Navigate to Jan 7 (row 1, col 1) -> ArrowLeft into Saturday/Sunday padding clamps to Jan 1 (index 0).
+    grid.trigger('keydown', { key: 'Home', target: cells[10], preventDefault() {} });
+    assert.equal(cells[0].attributes.tabindex, '0');
+    assert.equal(cells.filter(c => c.attributes.tabindex === '0').length, 1);
+    grid.trigger('keydown', { key: 'ArrowRight', target: cells[0], preventDefault() {} });
+    // cells[0] is row 2 col 0 (Mon Jan 1) -> ArrowRight is row 2 col 1 (Mon Jan 8 = index 7).
+    assert.equal(cells[7].attributes.tabindex, '0');
+    grid.trigger('keydown', { key: 'ArrowUp', target: cells[7], preventDefault() {} });
+    // Index 6 is Sun Jan 7 (row 1, col 1); ArrowLeft into col 0 padding moves cleanly to Jan 1 (index 0).
+    assert.equal(cells[6].attributes.tabindex, '0');
+    grid.trigger('keydown', { key: 'ArrowLeft', target: cells[6], preventDefault() {} });
+    assert.equal(cells[0].attributes.tabindex, '0');
+
+    // End jumps to Dec 31 (index 365); CSS shares --eh-year-cell/--eh-year-gap and sticky labels.
+    grid.trigger('keydown', { key: 'End', target: cells[0], preventDefault() {} });
+    assert.equal(cells[365].attributes.tabindex, '0');
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
+    assert.match(css, /\.eh-heatmap-day-labels\s*\{[^}]*position:\s*sticky;[^}]*left:\s*0;[^}]*grid-template-rows:\s*repeat\(7,\s*var\(--eh-year-cell\)\)/s);
+    assert.match(css, /\.eh-shared-heatmap\.is-year\s*\{[^}]*grid-template-rows:\s*repeat\(7,\s*var\(--eh-year-cell\)\)/s);
+  } finally {
     if (priorWindow) globalThis.window = priorWindow; else delete globalThis.window;
   }
 });
