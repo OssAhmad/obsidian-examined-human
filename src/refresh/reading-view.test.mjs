@@ -117,6 +117,7 @@ test('Calendar restores fractional horizontal offsets and ignores obsolete anima
   view.renderGrid = () => {
     view.scrollEl = view.contentEl.createDiv({ cls: 'examined-human-scroll' });
     view.scrollEl.clientWidth = 800;
+    view.timeGutter = { offsetTop: 106 };
   };
   await view.renderCalendar(); flushFrames();
   view.scrollEl.scrollLeft = 1234.5;
@@ -133,12 +134,16 @@ test('Calendar restores fractional horizontal offsets and ignores obsolete anima
   assert.equal(view.scrollEl.scrollLeft, 0, 'old frame must not touch a newer grid');
   current();
   assert.ok(Math.abs(view.scrollEl.scrollLeft - (1234.5 + 28 * 180)) < 0.001);
-  const minute = view.scrollEl.scrollTop / view.pxPerMinute;
+  const minute = (view.scrollEl.scrollTop - 106) / view.pxPerMinute;
   view.changeZoom(1);
   view.changeZoom(1);
   flushFrames();
   assert.ok(Math.abs(view.scrollEl.scrollLeft - (1234.5 + 28 * 180)) < 0.001);
-  assert.ok(Math.abs(view.scrollEl.scrollTop / view.pxPerMinute - minute) < 0.001);
+  assert.ok(Math.abs((view.scrollEl.scrollTop - 106) / view.pxPerMinute - minute) < 0.001);
+  view.scrollEl.scrollTop = 5.5;
+  view.changeZoom(-1);
+  flushFrames();
+  assert.equal(view.scrollEl.scrollTop, 5.5, 'zooming from the toolbar keeps the toolbar in view');
 });
 
 test('Calendar keeps the grid scrollable while loading an adjacent range and restores the latest viewport', async () => {

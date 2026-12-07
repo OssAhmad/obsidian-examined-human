@@ -5,7 +5,6 @@ import type { DraftCommitmentChange, FormWorkflowServices } from '../plugin-serv
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
 import { buildDailyNoteList, type DailyNoteListItem } from './daily-note-index.ts';
 import { confirmDailyImport } from './DailyImportConfirmationModal.ts';
-import { renderDailyReplacementWarning } from './DailyReplacementWarning.ts';
 import type { DailyAssessmentQueryResult } from '../read-models/daily.ts';
 import type { DailyInspection } from '../logger/daily-note.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
@@ -171,6 +170,7 @@ export class DailyAssessmentView extends ReadingView {
 
   private renderDashboard(): void {
     this.contentEl.empty();
+    this.contentEl.scrollTop = 0;
     this.contentEl.addClass('examined-human-daily-view');
     this.renderHeader();
     if (!this.selectedItem || !this.assessment) {
@@ -330,7 +330,6 @@ export class DailyAssessmentView extends ReadingView {
     if (item.status === 'imported') {
       badge.addClass('is-ready');
       badge.setText('Imported');
-      renderDailyReplacementWarning(section, this.inspection?.replacement ?? { date: item.date, records: {} });
       section.createDiv({ text: 'Edit or restore the complete EH Daily Form in its source note, then choose Reimport to preview and confirm replacement. The source form is required even if automatic cleanup previously removed it.', cls: 'examined-human-daily-validation-note' });
     }
     if (this.inspection) {

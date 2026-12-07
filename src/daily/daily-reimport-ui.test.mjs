@@ -92,6 +92,37 @@ test('active-file command and Daily Assessment both require the full replacement
   }
 });
 
+test('rendered imported Daily Assessment omits inline replacement warning banner until Reimport confirmation', async () => {
+  const db = replacementDatabase();
+  const input = replacementInput();
+  writeHistoricalDailyNote(db, input);
+  const bytes = db.export();
+  db.close();
+  const file = new TFile(input.filePath);
+  const databaseFile = new TFile('EH.db');
+  const app = {
+    vault: {
+      getAbstractFileByPath: path => path === input.filePath ? file : path === 'EH.db' ? databaseFile : null,
+      read: async () => input.sourceText,
+      cachedRead: async () => input.sourceText,
+      readBinary: async () => bytes.slice().buffer,
+      adapter: { stat: async () => null, readBinary: async () => bytes.slice().buffer },
+    },
+  };
+  const plugin = new ExaminedHumanPlugin(app);
+  plugin.settings = { ...plugin.settings, databasePath: 'EH.db' };
+  plugin.database = new ExaminedHumanDatabase(app);
+  plugin.knownForms = () => [{ kind: 'daily', date: input.noteDate, filePath: input.filePath, fileName: input.fileName }];
+  const view = new DailyAssessmentView({ app }, plugin);
+  await view.setState({ date: input.noteDate });
+  assert.match(view.contentEl.text(), /Imported/);
+  assert.equal(
+    view.contentEl.all().some(el => el.className.includes('daily-replacement-warning')),
+    false,
+    'imported Daily Assessment panel must not show red replacement warning banner before Reimport click',
+  );
+});
+
 test('invalid or future assessments cannot expose a destructive confirmation button', async () => {
   for (const blocked of ['invalid', 'future']) {
     const inspection = preview();

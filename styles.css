@@ -2,6 +2,11 @@
   position: relative;
 }
 
+.workspace-leaf-content.examined-human-reading-host > .view-header,
+.is-mobile .workspace-tabs:has(> .workspace-tab-container > .workspace-leaf.mod-active > .examined-human-reading-host) > .workspace-tab-header-container {
+  display: none;
+}
+
 .examined-human-update-notice {
   position: absolute;
   z-index: 20;
@@ -153,6 +158,114 @@
   scroll-padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 
+.examined-human-timeline-scroll {
+  container-type: inline-size;
+}
+
+.examined-human-calendar-body {
+  width: max-content;
+  min-width: 100%;
+}
+
+.examined-human-calendar-body > .examined-human-toolbar {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: 100cqi;
+}
+
+.eh-calendar-compact-header-pin {
+  position: sticky;
+  top: 0;
+  z-index: 22;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.eh-calendar-compact-strip {
+  display: grid;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+  height: calc(var(--examined-human-header-height, 58px) / 2);
+  box-sizing: border-box;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 16%);
+  transition: opacity 120ms ease-out;
+}
+
+.eh-calendar-compact-strip.is-visible {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-calendar-compact-strip {
+    transition: none;
+  }
+}
+
+.eh-calendar-compact-corner {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  background: var(--background-primary);
+  border-right: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.eh-calendar-compact-day {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0 6px;
+  border: 0;
+  border-right: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.is-mobile .eh-calendar-compact-day {
+  font-size: 11px;
+}
+
+.eh-calendar-compact-day--future {
+  background: color-mix(in srgb, var(--interactive-accent) 4%, var(--background-primary));
+}
+
+.eh-calendar-compact-day--today {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.eh-calendar-compact-day--awaiting {
+  color: var(--text-muted);
+}
+
+.eh-calendar-compact-day:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
 .examined-human-grid {
   display: grid;
   width: max-content;
@@ -162,16 +275,16 @@
 
 .examined-human-grid-corner,
 .examined-human-day-header {
-  position: sticky;
-  top: 0;
   box-sizing: border-box;
-  height: var(--examined-human-header-height, 58px);
+  min-height: var(--examined-human-header-height, 58px);
+  height: 100%;
   border-right: 1px solid var(--background-modifier-border);
   border-bottom: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
 }
 
 .examined-human-grid-corner {
+  position: sticky;
   grid-row: 1;
   grid-column: 1;
   left: 0;
@@ -186,6 +299,7 @@
 }
 
 .examined-human-day-header {
+  position: relative;
   grid-row: 1;
   grid-column: var(--examined-human-grid-column);
   z-index: 6;
@@ -208,14 +322,13 @@
 .eh-calendar-add-session {
   grid-row: 1;
   grid-column: var(--examined-human-grid-column);
-  position: sticky;
-  top: 6px;
+  position: relative;
   justify-self: end;
   align-self: start;
   z-index: 7;
   min-width: 26px;
   min-height: 26px;
-  margin-right: 4px;
+  margin: 6px 4px 0 0;
   padding: 0 6px;
   border-radius: var(--radius-s);
   font-size: 14px;
@@ -224,7 +337,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 .eh-calendar-add-session:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
-.is-mobile .eh-calendar-add-session { min-width: 32px; min-height: 32px; top: 4px; }
+.is-mobile .eh-calendar-add-session { min-width: 32px; min-height: 32px; margin-top: 4px; }
 .examined-human-daily-import-guidance { margin-top: 20px; color: var(--text-muted); }
 
 .examined-human-daily-log-modal {
@@ -995,8 +1108,6 @@ button.examined-human-event.examined-human-event--segmented {
 }
 
 .examined-human-domain-toolbar {
-  position: sticky;
-  top: 0;
   z-index: 25;
   isolation: isolate;
   display: flex;
@@ -1005,8 +1116,7 @@ button.examined-human-event.examined-human-event--segmented {
   gap: 16px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--background-modifier-border);
-  background: color-mix(in srgb, var(--background-primary) 94%, transparent);
-  backdrop-filter: blur(10px);
+  background: var(--background-primary);
 }
 
 .examined-human-domain-toolbar-controls {
@@ -1591,7 +1701,8 @@ button.examined-human-event.examined-human-event--segmented {
   min-height: 0;
   flex-direction: column;
   padding: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--background-primary);
   color: var(--text-normal);
 }
@@ -1602,13 +1713,13 @@ button.examined-human-event.examined-human-event--segmented {
 
 .examined-human-daily-layout {
   display: grid;
-  min-height: 0;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  align-items: start;
   grid-template-columns: minmax(190px, 230px) minmax(0, 1fr);
 }
 
 .examined-human-daily-sidebar {
-  min-height: 0;
+  max-height: 80vh;
   padding: 12px 10px 24px;
   overflow-y: auto;
   border-right: 1px solid var(--background-modifier-border);
@@ -1694,7 +1805,6 @@ button.examined-human-event.examined-human-event--segmented {
   min-width: 0;
   min-height: 0;
   padding: 18px clamp(12px, 2.4vw, 30px) 36px;
-  overflow-y: auto;
 }
 
 .examined-human-daily-panel,
@@ -2474,9 +2584,7 @@ button.examined-human-event.examined-human-event--segmented {
 }
 
 .examined-human-engagement-toolbar {
-  position: sticky;
   z-index: 20;
-  top: 0;
   justify-content: space-between;
 }
 
@@ -3406,14 +3514,14 @@ button.examined-human-event.examined-human-event--segmented {
 .examined-human-medical-layout { display: grid; grid-template-columns: minmax(190px, 230px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .examined-human-medical-report { min-width: 0; max-width: 100%; overflow-x: hidden; overflow-y: auto; }
 .examined-human-medical-meta { color: var(--text-muted); overflow-wrap: anywhere; }
-.examined-human-medical-sidebar { position: sticky; top: 0; max-height: 80vh; min-width: 0; overflow-y: auto; overflow-x: hidden; border-inline-end: 1px solid var(--background-modifier-border); padding-inline-end: 12px; }
+.examined-human-medical-sidebar { max-height: 80vh; min-width: 0; overflow-y: auto; overflow-x: hidden; border-inline-end: 1px solid var(--background-modifier-border); padding-inline-end: 12px; }
 .examined-human-medical-sidebar .examined-human-daily-date-button { box-sizing: border-box; width: 100%; min-width: 0; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; margin-bottom: 6px; }
 .examined-human-medical-sidebar .examined-human-daily-date-button span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .examined-human-medical-sidebar .is-selected { background: var(--background-modifier-active-hover); box-shadow: inset 3px 0 var(--interactive-accent); }
 .examined-human-medical-paging { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 @media (max-width: 600px) {
   .examined-human-medical-layout { grid-template-columns: minmax(0, 1fr); }
-  .examined-human-medical-sidebar { position: static; grid-row: 1; max-height: 220px; border-inline-end: 0; padding-inline-end: 0; }
+  .examined-human-medical-sidebar { grid-row: 1; max-height: 220px; border-inline-end: 0; padding-inline-end: 0; }
 }
 /* Keep notices and catalog editors readable on desktop and touch screens. */
 .modal.examined-human-release-notes-modal,
@@ -3658,8 +3766,6 @@ button.examined-human-event.examined-human-event--segmented {
 }
 
 .eh-engagement-toolbar {
-  position: sticky;
-  top: 0;
   z-index: 20;
   flex-wrap: wrap;
   overflow: visible;

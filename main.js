@@ -2437,6 +2437,7 @@ var ReadingView = class extends import_obsidian.ItemView {
     this.noticeEl = null;
     this.scrollVersion = 0;
     this.readingClosed = false;
+    this.containerEl.addClass("examined-human-reading-host");
   }
   scrollContext() {
     return this.getViewType();
@@ -2512,7 +2513,6 @@ var ReadingView = class extends import_obsidian.ItemView {
   }
   renderUpdateNotice() {
     var _a;
-    this.containerEl.addClass("examined-human-reading-host");
     if ((_a = this.noticeEl) == null ? void 0 : _a.isConnected) this.noticeEl.remove();
     this.noticeEl = null;
     if (!this.pendingMessage) return;
@@ -21866,6 +21866,7 @@ var DailyAssessmentView = class extends ReadingView {
   }
   renderDashboard() {
     this.contentEl.empty();
+    this.contentEl.scrollTop = 0;
     this.contentEl.addClass("examined-human-daily-view");
     this.renderHeader();
     if (!this.selectedItem || !this.assessment) {
@@ -22031,7 +22032,6 @@ var DailyAssessmentView = class extends ReadingView {
     }
   }
   renderValidation(container2) {
-    var _a, _b;
     const item = this.selectedItem;
     if (!item) return;
     const section = container2.createEl("section", { cls: "examined-human-daily-validation" });
@@ -22041,7 +22041,6 @@ var DailyAssessmentView = class extends ReadingView {
     if (item.status === "imported") {
       badge.addClass("is-ready");
       badge.setText("Imported");
-      renderDailyReplacementWarning(section, (_b = (_a = this.inspection) == null ? void 0 : _a.replacement) != null ? _b : { date: item.date, records: {} });
       section.createDiv({ text: "Edit or restore the complete EH Daily Form in its source note, then choose Reimport to preview and confirm replacement. The source form is required even if automatic cleanup previously removed it.", cls: "examined-human-daily-validation-note" });
     }
     if (this.inspection) {
@@ -24806,14 +24805,46 @@ function suggestAvailableSessionSlot(dayEvents, todayDate, targetDate, nowMinute
   const fallbackStart = Math.min(1424, anchorStart);
   return { start: fallbackStart, end: Math.min(1439, fallbackStart + 60) };
 }
-function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, dayStates, dayWidth, pxPerMinute, sessionColors, openDailyLog, reminders = {}, gutterWidth = GUTTER_WIDTH, stageActions) {
-  var _a, _b, _c, _d, _e, _f;
+function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, dayStates, dayWidth, pxPerMinute, sessionColors, openDailyLog, reminders = {}, gutterWidth = GUTTER_WIDTH, stageActions, host) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
   const days = [];
   for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, "day"); day.add(1, "day"))
     days.push(day.clone());
-  const scroll = parent4.createDiv({ cls: "examined-human-scroll" });
+  const scroll = (_a = host == null ? void 0 : host.scroll) != null ? _a : parent4.createDiv({ cls: "examined-human-scroll" });
   const headerHeight = import_obsidian30.Platform.isMobile ? MOBILE_HEADER_HEIGHT : HEADER_HEIGHT;
-  const grid = scroll.createDiv({ cls: "examined-human-grid" });
+  const hostBody = (_b = host == null ? void 0 : host.body) != null ? _b : scroll;
+  const now = (0, import_obsidian30.moment)();
+  const today = now.format("YYYY-MM-DD");
+  let compactPin = null;
+  let compactStrip = null;
+  let compactVisible = false;
+  if (host == null ? void 0 : host.compactStickyHeader) {
+    compactPin = hostBody.createDiv({ cls: "eh-calendar-compact-header-pin" });
+    compactPin.style.setProperty("--examined-human-header-height", `${headerHeight}px`);
+    compactStrip = compactPin.createDiv({
+      cls: "eh-calendar-compact-strip",
+      attr: { "aria-hidden": "true" }
+    });
+    compactStrip.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
+    compactStrip.createDiv({ cls: "eh-calendar-compact-corner", attr: { "aria-hidden": "true" } });
+    for (const day of days) {
+      const date = day.format("YYYY-MM-DD");
+      const relation = date === today ? "today" : date < today ? "past" : "future";
+      const compactBtn = compactStrip.createEl("button", {
+        text: day.format("MMM D"),
+        attr: { type: "button", "aria-label": `Open daily log for ${date}`, tabindex: "-1" },
+        cls: [
+          "eh-calendar-compact-day",
+          `eh-calendar-compact-day--${relation}`,
+          ((_c = dayStates[date]) == null ? void 0 : _c.overdue) ? "eh-calendar-compact-day--awaiting" : ""
+        ].filter(Boolean).join(" ")
+      });
+      compactBtn.addEventListener("click", () => {
+        void openDailyLog(date).catch((error3) => new import_obsidian30.Notice(`Could not open daily log: ${String(error3)}`));
+      });
+    }
+  }
+  const grid = hostBody.createDiv({ cls: "examined-human-grid" });
   grid.style.setProperty("--examined-human-day-width", `${dayWidth}px`);
   grid.style.setProperty("--examined-human-px-per-minute", `${pxPerMinute}px`);
   grid.style.setProperty("--examined-human-header-height", `${headerHeight}px`);
@@ -24821,15 +24852,13 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
   grid.style.gridTemplateRows = `${Object.keys(reminders).length ? headerHeight + 36 : headerHeight}px ${1440 * pxPerMinute}px`;
   const corner = grid.createDiv({ cls: "examined-human-grid-corner" });
   corner.setText("Time");
-  const now = (0, import_obsidian30.moment)();
-  const today = now.format("YYYY-MM-DD");
   for (let index2 = 0; index2 < days.length; index2++) {
     const day = days[index2];
     const date = day.format("YYYY-MM-DD");
     const relation = date === today ? "today" : date < today ? "past" : "future";
     const dayState = dayStates[date];
-    const dayEvents = (_a = eventsByDate.get(date)) != null ? _a : [];
-    const canAdd = Boolean((stageActions == null ? void 0 : stageActions.onAddSession) && ((_b = stageActions.canAddSession) == null ? void 0 : _b.call(stageActions, date)));
+    const dayEvents = (_d = eventsByDate.get(date)) != null ? _d : [];
+    const canAdd = Boolean((stageActions == null ? void 0 : stageActions.onAddSession) && ((_e = stageActions.canAddSession) == null ? void 0 : _e.call(stageActions, date)));
     const dayHeader = grid.createEl("button", {
       attr: { type: "button", "aria-label": `Open daily log for ${date}` },
       cls: [
@@ -24850,7 +24879,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
     dayHeader.createSpan({ cls: "examined-human-day-weekday", text: day.format("ddd") });
     dayHeader.createSpan({ cls: "examined-human-day-date", text: day.format("MMM D") });
     if (dayState == null ? void 0 : dayState.pendingReview) dayHeader.createSpan({ cls: "examined-human-day-pending", text: "Unimported" });
-    const items = (_c = reminders[date]) != null ? _c : [];
+    const items = (_f = reminders[date]) != null ? _f : [];
     if (items.length) dayHeader.createSpan({ cls: "eh-calendar-reminders", text: items.join(" \xB7 "), attr: { "aria-label": items.join("\n") } });
     if (canAdd) {
       const addButton = grid.createEl("button", {
@@ -24880,7 +24909,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
     } : void 0;
     new SessionDetailsModal(app, event3, () => openDailyLog(event3.date), onEditStaged).open();
   };
-  const Observer = (_e = (_d = scroll.ownerDocument) == null ? void 0 : _d.defaultView) == null ? void 0 : _e.IntersectionObserver;
+  const Observer = (_h = (_g = scroll.ownerDocument) == null ? void 0 : _g.defaultView) == null ? void 0 : _h.IntersectionObserver;
   const observer = Observer ? new Observer((entries2) => {
     var _a2, _b2;
     for (const entry of entries2) {
@@ -24914,7 +24943,7 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
       cls: [
         "examined-human-day-column",
         `examined-human-day-column--${relation}`,
-        ((_f = dayStates[date]) == null ? void 0 : _f.overdue) ? "examined-human-day-column--awaiting" : ""
+        ((_i = dayStates[date]) == null ? void 0 : _i.overdue) ? "examined-human-day-column--awaiting" : ""
       ].filter(Boolean).join(" ")
     });
     column.style.setProperty("--examined-human-grid-column", String(index2 + 2));
@@ -24934,10 +24963,30 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
   }
   return {
     scroll,
+    timeGutter: hourGutter,
+    setCompactHeaderVisible: compactStrip ? (visible) => {
+      if (visible === compactVisible || !compactStrip) return;
+      compactVisible = visible;
+      if (visible) {
+        compactStrip.addClass("is-visible");
+        compactStrip.setAttribute("aria-hidden", "false");
+      } else {
+        compactStrip.removeClass("is-visible");
+        compactStrip.setAttribute("aria-hidden", "true");
+      }
+      for (const child of Array.from(compactStrip.children)) {
+        if (child.tagName === "BUTTON") {
+          if (visible) child.removeAttribute("tabindex");
+          else child.setAttribute("tabindex", "-1");
+        }
+      }
+    } : void 0,
     dispose: () => {
       observer == null ? void 0 : observer.disconnect();
       columns.clear();
       recent.clear();
+      compactPin == null ? void 0 : compactPin.remove();
+      grid.remove();
     }
   };
 }
@@ -25045,6 +25094,8 @@ var TimelineView = class extends ReadingView {
     this.rangeEnd = (0, import_obsidian31.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
     this.zoomIndex = 2;
     this.scrollEl = null;
+    this.gridHost = null;
+    this.timeGutter = null;
     this.lastScrollLeft = 0;
     this.disposeGrid = null;
     this.gridData = null;
@@ -25126,8 +25177,10 @@ var TimelineView = class extends ReadingView {
     let viewport2 = (_a = options2.viewport) != null ? _a : this.captureViewport();
     let loading;
     if (!nextRange) {
-      this.resetCalendarContent();
-      loading = this.contentEl.createDiv({ cls: "examined-human-loading", text: "Loading Examined Human sessions\u2026" });
+      loading = this.resetCalendarContent().createDiv({
+        cls: "examined-human-loading",
+        text: "Loading Examined Human sessions\u2026"
+      });
     }
     const start = ((_b = nextRange == null ? void 0 : nextRange.start) != null ? _b : this.rangeStart).format("YYYY-MM-DD");
     const end = ((_c = nextRange == null ? void 0 : nextRange.end) != null ? _c : this.rangeEnd).format("YYYY-MM-DD");
@@ -25205,10 +25258,12 @@ var TimelineView = class extends ReadingView {
     this.contentEl.empty();
     this.contentEl.addClass("examined-human-view");
     this.containerEl.removeClass("has-calendar-errors");
-    this.renderHeader();
+    const { body } = this.createGridHost();
+    this.renderHeader(body);
+    return body;
   }
-  renderHeader() {
-    const header = this.contentEl.createDiv({ cls: "examined-human-toolbar" });
+  renderHeader(scroll) {
+    const header = scroll.createDiv({ cls: "examined-human-toolbar" });
     const identity3 = header.createDiv({ cls: "examined-human-toolbar-identity" });
     identity3.createEl("h2", { text: "Examined Human \u2014 Calendar" });
     this.statusEl = identity3.createDiv({ cls: "examined-human-status", text: "Loading\u2026" });
@@ -25260,7 +25315,7 @@ var TimelineView = class extends ReadingView {
     });
   }
   renderGrid(eventsByDate, dayStates, reminders) {
-    var _a;
+    var _a, _b;
     const canEdit = Boolean(
       this.plugin.logger && typeof this.plugin.database.commandCatalog === "function"
     );
@@ -25289,7 +25344,7 @@ var TimelineView = class extends ReadingView {
     const stageActions = canEdit ? {
       canAddSession: (date) => draftCounts.get(date) === 1 && canStageDate(date),
       onAddSession: async (date, dayEvents) => {
-        var _a2, _b;
+        var _a2, _b2;
         if (!hasCurrentDraft(date)) return;
         const nowMoment = (0, import_obsidian31.moment)();
         const slot = suggestAvailableSessionSlot(
@@ -25303,7 +25358,7 @@ var TimelineView = class extends ReadingView {
         await openDailyEntryEditor(editorServices, date, "Sessions", {
           start: slot.start,
           end: slot.end,
-          expectedSource: (_b = displayedSources.get(date)) != null ? _b : void 0,
+          expectedSource: (_b2 = displayedSources.get(date)) != null ? _b2 : void 0,
           onSaved: async () => {
             if (this.renderGeneration === generationBefore) {
               await this.renderCalendar({ viewport: this.captureViewport() });
@@ -25341,17 +25396,38 @@ var TimelineView = class extends ReadingView {
       (date) => this.plugin.openDailyLog(date),
       reminders,
       this.gutterWidth,
-      stageActions
+      stageActions,
+      (_b = this.gridHost) != null ? _b : this.createGridHost()
     );
-    const { scroll } = grid;
-    this.scrollEl = scroll;
+    this.timeGutter = grid.timeGutter;
+    this.setCompactHeaderVisible = grid.setCompactHeaderVisible;
     this.disposeGrid = grid.dispose;
+    this.syncCompactHeader();
+  }
+  syncCompactHeader() {
+    var _a, _b;
+    if (!this.setCompactHeaderVisible || !this.scrollEl) return;
+    const timeOrigin = (_b = (_a = this.timeGutter) == null ? void 0 : _a.offsetTop) != null ? _b : 0;
+    const threshold = Math.max(0, timeOrigin - 8);
+    this.setCompactHeaderVisible(this.scrollEl.scrollTop >= threshold);
+  }
+  createGridHost() {
+    const scroll = this.contentEl.createDiv({ cls: "examined-human-scroll examined-human-timeline-scroll" });
+    this.scrollEl = scroll;
     this.lastScrollLeft = scroll.scrollLeft;
     scroll.addEventListener("scroll", () => {
-      if (scroll !== this.scrollEl || scroll.scrollLeft === this.lastScrollLeft) return;
+      if (scroll !== this.scrollEl) return;
+      this.syncCompactHeader();
+      if (scroll.scrollLeft === this.lastScrollLeft) return;
       this.lastScrollLeft = scroll.scrollLeft;
       this.scheduleEdgeCheck();
     }, { passive: true });
+    this.gridHost = {
+      scroll,
+      body: scroll.createDiv({ cls: "examined-human-calendar-body" }),
+      compactStickyHeader: true
+    };
+    return this.gridHost;
   }
   clearGrid() {
     var _a, _b;
@@ -25359,14 +25435,21 @@ var TimelineView = class extends ReadingView {
     this.scrollTimer = null;
     (_a = this.disposeGrid) == null ? void 0 : _a.call(this);
     this.disposeGrid = null;
+    this.setCompactHeaderVisible = void 0;
     (_b = this.scrollEl) == null ? void 0 : _b.remove();
     this.scrollEl = null;
+    this.gridHost = null;
+    this.timeGutter = null;
     this.pendingViewport = void 0;
   }
   renderError(error3) {
+    var _a, _b;
     const message = error3 instanceof Error ? error3.message : String(error3);
     if (this.statusEl) this.statusEl.setText("Calendar unavailable");
-    this.contentEl.createDiv({ cls: "examined-human-loading", text: "Calendar could not load. Open Errors to inspect details." });
+    ((_b = (_a = this.gridHost) == null ? void 0 : _a.body) != null ? _b : this.contentEl).createDiv({
+      cls: "examined-human-loading",
+      text: "Calendar could not load. Open Errors to inspect details."
+    });
     this.renderErrorsButton({
       loadError: message,
       issues: [],
@@ -25376,15 +25459,18 @@ var TimelineView = class extends ReadingView {
     });
   }
   captureViewport() {
-    var _a;
+    var _a, _b, _c;
     if (this.pendingViewport) return this.pendingViewport;
     if (!((_a = this.scrollEl) == null ? void 0 : _a.isConnected)) return void 0;
     const centerPixel = this.scrollEl.scrollLeft + this.scrollEl.clientWidth / 2 - this.gutterWidth;
     const dayIndex = Math.max(0, Math.floor(centerPixel / this.dayWidth));
+    const top = this.scrollEl.scrollTop;
+    const timeOrigin = (_c = (_b = this.timeGutter) == null ? void 0 : _b.offsetTop) != null ? _c : 0;
     return {
       centerDate: this.rangeStart.clone().add(dayIndex, "days").format("YYYY-MM-DD"),
-      scrollMinute: this.scrollEl.scrollTop / this.pxPerMinute,
-      dayFraction: centerPixel / this.dayWidth - dayIndex
+      scrollMinute: Math.max(0, top - timeOrigin) / this.pxPerMinute,
+      dayFraction: centerPixel / this.dayWidth - dayIndex,
+      headerOffset: top < timeOrigin ? top : void 0
     };
   }
   scheduleViewportRestore(viewport2 = {
@@ -25393,16 +25479,19 @@ var TimelineView = class extends ReadingView {
   }) {
     const scroll = this.scrollEl;
     if (!scroll) return;
-    this.pendingViewport = viewport2;
+    const pending = { ...viewport2 };
+    this.pendingViewport = pending;
     window.requestAnimationFrame(() => {
-      var _a;
-      if (scroll !== this.scrollEl) return;
+      var _a, _b, _c, _d;
+      if (scroll !== this.scrollEl || pending !== this.pendingViewport) return;
       this.pendingViewport = void 0;
       const centerIndex = (0, import_obsidian31.moment)(viewport2.centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
       const centerPixel = this.gutterWidth + (centerIndex + ((_a = viewport2.dayFraction) != null ? _a : 0.5)) * this.dayWidth;
       scroll.scrollLeft = Math.max(0, centerPixel - scroll.clientWidth / 2);
-      scroll.scrollTop = Math.max(0, viewport2.scrollMinute * this.pxPerMinute);
+      const timeOrigin = (_c = (_b = this.timeGutter) == null ? void 0 : _b.offsetTop) != null ? _c : 0;
+      scroll.scrollTop = (_d = viewport2.headerOffset) != null ? _d : timeOrigin + viewport2.scrollMinute * this.pxPerMinute;
       this.lastScrollLeft = scroll.scrollLeft;
+      this.syncCompactHeader();
     });
   }
   async goToToday() {
@@ -25417,12 +25506,13 @@ var TimelineView = class extends ReadingView {
     });
   }
   changeZoom(direction) {
+    var _a;
     const next = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, this.zoomIndex + direction));
     if (next === this.zoomIndex) return;
     const viewport2 = this.captureViewport();
     this.zoomIndex = next;
     if (!this.gridData) return;
-    this.clearGrid();
+    (_a = this.disposeGrid) == null ? void 0 : _a.call(this);
     const { eventsByDate, dayStates, reminders } = this.gridData;
     this.renderGrid(eventsByDate, dayStates, reminders);
     this.scheduleViewportRestore(viewport2);
@@ -25435,7 +25525,7 @@ var TimelineView = class extends ReadingView {
     }, 100);
   }
   async shiftWindowAtEdge() {
-    if (this.shifting || !this.scrollEl) return;
+    if (this.shifting || this.pendingViewport || !this.scrollEl) return;
     const threshold = this.dayWidth * 3;
     const nearLeft = this.scrollEl.scrollLeft < threshold;
     const nearRight = this.scrollEl.scrollLeft + this.scrollEl.clientWidth > this.scrollEl.scrollWidth - threshold;

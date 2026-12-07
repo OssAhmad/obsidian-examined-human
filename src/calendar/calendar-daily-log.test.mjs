@@ -374,8 +374,10 @@ test('EH-0035, EH-0182 & EH-0175: Calendar keeps Today/Refresh reachable across 
     view.registerDomEvent = () => {};
     await view.onOpen();
 
-    // Pinned day headers, visible timeline grid, grouped Errors count = 1, zero inline warnings.
-    assert.ok(view.contentEl.all().some(el => el.className.includes('examined-human-scroll')));
+    const scroll = view.contentEl.all().find(el => el.className.includes('examined-human-timeline-scroll'));
+    assert.ok(scroll);
+    const toolbar = scroll.all().find(el => el.className === 'examined-human-toolbar');
+    assert.ok(toolbar, 'the toolbar belongs to the scrolling Calendar');
     assert.ok(view.contentEl.all().some(el => el.className.includes('examined-human-day-header')));
     assert.ok(view.contentEl.all().some(el => el.className.includes('examined-human-grid')));
     assert.ok(!view.contentEl.text().includes('Wake up before 6 a.m.'), 'timeline must not render inline 91-day warning banners');
@@ -390,6 +392,7 @@ test('EH-0035, EH-0182 & EH-0175: Calendar keeps Today/Refresh reachable across 
       const refreshBtn = findToolbarButton('Refresh');
       assert.ok(todayBtn && !todayBtn.disabled, 'Today stays reachable at every zoom level');
       assert.ok(refreshBtn && !refreshBtn.disabled, 'Refresh stays reachable at every zoom level');
+      assert.ok(toolbar.contains(todayBtn) && toolbar.contains(refreshBtn), 'zoom keeps the toolbar mounted');
     }
 
     const errorsBtn = view.contentEl.all().find(el => el.className.includes('eh-calendar-errors-button'));
@@ -608,4 +611,50 @@ test('EH-0159: Calendar exposes Add session and Edit staged session via Daily ed
   staleAddBtn.trigger('click');
   await waitUntil(() => Notice.messages.length > 0);
   assert.match(Notice.messages.at(-1), /source changed.*Refresh before editing/i);
+});
+
+test('Calendar compact sticky date header shows only clicked date at half height when scrolled down, and CSS fills reminder row gap', async () => {
+  const { app, services } = fixture();
+  const opened = [];
+  services.openDailyLog = async (date) => { opened.push(date); };
+  services.syncTodayPlanningFromDailyForm = async () => {};
+  services.database.sessionsBetween = async () => ({ events: [], issues: [], dayStates: {} });
+
+  const view = new TimelineView({ app, containerEl: new TestElement() }, services);
+  view.app = app;
+  view.contentEl = new TestElement();
+  view.containerEl = new TestElement();
+  view.registerDomEvent = () => {};
+  await view.onOpen();
+
+  const strip = view.contentEl.all().find(el => el.className.includes('eh-calendar-compact-strip'));
+  assert.ok(strip, 'TimelineView renders compact sticky date strip');
+  const compactButtons = strip.all().filter(el => el.tag === 'button' && el.className.includes('eh-calendar-compact-day'));
+  assert.ok(compactButtons.length > 0);
+  assert.ok(!strip.text().includes('Unimported'), 'compact bar omits status/weekday/add badges');
+  assert.ok(!strip.all().some(el => el.className.includes('eh-calendar-add-session')));
+
+  const scroll = view.contentEl.all().find(el => el.className.includes('examined-human-timeline-scroll'));
+  const gutter = view.contentEl.all().find(el => el.className.includes('examined-human-hour-gutter'));
+  gutter.offsetTop = 116;
+
+  // At top: normal date headers are visible, compact bar stays hidden.
+  scroll.scrollTop = 20;
+  scroll.trigger('scroll');
+  assert.ok(!strip.className.includes('is-visible'));
+  assert.equal(strip.attributes['aria-hidden'], 'true');
+
+  // Scrolled far down: compact bar becomes visible and opens exact daily log on click.
+  scroll.scrollTop = 420;
+  scroll.trigger('scroll');
+  assert.ok(strip.className.includes('is-visible'));
+  assert.equal(strip.attributes['aria-hidden'], 'false');
+  const targetBtn = compactButtons.find(el => el.attributes['aria-label'] === 'Open daily log for 2026-08-22');
+  assert.ok(targetBtn);
+  targetBtn.trigger('click');
+  assert.deepEqual(opened, ['2026-08-22']);
+
+  const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.examined-human-grid-corner,\s*\.examined-human-day-header\s*\{[^}]*height:\s*100%/s);
+  assert.match(css, /\.eh-calendar-compact-strip\s*\{[^}]*height:\s*calc\(var\(--examined-human-header-height,\s*58px\)\s*\/\s*2\)/s);
 });

@@ -17,7 +17,15 @@ export interface CalendarStageActions {
 
 export interface CalendarGrid {
   scroll: HTMLElement;
+  timeGutter: HTMLElement;
+  setCompactHeaderVisible?: (visible: boolean) => void;
   dispose: () => void;
+}
+
+export interface CalendarGridHost {
+  scroll: HTMLElement;
+  body: HTMLElement;
+  compactStickyHeader?: boolean;
 }
 
 interface DayCards {
@@ -82,15 +90,49 @@ export function suggestAvailableSessionSlot(
 export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: moment.Moment, rangeEnd: moment.Moment,
   eventsByDate: Map<string, CalendarEvent[]>, dayStates: Record<string, CalendarDayState>,
   dayWidth: number, pxPerMinute: number, sessionColors: Record<string, string>, openDailyLog: (date: string) => Promise<void>,
-  reminders: Record<string,string[]> = {}, gutterWidth = GUTTER_WIDTH, stageActions?: CalendarStageActions): CalendarGrid {
+  reminders: Record<string,string[]> = {}, gutterWidth = GUTTER_WIDTH, stageActions?: CalendarStageActions,
+  host?: CalendarGridHost): CalendarGrid {
     const days: moment.Moment[] = [];
     for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, 'day'); day.add(1, 'day'))
       days.push(day.clone());
 
-    const scroll = parent.createDiv({ cls: 'examined-human-scroll' });
+    const scroll = host?.scroll ?? parent.createDiv({ cls: 'examined-human-scroll' });
     const headerHeight = Platform.isMobile ? MOBILE_HEADER_HEIGHT : HEADER_HEIGHT;
+    const hostBody = host?.body ?? scroll;
+    const now = moment();
+    const today = now.format('YYYY-MM-DD');
 
-    const grid = scroll.createDiv({ cls: 'examined-human-grid' });
+    let compactPin: HTMLElement | null = null;
+    let compactStrip: HTMLElement | null = null;
+    let compactVisible = false;
+    if (host?.compactStickyHeader) {
+      compactPin = hostBody.createDiv({ cls: 'eh-calendar-compact-header-pin' });
+      compactPin.style.setProperty('--examined-human-header-height', `${headerHeight}px`);
+      compactStrip = compactPin.createDiv({
+        cls: 'eh-calendar-compact-strip',
+        attr: { 'aria-hidden': 'true' },
+      });
+      compactStrip.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
+      compactStrip.createDiv({ cls: 'eh-calendar-compact-corner', attr: { 'aria-hidden': 'true' } });
+      for (const day of days) {
+        const date = day.format('YYYY-MM-DD');
+        const relation = date === today ? 'today' : date < today ? 'past' : 'future';
+        const compactBtn = compactStrip.createEl('button', {
+          text: day.format('MMM D'),
+          attr: { type: 'button', 'aria-label': `Open daily log for ${date}`, tabindex: '-1' },
+          cls: [
+            'eh-calendar-compact-day',
+            `eh-calendar-compact-day--${relation}`,
+            dayStates[date]?.overdue ? 'eh-calendar-compact-day--awaiting' : '',
+          ].filter(Boolean).join(' '),
+        });
+        compactBtn.addEventListener('click', () => {
+          void openDailyLog(date).catch(error => new Notice(`Could not open daily log: ${String(error)}`));
+        });
+      }
+    }
+
+    const grid = hostBody.createDiv({ cls: 'examined-human-grid' });
     grid.style.setProperty('--examined-human-day-width', `${dayWidth}px`);
     grid.style.setProperty('--examined-human-px-per-minute', `${pxPerMinute}px`);
     grid.style.setProperty('--examined-human-header-height', `${headerHeight}px`);
@@ -99,9 +141,6 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
 
     const corner = grid.createDiv({ cls: 'examined-human-grid-corner' });
     corner.setText('Time');
-
-    const now = moment();
-    const today = now.format('YYYY-MM-DD');
     for (let index = 0; index < days.length; index++) {
       const day = days[index];
       const date = day.format('YYYY-MM-DD');
@@ -220,10 +259,30 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
 
     return {
       scroll,
+      timeGutter: hourGutter,
+      setCompactHeaderVisible: compactStrip ? (visible: boolean) => {
+        if (visible === compactVisible || !compactStrip) return;
+        compactVisible = visible;
+        if (visible) {
+          compactStrip.addClass('is-visible');
+          compactStrip.setAttribute('aria-hidden', 'false');
+        } else {
+          compactStrip.removeClass('is-visible');
+          compactStrip.setAttribute('aria-hidden', 'true');
+        }
+        for (const child of Array.from(compactStrip.children)) {
+          if (child.tagName === 'BUTTON') {
+            if (visible) child.removeAttribute('tabindex');
+            else child.setAttribute('tabindex', '-1');
+          }
+        }
+      } : undefined,
       dispose: () => {
         observer?.disconnect();
         columns.clear();
         recent.clear();
+        compactPin?.remove();
+        grid.remove();
       },
     };
 }

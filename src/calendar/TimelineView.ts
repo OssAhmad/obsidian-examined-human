@@ -10,6 +10,7 @@ import { readPendingDailySources, type PendingDailySources } from '../forms/pend
 import { openDailyEntryEditor } from '../daily/daily-entry-ui.ts';
 import {
   type CalendarStageActions,
+  type CalendarGridHost,
   GUTTER_WIDTH,
   MOBILE_GUTTER_WIDTH,
   renderCalendarGrid,
@@ -140,6 +141,7 @@ interface ViewportState {
   centerDate: string;
   scrollMinute: number;
   dayFraction?: number;
+  headerOffset?: number;
 }
 
 interface RenderOptions {
@@ -159,9 +161,12 @@ export class TimelineView extends ReadingView {
   private rangeEnd = moment().startOf('day').add(INITIAL_DAYS_EACH_SIDE, 'days');
   private zoomIndex = 2;
   private scrollEl: HTMLElement | null = null;
+  private gridHost: CalendarGridHost | null = null;
+  private timeGutter: HTMLElement | null = null;
   private pendingViewport: ViewportState | undefined;
   private lastScrollLeft = 0;
   private disposeGrid: (() => void) | null = null;
+  private setCompactHeaderVisible: ((visible: boolean) => void) | undefined;
   private gridData: CalendarGridData | null = null;
   private statusEl: HTMLElement | null = null;
   private renderGeneration = 0;
@@ -255,8 +260,9 @@ export class TimelineView extends ReadingView {
     let viewport = options.viewport ?? this.captureViewport();
     let loading: HTMLElement | undefined;
     if (!nextRange) {
-      this.resetCalendarContent();
-      loading = this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Examined Human sessions…' });
+      loading = this.resetCalendarContent().createDiv({
+        cls: 'examined-human-loading', text: 'Loading Examined Human sessions…',
+      });
     }
 
     const start = (nextRange?.start ?? this.rangeStart).format('YYYY-MM-DD');
@@ -330,17 +336,19 @@ export class TimelineView extends ReadingView {
     this.scheduleViewportRestore(viewport);
   }
 
-  private resetCalendarContent(): void {
+  private resetCalendarContent(): HTMLElement {
     this.clearGrid();
     this.gridData = null;
     this.contentEl.empty();
     this.contentEl.addClass('examined-human-view');
     this.containerEl.removeClass('has-calendar-errors');
-    this.renderHeader();
+    const { body } = this.createGridHost();
+    this.renderHeader(body);
+    return body;
   }
 
-  private renderHeader(): void {
-    const header = this.contentEl.createDiv({ cls: 'examined-human-toolbar' });
+  private renderHeader(scroll: HTMLElement): void {
+    const header = scroll.createDiv({ cls: 'examined-human-toolbar' });
     const identity = header.createDiv({ cls: 'examined-human-toolbar-identity' });
     identity.createEl('h2', { text: 'Examined Human — Calendar' });
     this.statusEl = identity.createDiv({ cls: 'examined-human-status', text: 'Loading…' });
@@ -465,16 +473,38 @@ export class TimelineView extends ReadingView {
       },
     } : undefined;
     const grid = renderCalendarGrid(this.contentEl, this.app, this.rangeStart, this.rangeEnd, eventsByDate, dayStates,
-      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date), reminders, this.gutterWidth, stageActions);
-    const { scroll } = grid;
-    this.scrollEl = scroll;
+      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date),
+      reminders, this.gutterWidth, stageActions, this.gridHost ?? this.createGridHost());
+    this.timeGutter = grid.timeGutter;
+    this.setCompactHeaderVisible = grid.setCompactHeaderVisible;
     this.disposeGrid = grid.dispose;
+    this.syncCompactHeader();
+  }
+
+  private syncCompactHeader(): void {
+    if (!this.setCompactHeaderVisible || !this.scrollEl) return;
+    const timeOrigin = this.timeGutter?.offsetTop ?? 0;
+    const threshold = Math.max(0, timeOrigin - 8);
+    this.setCompactHeaderVisible(this.scrollEl.scrollTop >= threshold);
+  }
+
+  private createGridHost(): CalendarGridHost {
+    const scroll = this.contentEl.createDiv({ cls: 'examined-human-scroll examined-human-timeline-scroll' });
+    this.scrollEl = scroll;
     this.lastScrollLeft = scroll.scrollLeft;
     scroll.addEventListener('scroll', () => {
-      if (scroll !== this.scrollEl || scroll.scrollLeft === this.lastScrollLeft) return;
+      if (scroll !== this.scrollEl) return;
+      this.syncCompactHeader();
+      if (scroll.scrollLeft === this.lastScrollLeft) return;
       this.lastScrollLeft = scroll.scrollLeft;
       this.scheduleEdgeCheck();
     }, { passive: true });
+    this.gridHost = {
+      scroll,
+      body: scroll.createDiv({ cls: 'examined-human-calendar-body' }),
+      compactStickyHeader: true,
+    };
+    return this.gridHost;
   }
 
   private clearGrid(): void {
@@ -482,15 +512,20 @@ export class TimelineView extends ReadingView {
     this.scrollTimer = null;
     this.disposeGrid?.();
     this.disposeGrid = null;
+    this.setCompactHeaderVisible = undefined;
     this.scrollEl?.remove();
     this.scrollEl = null;
+    this.gridHost = null;
+    this.timeGutter = null;
     this.pendingViewport = undefined;
   }
 
   private renderError(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
     if (this.statusEl) this.statusEl.setText('Calendar unavailable');
-    this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Calendar could not load. Open Errors to inspect details.' });
+    (this.gridHost?.body ?? this.contentEl).createDiv({
+      cls: 'examined-human-loading', text: 'Calendar could not load. Open Errors to inspect details.',
+    });
     this.renderErrorsButton({
       loadError: message,
       issues: [],
@@ -505,10 +540,13 @@ export class TimelineView extends ReadingView {
     if (!this.scrollEl?.isConnected) return undefined;
     const centerPixel = this.scrollEl.scrollLeft + this.scrollEl.clientWidth / 2 - this.gutterWidth;
     const dayIndex = Math.max(0, Math.floor(centerPixel / this.dayWidth));
+    const top = this.scrollEl.scrollTop;
+    const timeOrigin = this.timeGutter?.offsetTop ?? 0;
     return {
       centerDate: this.rangeStart.clone().add(dayIndex, 'days').format('YYYY-MM-DD'),
-      scrollMinute: this.scrollEl.scrollTop / this.pxPerMinute,
+      scrollMinute: Math.max(0, top - timeOrigin) / this.pxPerMinute,
       dayFraction: centerPixel / this.dayWidth - dayIndex,
+      headerOffset: top < timeOrigin ? top : undefined,
     };
   }
 
@@ -518,15 +556,18 @@ export class TimelineView extends ReadingView {
   }): void {
     const scroll = this.scrollEl;
     if (!scroll) return;
-    this.pendingViewport = viewport;
+    const pending = { ...viewport };
+    this.pendingViewport = pending;
     window.requestAnimationFrame(() => {
-      if (scroll !== this.scrollEl) return;
+      if (scroll !== this.scrollEl || pending !== this.pendingViewport) return;
       this.pendingViewport = undefined;
       const centerIndex = moment(viewport.centerDate, 'YYYY-MM-DD', true).diff(this.rangeStart, 'days');
       const centerPixel = this.gutterWidth + (centerIndex + (viewport.dayFraction ?? 0.5)) * this.dayWidth;
       scroll.scrollLeft = Math.max(0, centerPixel - scroll.clientWidth / 2);
-      scroll.scrollTop = Math.max(0, viewport.scrollMinute * this.pxPerMinute);
+      const timeOrigin = this.timeGutter?.offsetTop ?? 0;
+      scroll.scrollTop = viewport.headerOffset ?? timeOrigin + viewport.scrollMinute * this.pxPerMinute;
       this.lastScrollLeft = scroll.scrollLeft;
+      this.syncCompactHeader();
     });
   }
 
@@ -548,7 +589,7 @@ export class TimelineView extends ReadingView {
     const viewport = this.captureViewport();
     this.zoomIndex = next;
     if (!this.gridData) return;
-    this.clearGrid();
+    this.disposeGrid?.();
     const { eventsByDate, dayStates, reminders } = this.gridData;
     this.renderGrid(eventsByDate, dayStates, reminders);
     this.scheduleViewportRestore(viewport);
@@ -563,7 +604,7 @@ export class TimelineView extends ReadingView {
   }
 
   private async shiftWindowAtEdge(): Promise<void> {
-    if (this.shifting || !this.scrollEl) return;
+    if (this.shifting || this.pendingViewport || !this.scrollEl) return;
     const threshold = this.dayWidth * 3;
     const nearLeft = this.scrollEl.scrollLeft < threshold;
     const nearRight = this.scrollEl.scrollLeft + this.scrollEl.clientWidth > this.scrollEl.scrollWidth - threshold;

@@ -270,7 +270,7 @@ Important constants are near the top of `TimelineView.ts`:
 
 The viewport capture stores the date at the horizontal center and the minute at the top of the vertical viewport. Renders restore both values. The Today button deliberately resets the window around today and returns to the configured initial hour.
 
-The top date row and left time gutter are CSS-sticky. Grid position and sizing values that vary at runtime are passed through CSS custom properties or dynamic styles; theme-dependent appearance remains in `styles.css`.
+The toolbar and date row scroll vertically with the Calendar. While the toolbar is in view, it and the time gutter stay aligned with the left edge during horizontal scrolling. The time gutter's vertical offset lets Calendar distinguish a position in the header area from a minute in the day grid. Other tab toolbars scroll with their reports. Examined Human hides Obsidian's view title bar, and mobile layouts also hide the tab strip while an Examined Human view is active.
 
 Mobile and desktop day widths are stored separately in Settings. Mobile defaults to a compact 160-pixel column and accepts 120–280 pixels; desktop retains its configurable fixed column width. The scroll viewport adapts to resizing with the current data. Zoom reuses that data and restores the center date and top minute. Explicit Refresh still reloads the sources, with today's planning reconciled once before the shared read snapshot.
 

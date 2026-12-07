@@ -21,7 +21,10 @@ export abstract class ReadingView extends ItemView {
   private scrollVersion = 0;
   private readingClosed = false;
 
-  constructor(leaf: WorkspaceLeaf, private readingServices: ReadingServices) { super(leaf); }
+  constructor(leaf: WorkspaceLeaf, private readingServices: ReadingServices) {
+    super(leaf);
+    this.containerEl.addClass('examined-human-reading-host');
+  }
 
   protected abstract refreshContent(): Promise<void>;
   protected scrollContext(): string { return this.getViewType(); }
@@ -94,7 +97,6 @@ export abstract class ReadingView extends ItemView {
   }
 
   private renderUpdateNotice(): void {
-    this.containerEl.addClass('examined-human-reading-host');
     if (this.noticeEl?.isConnected) this.noticeEl.remove();
     this.noticeEl = null;
     if (!this.pendingMessage) return;
