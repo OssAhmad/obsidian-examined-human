@@ -64,6 +64,125 @@ const NUMBER = '(\\d+(?:\\.\\d+)?)';
 const OP = '(>=|<=|!=|=|>|<)';
 const TIME = '(?:\\s*@\\s*(\\d{1,2}:?\\d{2}-\\d{1,2}:?\\d{2}))?';
 export const FACT_FIELDS = new Set(['daily.sleep_hours', 'daily.mood', 'daily.energy', 'daily.stress', 'daily.weight_kg', 'nutrition.calories', 'nutrition.protein', 'nutrition.carbs', 'nutrition.fat', 'nutrition.salt', 'nutrition.fiber', 'nutrition.cholesterol']);
+
+export const CONDITION_FACT_META: Readonly<Record<string, { label: string; unit?: string }>> = {
+  'daily.sleep_hours': { label: 'Sleep duration', unit: 'h' },
+  'daily.mood': { label: 'Mood (-2 to 2)' },
+  'daily.energy': { label: 'Energy (-2 to 2)' },
+  'daily.stress': { label: 'Stress (-2 to 2)' },
+  'daily.weight_kg': { label: 'Body weight', unit: 'kg' },
+  'nutrition.calories': { label: 'Calories', unit: 'kcal' },
+  'nutrition.protein': { label: 'Protein', unit: 'g' },
+  'nutrition.carbs': { label: 'Carbs', unit: 'g' },
+  'nutrition.fat': { label: 'Fat', unit: 'g' },
+  'nutrition.salt': { label: 'Salt', unit: 'g' },
+  'nutrition.fiber': { label: 'Fiber', unit: 'g' },
+  'nutrition.cholesterol': { label: 'Cholesterol', unit: 'mg' },
+};
+
+function formatWindowMinutes(minutes: number, isEnd = false): string {
+  const clamped = isEnd && minutes >= 1440 ? 1440 : Math.max(0, Math.min(1439, Math.round(minutes)));
+  const hours = Math.floor(clamped / 60);
+  const mins = clamped % 60;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+}
+
+function windowSyntax(window?: Window): string {
+  if (!window) return '';
+  return ` @ ${formatWindowMinutes(window.start)}-${formatWindowMinutes(window.end, true)}`;
+}
+
+function windowPlain(window?: Window): string {
+  if (!window) return '';
+  return ` (between ${formatWindowMinutes(window.start)}–${formatWindowMinutes(window.end, true)})`;
+}
+
+function formatDurationSyntax(minutes: number): string {
+  if (minutes > 0 && minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
+function formatDurationPlain(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hours > 0 && mins === 0) return `${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${minutes}m`;
+}
+
+export function formatConditionSyntax(condition: Condition): string {
+  if ('left' in condition) {
+    const joiner = condition.kind === 'and' ? ' AND ' : ' OR ';
+    const child = (node: Condition): string => {
+      if ('left' in node && condition.kind === 'and' && node.kind === 'or') {
+        return `(${formatConditionSyntax(node)})`;
+      }
+      return formatConditionSyntax(node);
+    };
+    return `${child(condition.left)}${joiner}${child(condition.right)}`;
+  }
+  switch (condition.kind) {
+    case 'manual':
+      return `manual${windowSyntax(condition.window)}`;
+    case 'duration':
+      return `sessions.duration ${condition.compare} ${formatDurationSyntax(condition.target)}${windowSyntax(condition.window)}`;
+    case 'count':
+      return `sessions.count ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+    case 'distinct_days':
+      return `sessions.distinct_days ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+    case 'money':
+      return `transactions.${condition.direction}.${condition.currency} ${condition.compare} ${condition.target}`;
+    case 'fact':
+      return `${condition.field} ${condition.compare} ${condition.target}`;
+    case 'medication':
+      return `medication.count(${JSON.stringify(condition.name)}) ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+    case 'milestone':
+      if (!condition.window && condition.compare === '>=' && condition.target === 1) {
+        return `milestones.exists(${JSON.stringify(condition.name)})`;
+      }
+      return `milestones.count(${JSON.stringify(condition.name)}) ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+  }
+}
+
+export function describeConditionPlain(condition: Condition): string {
+  if ('left' in condition) {
+    const joiner = condition.kind === 'and' ? ' AND ' : ' OR ';
+    const child = (node: Condition): string => {
+      if ('left' in node && condition.kind === 'and' && node.kind === 'or') {
+        return `(${describeConditionPlain(node)})`;
+      }
+      return describeConditionPlain(node);
+    };
+    return `${child(condition.left)}${joiner}${child(condition.right)}`;
+  }
+  switch (condition.kind) {
+    case 'manual':
+      return `Manual confirmation${windowPlain(condition.window)}`;
+    case 'duration':
+      return `Session duration ${condition.compare} ${formatDurationPlain(condition.target)}${windowPlain(condition.window)}`;
+    case 'count':
+      return `Session count ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+    case 'distinct_days':
+      return `Active days ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+    case 'money': {
+      const dir = condition.direction === 'outflow' ? 'Spending' : condition.direction === 'inflow' ? 'Income' : 'Net cash flow';
+      return `${dir} (${condition.currency}) ${condition.compare} ${condition.target}`;
+    }
+    case 'fact': {
+      const meta = CONDITION_FACT_META[condition.field];
+      const name = meta?.label ?? condition.field;
+      const unit = meta?.unit ? ` ${meta.unit}` : '';
+      return `${name} ${condition.compare} ${condition.target}${unit}`;
+    }
+    case 'medication':
+      return `Medication "${condition.name}" count ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+    case 'milestone':
+      if (!condition.window && condition.compare === '>=' && condition.target === 1) {
+        return `Milestone achieved: "${condition.name}"`;
+      }
+      return `Milestone "${condition.name}" count ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+  }
+}
 export function parsePredicate(raw: string): Predicate {
   let m = new RegExp('^manual' + TIME + '$', 'i').exec(raw);
   if (m)

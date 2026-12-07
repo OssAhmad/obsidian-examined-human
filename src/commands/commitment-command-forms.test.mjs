@@ -1,11 +1,19 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { TestElement } from '../../test-support/obsidian-dom.mjs';
+import { Modal } from '../../test-support/obsidian-stub.mjs';
 import { createSchemaV1Database } from '../../test-support/database.mjs';
 import { splitAdminFields, formatNamedCommand } from '../forms/command-fields.ts';
 import { applyAdminEvents } from '../logger/admin/command-handlers.ts';
+import { parseCondition, formatConditionSyntax, describeConditionPlain } from '../commitments/conditions.ts';
 import { queryCommandCatalog } from '../read-models/command-catalog.ts';
-const { buildCommitmentCommand } = await import('./CommitmentCommandForms.ts');
+const {
+  buildCommitmentCommand,
+  renderCommitmentCommands,
+  extractConditionClauses,
+  serializeClauseDraft,
+} = await import('./CommitmentCommandForms.ts');
 
 test('Command Center command builders cover all commitment lifecycle operations and supported creation options', () => {
   const db = createSchemaV1Database();
@@ -38,4 +46,71 @@ test('Command Center command builders cover all commitment lifecycle operations 
     assert.equal(queryCommandCatalog(db).engagements[0].linkedNotePath, 'Math.md');
     assert.throws(() => buildCommitmentCommand('update', {}, old.id), /at least one/);
   } finally { db.close(); }
+});
+
+test('Commitment Command Center renders readable rules, Set update/Discontinuation/Set succession, color picker, and clause builder', async () => {
+  const compound = parseCondition('nutrition.calories < 1850 AND nutrition.protein > 65');
+  assert.equal(formatConditionSyntax(compound), 'nutrition.calories < 1850 AND nutrition.protein > 65');
+  assert.match(describeConditionPlain(compound), /Calories < 1850 kcal AND Protein > 65 g/);
+  const extracted = extractConditionClauses(compound);
+  assert.equal(extracted?.operator, 'and');
+  assert.equal(extracted?.clauses.length, 2);
+  assert.equal(serializeClauseDraft(extracted.clauses[0]), 'nutrition.calories < 1850');
+
+  const db = createSchemaV1Database();
+  const prevCreateEl = globalThis.createEl;
+  const prevCreateSpan = globalThis.createSpan;
+  globalThis.createEl = (tag, options) => new TestElement(tag, options);
+  globalThis.createSpan = (options) => new TestElement('span', options);
+  try {
+    const run = raw => {
+      const [command, ...args] = splitAdminFields(raw);
+      const errors = [];
+      applyAdminEvents(db, [{ command, args, raw }], '2026-01-01', errors);
+      assert.deepEqual(errors, []);
+    };
+    run(formatNamedCommand('ENGAGEMENT_CREATE', 'Nutrition and Dietary Practices', new Map([['type', 'course'], ['status', 'active']])));
+    run(buildCommitmentCommand('create', {
+      name: 'Diet',
+      lifetime: '2026-01-01..',
+      scope: 'Nutrition and Dietary Practices',
+      schedule: 'daily',
+      condition: 'nutrition.calories < 1850 AND nutrition.protein > 65',
+      emoji: '🥗',
+    }));
+    const catalog = queryCommandCatalog(db);
+    const host = new TestElement();
+    const plugin = { app: {}, settings: { firstDayOfWeek: 6 } };
+    renderCommitmentCommands(host, plugin, catalog, async () => {});
+
+    const text = host.text();
+    assert.ok(!text.includes('{"kind":'), 'commitment cards never display raw JSON AST');
+    assert.match(text, /Calories < 1850 kcal AND Protein > 65 g/);
+    const buttons = host.all().filter(el => el.tag === 'button').map(el => el.textContent);
+    assert.ok(buttons.includes('Set update'));
+    assert.ok(buttons.includes('Discontinuation'));
+    assert.ok(buttons.includes('Set succession'));
+
+    // Open Set update on an active commitment: locked rules show readable summary + Switch to Set succession, plus HEX color picker.
+    const updateBtn = host.all().find(el => el.tag === 'button' && el.textContent === 'Set update');
+    updateBtn.trigger('click');
+    const updateModal = Modal.opened;
+    assert.ok(updateModal);
+    assert.match(updateModal.contentEl.text(), /Active rules locked/);
+    const colorPicker = updateModal.contentEl.all().find(el => el.tag === 'input' && el.type === 'color');
+    assert.ok(colorPicker, 'HEX color picker input exists in Set update modal');
+    const switchBtn = updateModal.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Switch to Set succession');
+    assert.ok(switchBtn);
+    switchBtn.trigger('click');
+
+    const succModal = Modal.opened;
+    assert.match(succModal.contentEl.text(), /Set succession · Diet/);
+    assert.match(succModal.contentEl.text(), /Calories < 1850 kcal AND Protein > 65 g/);
+    assert.ok(!succModal.contentEl.text().includes('{"kind":'), 'Set succession condition editor prefills readable DSL rather than JSON');
+    succModal.close();
+  } finally {
+    globalThis.createEl = prevCreateEl;
+    globalThis.createSpan = prevCreateSpan;
+    db.close();
+  }
 });
