@@ -19,6 +19,7 @@
 
 .workspace-leaf-content .view-content.examined-human-view,
 .examined-human-view {
+  container: eh-calendar / inline-size;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -206,18 +207,26 @@
 .examined-human-daily-import-guidance { margin-top: 20px; color: var(--text-muted); }
 
 .examined-human-daily-log-modal {
-  width: min(1200px, 95vw);
+  width: min(1200px, calc(100vw - 16px));
+  max-width: 100%;
   max-height: 92vh;
 }
 
 .examined-human-daily-log-modal .modal-content {
+  min-width: 0;
   min-height: 0;
   max-height: calc(92vh - 70px);
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
+.examined-human-daily-log-body {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .examined-human-daily-log-modal .examined-human-daily-toolbar { flex-wrap: wrap; gap: 12px; }
-.examined-human-daily-log-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+.examined-human-daily-log-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 .examined-human-day-header--past {
   background: var(--background-primary);
@@ -506,8 +515,8 @@
 
 .examined-human-session-details {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 7px 16px;
+  grid-template-columns: minmax(90px, max-content) minmax(0, 1fr);
+  gap: 7px 14px;
 }
 
 .examined-human-session-details dt {
@@ -517,6 +526,8 @@
 
 .examined-human-session-details dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .examined-human-exercise-list {
@@ -607,6 +618,8 @@
 }
 
 .examined-human-exercise-table-wrap {
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
 }
 
@@ -828,7 +841,10 @@
 
 /* Finance, nutrition, and exercise analytical dashboards */
 .examined-human-domain-view {
-  overflow: auto;
+  container: eh-domain / inline-size;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--background-primary);
 }
 
@@ -863,7 +879,7 @@
 }
 
 .examined-human-domain-metrics {
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
 }
 
 .examined-human-domain-metric,
@@ -965,7 +981,7 @@
 }
 
 .examined-human-domain-currency-grid {
-  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
 }
 
 .examined-human-domain-currency-card {
@@ -1022,7 +1038,7 @@
 }
 
 .examined-human-domain-panel {
-  overflow-x: auto;
+  overflow-x: hidden;
   padding: 15px;
 }
 
@@ -1422,8 +1438,10 @@
 
 .workspace-leaf-content .view-content.examined-human-daily-view,
 .examined-human-daily-view {
+  container: eh-daily / inline-size;
   display: flex;
   height: 100%;
+  min-width: 0;
   min-height: 0;
   flex-direction: column;
   padding: 0;
@@ -1535,6 +1553,9 @@
 
 .examined-human-daily-panel,
 .examined-human-daily-validation {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   margin-bottom: 16px;
   padding: 15px;
   border: 1px solid var(--background-modifier-border);
@@ -1545,15 +1566,42 @@
 .examined-human-daily-panel h3,
 .examined-human-daily-validation h3 {
   margin: 0;
+  min-width: 0;
   font-size: var(--font-ui-medium);
+  overflow-wrap: anywhere;
 }
 
 .examined-human-daily-section-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 10px;
+}
+
+.examined-human-daily-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.examined-human-daily-exercise-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 6px;
+}
+
+.examined-human-daily-exercise-heading h4 {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .examined-human-daily-section-meta,
@@ -1593,7 +1641,7 @@
 .examined-human-daily-completeness-grid,
 .examined-human-daily-confirm-summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr));
   gap: 8px;
   margin-top: 12px;
 }
@@ -1803,7 +1851,7 @@
 
 .examined-human-daily-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
   gap: 8px;
   margin-top: 11px;
 }
@@ -1836,12 +1884,14 @@
 
 .examined-human-daily-exercise-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 10px;
 }
 
 .examined-human-daily-exercise-card {
-  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   border: 1px solid var(--background-modifier-border-hover);
   border-radius: var(--radius-s);
   background: var(--background-primary);
@@ -1861,8 +1911,14 @@
 }
 
 .examined-human-daily-confirm-modal {
-  width: min(1100px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  width: min(1100px, calc(100vw - 16px));
+  max-width: 100%;
+  max-height: calc(100vh - 24px);
+}
+
+.examined-human-daily-confirm-modal .modal-content {
+  min-width: 0;
+  overflow-x: hidden;
 }
 
 .examined-human-daily-food-table tfoot,
@@ -1879,6 +1935,7 @@
 .examined-human-daily-notes-list {
   margin-bottom: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .examined-human-daily-confirm-warning {
@@ -2260,9 +2317,12 @@
 
 .workspace-leaf-content .view-content.examined-human-engagement-view,
 .examined-human-engagement-view {
+  container: eh-engagement / inline-size;
   height: 100%;
+  min-width: 0;
   padding: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   color: var(--text-normal);
   background: var(--background-primary);
 }
@@ -2495,7 +2555,7 @@
 
 .examined-human-engagement-summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 10px;
   margin-top: 12px;
 }
@@ -2974,6 +3034,11 @@
 
 /* Canonical values can be long names, dates, or vault-relative paths. A
    vertical label/value layout gives each value the full width of its card. */
+.examined-human-command-center {
+  container: eh-command / inline-size;
+  min-width: 0;
+  overflow-x: hidden;
+}
 .examined-human-command-center .eh-command-detail-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
   align-items: stretch;
@@ -3039,10 +3104,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
   padding: 4px 6px 4px 8px;
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-s);
   background: var(--background-secondary);
+  overflow-wrap: anywhere;
 }
 
 .examined-human-command-alias button {
@@ -3051,12 +3118,15 @@
 }
 
 .examined-human-command-alias-add {
+  flex-wrap: wrap;
   justify-content: flex-start;
   margin-top: 10px;
 }
 
 .examined-human-command-alias-add input {
-  min-width: 160px;
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 700px) {
@@ -3176,7 +3246,7 @@
 .is-mobile .eh-navigation-row .eh-navigation-new-tab { flex-basis: 44px; }
 
 /* Plain record tables retain their own horizontal scroll on shared refresh. */
-.examined-human-records-scroll { overflow-x: auto; }
+.examined-human-records-scroll { max-width: 100%; min-width: 0; overflow-x: auto; }
 .examined-human-records-table { border-collapse: collapse; width: 100%; }
 .examined-human-records-table th, .examined-human-records-table td {
   border: 1px solid var(--background-modifier-border); padding: 6px 10px;
@@ -3185,16 +3255,16 @@
 .examined-human-records-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 
 /* Medical reports use a persistent left-hand navigator, with original entry order. */
-.examined-human-medical-view { padding: 16px; }
-.examined-human-medical-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.examined-human-medical-view { container: eh-medical / inline-size; min-width: 0; padding: 16px; overflow-x: hidden; }
+.examined-human-medical-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .examined-human-medical-layout { display: grid; grid-template-columns: minmax(190px, 230px) minmax(0, 1fr); gap: 20px; align-items: start; }
-.examined-human-medical-report { min-width: 0; overflow: auto; }
-.examined-human-medical-meta { color: var(--text-muted); }
+.examined-human-medical-report { min-width: 0; max-width: 100%; overflow-x: hidden; overflow-y: auto; }
+.examined-human-medical-meta { color: var(--text-muted); overflow-wrap: anywhere; }
 .examined-human-medical-sidebar { position: sticky; top: 0; max-height: 80vh; min-width: 0; overflow-y: auto; overflow-x: hidden; border-inline-end: 1px solid var(--background-modifier-border); padding-inline-end: 12px; }
 .examined-human-medical-sidebar .examined-human-daily-date-button { box-sizing: border-box; width: 100%; min-width: 0; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; margin-bottom: 6px; }
 .examined-human-medical-sidebar .examined-human-daily-date-button span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .examined-human-medical-sidebar .is-selected { background: var(--background-modifier-active-hover); box-shadow: inset 3px 0 var(--interactive-accent); }
-.examined-human-medical-paging { display: flex; gap: 8px; margin-top: 10px; }
+.examined-human-medical-paging { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 @media (max-width: 600px) {
   .examined-human-medical-layout { grid-template-columns: minmax(0, 1fr); }
   .examined-human-medical-sidebar { position: static; grid-row: 1; max-height: 220px; border-inline-end: 0; padding-inline-end: 0; }
@@ -3722,10 +3792,23 @@
 .eh-commitment-progress { margin-top: 5px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--color-red) 60%, var(--background-modifier-border)); overflow: hidden; }
 .eh-commitment-progress-fill { background: var(--color-blue); height: 100%; border-radius: 3px; }
 .eh-portfolio-list { display: grid; gap: 8px; }
-.eh-portfolio-card { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: 4px 12px 10px; background: var(--background-primary); min-width: 0; }
-.eh-portfolio-card > summary > span { margin-inline-end: 10px; }
+.eh-portfolio-card { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: 4px 12px 10px; background: var(--background-primary); min-width: 0; max-width: 100%; box-sizing: border-box; }
+.eh-portfolio-card > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; cursor: pointer; }
+.eh-portfolio-card > summary > span { min-width: 0; overflow-wrap: anywhere; }
 .eh-portfolio-card > summary > span:last-child { font-weight: normal; }
-.eh-portfolio-filters, .eh-dashboard-custom-range, .eh-hierarchy-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
+.eh-portfolio-filters, .eh-dashboard-custom-range, .eh-hierarchy-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; max-width: 100%; }
+.examined-human-commitments-view > input[type="search"],
+.examined-human-commitments-view > .eh-portfolio-filters,
+.examined-human-commitments-view > .eh-portfolio-list {
+  margin-inline: clamp(12px, 2.4vw, 20px);
+}
+.examined-human-commitments-view > input[type="search"] {
+  width: min(380px, calc(100% - 2 * clamp(12px, 2.4vw, 20px)));
+  max-width: 100%;
+  margin-top: 12px;
+  box-sizing: border-box;
+}
+.eh-portfolio-filters select { min-width: 0; max-width: 100%; flex: 0 1 auto; }
 .eh-commitment-history {
   --eh-commitment-color: var(--interactive-accent);
   display: grid;
@@ -4061,4 +4144,127 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
   .eh-staging-feedback {
     transition: none;
   }
+}
+
+/* Container-width responsive rules for narrow desktop split panes and phones */
+@container eh-calendar (max-width: 720px) {
+  .examined-human-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 48px;
+    padding: 6px 8px;
+  }
+  .examined-human-toolbar-identity {
+    min-width: 0;
+    flex: 1 1 150px;
+  }
+  .examined-human-toolbar h2 { font-size: 14px; }
+  .examined-human-toolbar-actions { margin-left: auto; justify-content: flex-end; }
+  .examined-human-toolbar-warning-host { order: 3; flex: 1 0 100%; max-width: none; }
+  .examined-human-toolbar-warning { width: 100%; max-width: none; }
+}
+
+@container eh-daily (max-width: 720px) {
+  .examined-human-daily-layout {
+    display: flex;
+    flex-direction: column;
+  }
+  .examined-human-daily-sidebar {
+    display: flex;
+    max-height: 155px;
+    flex: 0 0 auto;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--background-modifier-border);
+  }
+  .examined-human-daily-date-button {
+    width: 132px;
+    flex: 0 0 132px;
+  }
+  .examined-human-daily-main { flex: 1 1 auto; padding: 12px; }
+  .examined-human-daily-toolbar { flex-wrap: wrap; }
+  .examined-human-daily-toolbar .examined-human-toolbar-actions { width: 100%; justify-content: flex-end; }
+  .examined-human-daily-timeline-scroll { height: min(44vh, 380px); min-height: 220px; }
+}
+
+@container eh-domain (max-width: 900px) {
+  .examined-human-domain-panel-grid { grid-template-columns: minmax(0, 1fr); }
+  .examined-human-domain-panel.is-wide { grid-column: auto; }
+}
+
+@container eh-domain (max-width: 720px) {
+  .examined-human-domain-toolbar { align-items: flex-start; flex-wrap: wrap; padding: 12px 14px; }
+  .examined-human-domain-toolbar .examined-human-toolbar-identity,
+  .examined-human-domain-toolbar-controls { width: 100%; }
+  .examined-human-domain-toolbar-controls { flex-wrap: wrap; }
+  .examined-human-domain-toolbar-controls select { flex: 1 1 130px; min-width: 0; max-width: 100%; }
+  .examined-human-domain-metrics,
+  .examined-human-domain-currency-grid,
+  .examined-human-domain-panel-grid,
+  .examined-human-domain-warning { margin-inline: 12px; }
+  .examined-human-domain-metrics { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); }
+  .examined-human-domain-metric-value { font-size: 20px; }
+  .examined-human-domain-currency-values { grid-template-columns: minmax(0, 1fr); }
+  .examined-human-domain-panel-header { align-items: flex-start; flex-direction: column; }
+  .examined-human-domain-panel-subtitle { max-width: none; text-align: left; }
+  .examined-human-commitments-view > input[type="search"],
+  .examined-human-commitments-view > .eh-portfolio-filters,
+  .examined-human-commitments-view > .eh-portfolio-list { margin-inline: 12px; }
+  .examined-human-commitments-view > input[type="search"] { width: calc(100% - 24px); }
+}
+
+@container eh-engagement (max-width: 900px) {
+  .examined-human-engagement-chart-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container eh-engagement (max-width: 760px) {
+  .examined-human-engagement-toolbar { align-items: flex-start; flex-wrap: wrap; }
+  .examined-human-engagement-toolbar .examined-human-toolbar-identity,
+  .examined-human-engagement-toolbar-controls { width: 100%; flex-wrap: wrap; }
+  .examined-human-engagement-range { flex: 1 1 150px; min-width: 0; max-width: 100%; }
+  .examined-human-engagement-layout { display: flex; flex-direction: column; }
+  .examined-human-engagement-sidebar { border-right: 0; border-bottom: 1px solid var(--background-modifier-border); }
+  .examined-human-engagement-list { display: grid; grid-auto-columns: minmax(210px, 78cqi); grid-auto-flow: column; overflow-x: auto; padding-bottom: 4px; }
+  .examined-human-engagement-main { padding: 12px; }
+  .examined-human-engagement-title-row,
+  .examined-human-engagement-section-heading,
+  .examined-human-engagement-milestone-title { align-items: flex-start; flex-direction: column; }
+  .examined-human-engagement-badges { justify-content: flex-start; }
+  .examined-human-engagement-summary { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); }
+}
+
+@container eh-command (max-width: 720px) {
+  .examined-human-command-layout { grid-template-columns: minmax(0, 1fr); }
+  .examined-human-command-food-actions { width: 100%; margin-left: 0; }
+  .examined-human-unresolved-item { align-items: flex-start; flex-direction: column; }
+}
+
+@container eh-medical (max-width: 700px) {
+  .examined-human-medical-layout { grid-template-columns: minmax(0, 1fr); }
+  .examined-human-medical-sidebar { position: static; grid-row: 1; max-height: 220px; border-inline-end: 0; padding-inline-end: 0; }
+}
+
+/* Visible keyboard focus and comfortable mobile touch targets across views */
+.examined-human-toolbar-button:focus-visible,
+.examined-human-daily-date-button:focus-visible,
+.examined-human-daily-panel button:focus-visible,
+.examined-human-daily-log-actions button:focus-visible,
+.examined-human-domain-panel button:focus-visible,
+.examined-human-engagement-list-item:focus-visible,
+.examined-human-command-food-item:focus-visible,
+.eh-portfolio-card > summary:focus-visible,
+.eh-calendar-errors-button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.is-mobile .examined-human-daily-section-actions button,
+.is-mobile .examined-human-daily-log-actions button,
+.is-mobile .examined-human-command-tabs button,
+.is-mobile .examined-human-medical-paging button,
+.is-mobile .eh-portfolio-filters select {
+  min-height: 40px;
+  touch-action: manipulation;
 }

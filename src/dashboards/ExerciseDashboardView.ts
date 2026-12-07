@@ -114,7 +114,8 @@ export class ExerciseDashboardView extends DashboardViewBase<ExerciseDashboardQu
       panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No structured exercises were recorded in this period.' });
       return;
     }
-    const table = panel.createEl('table', { cls: 'examined-human-domain-table' });
+    const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
+    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
     const head = table.createEl('thead').createEl('tr');
     for (const label of ['Exercise', 'Workouts', 'Sets', 'Max weight', 'Max reps', 'Load × reps', 'Distance', 'Timed', 'Last']) {
       head.createEl('th', { text: label });
@@ -140,7 +141,8 @@ export class ExerciseDashboardView extends DashboardViewBase<ExerciseDashboardQu
       panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No workouts were recorded in this period.' });
       return;
     }
-    const table = panel.createEl('table', { cls: 'examined-human-domain-table' });
+    const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
+    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
     const head = table.createEl('thead').createEl('tr');
     for (const label of ['Date', 'Engagement', 'Time', 'Exercises', 'Sets', 'Load × reps', 'Distance', 'Notes']) {
       head.createEl('th', { text: label });

@@ -31,7 +31,7 @@ import { TimelineView, EXAMINED_HUMAN_CALENDAR_VIEW_TYPE } from './calendar/Time
 import { DEFAULT_SETTINGS, ExaminedHumanSettingTab, type ExaminedHumanSettings } from './settings.ts';
 import { sanitizeDismissedWarningKeys } from './dashboards/warning-preferences.ts';
 import { confirmDailyImport } from './daily/DailyImportConfirmationModal.ts';
-import { dailyAssessmentTitle } from './daily/DailyAssessmentReport.ts';
+import { dailyAssessmentTitle, effectiveDayColumnWidth } from './daily/DailyAssessmentReport.ts';
 import { openReferenceRepair } from './commands/CommandForms.ts';
 import type { DailyNoteListItem } from './daily/daily-note-index.ts';
 import { SourceMonitor } from './refresh/source-monitor.ts';
@@ -531,7 +531,7 @@ export default class ExaminedHumanPlugin extends Plugin {
           partialInspection: partial,
           commitmentRecords,
           entryActions:inspection.imported?undefined:makeDailyEntryActions(this,noteDate,file.path,()=>this.importActiveForm('daily'),sourceText),
-          dayColumnWidth: this.settings.dayColumnWidth,
+          dayColumnWidth: effectiveDayColumnWidth(this.settings),
           sessionColors: this.settings.sessionColors,
           initialScrollHour: this.settings.initialScrollHour,
           valuationLabel: this.settings.valuationUnitLabel,

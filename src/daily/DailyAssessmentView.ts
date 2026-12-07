@@ -18,6 +18,7 @@ import { dailyRequest } from './request.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import {
+  effectiveDayColumnWidth,
   renderDailyAssessmentReport,
   reportFromAssessment,
   reportFromInspection,
@@ -234,7 +235,7 @@ export class DailyAssessmentView extends ReadingView {
     renderDailyAssessmentReport(this.app, main, report, {
       timeGrouping: this.timeGrouping,
       onTimeGroupingChange: (grouping) => { this.timeGrouping = grouping; },
-      dayColumnWidth: this.plugin.settings.dayColumnWidth,
+      dayColumnWidth: effectiveDayColumnWidth(this.plugin.settings),
       sessionColors: this.plugin.settings.sessionColors,
       initialScrollHour: this.plugin.settings.initialScrollHour,
       valuationLabel: this.plugin.settings.valuationUnitLabel,
@@ -242,7 +243,8 @@ export class DailyAssessmentView extends ReadingView {
     });
     if(edit&&this.selectedItem.filePath&&!preview) {
       main.createDiv({text:'No trustworthy parsed preview is available. Repair the original Markdown rows before importing.'});
-      for(const section of DAILY_EDIT_SECTIONS)main.createEl('button',{text:'Edit '+section}).addEventListener('click',()=>edit.open(section,{choose:true}));
+      const actions=main.createDiv({cls:'examined-human-daily-section-actions'});
+      for(const section of DAILY_EDIT_SECTIONS)actions.createEl('button',{text:'Edit '+section,attr:{type:'button'}}).addEventListener('click',()=>edit.open(section,{choose:true}));
     }
     if (this.readOnly) main.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'For imports, please visit the Daily Assessment dashboard.' });
   }
@@ -474,7 +476,7 @@ export class DailyAssessmentView extends ReadingView {
         explanation: `Review the complete assessment. Confirmation writes the day with a database backup.${this.plugin.settings.removeFormAfterDailyImport ? ' The exact imported Daily Form will then be removed from the note.' : ''}`,
         confirmLabel: 'Import daily assessment',
         inspection,
-        dayColumnWidth: this.plugin.settings.dayColumnWidth,
+        dayColumnWidth: effectiveDayColumnWidth(this.plugin.settings),
         sessionColors: this.plugin.settings.sessionColors,
         initialScrollHour: this.plugin.settings.initialScrollHour,
         valuationLabel: this.plugin.settings.valuationUnitLabel,

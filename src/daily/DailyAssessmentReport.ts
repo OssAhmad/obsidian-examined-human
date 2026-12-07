@@ -22,6 +22,10 @@ import { hasManualCondition } from '../commitments/definitions.ts';
 
 const dayPxPerMinute = () => Platform.isMobile ? 0.6 : 0.8;
 
+export function effectiveDayColumnWidth(settings: { dayColumnWidth: number; mobileDayColumnWidth?: number }): number {
+  return Platform.isMobile ? (settings.mobileDayColumnWidth ?? settings.dayColumnWidth) : settings.dayColumnWidth;
+}
+
 export interface DailyReportExercise {
   name: string;
   category: string | null;
@@ -410,7 +414,12 @@ function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:Dail
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Foods consumed' });
-  if(edit)for(const meal of ['Breakfast','Lunch','Dinner','Snacks'] as const)heading.createEl('button',{text:'＋ '+meal}).addEventListener('click',()=>edit.open(meal));
+  if (edit) {
+    const actions = heading.createDiv({ cls: 'examined-human-daily-section-actions' });
+    for (const meal of ['Breakfast', 'Lunch', 'Dinner', 'Snacks'] as const) {
+      actions.createEl('button', { text: '＋ ' + meal, attr: { type: 'button' } }).addEventListener('click', () => edit.open(meal));
+    }
+  }
   heading.createSpan({ text: `${foods.length} row${foods.length === 1 ? '' : 's'}`, cls: 'examined-human-daily-section-meta' });
   if (foods.length === 0) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No foods recorded.' });
@@ -505,11 +514,13 @@ function renderExercises(container: HTMLElement, exercises: DailyReportExercise[
   const grid = section.createDiv({ cls: 'examined-human-daily-exercise-grid' });
   for (const exercise of exercises) {
     const card = grid.createDiv({ cls: 'examined-human-daily-exercise-card' });
-    card.createEl('h4', { text: exercise.name });
-    if(edit)card.createEl('button',{text:'Edit sets / delete'}).addEventListener('click',()=>edit.open('Exercise Details',{name:exercise.name}));
+    const cardHeader = card.createDiv({ cls: 'examined-human-daily-exercise-heading' });
+    cardHeader.createEl('h4', { text: exercise.name });
+    if (edit) cardHeader.createEl('button', { text: 'Edit sets / delete', attr: { type: 'button' } }).addEventListener('click', () => edit.open('Exercise Details', { name: exercise.name }));
     if (exercise.category) card.createDiv({ cls: 'examined-human-exercise-category', text: exercise.category });
     if (exercise.sets.length > 0) {
-      const table = card.createEl('table', { cls: 'examined-human-exercise-table' });
+      const wrap = card.createDiv({ cls: 'examined-human-exercise-table-wrap' });
+      const table = wrap.createEl('table', { cls: 'examined-human-exercise-table' });
       const head = table.createEl('thead').createEl('tr');
       for (const label of ['Set', 'Weight', 'Reps', 'Distance', 'Duration', 'Notes']) head.createEl('th', { text: label });
       const body = table.createEl('tbody');
@@ -573,8 +584,14 @@ export function renderDailyAssessmentReport(
   renderExercises(fullWidth, report.exercises,edit);
   if (report.health||edit) {
     const panel = fullWidth.createEl('section', { cls: 'examined-human-daily-panel' });
-    panel.createEl('h3', { text: 'Medication and symptoms' });
-    if(edit)for(const name of ['Medication','Symptoms'] as const)panel.createEl('button',{text:'＋ '+name}).addEventListener('click',()=>edit.open(name));
+    const heading = panel.createDiv({ cls: 'examined-human-daily-section-heading' });
+    heading.createEl('h3', { text: 'Medication and symptoms' });
+    if (edit) {
+      const actions = heading.createDiv({ cls: 'examined-human-daily-section-actions' });
+      for (const name of ['Medication', 'Symptoms'] as const) {
+        actions.createEl('button', { text: '＋ ' + name, attr: { type: 'button' } }).addEventListener('click', () => edit.open(name));
+      }
+    }
     if(report.health){
       panel.createEl('p', { text: `Medication: ${report.health.medicationState}; Symptoms: ${report.health.symptomsState}` });
       for (const i of report.health.intakes){const row=panel.createEl('p', { text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Medication',{name:i.name}));}}
@@ -613,8 +630,9 @@ export function renderDailyAssessmentReport(
   if(edit){
     const details=fullWidth.createEl('details',{cls:'examined-human-daily-panel'});
     details.createEl('summary',{text:'Inspect or repair staged source rows'});
+    const actions=details.createDiv({cls:'examined-human-daily-section-actions'});
     for(const section of ['Sessions','Breakfast','Lunch','Dinner','Snacks','Transactions','Exercise Details','Medication','Symptoms','Commitments'] as const)
-      details.createEl('button',{text:section}).addEventListener('click',()=>edit.open(section,{choose:true}));
+      actions.createEl('button',{text:section,attr:{type:'button'}}).addEventListener('click',()=>edit.open(section,{choose:true}));
   }
   renderNotes(fullWidth, report);
   if (blockers) renderBlockers(fullWidth, report, options);

@@ -211,7 +211,8 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
     const panel = createDashboardPanel(container, selectedAccount ? `${selectedAccount.accountName} activity` : 'Recent transactions',
       selectedAccount ? `${selectedAccount.currency} · newest recorded activity` : 'Newest recorded activity in the selected period', true);
     if (records.length === 0) { panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No transactions were recorded in this period.' }); return; }
-    const table = panel.createEl('table', { cls: 'examined-human-domain-table' });
+    const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
+    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
     const head = table.createEl('thead').createEl('tr');
     for (const label of ['Date', 'Account', 'Engagement', 'Description', 'Kind', 'Amount']) head.createEl('th', { text: label });
     const body = table.createEl('tbody');

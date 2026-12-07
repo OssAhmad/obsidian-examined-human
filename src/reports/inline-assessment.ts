@@ -3,7 +3,7 @@ import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { startOfWeek } from '../commitments/schedule.ts';
 import { loadDailyReport, loadWeeklyReport } from './assessment-loaders.ts';
 import { disposeHeatmaps } from '../heatmap/render.ts';
-import { renderDailyAssessmentReport } from '../daily/DailyAssessmentReport.ts';
+import { effectiveDayColumnWidth, renderDailyAssessmentReport } from '../daily/DailyAssessmentReport.ts';
 import { formatWeekRange, renderWeeklyAssessment } from './WeeklyAssessmentReport.ts';
 import { buildWeeklyNoteList } from './weekly-note-index.ts';
 import type { FormWorkflowServices } from '../plugin-services.ts';
@@ -84,7 +84,7 @@ export class InlineAssessment extends InlineReading {
         return () => {
           this.title.setText(`Daily Assessment · ${spec.date}`);
           renderDailyAssessmentReport(app, this.content, report, {
-            dayColumnWidth: settings.dayColumnWidth, sessionColors: settings.sessionColors,
+            dayColumnWidth: effectiveDayColumnWidth(settings), sessionColors: settings.sessionColors,
             initialScrollHour: settings.initialScrollHour, valuationLabel: settings.valuationUnitLabel,
           });
         };

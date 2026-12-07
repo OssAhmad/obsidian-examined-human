@@ -28,7 +28,7 @@ export class CommitmentsView extends ReadingView {
   async onClose(): Promise<void> { this.generation++;this.stopReadingUpdates();disposeHeatmaps(this.contentEl);this.contentEl.empty(); }
   protected async refreshContent(): Promise<void> {
     const generation=++this.generation;
-    disposeHeatmaps(this.contentEl);this.contentEl.empty();this.contentEl.addClass('examined-human-domain-view');
+    disposeHeatmaps(this.contentEl);this.contentEl.empty();this.contentEl.addClass('examined-human-domain-view');this.contentEl.addClass('examined-human-commitments-view');
     const header=this.contentEl.createDiv({cls:'examined-human-toolbar'});
     header.createEl('h2',{text:'Commitments'});
     const controls=header.createDiv({cls:'examined-human-toolbar-actions'});

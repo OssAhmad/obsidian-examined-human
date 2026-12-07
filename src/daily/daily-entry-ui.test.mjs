@@ -1,8 +1,11 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {TestElement} from '../../test-support/obsidian-dom.mjs';
 const {encodeExerciseSets,recordManualConfirmation,openDailyEntryEditor,openDailyMetricsEditor,createDailyForm}=await import('./daily-entry-ui.ts');
-const {TFile,TFolder,Modal,Notice}=await import('../../test-support/obsidian-stub.mjs');
+const {effectiveDayColumnWidth,renderDailyAssessmentReport}=await import('./DailyAssessmentReport.ts');
+const {TFile,TFolder,Modal,Notice,Platform}=await import('../../test-support/obsidian-stub.mjs');
 import {parseExerciseSets} from '../logger/daily-note.ts';
 import {applyDailyMetricsEdit,applyDailyRowEdit,minimalDailyForm,readStagedDailyMetrics,stagedDailyRows} from '../logger/daily-row-edit.ts';
 import {parseCondition} from '../commitments/conditions.ts';
@@ -119,4 +122,59 @@ test('EH-0038: createDailyForm uses configured daily note naming convention and 
   await createDailyForm(plugin,'2026-12-06');
   assert.deepEqual(createdFolders,['Journal/2026','Journal/2026/12']);
   assert.equal(createdFiles[0].p,'Journal/2026/12/2026-12-06 Log.md');
+});
+
+test('EH-0181 & EH-0174: mobile day column width applies consistently and Daily action buttons use wrapping containers', () => {
+  const prevMobile = Platform.isMobile;
+  try {
+    Platform.isMobile = false;
+    assert.equal(effectiveDayColumnWidth({ dayColumnWidth: 220, mobileDayColumnWidth: 150 }), 220);
+    Platform.isMobile = true;
+    assert.equal(effectiveDayColumnWidth({ dayColumnWidth: 220, mobileDayColumnWidth: 150 }), 150);
+  } finally {
+    Platform.isMobile = prevMobile;
+  }
+
+  const host = new TestElement();
+  const report = {
+    date: '2026-12-06',
+    imported: false,
+    ready: true,
+    errors: [],
+    warnings: [],
+    completeness: null,
+    metrics: null,
+    events: [],
+    foods: [],
+    transactions: [],
+    exercises: [{ name: 'Squat', category: null, sets: [{ setNumber: 1, weight: 80, reps: 5, distance: null, durationMinutes: null, notes: null }], notes: null }],
+    health: { medicationState: 'none', symptomsState: 'none', intakes: [], occurrences: [] },
+  };
+  const prevWindow = globalThis.window;
+  globalThis.window = { requestAnimationFrame: () => 0 };
+  try {
+    renderDailyAssessmentReport({}, host, report, {
+      dayColumnWidth: 150,
+      sessionColors: {},
+      initialScrollHour: 7,
+      valuationLabel: 'USD',
+      entryActions: { open() {}, openMetrics() {}, manual: async () => {}, create: async () => {} },
+    });
+  } finally {
+    if (prevWindow) globalThis.window = prevWindow; else delete globalThis.window;
+  }
+  const actionGroups = host.all().filter(el => el.className.includes('examined-human-daily-section-actions'));
+  assert.ok(actionGroups.length >= 3, 'foods, medication/symptoms, and inspect/repair actions must live in wrapping action groups');
+  const foodActions = actionGroups.find(group => group.text().includes('Breakfast') && group.text().includes('Snacks'));
+  assert.ok(foodActions, 'all four meal staging buttons share a wrapping action group');
+  const exerciseWraps = host.all().filter(el => el.className.includes('examined-human-exercise-table-wrap'));
+  assert.ok(exerciseWraps.some(wrap => wrap.children.some(child => child.tag === 'table')));
+
+  const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
+  for (const name of ['eh-calendar', 'eh-daily', 'eh-domain', 'eh-engagement', 'eh-command', 'eh-medical']) {
+    assert.match(css, new RegExp(`@container ${name}\\b`), `styles.css must include @container ${name}`);
+  }
+  assert.match(css, /\.examined-human-daily-section-heading\s*\{[^}]*flex-wrap:\s*wrap/s);
+  const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal((cssWithoutComments.match(/!important/g) ?? []).length, 1, 'keep only the documented modal textarea !important override');
 });

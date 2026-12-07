@@ -1,6 +1,6 @@
 import { App, Modal, moment } from 'obsidian';
 import type { FormWorkflowServices } from '../plugin-services.ts';
-import { renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
+import { effectiveDayColumnWidth, renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
 import { loadDailyReport } from '../reports/assessment-loaders.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
@@ -94,7 +94,7 @@ export class DailyLogModal extends Modal {
       const editing=!report.imported?makeDailyEntryActions(this.plugin,requestedDate,sourcePath??undefined,()=>this.refresh(true),displayedSource,()=>{}):undefined;
       if(editing&&!sourcePath)body.createEl('button',{text:'Create Daily Form'}).addEventListener('click',editing.create);
       renderDailyAssessmentReport(this.app, body, report, {
-        dayColumnWidth: settings.dayColumnWidth, sessionColors: settings.sessionColors,
+        dayColumnWidth: effectiveDayColumnWidth(settings), sessionColors: settings.sessionColors,
         initialScrollHour: settings.initialScrollHour, valuationLabel: settings.valuationUnitLabel,
         timeGrouping: this.timeGrouping, onTimeGroupingChange: grouping => { this.timeGrouping = grouping; },
         entryActions:sourcePath&&parsedPreview?editing:undefined,

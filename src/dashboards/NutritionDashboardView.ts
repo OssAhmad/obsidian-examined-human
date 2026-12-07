@@ -113,7 +113,8 @@ export class NutritionDashboardView extends DashboardViewBase<NutritionDashboard
       panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No nutrition days were recorded in this period.' });
       return;
     }
-    const table = panel.createEl('table', { cls: 'examined-human-domain-table' });
+    const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
+    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
     const head = table.createEl('thead').createEl('tr');
     for (const label of ['Date', 'Calories', 'Protein']) head.createEl('th', { text: label });
     const body = table.createEl('tbody');

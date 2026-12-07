@@ -479,7 +479,8 @@ export class CommandCenterView extends ReadingView {
       accounts.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No accounts have been defined yet.' });
       return;
     }
-    const table = accounts.createEl('table', { cls: 'examined-human-domain-table' });
+    const wrap = accounts.createDiv({ cls: 'examined-human-exercise-table-wrap' });
+    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
     const header = table.createEl('thead').createEl('tr');
     for (const label of ['Account', 'Unit', 'Balance', 'Rate', 'Observed', 'Value']) header.createEl('th', { text: label });
     const body = table.createEl('tbody');
