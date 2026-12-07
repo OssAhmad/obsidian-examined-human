@@ -123,24 +123,22 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
         void openDailyLog(date).catch(error => new Notice(`Could not open daily log: ${String(error)}`));
       });
       if (dayState) {
-        dayHeader.setAttribute(
-          'title',
-          dayState.message
-            || (dayState.overdue
-              ? 'This journal note is awaiting historical finalization.'
-              : 'This date is sourced from a planned journal note.'),
-        );
+        const guidance = dayState.message
+          || (dayState.overdue
+            ? 'This journal note is awaiting historical finalization.'
+            : 'This date is sourced from a planned journal note.');
+        dayHeader.setAttribute('aria-label', `Open daily log for ${date} — ${guidance}`);
       }
       dayHeader.createSpan({ cls: 'examined-human-day-weekday', text: day.format('ddd') });
       dayHeader.createSpan({ cls: 'examined-human-day-date', text: day.format('MMM D') });
       if (dayState?.pendingReview) dayHeader.createSpan({ cls: 'examined-human-day-pending', text: 'Unimported' });
       const items=reminders[date]??[];
-      if(items.length) dayHeader.createSpan({cls:'eh-calendar-reminders',text:items.join(' · '),attr:{title:items.join('\n')}});
+      if(items.length) dayHeader.createSpan({cls:'eh-calendar-reminders',text:items.join(' · '),attr:{'aria-label':items.join('\n')}});
       if (canAdd) {
         const addButton = grid.createEl('button', {
           text: '+',
           cls: 'eh-calendar-add-session',
-          attr: { type: 'button', 'aria-label': `Add session for ${date}`, title: `Add session for ${date}` },
+          attr: { type: 'button', 'aria-label': `Add session for ${date}` },
         });
         addButton.style.setProperty('--examined-human-grid-column', String(index + 2));
         addButton.addEventListener('click', (clickEvent) => {

@@ -9,8 +9,41 @@ import {
   UNKNOWN_TYPE_COLOR,
 } from '../events.ts';
 import { SessionDetailsModal } from './SessionDetailsModal.ts';
-import { layoutOverlappingEvents, type PositionedEvent } from './overlap.ts';
+import { layoutOverlappingEvents, type PositionedEvent, type SessionSpan } from './overlap.ts';
 import { layoutVisualStack, type VisualEventPosition } from './visual-stack.ts';
+
+function spanHorizontalOverlap(span: SessionSpan, other: SessionSpan | undefined): { leftFrac: number; rightFrac: number } | null {
+  if (!other) return null;
+  const x0 = span.column / span.columnCount;
+  const x1 = (span.column + 1) / span.columnCount;
+  const width = x1 - x0;
+  if (width <= 0) return null;
+  const ox0 = other.column / other.columnCount;
+  const ox1 = (other.column + 1) / other.columnCount;
+  const leftFrac = Math.max(0, (ox0 - x0) / width);
+  const rightFrac = Math.min(1, (ox1 - x0) / width);
+  return rightFrac - leftFrac > 0.001 ? { leftFrac, rightFrac } : null;
+}
+
+function appendOverhangEdge(
+  piece: HTMLElement,
+  edge: 'top' | 'bottom',
+  startFrac: number,
+  endFrac: number,
+): void {
+  if (endFrac - startFrac <= 0.001) return;
+  const seam = piece.createSpan({ cls: `eh-piece-seam eh-piece-seam--${edge}` });
+  const startInset = startFrac <= 0.001 ? 1 : -1;
+  const endInset = endFrac >= 0.999 ? 1 : -1;
+  seam.style.left = `calc(${startFrac * 100}% + ${startInset}px)`;
+  seam.style.width = `calc(${(endFrac - startFrac) * 100}% - ${startInset + endInset}px)`;
+
+  const rim = piece.createSpan({ cls: `eh-piece-rim eh-piece-rim--${edge}` });
+  const rimStartOffset = startFrac <= 0.001 ? 1 : -2;
+  const rimEndOffset = endFrac >= 0.999 ? 1 : -1;
+  rim.style.left = `calc(${startFrac * 100}% + ${rimStartOffset}px)`;
+  rim.style.width = `calc(${(endFrac - startFrac) * 100}% - ${rimStartOffset + rimEndOffset}px)`;
+}
 
 export function renderDaySessions(
   column: HTMLElement,
@@ -59,38 +92,30 @@ export function createSessionElement(
     '--examined-human-event-color',
     event.dataWarning ? UNKNOWN_TYPE_COLOR : (event.projectionColor || colorForSession(event, sessionColors)),
   );
-  const plannedSourceLabel = event.planningSource === 'commitment' ? 'virtual commitment projection'
-    : event.pendingReview ? 'unimported Daily Form session'
-    : 'planned journal session';
-  const sourceLabel = event.sourceKind === 'planned' ? `, ${plannedSourceLabel}` : '';
-  const estimatedLabel = event.timeEstimated ? ', estimated time' : '';
+  const timeRange = `${formatTimeOfDay(event.startMinutes)}–${formatTimeOfDay(event.endMinutes)} · ${formatMinutesAsClock(event.durationMinutes)}`;
+  const sourceDetail = event.sourceKind === 'planned'
+    ? (event.planningSource === 'commitment' ? 'virtual commitment projection'
+      : event.pendingReview ? 'unimported Daily Form'
+      : 'planned journal note')
+    : '';
+  const estimatedLabel = event.timeEstimated ? 'estimated time' : '';
   const milestoneCount = event.milestoneDetails?.length ?? 0;
   const milestoneLabel = milestoneCount > 0
-    ? `, ${milestoneCount} milestone${milestoneCount === 1 ? '' : 's'} achieved`
+    ? `${milestoneCount} milestone${milestoneCount === 1 ? '' : 's'} achieved`
     : '';
-  element.setAttribute(
-    'aria-label',
-    [event.title, event.sessionType, formatMinutesAsClock(event.durationMinutes)]
-      .filter(Boolean).join(', ') + sourceLabel + estimatedLabel + milestoneLabel + (noteText ? `, notes: ${noteText}` : ''),
-  );
-  const tooltipLines = [
+  const labelLines = [
     event.title,
     `Type: ${event.sessionType || 'Not specified'}`,
-    `${formatTimeOfDay(event.startMinutes)}–${formatTimeOfDay(event.endMinutes)} · ${formatMinutesAsClock(event.durationMinutes)}`,
+    timeRange,
+    ...(sourceDetail ? [`Source: ${sourceDetail}`] : []),
+    ...(estimatedLabel ? [estimatedLabel] : []),
+    ...(milestoneLabel ? [milestoneLabel] : []),
+    ...(noteText ? [`Notes: ${noteText}`] : []),
+    ...(event.dataWarning ? [event.dataWarning] : []),
+    ...(event.planningWarnings ?? []),
   ];
-  if (event.sourceKind === 'planned') {
-    tooltipLines.push(event.planningSource === 'commitment' ? 'Source: virtual commitment projection (not a session)'
-      : event.pendingReview ? 'Source: unimported Daily Form'
-      : 'Source: planned journal note');
-  }
-  if (event.timeEstimated) tooltipLines.push('Time is an estimated display slot.');
-  if (noteText) tooltipLines.push(`Notes: ${noteText}`);
-  if (event.dataWarning) tooltipLines.push(event.dataWarning);
-  if (milestoneCount > 0) {
-    tooltipLines.push(`${milestoneCount} milestone${milestoneCount === 1 ? '' : 's'} achieved`);
-  }
-  tooltipLines.push(...(event.planningWarnings ?? []));
-  element.title = tooltipLines.join('\n');
+  // Use aria-label only (Obsidian's accent pop-up) and omit HTML title so Chromium never paints a duplicate dark tooltip.
+  element.setAttribute('aria-label', labelLines.join('\n'));
 
   let content: HTMLElement = element;
   let renderedHeightPx = (vertical?.durationMinutes ?? 0) * pxPerMinute;
@@ -98,12 +123,17 @@ export function createSessionElement(
     // Each colored piece belongs to the same button. Empty parts of the
     // button's bounding rectangle let clicks through to the session beneath.
     const contentIndex = spans.findIndex(span => (span.endMinutes - span.startMinutes) * pxPerMinute >= 18);
+    const chosenIndex = Math.max(0, contentIndex);
     spans.forEach((span, index) => {
+      const prev = index > 0 && spans[index - 1].endMinutes === span.startMinutes ? spans[index - 1] : undefined;
+      const next = index + 1 < spans.length && spans[index + 1].startMinutes === span.endMinutes ? spans[index + 1] : undefined;
+      const topJoin = spanHorizontalOverlap(span, prev);
+      const bottomJoin = spanHorizontalOverlap(span, next);
       const piece = element.createSpan({
         cls: [
           'examined-human-event-piece',
-          index > 0 ? 'examined-human-event-piece--continued' : '',
-          index + 1 < spans.length ? 'examined-human-event-piece--continues' : '',
+          topJoin ? 'examined-human-event-piece--continued' : '',
+          bottomJoin ? 'examined-human-event-piece--continues' : '',
         ].filter(Boolean).join(' '),
       });
       const height = (span.endMinutes - span.startMinutes) * pxPerMinute;
@@ -111,8 +141,37 @@ export function createSessionElement(
       piece.style.height = `${height}px`;
       piece.style.left = `${span.column * 100 / span.columnCount}%`;
       piece.style.width = `${100 / span.columnCount}%`;
-      if (index === Math.max(0, contentIndex)) {
-        content = piece.createSpan({ cls: 'examined-human-event-piece-content' });
+
+      const body = piece.createSpan({
+        cls: [
+          'examined-human-event-piece-body',
+          !topJoin && height >= 3 ? 'eh-piece-top-edge' : '',
+          !bottomJoin && height >= 3 ? 'eh-piece-bottom-edge' : '',
+        ].filter(Boolean).join(' '),
+      });
+      if (topJoin) {
+        const leftTouch = topJoin.leftFrac <= 0.001;
+        const rightTouch = topJoin.rightFrac >= 0.999;
+        const bridge = piece.createSpan({
+          cls: [
+            'eh-piece-join-bridge',
+            leftTouch ? 'eh-piece-join-bridge--left' : '',
+            rightTouch ? 'eh-piece-join-bridge--right' : '',
+          ].filter(Boolean).join(' '),
+        });
+        const leftGap = leftTouch ? 1 : 0;
+        const rightGap = rightTouch ? 1 : 0;
+        bridge.style.left = `calc(${topJoin.leftFrac * 100}% + ${leftGap}px)`;
+        bridge.style.width = `calc(${(topJoin.rightFrac - topJoin.leftFrac) * 100}% - ${leftGap + rightGap}px)`;
+        if (topJoin.leftFrac > 0.001) appendOverhangEdge(piece, 'top', 0, topJoin.leftFrac);
+        if (topJoin.rightFrac < 0.999) appendOverhangEdge(piece, 'top', topJoin.rightFrac, 1);
+      }
+      if (bottomJoin) {
+        if (bottomJoin.leftFrac > 0.001) appendOverhangEdge(piece, 'bottom', 0, bottomJoin.leftFrac);
+        if (bottomJoin.rightFrac < 0.999) appendOverhangEdge(piece, 'bottom', bottomJoin.rightFrac, 1);
+      }
+      if (index === chosenIndex) {
+        content = body.createSpan({ cls: 'examined-human-event-piece-content' });
         renderedHeightPx = height;
       }
     });

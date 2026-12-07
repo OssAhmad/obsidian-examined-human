@@ -419,32 +419,96 @@ button.examined-human-event.examined-human-event--segmented {
 }
 
 .examined-human-event-piece {
-  --eh-piece-edge: color-mix(in srgb, var(--examined-human-event-color) 65%, var(--background-modifier-border));
-  --eh-piece-top-edge: var(--eh-piece-edge);
-  --eh-piece-bottom-edge: var(--eh-piece-edge);
+  --eh-piece-fill: color-mix(in srgb, var(--examined-human-event-color) 24%, var(--background-primary));
+  --eh-piece-edge: color-mix(in srgb, var(--examined-human-event-color) 72%, var(--background-modifier-border));
   position: absolute;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--examined-human-event-color) 24%, var(--background-primary));
-  box-shadow: inset 4px 0 var(--examined-human-event-color), inset -1px 0 var(--eh-piece-edge),
-    inset 0 1px var(--eh-piece-top-edge), inset 0 -1px var(--eh-piece-bottom-edge);
+  overflow: visible;
   pointer-events: auto;
 }
 
-.examined-human-event-piece--continued { --eh-piece-top-edge: transparent; }
-.examined-human-event-piece--continues { --eh-piece-bottom-edge: transparent; }
+.examined-human-event-piece-body {
+  --eh-piece-top-gap: 0px;
+  --eh-piece-bottom-gap: 0px;
+  --eh-piece-top-edge: transparent;
+  --eh-piece-bottom-edge: transparent;
+  position: absolute;
+  top: var(--eh-piece-top-gap);
+  right: 1px;
+  bottom: var(--eh-piece-bottom-gap);
+  left: 1px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--eh-piece-fill);
+  box-shadow: inset 3px 0 var(--examined-human-event-color), inset -1px 0 var(--eh-piece-edge),
+    inset 0 1px var(--eh-piece-top-edge), inset 0 -1px var(--eh-piece-bottom-edge);
+}
+
+.examined-human-event-piece-body.eh-piece-top-edge {
+  --eh-piece-top-gap: 1px;
+  --eh-piece-top-edge: var(--eh-piece-edge);
+}
+
+.examined-human-event-piece-body.eh-piece-bottom-edge {
+  --eh-piece-bottom-gap: 1px;
+  --eh-piece-bottom-edge: var(--eh-piece-edge);
+}
+
+.eh-piece-join-bridge {
+  position: absolute;
+  top: -1px;
+  height: 2px;
+  z-index: 1;
+  background: var(--eh-piece-fill);
+  pointer-events: none;
+}
+
+.eh-piece-join-bridge--left {
+  box-shadow: inset 3px 0 var(--examined-human-event-color);
+}
+
+.eh-piece-join-bridge--right {
+  box-shadow: inset -1px 0 var(--eh-piece-edge);
+}
+
+.eh-piece-join-bridge--left.eh-piece-join-bridge--right {
+  box-shadow: inset 3px 0 var(--examined-human-event-color), inset -1px 0 var(--eh-piece-edge);
+}
+
+.eh-piece-seam {
+  position: absolute;
+  height: 1px;
+  z-index: 2;
+  background: var(--background-primary);
+  pointer-events: none;
+}
+
+.eh-piece-seam--top { top: 0; }
+.eh-piece-seam--bottom { bottom: 0; }
+
+.eh-piece-rim {
+  position: absolute;
+  height: 1px;
+  z-index: 2;
+  background: var(--eh-piece-edge);
+  pointer-events: none;
+}
+
+.eh-piece-rim--top { top: 1px; }
+.eh-piece-rim--bottom { bottom: 1px; }
 
 .examined-human-event-piece-content {
   position: absolute;
   inset: 0;
-  padding-left: 8px;
+  z-index: 3;
+  padding-left: 7px;
 }
 
 .examined-human-event:is(:hover, :focus-visible) .examined-human-event-piece {
+  --eh-piece-fill: color-mix(in srgb, var(--examined-human-event-color) 34%, var(--background-primary));
   --eh-piece-edge: var(--examined-human-event-color);
-  background: color-mix(in srgb, var(--examined-human-event-color) 34%, var(--background-primary));
 }
 
-.examined-human-event:focus-visible .examined-human-event-piece {
+.examined-human-event:focus-visible .examined-human-event-piece-body {
   outline: 2px solid var(--text-normal);
   outline-offset: -2px;
 }
@@ -453,12 +517,13 @@ button.examined-human-event.examined-human-event--segmented {
   border-style: dashed;
 }
 
-.examined-human-day-column--future .examined-human-event-piece::before,
-.examined-human-event--projection .examined-human-event-piece::before {
+.examined-human-day-column--future .examined-human-event-piece-body::before,
+.examined-human-event--projection .examined-human-event-piece-body::before {
   position: absolute;
   inset: 0;
   border: 1px dashed var(--examined-human-event-color);
   content: '';
+  pointer-events: none;
 }
 
 .examined-human-event.examined-human-event--warning {
@@ -3913,7 +3978,9 @@ button.examined-human-event.examined-human-event--segmented {
 }
 
 .examined-human-event--projection .examined-human-event-piece {
-  background: color-mix(in srgb, var(--examined-human-event-color) 10%, var(--background-primary));
+  --eh-piece-fill: color-mix(in srgb, var(--examined-human-event-color) 10%, var(--background-primary));
+}
+.examined-human-event--projection .examined-human-event-piece-body {
   box-shadow: none;
 }
 .eh-calendar-reminders {

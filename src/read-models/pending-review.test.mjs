@@ -152,12 +152,13 @@ test('future planned sessions preserve notes and surface them on Calendar cards 
 
     const positioned = { event: plannedEvent, spans: [] };
     const tallCard = createSessionElement({}, positioned, { startMinutes: 540, durationMinutes: 60, stacked: false }, 1.15, {});
-    assert.match(tallCard.title, /Notes: Bring formula sheet and solve exercises 1-5/);
-    assert.match(tallCard.attributes['aria-label'], /notes: Bring formula sheet and solve exercises 1-5/);
+    assert.equal(tallCard.title, undefined, 'session card omits HTML title so only Obsidian blue pop-up renders');
+    assert.match(tallCard.attributes['aria-label'], /Notes: Bring formula sheet and solve exercises 1-5/);
     assert.equal(tallCard.all().some(el => el.className.includes('examined-human-event-note') && el.textContent === noteText), true);
 
     const shortCard = createSessionElement({}, positioned, { startMinutes: 540, durationMinutes: 20, stacked: false }, 1.15, {});
-    assert.match(shortCard.title, /Notes: Bring formula sheet and solve exercises 1-5/);
+    assert.equal(shortCard.title, undefined);
+    assert.match(shortCard.attributes['aria-label'], /Notes: Bring formula sheet and solve exercises 1-5/);
     assert.equal(shortCard.all().some(el => el.className.includes('examined-human-event-note-badge')), true);
   } finally {
     globalThis.createEl = prevCreateEl;

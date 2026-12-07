@@ -17154,6 +17154,31 @@ function visualEnd(positions3, event3) {
 }
 
 // src/calendar/session-element.ts
+function spanHorizontalOverlap(span, other) {
+  if (!other) return null;
+  const x0 = span.column / span.columnCount;
+  const x1 = (span.column + 1) / span.columnCount;
+  const width2 = x1 - x0;
+  if (width2 <= 0) return null;
+  const ox0 = other.column / other.columnCount;
+  const ox1 = (other.column + 1) / other.columnCount;
+  const leftFrac = Math.max(0, (ox0 - x0) / width2);
+  const rightFrac = Math.min(1, (ox1 - x0) / width2);
+  return rightFrac - leftFrac > 1e-3 ? { leftFrac, rightFrac } : null;
+}
+function appendOverhangEdge(piece, edge, startFrac, endFrac) {
+  if (endFrac - startFrac <= 1e-3) return;
+  const seam = piece.createSpan({ cls: `eh-piece-seam eh-piece-seam--${edge}` });
+  const startInset = startFrac <= 1e-3 ? 1 : -1;
+  const endInset = endFrac >= 0.999 ? 1 : -1;
+  seam.style.left = `calc(${startFrac * 100}% + ${startInset}px)`;
+  seam.style.width = `calc(${(endFrac - startFrac) * 100}% - ${startInset + endInset}px)`;
+  const rim = piece.createSpan({ cls: `eh-piece-rim eh-piece-rim--${edge}` });
+  const rimStartOffset = startFrac <= 1e-3 ? 1 : -2;
+  const rimEndOffset = endFrac >= 0.999 ? 1 : -1;
+  rim.style.left = `calc(${startFrac * 100}% + ${rimStartOffset}px)`;
+  rim.style.width = `calc(${(endFrac - startFrac) * 100}% - ${rimStartOffset + rimEndOffset}px)`;
+}
 function renderDaySessions(column, app, events, pxPerMinute, sessionColors, onSelect) {
   var _a;
   const positioned = layoutOverlappingEvents(events);
@@ -17187,41 +17212,38 @@ function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinu
     "--examined-human-event-color",
     event3.dataWarning ? UNKNOWN_TYPE_COLOR : event3.projectionColor || colorForSession(event3, sessionColors)
   );
-  const plannedSourceLabel = event3.planningSource === "commitment" ? "virtual commitment projection" : event3.pendingReview ? "unimported Daily Form session" : "planned journal session";
-  const sourceLabel = event3.sourceKind === "planned" ? `, ${plannedSourceLabel}` : "";
-  const estimatedLabel = event3.timeEstimated ? ", estimated time" : "";
+  const timeRange2 = `${formatTimeOfDay(event3.startMinutes)}\u2013${formatTimeOfDay(event3.endMinutes)} \xB7 ${formatMinutesAsClock(event3.durationMinutes)}`;
+  const sourceDetail = event3.sourceKind === "planned" ? event3.planningSource === "commitment" ? "virtual commitment projection" : event3.pendingReview ? "unimported Daily Form" : "planned journal note" : "";
+  const estimatedLabel = event3.timeEstimated ? "estimated time" : "";
   const milestoneCount = (_f = (_e = event3.milestoneDetails) == null ? void 0 : _e.length) != null ? _f : 0;
-  const milestoneLabel = milestoneCount > 0 ? `, ${milestoneCount} milestone${milestoneCount === 1 ? "" : "s"} achieved` : "";
-  element3.setAttribute(
-    "aria-label",
-    [event3.title, event3.sessionType, formatMinutesAsClock(event3.durationMinutes)].filter(Boolean).join(", ") + sourceLabel + estimatedLabel + milestoneLabel + (noteText ? `, notes: ${noteText}` : "")
-  );
-  const tooltipLines = [
+  const milestoneLabel = milestoneCount > 0 ? `${milestoneCount} milestone${milestoneCount === 1 ? "" : "s"} achieved` : "";
+  const labelLines = [
     event3.title,
     `Type: ${event3.sessionType || "Not specified"}`,
-    `${formatTimeOfDay(event3.startMinutes)}\u2013${formatTimeOfDay(event3.endMinutes)} \xB7 ${formatMinutesAsClock(event3.durationMinutes)}`
+    timeRange2,
+    ...sourceDetail ? [`Source: ${sourceDetail}`] : [],
+    ...estimatedLabel ? [estimatedLabel] : [],
+    ...milestoneLabel ? [milestoneLabel] : [],
+    ...noteText ? [`Notes: ${noteText}`] : [],
+    ...event3.dataWarning ? [event3.dataWarning] : [],
+    ...(_g = event3.planningWarnings) != null ? _g : []
   ];
-  if (event3.sourceKind === "planned") {
-    tooltipLines.push(event3.planningSource === "commitment" ? "Source: virtual commitment projection (not a session)" : event3.pendingReview ? "Source: unimported Daily Form" : "Source: planned journal note");
-  }
-  if (event3.timeEstimated) tooltipLines.push("Time is an estimated display slot.");
-  if (noteText) tooltipLines.push(`Notes: ${noteText}`);
-  if (event3.dataWarning) tooltipLines.push(event3.dataWarning);
-  if (milestoneCount > 0) {
-    tooltipLines.push(`${milestoneCount} milestone${milestoneCount === 1 ? "" : "s"} achieved`);
-  }
-  tooltipLines.push(...(_g = event3.planningWarnings) != null ? _g : []);
-  element3.title = tooltipLines.join("\n");
+  element3.setAttribute("aria-label", labelLines.join("\n"));
   let content = element3;
   let renderedHeightPx = ((_h = vertical == null ? void 0 : vertical.durationMinutes) != null ? _h : 0) * pxPerMinute;
   if (!vertical) {
     const contentIndex = spans.findIndex((span) => (span.endMinutes - span.startMinutes) * pxPerMinute >= 18);
+    const chosenIndex = Math.max(0, contentIndex);
     spans.forEach((span, index2) => {
+      const prev = index2 > 0 && spans[index2 - 1].endMinutes === span.startMinutes ? spans[index2 - 1] : void 0;
+      const next = index2 + 1 < spans.length && spans[index2 + 1].startMinutes === span.endMinutes ? spans[index2 + 1] : void 0;
+      const topJoin = spanHorizontalOverlap(span, prev);
+      const bottomJoin = spanHorizontalOverlap(span, next);
       const piece = element3.createSpan({
         cls: [
           "examined-human-event-piece",
-          index2 > 0 ? "examined-human-event-piece--continued" : "",
-          index2 + 1 < spans.length ? "examined-human-event-piece--continues" : ""
+          topJoin ? "examined-human-event-piece--continued" : "",
+          bottomJoin ? "examined-human-event-piece--continues" : ""
         ].filter(Boolean).join(" ")
       });
       const height2 = (span.endMinutes - span.startMinutes) * pxPerMinute;
@@ -17229,8 +17251,36 @@ function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinu
       piece.style.height = `${height2}px`;
       piece.style.left = `${span.column * 100 / span.columnCount}%`;
       piece.style.width = `${100 / span.columnCount}%`;
-      if (index2 === Math.max(0, contentIndex)) {
-        content = piece.createSpan({ cls: "examined-human-event-piece-content" });
+      const body = piece.createSpan({
+        cls: [
+          "examined-human-event-piece-body",
+          !topJoin && height2 >= 3 ? "eh-piece-top-edge" : "",
+          !bottomJoin && height2 >= 3 ? "eh-piece-bottom-edge" : ""
+        ].filter(Boolean).join(" ")
+      });
+      if (topJoin) {
+        const leftTouch = topJoin.leftFrac <= 1e-3;
+        const rightTouch = topJoin.rightFrac >= 0.999;
+        const bridge = piece.createSpan({
+          cls: [
+            "eh-piece-join-bridge",
+            leftTouch ? "eh-piece-join-bridge--left" : "",
+            rightTouch ? "eh-piece-join-bridge--right" : ""
+          ].filter(Boolean).join(" ")
+        });
+        const leftGap = leftTouch ? 1 : 0;
+        const rightGap = rightTouch ? 1 : 0;
+        bridge.style.left = `calc(${topJoin.leftFrac * 100}% + ${leftGap}px)`;
+        bridge.style.width = `calc(${(topJoin.rightFrac - topJoin.leftFrac) * 100}% - ${leftGap + rightGap}px)`;
+        if (topJoin.leftFrac > 1e-3) appendOverhangEdge(piece, "top", 0, topJoin.leftFrac);
+        if (topJoin.rightFrac < 0.999) appendOverhangEdge(piece, "top", topJoin.rightFrac, 1);
+      }
+      if (bottomJoin) {
+        if (bottomJoin.leftFrac > 1e-3) appendOverhangEdge(piece, "bottom", 0, bottomJoin.leftFrac);
+        if (bottomJoin.rightFrac < 0.999) appendOverhangEdge(piece, "bottom", bottomJoin.rightFrac, 1);
+      }
+      if (index2 === chosenIndex) {
+        content = body.createSpan({ cls: "examined-human-event-piece-content" });
         renderedHeightPx = height2;
       }
     });
@@ -24794,21 +24844,19 @@ function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, da
       void openDailyLog(date).catch((error3) => new import_obsidian30.Notice(`Could not open daily log: ${String(error3)}`));
     });
     if (dayState) {
-      dayHeader.setAttribute(
-        "title",
-        dayState.message || (dayState.overdue ? "This journal note is awaiting historical finalization." : "This date is sourced from a planned journal note.")
-      );
+      const guidance = dayState.message || (dayState.overdue ? "This journal note is awaiting historical finalization." : "This date is sourced from a planned journal note.");
+      dayHeader.setAttribute("aria-label", `Open daily log for ${date} \u2014 ${guidance}`);
     }
     dayHeader.createSpan({ cls: "examined-human-day-weekday", text: day.format("ddd") });
     dayHeader.createSpan({ cls: "examined-human-day-date", text: day.format("MMM D") });
     if (dayState == null ? void 0 : dayState.pendingReview) dayHeader.createSpan({ cls: "examined-human-day-pending", text: "Unimported" });
     const items = (_c = reminders[date]) != null ? _c : [];
-    if (items.length) dayHeader.createSpan({ cls: "eh-calendar-reminders", text: items.join(" \xB7 "), attr: { title: items.join("\n") } });
+    if (items.length) dayHeader.createSpan({ cls: "eh-calendar-reminders", text: items.join(" \xB7 "), attr: { "aria-label": items.join("\n") } });
     if (canAdd) {
       const addButton = grid.createEl("button", {
         text: "+",
         cls: "eh-calendar-add-session",
-        attr: { type: "button", "aria-label": `Add session for ${date}`, title: `Add session for ${date}` }
+        attr: { type: "button", "aria-label": `Add session for ${date}` }
       });
       addButton.style.setProperty("--examined-human-grid-column", String(index2 + 2));
       addButton.addEventListener("click", (clickEvent) => {

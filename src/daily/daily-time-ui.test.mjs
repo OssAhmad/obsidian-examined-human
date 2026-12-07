@@ -85,7 +85,11 @@ test('Calendar and Daily Assessment share the full-width overlap layout on deskt
           [['0%', '100%'], ['0%', '50%']],
           [['50%', '50%'], ['0%', '100%']],
         ]);
-        assert.match(cards[0].title, /09:00–11:00 · 02:00/);
+        assert.equal(cards[0].title, undefined, 'segmented cards omit HTML title so only Obsidian blue hover pop-up appears');
+        assert.match(cards[0].attributes['aria-label'], /09:00–11:00 · 02:00/);
+        const workPieces = cards[0].children;
+        assert.ok(workPieces[0].all().some(el => el.className.includes('eh-piece-rim--bottom')), 'top span renders bottom overhang puzzle rim across non-joined column');
+        assert.ok(workPieces[1].all().some(el => el.className.includes('eh-piece-join-bridge')), 'joined bottom span bridges subpixel seam');
         cards[1].click();
       }
       assert.deepEqual(edits, [['Sessions', { ordinal: 2 }]]);
