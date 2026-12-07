@@ -6,7 +6,11 @@ export interface WindowedHeatmapRows {
 }
 
 export function mountWindowedHeatmapRows(
-  grid: HTMLElement, root: HTMLElement, rowCount: number, renderRow: (row: HTMLElement, index: number) => void,
+  grid: HTMLElement,
+  root: HTMLElement,
+  rowCount: number,
+  renderRow: (row: HTMLElement, index: number) => void,
+  onUnmount?: (row: HTMLElement, index: number) => void,
 ): WindowedHeatmapRows {
   const rows = Array.from({ length: rowCount }, () => grid.createDiv({ cls: 'eh-life-row' }));
   const indices = new Map<Element, number>(rows.map((row, index) => [row, index]));
@@ -20,9 +24,13 @@ export function mountWindowedHeatmapRows(
   };
   const unmount = (index: number, focusMoved = false) => {
     const row = rows[index];
+    const active = row.ownerDocument?.activeElement ?? null;
     // Keep a keyboard user's focused cell alive while it is offscreen.
-    if (!focusMoved && row.contains(row.ownerDocument.activeElement)) return;
-    if (mounted.delete(index)) row.empty();
+    if (!focusMoved && active && row.contains(active)) return;
+    if (mounted.delete(index)) {
+      onUnmount?.(row, index);
+      row.empty();
+    }
   };
   const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
     if (disposed) return;
@@ -37,7 +45,7 @@ export function mountWindowedHeatmapRows(
     observer.observe(row);
     row.addEventListener('focusout', event => {
       if (disposed || visible.has(index)) return;
-      if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return;
+      if (typeof Node !== 'undefined' && event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return;
       unmount(index, true);
     });
   }
@@ -45,6 +53,12 @@ export function mountWindowedHeatmapRows(
   else for (let i = 0; i < rowCount; i++) mount(i);
   return {
     rows, mount,
-    dispose() { disposed = true; observer?.disconnect(); mounted.clear(); visible.clear(); },
+    dispose() {
+      disposed = true;
+      observer?.disconnect();
+      for (const index of mounted) onUnmount?.(rows[index], index);
+      mounted.clear();
+      visible.clear();
+    },
   };
 }

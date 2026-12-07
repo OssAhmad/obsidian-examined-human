@@ -4,7 +4,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {yearRange,lifeRange,heatmapGrid,containsDate,intersectsRange} from './calendar.ts';
 import {startOfWeek,weekday} from '../commitments/schedule.ts';
-const {renderSharedHeatmap}=await import('./render.ts');
+const {renderSharedHeatmap,retainedHeatmapCellCount,disposeHeatmaps}=await import('./render.ts');
 const {TestElement}=await import('../../test-support/obsidian-dom.mjs');
 
 test('calendar years contain every day, including leap days, and place the configured weekday at the top',()=>{
@@ -146,6 +146,59 @@ test('EH-0186 & EH-0179: year grid keeps one Tab stop, navigates leap-year paddi
     assert.match(css, /\.eh-heatmap-day-labels\s*\{[^}]*position:\s*sticky;[^}]*left:\s*0;[^}]*grid-template-rows:\s*repeat\(7,\s*var\(--eh-year-cell\)\)/s);
     assert.match(css, /\.eh-shared-heatmap\.is-year\s*\{[^}]*grid-template-rows:\s*repeat\(7,\s*var\(--eh-year-cell\)\)/s);
   } finally {
+    if (priorWindow) globalThis.window = priorWindow; else delete globalThis.window;
+  }
+});
+
+test('EH-0158: scrolling across all 100 weekly heatmap rows releases offscreen cell references while keeping focused rows alive', async () => {
+  const priorObserver = globalThis.IntersectionObserver;
+  const priorWindow = globalThis.window;
+  globalThis.window = { requestAnimationFrame: () => 0 };
+  let observer;
+  globalThis.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; this.observed = []; observer = this; }
+    observe(row) { this.observed.push(row); }
+    disconnect() {}
+    show(indices) {
+      this.cb(this.observed.map((target, idx) => ({ target, isIntersecting: indices.includes(idx) })));
+    }
+  };
+  try {
+    const doc = { activeElement: null };
+    const store = { 'eh-heatmap-mode:life': 'week' };
+    const app = { loadLocalStorage: (k) => store[k], saveLocalStorage: (k, v) => { store[k] = v; } };
+    const host = new TestElement();
+    renderSharedHeatmap(host, {
+      app, key: 'life', today: '2026-11-29', from: '2026-11-01', through: '2026-11-29', firstDay: 1,
+      load: async (range) => {
+        const g = heatmapGrid(range, 1);
+        return { years: [2026], values: g.cells.map(() => ({ observed: false, minutes: 0 })) };
+      },
+    });
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+
+    for (const row of observer.observed) row.ownerDocument = doc;
+    // Scroll window by window across all 100 rows (5,200 total cells).
+    for (let start = 0; start < 100; start += 5) {
+      observer.show([start, start + 1, start + 2, start + 3, start + 4]);
+      assert.equal(retainedHeatmapCellCount(host), 260, `window at row ${start} must retain only 5 rows (260 cells)`);
+      const visibleCells = host.all().filter(el => el.className.includes('eh-shared-heatmap-cell'));
+      assert.equal(visibleCells.filter(el => el.attributes.tabindex === '0').length, 1);
+    }
+
+    // Keep focused offscreen row alive until focus moves away.
+    const row95 = observer.observed[95];
+    doc.activeElement = row95.children[0];
+    observer.show([0, 1, 2, 3, 4]);
+    assert.equal(retainedHeatmapCellCount(host), 312, 'focused offscreen row 95 remains retained alongside 5 visible rows');
+    doc.activeElement = null;
+    row95.trigger('focusout', { relatedTarget: null });
+    assert.equal(retainedHeatmapCellCount(host), 260, 'focusout releases offscreen row cells immediately');
+
+    disposeHeatmaps(host);
+    assert.equal(retainedHeatmapCellCount(host), 0, 'dispose releases all retained cell references');
+  } finally {
+    if (priorObserver) globalThis.IntersectionObserver = priorObserver; else delete globalThis.IntersectionObserver;
     if (priorWindow) globalThis.window = priorWindow; else delete globalThis.window;
   }
 });

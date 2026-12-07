@@ -8,6 +8,14 @@ import type { HeatmapData } from '../read-models/heatmap.ts';
 import { mountWindowedHeatmapRows, type WindowedHeatmapRows } from './windowed-rows.ts';
 
 const activeHeatmaps = new WeakMap<Element, () => void>();
+const retainedCounts = new WeakMap<Element, () => number>();
+export function retainedHeatmapCellCount(root: ParentNode): number {
+  let total = 0;
+  for (const element of Array.from(root.querySelectorAll('.eh-shared-heatmap'))) {
+    total += retainedCounts.get(element)?.() ?? 0;
+  }
+  return total;
+}
 export function disposeHeatmaps(root:ParentNode):void {
   for(const element of Array.from(root.querySelectorAll('.eh-shared-heatmap-scroll'))) activeHeatmaps.get(element)?.();
 }
@@ -112,6 +120,7 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
       const todayIndex=days.cells.findIndex(cell=>containsDate(cell,options.today));
       let activeTabIndex=todayIndex>=0?todayIndex:0;
       const buttonsByIndex=new Map<number,HTMLButtonElement>();
+      retainedCounts.set(grid,()=>buttonsByIndex.size);
       const setCellTabIndex=(button:HTMLButtonElement,tabIndex:number)=>{
         button.tabIndex=tabIndex;
         button.setAttribute('tabindex',String(tabIndex));
@@ -168,6 +177,20 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
       else {
         windowed=mountWindowedHeatmapRows(grid,scroller,days.rows,(row,rowIndex)=>{
           for(let col=0;col<52;col++)drawCell(row,rowIndex*52+col);
+          if(!buttonsByIndex.has(activeTabIndex)&&buttonsByIndex.size>0){
+            const activeButton=buttonsByIndex.get(activeTabIndex);
+            if(!activeButton){
+              const firstEntry=buttonsByIndex.entries().next().value;
+              if(firstEntry){activeTabIndex=firstEntry[0];setCellTabIndex(firstEntry[1],0);}
+            }
+          }
+        },(_row,rowIndex)=>{
+          const base=rowIndex*52;
+          for(let col=0;col<52;col++)buttonsByIndex.delete(base+col);
+          if(!buttonsByIndex.has(activeTabIndex)&&buttonsByIndex.size>0){
+            const firstEntry=buttonsByIndex.entries().next().value;
+            if(firstEntry){activeTabIndex=firstEntry[0];setCellTabIndex(firstEntry[1],0);}
+          }
         });
       }
       grid.addEventListener('keydown',event=>{

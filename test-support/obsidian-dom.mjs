@@ -36,6 +36,7 @@ export class TestElement {
   empty() { for (const element of this.children.flatMap((child) => child.all())) element.isConnected = false; this.children = []; this.scrollTop = 0; this.scrollLeft = 0; }
   remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this); }
   querySelectorAll() { return this.children.flatMap((child) => child.all()); }
+  contains(target) { return this.all().includes(target); }
   addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); }
   trigger(name, event = {}) { for (const listener of this.listeners[name] ?? []) listener(event); }
   all() { return [this, ...this.children.flatMap((child) => child.all())]; }
