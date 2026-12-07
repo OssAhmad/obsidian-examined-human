@@ -1,12 +1,16 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
-import { TFile, moment, Modal } from '../../test-support/obsidian-stub.mjs';
+import { TFile, moment, Modal, Platform } from '../../test-support/obsidian-stub.mjs';
 const { DailyAssessmentView, DAILY_LOG_VIEW_TYPE } = await import('../daily/DailyAssessmentView.ts');
 const { TimelineView } = await import('./TimelineView.ts');
 const { bindRefreshButton } = await import('../refresh/refresh-button.ts');
 const { DailyLogModal } = await import('../daily/DailyLogModal.ts');
+const { projectCommitments } = await import('../commitments/projection.ts');
+const { parseCondition } = await import('../commitments/conditions.ts');
+const { addIsoDays } = await import('../domain/date.ts');
 const { default: ExaminedHumanPlugin } = await import('../main.ts');
 
 globalThis.window = { requestAnimationFrame: callback => callback() };
@@ -305,4 +309,103 @@ test('EH-0158: DailyLogModal renders stable header and Close button immediately 
   assert.match(modal.contentEl.text(), /Notes for 2001-10-25/);
   assert.doesNotMatch(modal.contentEl.text(), /Notes for 2001-10-24/);
   modal.close();
+});
+
+test('EH-0035, EH-0182 & EH-0175: Calendar keeps Today/Refresh reachable across zooms, clears mobile controls, restores focus, and groups 91-day warnings', async () => {
+  const { app, services } = fixture();
+  const today = moment().format('YYYY-MM-DD');
+  const through = addIsoDays(today, 90);
+  const outcomes = Array.from({ length: 91 }, (_, offset) => {
+    const date = addIsoDays(today, offset);
+    return { start: date, end: date, state: 'open' };
+  });
+  const wakeCondition = parseCondition('sessions.duration >= 15m @ 05:00-06:00');
+  const projection = projectCommitments(
+    [{
+      id: 9,
+      name: 'Wake up before 6 a.m.',
+      engagementId: 1,
+      recursive: false,
+      schedule: { kind: 'daily' },
+      start: today,
+      end: through,
+      condition: wakeCondition,
+      conditionText: 'sessions.duration >= 15m @ 05:00-06:00',
+      scopeIds: [1],
+      outcomes,
+    }],
+    [{ id: 1, name: 'Morning', type: 'chore', color: '#4c8bf5' }],
+    [],
+    { from: today, through, today, now: 7 * 60, earliest: 7 * 60, latest: 22 * 60 },
+  );
+  assert.equal(projection.warningGroups.length, 1);
+  assert.equal(projection.warningGroups[0].count, 91);
+
+  services.syncTodayPlanningFromDailyForm = async () => {};
+  services.database.sessionsBetween = async () => ({
+    events: [{
+      id: '1',
+      date: today,
+      startMinutes: 9 * 60,
+      endMinutes: 10 * 60,
+      engagementId: 1,
+      engagementName: 'Focus',
+      engagementType: 'work',
+      sessionType: null,
+      notes: null,
+      sourceKind: 'canonical',
+      colorHex: '#4c8bf5',
+    }],
+    issues: [],
+    dayStates: {},
+    projection,
+  });
+
+  services.settings = { ...services.settings, mobileDayColumnWidth: 140 };
+  const prevMobile = Platform.isMobile;
+  Platform.isMobile = true;
+  try {
+    const view = new TimelineView({ app, containerEl: new TestElement() }, services);
+    view.app = app;
+    view.contentEl = new TestElement();
+    view.containerEl = new TestElement();
+    view.registerDomEvent = () => {};
+    await view.onOpen();
+
+    // Pinned day headers, visible timeline grid, grouped Errors count = 1, zero inline warnings.
+    assert.ok(view.contentEl.all().some(el => el.className.includes('examined-human-scroll')));
+    assert.ok(view.contentEl.all().some(el => el.className.includes('examined-human-day-header')));
+    assert.ok(view.contentEl.all().some(el => el.className.includes('examined-human-grid')));
+    assert.ok(!view.contentEl.text().includes('Wake up before 6 a.m.'), 'timeline must not render inline 91-day warning banners');
+
+    const findToolbarButton = (label) => view.contentEl.all().find(el => el.tag === 'button' && (el.textContent === label || el.attributes['aria-label'] === label));
+    for (const steps of [-1, -1, 1, 1, 1, 1, 1]) {
+      const btn = findToolbarButton(steps < 0 ? 'Zoom out' : 'Zoom in');
+      assert.ok(btn, 'zoom button stays mounted');
+      btn.trigger('click');
+      await new Promise(setImmediate);
+      const todayBtn = findToolbarButton('Today');
+      const refreshBtn = findToolbarButton('Refresh');
+      assert.ok(todayBtn && !todayBtn.disabled, 'Today stays reachable at every zoom level');
+      assert.ok(refreshBtn && !refreshBtn.disabled, 'Refresh stays reachable at every zoom level');
+    }
+
+    const errorsBtn = view.contentEl.all().find(el => el.className.includes('eh-calendar-errors-button'));
+    assert.ok(errorsBtn);
+    assert.equal(errorsBtn.dataset.errorCount, '1');
+    let focused = 0;
+    errorsBtn.focus = () => { focused++; };
+    errorsBtn.trigger('click');
+    const errorsModal = Modal.opened;
+    assert.ok(errorsModal);
+    assert.match(errorsModal.contentEl.text(), /Wake up before 6 a\.m\..*91 dates/);
+    errorsModal.close();
+    assert.equal(focused, 1, 'closing CalendarErrorsModal returns focus to the Errors trigger');
+
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
+    assert.match(css, /\.is-mobile \.eh-calendar-errors-button\s*\{[^}]*bottom:\s*calc\(64px\s*\+\s*env\(safe-area-inset-bottom/s);
+    assert.match(css, /@container eh-calendar \(max-width:\s*720px\)/);
+  } finally {
+    Platform.isMobile = prevMobile;
+  }
 });

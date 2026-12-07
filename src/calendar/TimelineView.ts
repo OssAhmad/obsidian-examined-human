@@ -76,6 +76,7 @@ class CalendarErrorsModal extends Modal {
     private plugin: TimelineServices,
     private state: CalendarErrorState,
     private onDismissed: () => void,
+    private restoreFocusTo?: HTMLElement | null,
   ) {
     super(app);
   }
@@ -123,6 +124,7 @@ class CalendarErrorsModal extends Modal {
 
   onClose(): void {
     this.contentEl.empty();
+    if (this.restoreFocusTo?.isConnected) this.restoreFocusTo.focus();
   }
 }
 
@@ -186,7 +188,7 @@ export class TimelineView extends ReadingView {
       },
     });
 
-    const viewWindow = this.contentEl.ownerDocument.defaultView;
+    const viewWindow = this.contentEl.ownerDocument?.defaultView;
     if (viewWindow) {
       this.registerDomEvent(viewWindow, 'resize', () => {
         if (!Platform.isMobile) return;
@@ -338,7 +340,7 @@ export class TimelineView extends ReadingView {
     button.addEventListener('click', () => {
       new CalendarErrorsModal(this.app, this.plugin, state, () => {
         void this.renderCalendar({ viewport: this.captureViewport() });
-      }).open();
+      }, button).open();
     });
   }
 

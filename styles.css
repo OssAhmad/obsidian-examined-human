@@ -4136,11 +4136,14 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 }
 .is-mobile .eh-calendar-errors-button {
   right: 10px;
-  bottom: max(10px, env(safe-area-inset-bottom));
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
   min-height: 36px;
   padding: 5px 11px;
   border-radius: 999px;
   font-size: 12px;
+}
+.is-mobile .has-calendar-errors .examined-human-update-notice {
+  bottom: calc(112px + env(safe-area-inset-bottom, 0px));
 }
 @media (max-width: 760px) {
   .eh-calendar-errors-button {
