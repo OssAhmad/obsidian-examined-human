@@ -86,11 +86,11 @@ export class EngagementDashboardView extends ReadingView {
         replacement = panel.createDiv({ cls: 'examined-human-engagement-report' });
         if (engagement) {
           this.renderHierarchy(replacement, engagement);
-          let initialHeatmapLoad: Promise<unknown> | null = null;
+          const initialHeatmapLoad: { promise?: Promise<unknown> } = {};
           const trackedDatabase = Object.create(this.plugin.database) as typeof this.plugin.database;
           trackedDatabase.engagementHeatmap = (...args) => {
             const p = this.plugin.database.engagementHeatmap(...args);
-            if (!initialHeatmapLoad) initialHeatmapLoad = p.catch(() => null);
+            initialHeatmapLoad.promise ??= p.catch(() => null);
             return p;
           };
           const trackedPlugin = { ...this.plugin, database: trackedDatabase };
@@ -110,7 +110,7 @@ export class EngagementDashboardView extends ReadingView {
               replacement.createDiv({ cls: 'eh-commitment-muted', text: 'Commitments unavailable: ' + String(error) });
             }
           });
-          await Promise.all([commitmentPromise, initialHeatmapLoad]);
+          await Promise.all([commitmentPromise, initialHeatmapLoad.promise ?? Promise.resolve()]);
         } else {
           replacement.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No engagements found.' });
         }

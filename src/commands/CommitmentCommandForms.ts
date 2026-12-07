@@ -32,17 +32,7 @@ const COMPARE_OPS: ReadonlyArray<{ op: Compare; label: string }> = [
 const PRESET_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const PRESET_EMOJIS = ['🎯', '🥗', '💪', '📚', '🧘', '💊', '💰', '⏱️'];
 
-type ClauseType =
-  | 'manual'
-  | 'sessions.duration'
-  | 'sessions.count'
-  | 'sessions.distinct_days'
-  | 'transactions.outflow'
-  | 'transactions.inflow'
-  | 'transactions.net'
-  | 'medication'
-  | 'milestone'
-  | keyof typeof CONDITION_FACT_META;
+type ClauseType = string;
 
 export interface ConditionClauseDraft {
   type: ClauseType;
@@ -204,7 +194,7 @@ export function predicateToClauseDraft(predicate: Predicate): ConditionClauseDra
       };
     case 'fact':
       return {
-        type: (predicate.field in CONDITION_FACT_META ? predicate.field : 'nutrition.calories') as ClauseType,
+        type: predicate.field in CONDITION_FACT_META ? predicate.field : 'nutrition.calories',
         compare: predicate.compare,
         target: String(predicate.target),
         durationUnit: 'm',
@@ -880,7 +870,7 @@ export class CommitmentCommandModal extends Modal {
         }
         typeSelect.value = clause.type;
         typeSelect.addEventListener('change', () => {
-          clause.type = typeSelect.value as ClauseType;
+          clause.type = typeSelect.value;
           if (clause.type === 'medication' && !clause.itemName) {
             clause.itemName = this.catalog.health.entries.medication[0]?.name ?? '';
           }

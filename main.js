@@ -10570,6 +10570,118 @@ var NUMBER = "(\\d+(?:\\.\\d+)?)";
 var OP = "(>=|<=|!=|=|>|<)";
 var TIME = "(?:\\s*@\\s*(\\d{1,2}:?\\d{2}-\\d{1,2}:?\\d{2}))?";
 var FACT_FIELDS = /* @__PURE__ */ new Set(["daily.sleep_hours", "daily.mood", "daily.energy", "daily.stress", "daily.weight_kg", "nutrition.calories", "nutrition.protein", "nutrition.carbs", "nutrition.fat", "nutrition.salt", "nutrition.fiber", "nutrition.cholesterol"]);
+var CONDITION_FACT_META = {
+  "daily.sleep_hours": { label: "Sleep duration", unit: "h" },
+  "daily.mood": { label: "Mood (-2 to 2)" },
+  "daily.energy": { label: "Energy (-2 to 2)" },
+  "daily.stress": { label: "Stress (-2 to 2)" },
+  "daily.weight_kg": { label: "Body weight", unit: "kg" },
+  "nutrition.calories": { label: "Calories", unit: "kcal" },
+  "nutrition.protein": { label: "Protein", unit: "g" },
+  "nutrition.carbs": { label: "Carbs", unit: "g" },
+  "nutrition.fat": { label: "Fat", unit: "g" },
+  "nutrition.salt": { label: "Salt", unit: "g" },
+  "nutrition.fiber": { label: "Fiber", unit: "g" },
+  "nutrition.cholesterol": { label: "Cholesterol", unit: "mg" }
+};
+function formatWindowMinutes(minutes, isEnd = false) {
+  const clamped = isEnd && minutes >= 1440 ? 1440 : Math.max(0, Math.min(1439, Math.round(minutes)));
+  const hours = Math.floor(clamped / 60);
+  const mins = clamped % 60;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+function windowSyntax(window3) {
+  if (!window3) return "";
+  return ` @ ${formatWindowMinutes(window3.start)}-${formatWindowMinutes(window3.end, true)}`;
+}
+function windowPlain(window3) {
+  if (!window3) return "";
+  return ` (between ${formatWindowMinutes(window3.start)}\u2013${formatWindowMinutes(window3.end, true)})`;
+}
+function formatDurationSyntax(minutes) {
+  if (minutes > 0 && minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+function formatDurationPlain(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hours > 0 && mins === 0) return `${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${minutes}m`;
+}
+function formatConditionSyntax(condition) {
+  if ("left" in condition) {
+    const joiner = condition.kind === "and" ? " AND " : " OR ";
+    const child = (node) => {
+      if ("left" in node && condition.kind === "and" && node.kind === "or") {
+        return `(${formatConditionSyntax(node)})`;
+      }
+      return formatConditionSyntax(node);
+    };
+    return `${child(condition.left)}${joiner}${child(condition.right)}`;
+  }
+  switch (condition.kind) {
+    case "manual":
+      return `manual${windowSyntax(condition.window)}`;
+    case "duration":
+      return `sessions.duration ${condition.compare} ${formatDurationSyntax(condition.target)}${windowSyntax(condition.window)}`;
+    case "count":
+      return `sessions.count ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+    case "distinct_days":
+      return `sessions.distinct_days ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+    case "money":
+      return `transactions.${condition.direction}.${condition.currency} ${condition.compare} ${condition.target}`;
+    case "fact":
+      return `${condition.field} ${condition.compare} ${condition.target}`;
+    case "medication":
+      return `medication.count(${JSON.stringify(condition.name)}) ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+    case "milestone":
+      if (!condition.window && condition.compare === ">=" && condition.target === 1) {
+        return `milestones.exists(${JSON.stringify(condition.name)})`;
+      }
+      return `milestones.count(${JSON.stringify(condition.name)}) ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+  }
+}
+function describeConditionPlain(condition) {
+  var _a;
+  if ("left" in condition) {
+    const joiner = condition.kind === "and" ? " AND " : " OR ";
+    const child = (node) => {
+      if ("left" in node && condition.kind === "and" && node.kind === "or") {
+        return `(${describeConditionPlain(node)})`;
+      }
+      return describeConditionPlain(node);
+    };
+    return `${child(condition.left)}${joiner}${child(condition.right)}`;
+  }
+  switch (condition.kind) {
+    case "manual":
+      return `Manual confirmation${windowPlain(condition.window)}`;
+    case "duration":
+      return `Session duration ${condition.compare} ${formatDurationPlain(condition.target)}${windowPlain(condition.window)}`;
+    case "count":
+      return `Session count ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+    case "distinct_days":
+      return `Active days ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+    case "money": {
+      const dir = condition.direction === "outflow" ? "Spending" : condition.direction === "inflow" ? "Income" : "Net cash flow";
+      return `${dir} (${condition.currency}) ${condition.compare} ${condition.target}`;
+    }
+    case "fact": {
+      const meta3 = CONDITION_FACT_META[condition.field];
+      const name = (_a = meta3 == null ? void 0 : meta3.label) != null ? _a : condition.field;
+      const unit = (meta3 == null ? void 0 : meta3.unit) ? ` ${meta3.unit}` : "";
+      return `${name} ${condition.compare} ${condition.target}${unit}`;
+    }
+    case "medication":
+      return `Medication "${condition.name}" count ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+    case "milestone":
+      if (!condition.window && condition.compare === ">=" && condition.target === 1) {
+        return `Milestone achieved: "${condition.name}"`;
+      }
+      return `Milestone "${condition.name}" count ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+  }
+}
 function parsePredicate(raw) {
   var _a;
   let m = new RegExp("^manual" + TIME + "$", "i").exec(raw);
@@ -14861,12 +14973,15 @@ function queryEngagementDashboard(db, requestedEngagementId, startDate, endDate,
            END), 0) AS total_minutes,
            MIN(s.date) AS first_session_date,
            MAX(s.date) AS last_session_date,
-           (SELECT COUNT(*)
-              FROM engagement_milestones AS milestone
-             WHERE milestone.engagement_id = e.id) AS milestone_count
+           COALESCE(em.milestone_count, 0) AS milestone_count
     FROM engagements AS e
     JOIN engagement_types AS et ON et.id = e.type_id
     LEFT JOIN engagement_statuses AS es ON es.id = e.status_id
+    LEFT JOIN (
+      SELECT engagement_id, COUNT(*) AS milestone_count
+      FROM engagement_milestones
+      GROUP BY engagement_id
+    ) AS em ON em.engagement_id = e.id
     LEFT JOIN sessions AS s
       ON s.engagement_id = e.id
      AND (? IS NULL OR s.date >= ?)
@@ -17896,10 +18011,10 @@ function renderSharedHeatmap(host, options2) {
       };
       const ensureTabStop = () => {
         if (buttonsByIndex.has(activeTabIndex)) return;
-        const first2 = buttonsByIndex.entries().next().value;
-        if (first2) {
-          activeTabIndex = first2[0];
-          setCellTabIndex(first2[1], 0);
+        for (const [index2, button] of buttonsByIndex) {
+          activeTabIndex = index2;
+          setCellTabIndex(button, 0);
+          break;
         }
       };
       if (grouping === "day") {
@@ -22377,6 +22492,16 @@ var import_obsidian23 = require("obsidian");
 var import_obsidian21 = require("obsidian");
 var OPTIONS = ["week_start", "planned_start", "planned_end", "color", "emoji", "notes", "streak_enabled"];
 var UPDATE_FIELDS = ["name", "start_date", "end_date", "scope", "schedule", "condition", ...OPTIONS];
+var COMPARE_OPS = [
+  { op: ">=", label: "at least (>=)" },
+  { op: "<=", label: "at most (<=)" },
+  { op: ">", label: "greater than (>)" },
+  { op: "<", label: "less than (<)" },
+  { op: "=", label: "equals (=)" },
+  { op: "!=", label: "not equal (!=)" }
+];
+var PRESET_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
+var PRESET_EMOJIS = ["\u{1F3AF}", "\u{1F957}", "\u{1F4AA}", "\u{1F4DA}", "\u{1F9D8}", "\u{1F48A}", "\u{1F4B0}", "\u23F1\uFE0F"];
 function required(value, label) {
   const text2 = value == null ? void 0 : value.trim();
   if (!text2) throw new Error(label + " is required.");
@@ -22421,124 +22546,1105 @@ function buildCommitmentCommand(operation, values, id2) {
   const predecessors = "[" + [.../* @__PURE__ */ new Set([selector, ...additionalIds])].join(", ") + "]";
   return ["COMMITMENT_SUPERSEDE", predecessors, "inherit=" + (values.inherit === "true" ? "true" : "false"), ...creation].join(" | ");
 }
-function scheduleText(definition2) {
-  const schedule = definition2.schedule;
+function scheduleCommandText(schedule) {
   return schedule.kind === "weekdays" ? "every " + schedule.days.map((day) => WEEKDAYS[day]).join(", ") : schedule.kind === "anniversary" ? "yearly on " + schedule.monthDay : schedule.kind;
 }
-function scopeText(definition2, catalog) {
-  return "[" + definition2.scopes.map((scope) => {
+function scheduleReadableText(definition2) {
+  var _a;
+  const s = definition2.schedule;
+  switch (s.kind) {
+    case "daily":
+      return "Daily";
+    case "weekly":
+      return `Weekly (week starts ${(_a = WEEKDAYS[definition2.weekStart]) != null ? _a : "Mon"})`;
+    case "monthly":
+      return "Monthly";
+    case "seasonal":
+      return "Seasonal (quarterly)";
+    case "yearly":
+      return "Yearly";
+    case "once":
+      return "One-off window";
+    case "weekdays":
+      return "Every " + s.days.map((d) => WEEKDAYS[d]).join(", ");
+    case "anniversary":
+      return `Yearly on ${s.monthDay}`;
+  }
+}
+function scopeCommandText(scopes, catalog) {
+  const formatted = scopes.map((scope) => {
     var _a, _b;
     const name = JSON.stringify((_b = (_a = catalog.engagements.find((item) => item.id === scope.id)) == null ? void 0 : _a.name) != null ? _b : String(scope.id));
-    return scope.recursive ? "recursive(" + name + ")" : name;
-  }).join(", ") + "]";
+    return scope.recursive ? `recursive(${name})` : name;
+  });
+  return formatted.length === 1 ? formatted[0] : `[${formatted.join(", ")}]`;
+}
+function scopeReadableText(definition2, catalog) {
+  return definition2.scopes.map((scope) => {
+    var _a, _b;
+    const name = (_b = (_a = catalog.engagements.find((item) => item.id === scope.id)) == null ? void 0 : _a.name) != null ? _b : `#${scope.id}`;
+    return scope.recursive ? `${name} (+ sub-engagements)` : name;
+  }).join(", ");
+}
+function formatCommitmentStatusBadge(definition2, today) {
+  if (definition2.discontinued) return `Discontinued ${definition2.discontinued}`;
+  if (definition2.successor) return `Superseded by #${definition2.successor}`;
+  if (definition2.start > today) return `Scheduled (${definition2.start})`;
+  if (definition2.end && definition2.end < today) return `Ended (${definition2.end})`;
+  return "Active";
+}
+function windowTimes(window3) {
+  if (!window3) return { windowStart: "", windowEnd: "" };
+  return {
+    windowStart: formatTimeOfDay(window3.start),
+    windowEnd: window3.end >= 1440 ? "24:00" : formatTimeOfDay(window3.end)
+  };
+}
+function predicateToClauseDraft(predicate) {
+  switch (predicate.kind) {
+    case "manual": {
+      const { windowStart, windowEnd } = windowTimes(predicate.window);
+      return { type: "manual", compare: ">=", target: "1", durationUnit: "m", currency: "USD", itemName: "", windowStart, windowEnd };
+    }
+    case "duration": {
+      const { windowStart, windowEnd } = windowTimes(predicate.window);
+      const isHours = predicate.target > 0 && predicate.target % 60 === 0;
+      return {
+        type: "sessions.duration",
+        compare: predicate.compare,
+        target: String(isHours ? predicate.target / 60 : predicate.target),
+        durationUnit: isHours ? "h" : "m",
+        currency: "USD",
+        itemName: "",
+        windowStart,
+        windowEnd
+      };
+    }
+    case "count":
+    case "distinct_days": {
+      const { windowStart, windowEnd } = windowTimes(predicate.window);
+      return {
+        type: predicate.kind === "count" ? "sessions.count" : "sessions.distinct_days",
+        compare: predicate.compare,
+        target: String(predicate.target),
+        durationUnit: "m",
+        currency: "USD",
+        itemName: "",
+        windowStart,
+        windowEnd
+      };
+    }
+    case "money":
+      return {
+        type: `transactions.${predicate.direction}`,
+        compare: predicate.compare,
+        target: String(predicate.target),
+        durationUnit: "m",
+        currency: predicate.currency,
+        itemName: "",
+        windowStart: "",
+        windowEnd: ""
+      };
+    case "fact":
+      return {
+        type: predicate.field in CONDITION_FACT_META ? predicate.field : "nutrition.calories",
+        compare: predicate.compare,
+        target: String(predicate.target),
+        durationUnit: "m",
+        currency: "USD",
+        itemName: "",
+        windowStart: "",
+        windowEnd: ""
+      };
+    case "medication":
+    case "milestone": {
+      const { windowStart, windowEnd } = windowTimes(predicate.window);
+      return {
+        type: predicate.kind,
+        compare: predicate.compare,
+        target: String(predicate.target),
+        durationUnit: "m",
+        currency: "USD",
+        itemName: predicate.name,
+        windowStart,
+        windowEnd
+      };
+    }
+  }
+}
+function extractConditionClauses(condition) {
+  if (!("left" in condition)) return { operator: "and", clauses: [predicateToClauseDraft(condition)] };
+  const targetOp = condition.kind;
+  const flat = [];
+  const walk = (node) => {
+    if (!("left" in node)) {
+      flat.push(predicateToClauseDraft(node));
+      return true;
+    }
+    if (node.kind !== targetOp) return false;
+    return walk(node.left) && walk(node.right);
+  };
+  return walk(condition) ? { operator: targetOp, clauses: flat } : null;
+}
+function serializeClauseDraft(clause) {
+  const windowSuffix = clause.windowStart && clause.windowEnd ? ` @ ${clause.windowStart}-${clause.windowEnd}` : "";
+  if (clause.type === "manual") return `manual${windowSuffix}`;
+  const target2 = clause.target.trim() || "0";
+  if (clause.type === "sessions.duration") return `sessions.duration ${clause.compare} ${target2}${clause.durationUnit}${windowSuffix}`;
+  if (clause.type === "sessions.count" || clause.type === "sessions.distinct_days") {
+    return `${clause.type} ${clause.compare} ${target2}${windowSuffix}`;
+  }
+  if (clause.type.startsWith("transactions.")) {
+    const currency = (clause.currency.trim() || "USD").toUpperCase();
+    return `${clause.type}.${currency} ${clause.compare} ${target2}`;
+  }
+  if (clause.type === "medication") {
+    const name = clause.itemName.trim() || "Medication";
+    return `medication.count(${JSON.stringify(name)}) ${clause.compare} ${target2}${windowSuffix}`;
+  }
+  if (clause.type === "milestone") {
+    const name = clause.itemName.trim() || "Milestone";
+    if (!windowSuffix && clause.compare === ">=" && target2 === "1") {
+      return `milestones.exists(${JSON.stringify(name)})`;
+    }
+    return `milestones.count(${JSON.stringify(name)}) ${clause.compare} ${target2}${windowSuffix}`;
+  }
+  return `${clause.type} ${clause.compare} ${target2}`;
 }
 function renderCommitmentCommands(container2, plugin, catalog, onStaged) {
   if (!catalog.commitmentDefinitions) {
     container2.createEl("p", { text: "Update to schema v1 in Settings to enable commitment commands." });
     return;
   }
+  const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
   const panel2 = container2.createDiv({ cls: "examined-human-command-main" });
-  panel2.createEl("p", { text: "Create, edit, discontinue or supersede canonical commitments. Confirmed commands save to the database and preserve existing outcomes." });
-  panel2.createEl("button", { cls: "mod-cta", text: "Create commitment" }).addEventListener("click", () => new CommitmentCommandModal(plugin.app, plugin, catalog, "create", onStaged).open());
-  const search = panel2.createEl("input", { type: "search", attr: { placeholder: "Search commitments\u2026", "aria-label": "Search commitments" } });
-  const list = panel2.createDiv({ cls: "examined-human-command-main" });
+  const intro = panel2.createDiv({ cls: "eh-command-guide" });
+  intro.createEl("p", { text: "Create, adjust, discontinue, or replace canonical commitments. Changes are previewed before saving to the database and preserve historical records." });
+  const legend = intro.createDiv({ cls: "eh-command-action-legend" });
+  for (const [label, desc] of [
+    ["Set update", "Rename, pick color or emoji, edit notes/streaks (and rules before start date)."],
+    ["Discontinuation", "Stop future periods from a chosen date forward while preserving history."],
+    ["Set succession", "Replace an active commitment rule, schedule, or scope with a linked successor."]
+  ]) {
+    const row = legend.createDiv({ cls: "eh-command-legend-item" });
+    row.createEl("strong", { text: label + ": " });
+    row.createSpan({ text: desc });
+  }
+  const controls = panel2.createDiv({ cls: "eh-command-toolbar-row" });
+  controls.createEl("button", { cls: "mod-cta", text: "Create commitment", attr: { type: "button" } }).addEventListener("click", () => new CommitmentCommandModal(plugin.app, plugin, catalog, "create", onStaged).open());
+  const search = controls.createEl("input", {
+    type: "search",
+    attr: { placeholder: "Search commitments by name, rule, or engagement\u2026", "aria-label": "Search commitments" }
+  });
+  const list = panel2.createDiv({ cls: "eh-command-commitment-list" });
   const render = () => {
     var _a, _b;
     list.empty();
+    const needle = search.value.trim().toLowerCase();
     for (const definition2 of (_a = catalog.commitmentDefinitions) != null ? _a : []) {
-      const scope = scopeText(definition2, catalog);
-      if (!(definition2.name + " " + scope).toLowerCase().includes(search.value.toLowerCase())) continue;
-      const card = list.createEl("details", { cls: "examined-human-daily-panel" });
-      card.createEl("summary", { text: definition2.name + " \xB7 #" + definition2.id + (definition2.discontinued ? " \xB7 Discontinued" : "") });
-      card.createEl("p", { text: definition2.start + ".." + ((_b = definition2.end) != null ? _b : "") + " \xB7 " + scheduleText(definition2) + " \xB7 " + scope });
-      card.createEl("p", { text: "Rule: " + JSON.stringify(definition2.condition) });
-      for (const [operation, label] of [["update", "Review update"], ["discontinue", "Review discontinuation"], ["supersede", "Review succession"]]) {
-        if (definition2.discontinued && operation !== "update") continue;
-        card.createEl("button", { text: label }).addEventListener("click", () => new CommitmentCommandModal(plugin.app, plugin, catalog, operation, onStaged, definition2).open());
+      const scopeLabel = scopeReadableText(definition2, catalog);
+      const conditionPlain = definition2.condition ? describeConditionPlain(definition2.condition) : "No condition";
+      const conditionSyntax = definition2.condition ? formatConditionSyntax(definition2.condition) : "";
+      const haystack = `${definition2.name} ${scopeLabel} ${conditionPlain} ${conditionSyntax}`.toLowerCase();
+      if (needle && !haystack.includes(needle)) continue;
+      const card = list.createEl("details", { cls: "examined-human-daily-panel eh-command-commitment-card" });
+      const summary = card.createEl("summary", { cls: "eh-command-commitment-summary" });
+      if (definition2.color) {
+        const dot = summary.createSpan({ cls: "eh-command-color-dot", attr: { "aria-hidden": "true" } });
+        dot.style.background = definition2.color;
       }
+      summary.createSpan({ text: [definition2.emoji, definition2.name, `#${definition2.id}`].filter(Boolean).join(" \xB7 ") });
+      summary.createSpan({ cls: "eh-command-status-pill", text: formatCommitmentStatusBadge(definition2, today) });
+      const meta3 = card.createDiv({ cls: "eh-command-commitment-meta" });
+      meta3.createDiv({ text: `Dates: ${definition2.start} \u2192 ${(_b = definition2.end) != null ? _b : "Ongoing"}${definition2.plannedStart && definition2.plannedEnd ? ` \xB7 Planned slot ${definition2.plannedStart}\u2013${definition2.plannedEnd}` : ""}` });
+      meta3.createDiv({ text: `Schedule: ${scheduleReadableText(definition2)}` });
+      meta3.createDiv({ text: `Applies to: ${scopeLabel}` });
+      const ruleBox = card.createDiv({ cls: "eh-command-rule-box" });
+      ruleBox.createEl("strong", { text: "Rule: " });
+      ruleBox.createSpan({ text: conditionPlain });
+      if (conditionSyntax) ruleBox.createDiv({ cls: "eh-command-dsl-preview", text: conditionSyntax });
+      if (definition2.notes) card.createDiv({ cls: "eh-commitment-muted", text: `Notes: ${definition2.notes}` });
+      const actions = card.createDiv({ cls: "eh-command-card-actions" });
+      for (const [operation, label, hint] of [
+        ["update", "Set update", "Edit name, emoji, color, notes, or streak display (and rules before start date)"],
+        ["discontinue", "Discontinuation", "End this commitment cleanly on a chosen date"],
+        ["supersede", "Set succession", "Replace an active rule, schedule, or scope with a linked successor"]
+      ]) {
+        if (definition2.discontinued && operation !== "update") continue;
+        actions.createEl("button", {
+          text: label,
+          attr: { type: "button", "aria-label": `${label}: ${hint}` }
+        }).addEventListener("click", () => new CommitmentCommandModal(plugin.app, plugin, catalog, operation, onStaged, definition2).open());
+      }
+    }
+    if (!list.children.length) {
+      list.createDiv({ cls: "eh-commitment-muted", text: "No matching commitments." });
     }
   };
   search.addEventListener("input", render);
   render();
 }
-var CommitmentCommandModal = class extends import_obsidian21.Modal {
+var OPERATION_META = {
+  create: {
+    title: "Create commitment",
+    subtitle: "Define what counts toward success, how often it repeats, and which engagement(s) it applies to.",
+    cta: "Preview create commitment"
+  },
+  update: {
+    title: "Set update",
+    subtitle: "Adjust appearance details anytime. Rules, dates, schedule, and scope are locked once a commitment starts.",
+    cta: "Preview set update"
+  },
+  discontinue: {
+    title: "Discontinuation",
+    subtitle: "Stop this commitment from opening future periods starting on the selected date. Past history is preserved.",
+    cta: "Preview discontinuation"
+  },
+  supersede: {
+    title: "Set succession",
+    subtitle: "Close out the current commitment and replace it with an updated rule, schedule, or engagement scope.",
+    cta: "Preview set succession"
+  }
+};
+var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidian21.Modal {
   constructor(app, plugin, catalog, operation, onStaged, definition2) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
     super(app);
     this.plugin = plugin;
     this.catalog = catalog;
     this.operation = operation;
     this.onStaged = onStaged;
     this.definition = definition2;
-    this.values = {};
+    this.nameValue = "";
+    this.startDate = "";
+    this.endDate = "";
+    this.ongoing = true;
+    this.scopeEntries = [];
+    this.scheduleKind = "daily";
+    this.scheduleWeekdays = /* @__PURE__ */ new Set([1, 3, 5]);
+    this.scheduleMonthDay = "01-01";
+    this.weekStart = 6;
+    this.plannedStart = "";
+    this.plannedEnd = "";
+    this.colorValue = "";
+    this.emojiValue = "";
+    this.notesValue = "";
+    this.streakValue = "";
+    this.conditionOperator = "and";
+    this.conditionClauses = [];
+    this.rawConditionText = "";
+    this.useRawCondition = false;
+    this.discontinueDate = "";
+    this.inheritStreak = true;
+    this.additionalPredecessors = /* @__PURE__ */ new Set();
+    this.initialSnapshot = {};
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    this.weekStart = (_b = (_a = plugin.settings) == null ? void 0 : _a.firstDayOfWeek) != null ? _b : 6;
+    if (definition2) {
+      this.nameValue = definition2.name;
+      this.startDate = operation === "supersede" ? today >= definition2.start ? today : definition2.start : definition2.start;
+      this.endDate = operation === "supersede" ? "" : (_c = definition2.end) != null ? _c : "";
+      this.ongoing = operation === "supersede" ? true : !definition2.end;
+      this.scopeEntries = definition2.scopes.map((scope) => {
+        var _a2, _b2;
+        return {
+          id: scope.id,
+          name: (_b2 = (_a2 = catalog.engagements.find((item) => item.id === scope.id)) == null ? void 0 : _a2.name) != null ? _b2 : String(scope.id),
+          recursive: scope.recursive
+        };
+      });
+      this.scheduleKind = definition2.schedule.kind;
+      if (definition2.schedule.kind === "weekdays") this.scheduleWeekdays = new Set(definition2.schedule.days);
+      if (definition2.schedule.kind === "anniversary") this.scheduleMonthDay = definition2.schedule.monthDay;
+      this.weekStart = definition2.weekStart;
+      this.plannedStart = (_d = definition2.plannedStart) != null ? _d : "";
+      this.plannedEnd = (_e = definition2.plannedEnd) != null ? _e : "";
+      this.colorValue = (_f = definition2.color) != null ? _f : "";
+      this.emojiValue = (_g = definition2.emoji) != null ? _g : "";
+      this.notesValue = (_h = definition2.notes) != null ? _h : "";
+      this.streakValue = definition2.streakEnabled === null ? "auto" : String(definition2.streakEnabled);
+      if (definition2.condition) {
+        this.rawConditionText = formatConditionSyntax(definition2.condition);
+        const extracted = extractConditionClauses(definition2.condition);
+        if (extracted) {
+          this.conditionOperator = extracted.operator;
+          this.conditionClauses = extracted.clauses;
+        } else {
+          this.useRawCondition = true;
+          this.conditionClauses = [predicateToClauseDraft({ kind: "manual" })];
+        }
+      }
+      this.discontinueDate = today >= definition2.start ? today : definition2.start;
+      this.initialSnapshot = {
+        name: this.nameValue,
+        start_date: definition2.start,
+        end_date: (_i = definition2.end) != null ? _i : "",
+        scope: this.scopeText(),
+        schedule: this.scheduleText(),
+        condition: this.rawConditionText,
+        week_start: WEEKDAYS[definition2.weekStart],
+        planned_start: (_j = definition2.plannedStart) != null ? _j : "",
+        planned_end: (_k = definition2.plannedEnd) != null ? _k : "",
+        color: (_l = definition2.color) != null ? _l : "",
+        emoji: (_m = definition2.emoji) != null ? _m : "",
+        notes: (_n = definition2.notes) != null ? _n : "",
+        streak_enabled: definition2.streakEnabled === null ? "auto" : String(definition2.streakEnabled)
+      };
+    } else {
+      const firstEngagement = catalog.engagements[0];
+      this.startDate = today;
+      this.ongoing = true;
+      if (firstEngagement) {
+        this.scopeEntries = [{ id: firstEngagement.id, name: firstEngagement.name, recursive: false }];
+      }
+      this.conditionClauses = [{
+        type: "sessions.duration",
+        compare: ">=",
+        target: "30",
+        durationUnit: "m",
+        currency: "USD",
+        itemName: "",
+        windowStart: "",
+        windowEnd: ""
+      }];
+      this.rawConditionText = this.conditionText();
+    }
   }
   onOpen() {
-    var _a;
     this.modalEl.addClass("examined-human-command-modal");
-    this.contentEl.createEl("h2", { text: this.operation + " commitment" });
-    if (this.definition) this.contentEl.createEl("p", { text: this.definition.name + " \xB7 #" + this.definition.id });
-    if (this.operation === "update") {
-      this.contentEl.createEl("p", { text: "Enter only fields to change. Enter null to clear an optional field. Active semantic rules cannot change: use succession instead. Import validation is authoritative." });
-      const def = this.definition;
-      const current = {
-        name: def.name,
-        start_date: def.start,
-        end_date: def.end,
-        scope: scopeText(def, this.catalog),
-        schedule: scheduleText(def),
-        condition: JSON.stringify(def.condition),
-        week_start: WEEKDAYS[def.weekStart],
-        planned_start: def.plannedStart,
-        planned_end: def.plannedEnd,
-        color: def.color,
-        emoji: def.emoji,
-        notes: def.notes,
-        streak_enabled: def.streakEnabled === null ? "auto" : String(def.streakEnabled)
-      };
-      for (const key of UPDATE_FIELDS) this.field(key, key, (_a = current[key]) != null ? _a : "(unset)");
-    } else if (this.operation === "discontinue") {
-      this.field("date", "Discontinuation date", "YYYY-MM-DD; blank uses the target Daily Form date");
+    this.modalEl.addClass("eh-commitment-command-modal");
+    const { contentEl } = this;
+    contentEl.empty();
+    const meta3 = OPERATION_META[this.operation];
+    const header = contentEl.createDiv({ cls: "eh-command-modal-header" });
+    header.createEl("h2", {
+      text: this.definition ? `${meta3.title} \xB7 ${this.definition.name} (#${this.definition.id})` : meta3.title
+    });
+    header.createEl("p", { cls: "eh-commitment-muted", text: meta3.subtitle });
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    const isStartedUpdate = this.operation === "update" && Boolean(this.definition && today >= this.definition.start);
+    if (this.operation === "discontinue") {
+      this.renderDiscontinueSection(contentEl);
     } else {
-      if (this.operation === "supersede") {
-        this.field("predecessors", "Additional predecessor IDs", "#12, #34 (optional)");
-        new import_obsidian21.Setting(this.contentEl).setName("Inherit streak").addToggle((toggle) => toggle.onChange((value) => {
-          this.values.inherit = String(value);
-        }));
+      if (this.operation === "supersede") this.renderSuccessionSection(contentEl);
+      if (isStartedUpdate && this.definition) {
+        this.renderLockedRuleSummary(contentEl, this.definition);
+        this.renderIdentityFields(contentEl, false);
+        this.renderAppearanceFields(contentEl);
+      } else {
+        this.renderIdentityFields(contentEl, true);
+        this.renderScopeBuilder(contentEl);
+        this.renderScheduleBuilder(contentEl);
+        this.renderConditionBuilder(contentEl);
+        this.renderAppearanceFields(contentEl, true);
       }
-      this.field("name", "Name", "New commitment name");
-      this.field("lifetime", "Lifetime", "YYYY-MM-DD..YYYY-MM-DD or YYYY-MM-DD..");
-      this.field("scope", "Engagement scope", "One name, [A, B], or recursive(A)");
-      const available = this.contentEl.createEl("details");
-      available.createEl("summary", { text: "Available engagements" });
-      for (const item of this.catalog.engagements) available.createDiv({ text: item.name });
-      this.field("schedule", "Schedule", "daily, weekly, once, every Mon, yearly on MM-DD\u2026");
-      this.field("condition", "Condition", "manual or sessions.duration >= 20m");
-      const optional = this.contentEl.createEl("details");
-      optional.createEl("summary", { text: "Optional attributes" });
-      for (const key of OPTIONS) this.field(key, key, key === "streak_enabled" ? "true, false or auto" : "", optional);
     }
-    const actions = this.contentEl.createDiv({ cls: "modal-button-container" });
-    actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
-    const stage = actions.createEl("button", { cls: "mod-cta", text: "Review command" });
-    stage.addEventListener("click", () => {
-      void this.stage(stage);
+    const errorEl = contentEl.createDiv({ cls: "eh-inline-status" });
+    const actions = contentEl.createDiv({ cls: "modal-button-container" });
+    actions.createEl("button", { text: "Cancel", attr: { type: "button" } }).addEventListener("click", () => this.close());
+    const stageBtn = actions.createEl("button", { cls: "mod-cta", text: meta3.cta, attr: { type: "button" } });
+    stageBtn.addEventListener("click", () => {
+      void this.stage(stageBtn, errorEl);
     });
   }
-  field(key, title, placeholder, parent4 = this.contentEl) {
-    new import_obsidian21.Setting(parent4).setName(title).addText((input) => input.setPlaceholder(placeholder).onChange((value) => {
-      this.values[key] = value;
-    }));
+  renderDiscontinueSection(parent4) {
+    const section = parent4.createDiv({ cls: "eh-command-form-section" });
+    section.createEl("h3", { text: "Discontinuation effective date" });
+    section.createDiv({
+      cls: "eh-commitment-muted",
+      text: "Any period ending on or after this date will stop generating. Leave blank to use the target note date."
+    });
+    const row = section.createDiv({ cls: "eh-command-inline-controls" });
+    const dateInput = row.createEl("input", {
+      type: "date",
+      value: this.discontinueDate,
+      attr: { "aria-label": "Discontinuation date" }
+    });
+    dateInput.addEventListener("change", () => {
+      this.discontinueDate = dateInput.value;
+    });
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    for (const [label, date] of [["Today", today], ["Tomorrow", addIsoDays(today, 1)]]) {
+      row.createEl("button", { text: label, attr: { type: "button" } }).addEventListener("click", () => {
+        this.discontinueDate = date;
+        dateInput.value = date;
+      });
+    }
+    row.createEl("button", { text: "Clear date", attr: { type: "button" } }).addEventListener("click", () => {
+      this.discontinueDate = "";
+      dateInput.value = "";
+    });
   }
-  async stage(button) {
+  renderSuccessionSection(parent4) {
+    var _a;
+    const section = parent4.createDiv({ cls: "eh-command-form-section" });
+    section.createEl("h3", { text: "Succession options" });
+    const inheritRow = section.createEl("label", { cls: "eh-entry-raw-toggle" });
+    const inheritToggle = inheritRow.createEl("input", { type: "checkbox" });
+    inheritToggle.checked = this.inheritStreak;
+    inheritRow.createSpan({ text: "Carry forward streak from predecessor commitment" });
+    inheritToggle.addEventListener("change", () => {
+      this.inheritStreak = inheritToggle.checked;
+    });
+    const others = ((_a = this.catalog.commitmentDefinitions) != null ? _a : []).filter((def) => {
+      var _a2;
+      return def.id !== ((_a2 = this.definition) == null ? void 0 : _a2.id) && !def.discontinued && !def.successor;
+    });
+    if (others.length) {
+      const extraDetails = section.createEl("details", { cls: "eh-command-subfold" });
+      extraDetails.createEl("summary", { text: "Also supersede additional active commitments (optional)" });
+      for (const other of others) {
+        const label = extraDetails.createEl("label", { cls: "eh-entry-raw-toggle" });
+        const box = label.createEl("input", { type: "checkbox" });
+        box.checked = this.additionalPredecessors.has(other.id);
+        label.createSpan({ text: `${other.name} (#${other.id})` });
+        box.addEventListener("change", () => {
+          if (box.checked) this.additionalPredecessors.add(other.id);
+          else this.additionalPredecessors.delete(other.id);
+        });
+      }
+    }
+  }
+  renderLockedRuleSummary(parent4, def) {
+    var _a;
+    const box = parent4.createDiv({ cls: "eh-command-locked-summary" });
+    const head = box.createDiv({ cls: "eh-command-locked-head" });
+    head.createEl("strong", { text: `Active rules locked (started ${def.start})` });
+    head.createEl("button", {
+      text: "Switch to Set succession",
+      cls: "mod-cta",
+      attr: { type: "button" }
+    }).addEventListener("click", () => {
+      this.close();
+      new _CommitmentCommandModal(this.app, this.plugin, this.catalog, "supersede", this.onStaged, def).open();
+    });
+    box.createDiv({
+      cls: "eh-commitment-muted",
+      text: "To keep past evaluations accurate, schedule, scope, dates, and rules cannot be edited in place once active. Use Set succession to modify them with prefilled values."
+    });
+    box.createDiv({ text: `Dates: ${def.start} \u2192 ${(_a = def.end) != null ? _a : "Ongoing"}${def.plannedStart && def.plannedEnd ? ` \xB7 Planned ${def.plannedStart}\u2013${def.plannedEnd}` : ""}` });
+    box.createDiv({ text: `Schedule: ${scheduleReadableText(def)}` });
+    box.createDiv({ text: `Applies to: ${scopeReadableText(def, this.catalog)}` });
+    if (def.condition) {
+      box.createDiv({ text: `Rule: ${describeConditionPlain(def.condition)}` });
+    }
+  }
+  renderIdentityFields(parent4, includeDates) {
+    const section = parent4.createDiv({ cls: "eh-command-form-section" });
+    section.createEl("h3", { text: includeDates ? "Name & dates" : "Name" });
+    const nameField = section.createDiv({ cls: "eh-entry-field" });
+    nameField.createEl("label", { text: "Commitment name" });
+    const nameInput = nameField.createEl("input", {
+      type: "text",
+      value: this.nameValue,
+      placeholder: "e.g. Daily focus or Calorie target",
+      attr: { "aria-label": "Commitment name" }
+    });
+    nameInput.addEventListener("input", () => {
+      this.nameValue = nameInput.value;
+    });
+    if (!includeDates) return;
+    const grid = section.createDiv({ cls: "eh-entry-fields" });
+    const startField = grid.createDiv({ cls: "eh-entry-field" });
+    startField.createEl("label", { text: "Start date" });
+    const startInput = startField.createEl("input", { type: "date", value: this.startDate, attr: { "aria-label": "Start date" } });
+    startInput.addEventListener("change", () => {
+      this.startDate = startInput.value;
+    });
+    const startQuick = startField.createDiv({ cls: "eh-command-inline-controls" });
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    for (const [label, date] of [["Today", today], ["Tomorrow", addIsoDays(today, 1)]]) {
+      startQuick.createEl("button", { text: label, attr: { type: "button" } }).addEventListener("click", () => {
+        this.startDate = date;
+        startInput.value = date;
+      });
+    }
+    const endField = grid.createDiv({ cls: "eh-entry-field" });
+    endField.createEl("label", { text: "End date" });
+    const ongoingToggle = endField.createEl("label", { cls: "eh-entry-raw-toggle" });
+    const ongoingCheck = ongoingToggle.createEl("input", { type: "checkbox" });
+    ongoingCheck.checked = this.ongoing;
+    ongoingToggle.createSpan({ text: "Ongoing (no end date)" });
+    const endInput = endField.createEl("input", { type: "date", value: this.endDate, attr: { "aria-label": "End date" } });
+    endInput.disabled = this.ongoing;
+    ongoingCheck.addEventListener("change", () => {
+      this.ongoing = ongoingCheck.checked;
+      endInput.disabled = this.ongoing;
+      if (this.ongoing) {
+        this.endDate = "";
+        endInput.value = "";
+      }
+    });
+    endInput.addEventListener("change", () => {
+      this.endDate = endInput.value;
+      if (this.endDate) {
+        this.ongoing = false;
+        ongoingCheck.checked = false;
+      }
+    });
+  }
+  renderScopeBuilder(parent4) {
+    const section = parent4.createDiv({ cls: "eh-command-form-section" });
+    section.createEl("h3", { text: "Applies to (Engagement scope)" });
+    section.createDiv({
+      cls: "eh-commitment-muted",
+      text: 'Choose one or more engagements. Enable "Include nested" to also count child engagements underneath.'
+    });
+    const chipsHost = section.createDiv({ cls: "eh-command-scope-list" });
+    const pickerRow = section.createDiv({ cls: "eh-command-inline-controls" });
+    const select = pickerRow.createEl("select", { attr: { "aria-label": "Choose engagement to add" } });
+    const drawChips = () => {
+      chipsHost.empty();
+      for (const entry of this.scopeEntries) {
+        const row = chipsHost.createDiv({ cls: "eh-command-scope-row" });
+        row.createSpan({ text: entry.name });
+        const recLabel = row.createEl("label", { cls: "eh-entry-raw-toggle" });
+        const recBox = recLabel.createEl("input", { type: "checkbox" });
+        recBox.checked = entry.recursive;
+        recLabel.createSpan({ text: "Include nested children" });
+        recBox.addEventListener("change", () => {
+          entry.recursive = recBox.checked;
+        });
+        row.createEl("button", { text: "Remove", attr: { type: "button", "aria-label": `Remove ${entry.name}` } }).addEventListener("click", () => {
+          this.scopeEntries = this.scopeEntries.filter((item) => item.id !== entry.id);
+          drawChips();
+        });
+      }
+      if (!this.scopeEntries.length) {
+        chipsHost.createDiv({ cls: "eh-inline-status", text: "Select at least one engagement below." });
+      }
+      select.empty();
+      const remaining = this.catalog.engagements.filter((e) => !this.scopeEntries.some((s) => s.id === e.id));
+      for (const item of remaining) {
+        select.createEl("option", { value: String(item.id), text: item.name });
+      }
+      select.disabled = remaining.length === 0;
+    };
+    pickerRow.createEl("button", { text: "+ Add engagement", attr: { type: "button" } }).addEventListener("click", () => {
+      const picked = this.catalog.engagements.find((item) => String(item.id) === select.value);
+      if (!picked || this.scopeEntries.some((entry) => entry.id === picked.id)) return;
+      this.scopeEntries.push({ id: picked.id, name: picked.name, recursive: false });
+      drawChips();
+    });
+    drawChips();
+  }
+  renderScheduleBuilder(parent4) {
+    const section = parent4.createDiv({ cls: "eh-command-form-section" });
+    section.createEl("h3", { text: "Cadence (Schedule)" });
+    const row = section.createDiv({ cls: "eh-command-inline-controls" });
+    const select = row.createEl("select", { attr: { "aria-label": "Commitment cadence" } });
+    for (const [value, label] of [
+      ["daily", "Daily \u2014 closes every day"],
+      ["weekdays", "Specific days of the week"],
+      ["weekly", "Weekly \u2014 closes every 7 days"],
+      ["monthly", "Monthly \u2014 closes at month end"],
+      ["seasonal", "Seasonal \u2014 quarterly"],
+      ["yearly", "Yearly \u2014 calendar year"],
+      ["anniversary", "Yearly on exact date (MM-DD)"],
+      ["once", "One-off window (start..end)"]
+    ]) {
+      select.createEl("option", { value, text: label });
+    }
+    select.value = this.scheduleKind;
+    const detailHost = section.createDiv({ cls: "eh-command-schedule-detail" });
+    const drawDetail = () => {
+      detailHost.empty();
+      if (this.scheduleKind === "weekdays") {
+        const daysWrap = detailHost.createDiv({ cls: "eh-command-day-chips" });
+        WEEKDAYS.forEach((dayName, dayIndex) => {
+          const btn = daysWrap.createEl("button", {
+            text: dayName,
+            cls: this.scheduleWeekdays.has(dayIndex) ? "is-active" : "",
+            attr: { type: "button", "aria-pressed": String(this.scheduleWeekdays.has(dayIndex)) }
+          });
+          btn.addEventListener("click", () => {
+            if (this.scheduleWeekdays.has(dayIndex) && this.scheduleWeekdays.size > 1) {
+              this.scheduleWeekdays.delete(dayIndex);
+            } else {
+              this.scheduleWeekdays.add(dayIndex);
+            }
+            drawDetail();
+          });
+        });
+      } else if (this.scheduleKind === "anniversary") {
+        const field = detailHost.createDiv({ cls: "eh-entry-field" });
+        field.createEl("label", { text: "Annual month-day (MM-DD)" });
+        const input = field.createEl("input", {
+          type: "text",
+          value: this.scheduleMonthDay,
+          placeholder: "03-21",
+          attr: { "aria-label": "Annual month-day" }
+        });
+        input.addEventListener("input", () => {
+          this.scheduleMonthDay = input.value;
+        });
+      } else if (this.scheduleKind === "weekly") {
+        const field = detailHost.createDiv({ cls: "eh-entry-field" });
+        field.createEl("label", { text: "Week starts on" });
+        const ws = field.createEl("select", { attr: { "aria-label": "Week start day" } });
+        WEEKDAYS.forEach((name, idx) => ws.createEl("option", { value: String(idx), text: name }));
+        ws.value = String(this.weekStart);
+        ws.addEventListener("change", () => {
+          this.weekStart = Number(ws.value);
+        });
+      }
+    };
+    select.addEventListener("change", () => {
+      this.scheduleKind = select.value;
+      drawDetail();
+    });
+    drawDetail();
+  }
+  renderConditionBuilder(parent4) {
+    const section = parent4.createDiv({ cls: "eh-command-form-section" });
+    section.createEl("h3", { text: "Success condition (Rule builder)" });
+    const presets = section.createDiv({ cls: "eh-command-presets" });
+    presets.createSpan({ cls: "eh-commitment-muted", text: "Quick templates: " });
+    for (const [label, dsl] of [
+      ["Focus 1h", "sessions.duration >= 1h"],
+      ["Manual check", "manual"],
+      ["Morning check (05\u201309)", "manual @ 05:00-09:00"],
+      ["Calories & Protein", "nutrition.calories < 1850 AND nutrition.protein > 65"],
+      ["Sleep >= 7h", "daily.sleep_hours >= 7"],
+      ["Spending <= 50 USD", "transactions.outflow.USD <= 50"],
+      ["Milestone achieved", 'milestones.exists("Goal")']
+    ]) {
+      presets.createEl("button", { text: label, attr: { type: "button" } }).addEventListener("click", () => {
+        this.rawConditionText = dsl;
+        const parsed = extractConditionClauses(parseCondition(dsl));
+        if (parsed) {
+          this.conditionOperator = parsed.operator;
+          this.conditionClauses = parsed.clauses;
+          this.useRawCondition = false;
+        }
+        draw2();
+      });
+    }
+    const host = section.createDiv();
+    const draw2 = () => {
+      var _a;
+      host.empty();
+      const rawToggleLabel = host.createEl("label", { cls: "eh-entry-raw-toggle" });
+      const rawCheck = rawToggleLabel.createEl("input", { type: "checkbox" });
+      rawCheck.checked = this.useRawCondition;
+      rawToggleLabel.createSpan({ text: "Edit raw rule syntax instead (for advanced nested AND/OR logic)" });
+      rawCheck.addEventListener("change", () => {
+        if (rawCheck.checked) {
+          this.rawConditionText = this.conditionText();
+          this.useRawCondition = true;
+        } else {
+          try {
+            const parsed = extractConditionClauses(parseCondition(this.rawConditionText));
+            if (!parsed) throw new Error("Nested mixed AND/OR expressions remain in raw editor.");
+            this.conditionOperator = parsed.operator;
+            this.conditionClauses = parsed.clauses;
+            this.useRawCondition = false;
+          } catch (error3) {
+            new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 6e3);
+            rawCheck.checked = true;
+            return;
+          }
+        }
+        draw2();
+      });
+      const previewBox = host.createDiv({ cls: "eh-command-rule-preview" });
+      const updatePreview = () => {
+        previewBox.empty();
+        const text2 = this.useRawCondition ? this.rawConditionText : this.conditionText();
+        this.rawConditionText = text2;
+        try {
+          const parsed = parseCondition(text2);
+          previewBox.createDiv({ text: `Reads as: ${describeConditionPlain(parsed)}` });
+          previewBox.createDiv({ cls: "eh-command-dsl-preview", text: `Rule syntax: ${text2}` });
+        } catch (error3) {
+          previewBox.createDiv({ cls: "eh-inline-status", text: error3 instanceof Error ? error3.message : String(error3) });
+        }
+      };
+      if (this.useRawCondition) {
+        const rawArea = host.createEl("textarea", {
+          cls: "eh-entry-raw-editor",
+          value: this.rawConditionText,
+          attr: { "aria-label": "Raw condition syntax" }
+        });
+        rawArea.addEventListener("input", () => {
+          this.rawConditionText = rawArea.value;
+          updatePreview();
+        });
+        host.appendChild(previewBox);
+        updatePreview();
+        return;
+      }
+      if (this.conditionClauses.length > 1) {
+        const joinRow = host.createDiv({ cls: "eh-command-inline-controls" });
+        joinRow.createSpan({ text: "Combine rules with:" });
+        const joinSelect = joinRow.createEl("select", { attr: { "aria-label": "Condition combinator" } });
+        joinSelect.createEl("option", { value: "and", text: "ALL conditions must pass (AND)" });
+        joinSelect.createEl("option", { value: "or", text: "ANY condition passes (OR)" });
+        joinSelect.value = this.conditionOperator;
+        joinSelect.addEventListener("change", () => {
+          this.conditionOperator = joinSelect.value === "or" ? "or" : "and";
+          updatePreview();
+        });
+      }
+      const list = host.createDiv({ cls: "eh-command-clause-list" });
+      for (const [idx, clause] of this.conditionClauses.entries()) {
+        const card = list.createDiv({ cls: "eh-command-clause-card" });
+        const typeRow = card.createDiv({ cls: "eh-command-clause-grid" });
+        const typeSelect = typeRow.createEl("select", { attr: { "aria-label": `Condition ${idx + 1} metric` } });
+        for (const [value, label] of [
+          ["manual", "Manual confirmation"],
+          ["sessions.duration", "Sessions: Total duration"],
+          ["sessions.count", "Sessions: Session count"],
+          ["sessions.distinct_days", "Sessions: Distinct active days"],
+          ...Object.entries(CONDITION_FACT_META).map(([k, m]) => [k, `${k.startsWith("nutrition.") ? "Nutrition" : "Daily metric"}: ${m.label}`]),
+          ["transactions.outflow", "Finance: Spending (Outflow)"],
+          ["transactions.inflow", "Finance: Income (Inflow)"],
+          ["transactions.net", "Finance: Net flow"],
+          ["medication", "Health: Medication taken"],
+          ["milestone", "Milestones: Achieved / Count"]
+        ]) {
+          typeSelect.createEl("option", { value, text: label });
+        }
+        typeSelect.value = clause.type;
+        typeSelect.addEventListener("change", () => {
+          var _a2, _b, _c;
+          clause.type = typeSelect.value;
+          if (clause.type === "medication" && !clause.itemName) {
+            clause.itemName = (_b = (_a2 = this.catalog.health.entries.medication[0]) == null ? void 0 : _a2.name) != null ? _b : "";
+          }
+          if (clause.type === "transactions.outflow" || clause.type === "transactions.inflow" || clause.type === "transactions.net") {
+            clause.currency = clause.currency || ((_c = this.catalog.accounts[0]) == null ? void 0 : _c.currency) || "USD";
+          }
+          draw2();
+        });
+        const supportsWindow = clause.type === "manual" || clause.type.startsWith("sessions.") || clause.type === "medication" || clause.type === "milestone";
+        if (clause.type !== "manual") {
+          const cmpSelect = typeRow.createEl("select", { attr: { "aria-label": `Condition ${idx + 1} operator` } });
+          for (const item of COMPARE_OPS) cmpSelect.createEl("option", { value: item.op, text: item.label });
+          cmpSelect.value = clause.compare;
+          cmpSelect.addEventListener("change", () => {
+            clause.compare = cmpSelect.value;
+            updatePreview();
+          });
+          const valInput = typeRow.createEl("input", {
+            type: "number",
+            value: clause.target,
+            placeholder: "Target",
+            attr: { step: "any", "aria-label": `Condition ${idx + 1} target` }
+          });
+          valInput.addEventListener("input", () => {
+            clause.target = valInput.value;
+            updatePreview();
+          });
+          if (clause.type === "sessions.duration") {
+            const unitSelect = typeRow.createEl("select", { attr: { "aria-label": "Duration unit" } });
+            unitSelect.createEl("option", { value: "m", text: "minutes" });
+            unitSelect.createEl("option", { value: "h", text: "hours" });
+            unitSelect.value = clause.durationUnit;
+            unitSelect.addEventListener("change", () => {
+              clause.durationUnit = unitSelect.value === "h" ? "h" : "m";
+              updatePreview();
+            });
+          } else if (clause.type in CONDITION_FACT_META && ((_a = CONDITION_FACT_META[clause.type]) == null ? void 0 : _a.unit)) {
+            typeRow.createSpan({ cls: "eh-commitment-muted", text: CONDITION_FACT_META[clause.type].unit });
+          }
+        }
+        if (clause.type.startsWith("transactions.")) {
+          const currRow = card.createDiv({ cls: "eh-command-inline-controls" });
+          currRow.createSpan({ text: "Currency:" });
+          const currInput = currRow.createEl("input", {
+            type: "text",
+            value: clause.currency,
+            placeholder: "USD",
+            attr: { "aria-label": "Currency code" }
+          });
+          currInput.addEventListener("input", () => {
+            clause.currency = currInput.value;
+            updatePreview();
+          });
+          const knownCurrencies = [...new Set(this.catalog.accounts.map((a) => a.currency).filter((c) => Boolean(c)))];
+          for (const code2 of knownCurrencies.slice(0, 4)) {
+            currRow.createEl("button", { text: code2, attr: { type: "button" } }).addEventListener("click", () => {
+              clause.currency = code2;
+              currInput.value = code2;
+              updatePreview();
+            });
+          }
+        }
+        if (clause.type === "medication" || clause.type === "milestone") {
+          const itemRow = card.createDiv({ cls: "eh-command-inline-controls" });
+          itemRow.createSpan({ text: clause.type === "medication" ? "Medication:" : "Milestone name:" });
+          if (clause.type === "medication" && this.catalog.health.entries.medication.length) {
+            const medSelect = itemRow.createEl("select", { attr: { "aria-label": "Choose medication" } });
+            for (const med of this.catalog.health.entries.medication) {
+              medSelect.createEl("option", { value: med.name, text: med.name });
+            }
+            if (clause.itemName) medSelect.value = clause.itemName;
+            medSelect.addEventListener("change", () => {
+              clause.itemName = medSelect.value;
+              updatePreview();
+            });
+          } else {
+            const nameInput = itemRow.createEl("input", {
+              type: "text",
+              value: clause.itemName,
+              placeholder: clause.type === "medication" ? "Medication name" : "Milestone title",
+              attr: { "aria-label": "Target name" }
+            });
+            nameInput.addEventListener("input", () => {
+              clause.itemName = nameInput.value;
+              updatePreview();
+            });
+          }
+        }
+        if (supportsWindow) {
+          const winRow = card.createDiv({ cls: "eh-command-inline-controls" });
+          winRow.createSpan({ cls: "eh-commitment-muted", text: "Optional time window:" });
+          const fromTime = winRow.createEl("input", { type: "time", value: clause.windowStart, attr: { "aria-label": "Window start" } });
+          winRow.createSpan({ text: "\u2013" });
+          const toTime = winRow.createEl("input", { type: "time", value: clause.windowEnd === "24:00" ? "23:59" : clause.windowEnd, attr: { "aria-label": "Window end" } });
+          fromTime.addEventListener("change", () => {
+            clause.windowStart = fromTime.value;
+            updatePreview();
+          });
+          toTime.addEventListener("change", () => {
+            clause.windowEnd = toTime.value;
+            updatePreview();
+          });
+          winRow.createEl("button", { text: "Clear window", attr: { type: "button" } }).addEventListener("click", () => {
+            clause.windowStart = "";
+            clause.windowEnd = "";
+            fromTime.value = "";
+            toTime.value = "";
+            updatePreview();
+          });
+        }
+        if (this.conditionClauses.length > 1) {
+          card.createEl("button", { text: "Remove clause", attr: { type: "button" } }).addEventListener("click", () => {
+            this.conditionClauses.splice(idx, 1);
+            draw2();
+          });
+        }
+      }
+      const addClauseRow = host.createDiv({ cls: "eh-command-inline-controls" });
+      addClauseRow.createEl("button", { text: "+ Add condition clause", attr: { type: "button" } }).addEventListener("click", () => {
+        this.conditionClauses.push({
+          type: "nutrition.protein",
+          compare: ">=",
+          target: "65",
+          durationUnit: "m",
+          currency: "USD",
+          itemName: "",
+          windowStart: "",
+          windowEnd: ""
+        });
+        draw2();
+      });
+      host.appendChild(previewBox);
+      updatePreview();
+    };
+    draw2();
+  }
+  renderAppearanceFields(parent4, includePlannedAndWeekStart = false) {
+    const section = parent4.createDiv({ cls: "eh-command-form-section" });
+    section.createEl("h3", { text: "Appearance, notes & calendar display" });
+    const colorBlock = section.createDiv({ cls: "eh-command-color-row" });
+    colorBlock.createEl("label", { text: "Badge & projection color" });
+    const colorControls = colorBlock.createDiv({ cls: "eh-command-inline-controls" });
+    const picker = colorControls.createEl("input", {
+      type: "color",
+      value: /^#[0-9a-f]{6}$/i.test(this.colorValue) ? this.colorValue : "#3b82f6",
+      cls: "eh-command-color-picker",
+      attr: { "aria-label": "Pick commitment HEX color" }
+    });
+    const hexInput = colorControls.createEl("input", {
+      type: "text",
+      value: this.colorValue,
+      placeholder: "No custom color",
+      cls: "eh-command-hex-input",
+      attr: { "aria-label": "HEX color value" }
+    });
+    colorControls.createEl("button", { text: "Choose color\u2026", attr: { type: "button" } }).addEventListener("click", () => picker.click());
+    colorControls.createEl("button", { text: "Clear color", attr: { type: "button" } }).addEventListener("click", () => {
+      this.colorValue = "";
+      hexInput.value = "";
+    });
+    picker.addEventListener("input", () => {
+      this.colorValue = picker.value.toLowerCase();
+      hexInput.value = this.colorValue;
+    });
+    hexInput.addEventListener("input", () => {
+      this.colorValue = hexInput.value.trim();
+      if (/^#[0-9a-f]{6}$/i.test(this.colorValue)) picker.value = this.colorValue;
+    });
+    const swatches = colorBlock.createDiv({ cls: "eh-command-color-swatches" });
+    for (const hex2 of PRESET_COLORS) {
+      const swatch = swatches.createEl("button", {
+        cls: "eh-command-color-swatch",
+        attr: { type: "button", "aria-label": `Use color ${hex2}` }
+      });
+      swatch.style.background = hex2;
+      swatch.addEventListener("click", () => {
+        this.colorValue = hex2;
+        picker.value = hex2;
+        hexInput.value = hex2;
+      });
+    }
+    const grid = section.createDiv({ cls: "eh-entry-fields" });
+    const emojiField = grid.createDiv({ cls: "eh-entry-field" });
+    emojiField.createEl("label", { text: "Emoji icon" });
+    const emojiRow = emojiField.createDiv({ cls: "eh-command-inline-controls" });
+    const emojiInput = emojiRow.createEl("input", {
+      type: "text",
+      value: this.emojiValue,
+      placeholder: "Optional emoji",
+      attr: { "aria-label": "Emoji icon" }
+    });
+    emojiInput.addEventListener("input", () => {
+      this.emojiValue = emojiInput.value;
+    });
+    emojiRow.createEl("button", { text: "Clear", attr: { type: "button" } }).addEventListener("click", () => {
+      this.emojiValue = "";
+      emojiInput.value = "";
+    });
+    const emojiChips = emojiField.createDiv({ cls: "eh-command-inline-controls" });
+    for (const em of PRESET_EMOJIS) {
+      emojiChips.createEl("button", { text: em, attr: { type: "button" } }).addEventListener("click", () => {
+        this.emojiValue = em;
+        emojiInput.value = em;
+      });
+    }
+    const streakField = grid.createDiv({ cls: "eh-entry-field" });
+    streakField.createEl("label", { text: "Streak counter" });
+    const streakSelect = streakField.createEl("select", { attr: { "aria-label": "Streak display" } });
+    streakSelect.createEl("option", { value: "auto", text: "Auto (follow cadence)" });
+    streakSelect.createEl("option", { value: "true", text: "Show streaks" });
+    streakSelect.createEl("option", { value: "false", text: "Hide streaks" });
+    streakSelect.value = this.streakValue || "auto";
+    streakSelect.addEventListener("change", () => {
+      this.streakValue = streakSelect.value;
+    });
+    const notesField = section.createDiv({ cls: "eh-entry-field" });
+    notesField.createEl("label", { text: "Notes / instructions" });
+    const notesRow = notesField.createDiv({ cls: "eh-command-inline-controls" });
+    const notesInput = notesRow.createEl("input", {
+      type: "text",
+      value: this.notesValue,
+      placeholder: "Optional guidance shown on Calendar & details",
+      attr: { "aria-label": "Commitment notes" }
+    });
+    notesInput.addEventListener("input", () => {
+      this.notesValue = notesInput.value;
+    });
+    notesRow.createEl("button", { text: "Clear notes", attr: { type: "button" } }).addEventListener("click", () => {
+      this.notesValue = "";
+      notesInput.value = "";
+    });
+    if (!includePlannedAndWeekStart) return;
+    const planGrid = section.createDiv({ cls: "eh-entry-fields" });
+    const wsField = planGrid.createDiv({ cls: "eh-entry-field" });
+    wsField.createEl("label", { text: "Week starts on" });
+    const wsSelect = wsField.createEl("select", { attr: { "aria-label": "Commitment week start" } });
+    WEEKDAYS.forEach((dayName, idx) => wsSelect.createEl("option", { value: String(idx), text: dayName }));
+    wsSelect.value = String(this.weekStart);
+    wsSelect.addEventListener("change", () => {
+      this.weekStart = Number(wsSelect.value);
+    });
+    const psField = planGrid.createDiv({ cls: "eh-entry-field" });
+    psField.createEl("label", { text: "Preferred Calendar start time (optional)" });
+    const psInput = psField.createEl("input", { type: "time", value: this.plannedStart, attr: { "aria-label": "Planned start time" } });
+    psInput.addEventListener("change", () => {
+      this.plannedStart = psInput.value;
+    });
+    const peField = planGrid.createDiv({ cls: "eh-entry-field" });
+    peField.createEl("label", { text: "Preferred Calendar end time (optional)" });
+    const peInput = peField.createEl("input", { type: "time", value: this.plannedEnd, attr: { "aria-label": "Planned end time" } });
+    peInput.addEventListener("change", () => {
+      this.plannedEnd = peInput.value;
+    });
+  }
+  scopeText() {
+    return scopeCommandText(this.scopeEntries, this.catalog);
+  }
+  scheduleText() {
+    return scheduleCommandText(
+      this.scheduleKind === "weekdays" ? { kind: "weekdays", days: [...this.scheduleWeekdays].sort() } : this.scheduleKind === "anniversary" ? { kind: "anniversary", monthDay: this.scheduleMonthDay.trim() } : { kind: this.scheduleKind }
+    );
+  }
+  conditionText() {
+    if (this.useRawCondition) return this.rawConditionText.trim();
+    const joiner = this.conditionOperator === "or" ? " OR " : " AND ";
+    return this.conditionClauses.map(serializeClauseDraft).join(joiner);
+  }
+  collectValues() {
+    var _a;
+    if (this.operation === "discontinue") return { date: this.discontinueDate.trim() };
+    const values = {};
+    const lifetime = this.ongoing ? `${this.startDate.trim()}..` : `${this.startDate.trim()}..${this.endDate.trim()}`;
+    if (this.operation === "update") {
+      const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+      const isStarted = Boolean(this.definition && today >= this.definition.start);
+      const next = {
+        name: this.nameValue.trim(),
+        color: this.colorValue.trim(),
+        emoji: this.emojiValue.trim(),
+        notes: this.notesValue.trim(),
+        streak_enabled: this.streakValue || "auto"
+      };
+      if (!isStarted) {
+        next.start_date = this.startDate.trim();
+        next.end_date = this.ongoing ? "" : this.endDate.trim();
+        next.scope = this.scopeText();
+        next.schedule = this.scheduleText();
+        next.condition = this.conditionText();
+        next.week_start = WEEKDAYS[this.weekStart];
+        next.planned_start = this.plannedStart.trim();
+        next.planned_end = this.plannedEnd.trim();
+      }
+      for (const [key, value] of Object.entries(next)) {
+        const before = (_a = this.initialSnapshot[key]) != null ? _a : "";
+        if (value === before) continue;
+        values[key] = value === "" ? "null" : value;
+      }
+      return values;
+    }
+    if (this.operation === "supersede") {
+      values.inherit = String(this.inheritStreak);
+      if (this.additionalPredecessors.size) {
+        values.predecessors = [...this.additionalPredecessors].map((id2) => `#${id2}`).join(", ");
+      }
+    }
+    values.name = this.nameValue.trim();
+    values.lifetime = lifetime;
+    values.scope = this.scopeText();
+    values.schedule = this.scheduleText();
+    values.condition = this.conditionText();
+    values.week_start = WEEKDAYS[this.weekStart];
+    if (this.plannedStart.trim()) values.planned_start = this.plannedStart.trim();
+    if (this.plannedEnd.trim()) values.planned_end = this.plannedEnd.trim();
+    if (this.colorValue.trim()) values.color = this.colorValue.trim();
+    if (this.emojiValue.trim()) values.emoji = this.emojiValue.trim();
+    if (this.notesValue.trim()) values.notes = this.notesValue.trim();
+    if (this.streakValue && this.streakValue !== "auto") values.streak_enabled = this.streakValue;
+    return values;
+  }
+  async stage(button, errorEl) {
     var _a;
     button.disabled = true;
+    errorEl.setText("");
     try {
-      const command2 = buildCommitmentCommand(this.operation, this.values, (_a = this.definition) == null ? void 0 : _a.id);
+      if (this.operation !== "discontinue" && this.operation !== "update" && !this.scopeEntries.length) {
+        throw new Error("Select at least one engagement.");
+      }
+      const command2 = buildCommitmentCommand(this.operation, this.collectValues(), (_a = this.definition) == null ? void 0 : _a.id);
       if (await applyAdminCommands({ plugin: this.plugin, commands: [command2] })) {
         this.close();
         await this.onStaged();
       }
     } catch (error3) {
-      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      const msg = error3 instanceof Error ? error3.message : String(error3);
+      errorEl.setText(msg);
+      new import_obsidian21.Notice(msg, 8e3);
     } finally {
       button.disabled = false;
     }
@@ -23559,8 +24665,8 @@ var MilestoneDetails = class extends import_obsidian25.Modal {
   }
 };
 function renderMilestoneTimeline(app, parent4, report, lineColor = "") {
-  var _a, _b, _c;
-  const { section } = panel(parent4, "Milestones");
+  var _a, _b;
+  const { section, heading } = panel(parent4, "Milestones");
   section.addClass("eh-milestone-panel");
   if (/^#[0-9a-f]{6}$/i.test(lineColor)) section.style.setProperty("--eh-milestone-color", lineColor);
   const groups = /* @__PURE__ */ new Map();
@@ -23581,37 +24687,57 @@ function renderMilestoneTimeline(app, parent4, report, lineColor = "") {
     button.addEventListener("click", () => new MilestoneDetails(app, milestone).open());
   };
   if (groups.size) {
-    const start = (_c = report.startDate) != null ? _c : [...groups.keys()][0];
-    const wrap = section.createDiv({ cls: "eh-milestone-scroll", attr: { tabindex: "0", "aria-label": "Milestone timeline" } });
-    const track = wrap.createDiv({ cls: "eh-milestone-track" });
-    const day = (date) => Date.parse(`${date}T00:00:00Z`) / 864e5;
-    const columns = ["max-content"];
-    const gap = (from2, to2) => columns.push(`minmax(0, ${Math.max(0, day(to2) - day(from2))}fr)`);
-    const endpoint = (date, column) => {
-      const el = track.createSpan({ cls: "eh-milestone-endpoint", text: formatDashboardDate(date) });
-      el.style.gridColumn = String(column);
+    const TIMELINE_WINDOW = 80;
+    const entries2 = [...groups.entries()];
+    let showAll = entries2.length <= TIMELINE_WINDOW;
+    const timelineHost = section.createDiv();
+    const toggleBtn = !showAll ? heading.createEl("button", {
+      text: `Show all ${entries2.length} dates`,
+      cls: "eh-text-control",
+      attr: { type: "button" }
+    }) : null;
+    const drawTimeline = () => {
+      var _a2;
+      timelineHost.empty();
+      const visible = showAll ? entries2 : entries2.slice(-TIMELINE_WINDOW);
+      const start = showAll ? (_a2 = report.startDate) != null ? _a2 : visible[0][0] : visible[0][0];
+      const wrap = timelineHost.createDiv({ cls: "eh-milestone-scroll", attr: { tabindex: "0", "aria-label": "Milestone timeline" } });
+      const track = wrap.createDiv({ cls: "eh-milestone-track" });
+      const day = (date) => Date.parse(`${date}T00:00:00Z`) / 864e5;
+      const columns = ["max-content"];
+      const gap = (from2, to2) => columns.push(`minmax(0, ${Math.max(0, day(to2) - day(from2))}fr)`);
+      const endpoint = (date, column) => {
+        const el = track.createSpan({ cls: "eh-milestone-endpoint", text: formatDashboardDate(date) });
+        el.style.gridColumn = String(column);
+      };
+      endpoint(start, 1);
+      let previous = start;
+      let index2 = 0;
+      for (const [date, milestones2] of visible) {
+        gap(previous, date);
+        columns.push("140px");
+        const node = track.createDiv({ cls: `eh-milestone-node ${index2++ % 2 === 0 ? "is-above" : "is-below"}` });
+        node.style.gridColumn = String(columns.length);
+        node.createEl("button", {
+          cls: "eh-milestone-connector eh-text-control",
+          attr: { type: "button", "aria-label": `Open ${milestones2[0].name}` }
+        }).addEventListener("click", () => new MilestoneDetails(app, milestones2[0]).open());
+        const callout = node.createDiv({ cls: "eh-milestone-callout" });
+        callout.createDiv({ cls: "eh-milestone-date", text: formatDashboardDate(date) });
+        for (const milestone of milestones2) tag(callout, milestone);
+        previous = date;
+      }
+      gap(previous, report.endDate);
+      columns.push("max-content");
+      endpoint(report.endDate, columns.length);
+      track.style.gridTemplateColumns = columns.join(" ");
     };
-    endpoint(start, 1);
-    let previous = start;
-    let index2 = 0;
-    for (const [date, milestones2] of groups) {
-      gap(previous, date);
-      columns.push("140px");
-      const node = track.createDiv({ cls: `eh-milestone-node ${index2++ % 2 === 0 ? "is-above" : "is-below"}` });
-      node.style.gridColumn = String(columns.length);
-      node.createEl("button", {
-        cls: "eh-milestone-connector eh-text-control",
-        attr: { "aria-label": `Open ${milestones2[0].name}` }
-      }).addEventListener("click", () => new MilestoneDetails(app, milestones2[0]).open());
-      const callout = node.createDiv({ cls: "eh-milestone-callout" });
-      callout.createDiv({ cls: "eh-milestone-date", text: formatDashboardDate(date) });
-      for (const milestone of milestones2) tag(callout, milestone);
-      previous = date;
-    }
-    gap(previous, report.endDate);
-    columns.push("max-content");
-    endpoint(report.endDate, columns.length);
-    track.style.gridTemplateColumns = columns.join(" ");
+    toggleBtn == null ? void 0 : toggleBtn.addEventListener("click", () => {
+      showAll = !showAll;
+      toggleBtn.setText(showAll ? `Show latest ${TIMELINE_WINDOW}` : `Show all ${entries2.length} dates`);
+      drawTimeline();
+    });
+    drawTimeline();
   } else if (!undated.length) {
     section.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No milestones in this period." });
   }
@@ -23635,8 +24761,30 @@ function detailRow(parent4, cells) {
   const row = parent4.createEl("tr");
   for (const [label, text2] of cells) row.createEl("td", { text: text2, attr: { "data-label": label } });
 }
+var TABLE_PAGE_SIZE = 100;
+function renderPager(host, visibleCount, totalCount, noun, onMore, onAll) {
+  host.empty();
+  if (totalCount <= TABLE_PAGE_SIZE && visibleCount >= totalCount) return;
+  host.createSpan({
+    cls: "eh-commitment-muted",
+    text: `Showing ${Math.min(visibleCount, totalCount)} of ${totalCount} ${noun}`
+  });
+  if (visibleCount < totalCount) {
+    const remaining = totalCount - visibleCount;
+    const nextBatch = Math.min(TABLE_PAGE_SIZE, remaining);
+    host.createEl("button", {
+      text: `Show ${nextBatch} more`,
+      attr: { type: "button" }
+    }).addEventListener("click", onMore);
+    if (remaining > TABLE_PAGE_SIZE) {
+      host.createEl("button", {
+        text: `Show all (${totalCount})`,
+        attr: { type: "button" }
+      }).addEventListener("click", onAll);
+    }
+  }
+}
 function renderTransactions(parent4, report) {
-  var _a;
   const { section } = panel(parent4, "Transactions");
   if (!report.transactions.length) {
     section.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No linked transactions in this period." });
@@ -23651,14 +24799,35 @@ function renderTransactions(parent4, report) {
   if (missingCount) flow.createDiv({ cls: "eh-commitment-muted", text: `${missingCount} transactions lack a historical conversion rate.` });
   const table2 = detailTable(section, ["Date", "Account", "Description", "Amount"], "Transactions in this period");
   const body = table2.createEl("tbody");
-  for (const transaction of report.transactions) {
-    detailRow(body, [
-      ["Date", formatDashboardDate(transaction.date)],
-      ["Account", transaction.accountName],
-      ["Description", (_a = transaction.description) != null ? _a : "\u2014"],
-      ["Amount", signedAmount(transaction.amount, transaction.currency)]
-    ]);
-  }
+  const pager = section.createDiv({ cls: "eh-engagement-pager" });
+  let limit3 = TABLE_PAGE_SIZE;
+  const drawTransactions = () => {
+    var _a;
+    body.empty();
+    for (const transaction of report.transactions.slice(0, limit3)) {
+      detailRow(body, [
+        ["Date", formatDashboardDate(transaction.date)],
+        ["Account", transaction.accountName],
+        ["Description", (_a = transaction.description) != null ? _a : "\u2014"],
+        ["Amount", signedAmount(transaction.amount, transaction.currency)]
+      ]);
+    }
+    renderPager(
+      pager,
+      limit3,
+      report.transactions.length,
+      "transactions",
+      () => {
+        limit3 += TABLE_PAGE_SIZE;
+        drawTransactions();
+      },
+      () => {
+        limit3 = report.transactions.length;
+        drawTransactions();
+      }
+    );
+  };
+  drawTransactions();
   const total = section.createDiv({ cls: "eh-engagement-total" });
   total.createEl("strong", { text: "Total" });
   for (const amount of report.transactionTotals) total.createSpan({ text: signedAmount(amount.net, amount.currency) });
@@ -23679,6 +24848,8 @@ function renderSessions(parent4, sessions2) {
   const labels = ["Date", "Time", ...ownerColumn ? ["Engagement"] : [], "Type", "Duration", "Notes"];
   const table2 = detailTable(section, labels, "Sessions in this period");
   const body = table2.createEl("tbody");
+  const pager = section.createDiv({ cls: "eh-engagement-pager" });
+  let limit3 = TABLE_PAGE_SIZE;
   const draw2 = () => {
     var _a, _b;
     body.empty();
@@ -23693,7 +24864,7 @@ function renderSessions(parent4, sessions2) {
       return 0;
     });
     let previous = null;
-    for (const session of records) {
+    for (const session of records.slice(0, limit3)) {
       const type = humanizeDashboardCode(session.sessionType);
       if (group3.value === "type" && previous !== session.sessionType) {
         body.createEl("tr", { cls: "eh-session-group" }).createEl("th", { text: type, attr: { colspan: String(labels.length) } });
@@ -23708,9 +24879,29 @@ function renderSessions(parent4, sessions2) {
         ["Notes", (_b = session.notes) != null ? _b : "\u2014"]
       ]);
     }
+    renderPager(
+      pager,
+      limit3,
+      records.length,
+      "sessions",
+      () => {
+        limit3 += TABLE_PAGE_SIZE;
+        draw2();
+      },
+      () => {
+        limit3 = records.length;
+        draw2();
+      }
+    );
   };
-  sort2.addEventListener("change", draw2);
-  group3.addEventListener("change", draw2);
+  sort2.addEventListener("change", () => {
+    limit3 = TABLE_PAGE_SIZE;
+    draw2();
+  });
+  group3.addEventListener("change", () => {
+    limit3 = TABLE_PAGE_SIZE;
+    draw2();
+  });
   draw2();
 }
 function renderEngagementReport(app, parent4, report, engagement, today, services, recursive = false) {
@@ -23787,7 +24978,7 @@ var EngagementDashboardView = class extends ReadingView {
     this.panel = null;
   }
   async refreshContent() {
-    var _a, _b, _c, _d, _e;
+    var _a, _b;
     if (!this.panel) this.mount();
     const panel2 = this.panel;
     const generation = ++this.generation;
@@ -23803,41 +24994,74 @@ var EngagementDashboardView = class extends ReadingView {
     panel2.setAttribute("aria-busy", "true");
     if (!panel2.children.length) panel2.createDiv({ cls: "examined-human-loading", text: "Loading engagement\u2026" });
     let report;
+    let replacement = null;
+    const discardReplacement = () => {
+      if (!replacement) return;
+      disposeHeatmaps(replacement);
+      replacement.remove();
+      replacement = null;
+    };
     try {
-      report = await this.plugin.database.engagementDashboard(this.plugin.settings.databasePath, this.selectedId, start, end, {
-        allTime: start === null,
-        recursive: this.recursive,
-        referenceUnit: this.plugin.settings.valuationReferenceUnit
+      const dbPath = this.plugin.settings.databasePath;
+      const runWithSnapshot = async (work) => typeof this.plugin.database.withReadSnapshot === "function" ? this.plugin.database.withReadSnapshot(dbPath, work) : work();
+      await runWithSnapshot(async () => {
+        var _a2, _b2, _c, _d;
+        report = await this.plugin.database.engagementDashboard(dbPath, this.selectedId, start, end, {
+          allTime: start === null,
+          recursive: this.recursive,
+          referenceUnit: this.plugin.settings.valuationReferenceUnit
+        });
+        if (generation !== this.generation) return;
+        this.engagements = report.engagements;
+        this.selectedId = (_b2 = (_a2 = report.selectedEngagement) == null ? void 0 : _a2.id) != null ? _b2 : null;
+        const engagement = report.selectedEngagement;
+        (_c = this.search) == null ? void 0 : _c.setAttribute("placeholder", engagement ? `Search engagements \xB7 ${engagement.name}` : "Search engagements or aliases");
+        replacement = panel2.createDiv({ cls: "examined-human-engagement-report" });
+        if (engagement) {
+          this.renderHierarchy(replacement, engagement);
+          const initialHeatmapLoad = {};
+          const trackedDatabase = Object.create(this.plugin.database);
+          trackedDatabase.engagementHeatmap = (...args) => {
+            var _a3;
+            const p2 = this.plugin.database.engagementHeatmap(...args);
+            (_a3 = initialHeatmapLoad.promise) != null ? _a3 : initialHeatmapLoad.promise = p2.catch(() => null);
+            return p2;
+          };
+          const trackedPlugin = { ...this.plugin, database: trackedDatabase };
+          this.renderReport(replacement, report, engagement, today, trackedPlugin);
+          const commitmentPromise = loadCommitmentPortfolio(
+            this.app,
+            this.plugin,
+            start != null ? start : addIsoDays(today, -384),
+            end,
+            today,
+            true
+          ).then((records) => {
+            if (generation !== this.generation || !replacement) return;
+            this.renderContextualCommitments(replacement, records, engagement, today, start, end);
+          }).catch((error3) => {
+            if (generation === this.generation && replacement) {
+              replacement.createDiv({ cls: "eh-commitment-muted", text: "Commitments unavailable: " + String(error3) });
+            }
+          });
+          await Promise.all([commitmentPromise, (_d = initialHeatmapLoad.promise) != null ? _d : Promise.resolve()]);
+        } else {
+          replacement.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No engagements found." });
+        }
       });
     } catch (error3) {
       if (generation !== this.generation) return;
+      discardReplacement();
       disposeHeatmaps(panel2);
       panel2.empty();
       panel2.setAttribute("aria-busy", "false");
       panel2.createDiv({ cls: "examined-human-error", text: error3 instanceof Error ? error3.message : String(error3) });
       return;
     }
-    if (generation !== this.generation) return;
-    this.engagements = report.engagements;
-    this.selectedId = (_d = (_c = report.selectedEngagement) == null ? void 0 : _c.id) != null ? _d : null;
-    const engagement = report.selectedEngagement;
-    (_e = this.search) == null ? void 0 : _e.setAttribute("placeholder", engagement ? `Search engagements \xB7 ${engagement.name}` : "Search engagements or aliases");
-    const replacement = panel2.createDiv({ cls: "examined-human-engagement-report" });
-    if (engagement) {
-      this.renderHierarchy(replacement, engagement);
-      this.renderReport(replacement, report, engagement, today);
-      try {
-        const records = await loadCommitmentPortfolio(this.app, this.plugin, start != null ? start : addIsoDays(today, -3650), end, today, true);
-        if (generation !== this.generation) {
-          disposeHeatmaps(replacement);
-          replacement.remove();
-          return;
-        }
-        this.renderContextualCommitments(replacement, records, engagement, today, start, end);
-      } catch (error3) {
-        replacement.createDiv({ cls: "eh-commitment-muted", text: "Commitments unavailable: " + String(error3) });
-      }
-    } else replacement.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No engagements found." });
+    if (generation !== this.generation) {
+      discardReplacement();
+      return;
+    }
     for (const child of Array.from(panel2.children)) if (child !== replacement) {
       disposeHeatmaps(child);
       child.remove();
@@ -24005,8 +25229,8 @@ var EngagementDashboardView = class extends ReadingView {
       });
     }
   }
-  renderReport(parent4, report, engagement, today) {
-    renderEngagementReport(this.app, parent4, report, engagement, today, this.plugin, this.recursive);
+  renderReport(parent4, report, engagement, today, services = this.plugin) {
+    renderEngagementReport(this.app, parent4, report, engagement, today, services, this.recursive);
   }
 };
 

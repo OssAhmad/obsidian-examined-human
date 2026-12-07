@@ -175,10 +175,10 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
       };
       const ensureTabStop = () => {
         if (buttonsByIndex.has(activeTabIndex)) return;
-        const first = buttonsByIndex.entries().next().value;
-        if (first) {
-          activeTabIndex = first[0];
-          setCellTabIndex(first[1], 0);
+        for (const [index, button] of buttonsByIndex) {
+          activeTabIndex = index;
+          setCellTabIndex(button, 0);
+          break;
         }
       };
       if (grouping === 'day') {

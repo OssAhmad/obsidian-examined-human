@@ -1,6 +1,6 @@
 {
   "name": "obsidian-examined-human",
-  "version": "0.9.9",
+  "version": "0.9.10",
   "type": "module",
   "description": "Personal dashboards and guarded native data import",
   "main": "main.js",
