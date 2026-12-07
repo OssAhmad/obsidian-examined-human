@@ -44,6 +44,7 @@ eh_engagement_id: 65
 - [ ] EH-0179 make the weekly view of engagement and commitment heatmaps be able to be used using the up and down and left and right buttons of keyboard so that people can quickly inspect how much was logged for each week or day. (daily should have thisfunctioanlity as well)
 - [ ] EH-0183 The add button for the foods and everything else should show suggestions as a vertically horizontal list, not a bunch of cards!! Also daily metrics should be able to added via the daily form as well.
 - [ ] EH-0181 Scale all the different sections of the EH Plugin for phone and laptop differently. Currently it seems like phone just shows the same pixel amount for calendar and everything else but that should be scaled.
+- [ ] EH-0186 Fix the 365/366-day daily heatmap on mobile: weekday labels (`Sat`–`Fri`) do not align vertically with the 7 square rows (lower labels hang below the grid), labels scroll off when panning, and squares render too small to read or tap cleanly.
 - [ ] EH-0038 Evaluate a configurable Daily Note naming convention in addition to existing Journal folder and form-discovery settings. Explicitly deferred until after the 0.9.9 backend pass.
 - [ ] EH-0173 Introduce humane feedback: brief accessible acknowledgment of successful staging and user-defined commitments, respecting reduced-motion and draft/import distinction. No guilt, attention-harvesting or intrusive reminders.
 
