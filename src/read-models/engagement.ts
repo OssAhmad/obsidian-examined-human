@@ -154,12 +154,15 @@ export function queryEngagementDashboard(
            END), 0) AS total_minutes,
            MIN(s.date) AS first_session_date,
            MAX(s.date) AS last_session_date,
-           (SELECT COUNT(*)
-              FROM engagement_milestones AS milestone
-             WHERE milestone.engagement_id = e.id) AS milestone_count
+           COALESCE(em.milestone_count, 0) AS milestone_count
     FROM engagements AS e
     JOIN engagement_types AS et ON et.id = e.type_id
     LEFT JOIN engagement_statuses AS es ON es.id = e.status_id
+    LEFT JOIN (
+      SELECT engagement_id, COUNT(*) AS milestone_count
+      FROM engagement_milestones
+      GROUP BY engagement_id
+    ) AS em ON em.engagement_id = e.id
     LEFT JOIN sessions AS s
       ON s.engagement_id = e.id
      AND (? IS NULL OR s.date >= ?)

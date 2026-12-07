@@ -1,7 +1,11 @@
+import '../../test-support/plugin-module-hooks.mjs';
 import { SQL } from '../../test-support/database.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TestElement } from '../../test-support/obsidian-dom.mjs';
 import { queryEngagementDashboard } from './engagement.ts';
+const { renderSessions, renderTransactions } = await import('../engagements/engagement-panels.ts');
+const { EngagementDashboardView } = await import('../engagements/EngagementDashboardView.ts');
 
 
 function fixture() {
@@ -162,5 +166,133 @@ test('engagement dashboard falls back to the highest-priority engagement', () =>
     assert.equal(result.selectedEngagement?.totalMinutes, 180);
   } finally {
     db.close();
+  }
+});
+
+test('Engagement Dashboard paginates large life-wide session and transaction tables and shares one read snapshot', async () => {
+  const host = new TestElement();
+  const manySessions = Array.from({ length: 240 }, (_, i) => ({
+    id: i + 1,
+    engagementName: 'My life as a whole',
+    date: '2026-07-01',
+    startTime: '09:00',
+    endTime: '10:00',
+    durationMinutes: i + 1,
+    sessionType: 'study',
+    notes: null,
+  }));
+  renderSessions(host, manySessions);
+  assert.equal(host.all().filter(el => el.tag === 'tr' && el.children.some(td => td.tag === 'td')).length, 100);
+  assert.match(host.text(), /Showing 100 of 240 sessions/);
+  assert.ok(host.all().some(el => el.tag === 'button' && el.textContent === 'Show all (240)'));
+  host.all().find(el => el.tag === 'button' && el.textContent === 'Show 100 more').trigger('click');
+  assert.equal(host.all().filter(el => el.tag === 'tr' && el.children.some(td => td.tag === 'td')).length, 200);
+  host.all().find(el => el.tag === 'button' && el.textContent === 'Show 40 more').trigger('click');
+  assert.equal(host.all().filter(el => el.tag === 'tr' && el.children.some(td => td.tag === 'td')).length, 240);
+
+  const txHost = new TestElement();
+  const manyTx = Array.from({ length: 130 }, (_, i) => ({
+    id: i + 1,
+    date: '2026-07-01',
+    amount: -10,
+    currency: 'USD',
+    accountName: 'Cash',
+    description: `Item ${i + 1}`,
+  }));
+  renderTransactions(txHost, {
+    startDate: null,
+    endDate: '2026-07-31',
+    engagements: [],
+    selectedEngagement: null,
+    dailyActivity: [],
+    sessionTypes: [],
+    milestones: [],
+    transactionTotals: [{ currency: 'USD', transactionCount: 130, inflow: 0, outflow: 1300, net: -1300 }],
+    transactions: manyTx,
+    sessions: [],
+    netFlow: { value: -1300, unit: 'USD', missingCount: 0 },
+    unassignedTransactionCount: 0,
+  });
+  assert.equal(txHost.all().filter(el => el.tag === 'tr' && el.children.some(td => td.tag === 'td')).length, 100);
+  assert.match(txHost.text(), /Showing 100 of 130 transactions/);
+
+  // Verify EngagementDashboardView wraps dashboard, heatmap, and commitments in one snapshot without 10-year commitment lookback.
+  const prevCreateEl = globalThis.createEl;
+  const prevCreateSpan = globalThis.createSpan;
+  const prevWindow = globalThis.window;
+  globalThis.createEl = (tag, options) => new TestElement(tag, options);
+  globalThis.createSpan = (options) => new TestElement('span', options);
+  globalThis.window = { requestAnimationFrame: () => 0 };
+  try {
+    let snapshotOpens = 0;
+    let inSnapshot = false;
+    let portfolioFrom = '';
+    const app = { loadLocalStorage: () => 'all-time', saveLocalStorage() {} };
+    const plugin = {
+      app,
+      settings: {
+        databasePath: 'EH.db',
+        firstDayOfWeek: 6,
+        defaultDashboardDays: 30,
+        valuationReferenceUnit: 'USD',
+        sessionColors: {},
+        milestoneLineColor: '',
+        dismissedWarningKeys: [],
+      },
+      knownForms: () => [],
+      watchSourceUpdates: () => () => {},
+      async refreshViews() {},
+      database: {
+        async withReadSnapshot(_path, work) {
+          snapshotOpens++;
+          inSnapshot = true;
+          try { return await work(); } finally { inSnapshot = false; }
+        },
+        async engagementDashboard() {
+          assert.equal(inSnapshot, true);
+          return {
+            startDate: null,
+            endDate: '2026-08-22',
+            engagements: [{
+              id: 1, name: 'My life as a whole', aliases: [], type: 'life', status: 'active',
+              startDate: null, targetDate: null, completionDate: null, notes: null,
+              sessionCount: 0, totalMinutes: 0, firstSessionDate: null, lastSessionDate: null, milestoneCount: 0,
+            }],
+            selectedEngagement: {
+              id: 1, name: 'My life as a whole', aliases: [], type: 'life', status: 'active',
+              startDate: null, targetDate: null, completionDate: null, notes: null,
+              sessionCount: 0, totalMinutes: 0, firstSessionDate: null, lastSessionDate: null, milestoneCount: 0,
+            },
+            dailyActivity: [],
+            sessionTypes: [],
+            milestones: [],
+            transactionTotals: [],
+            transactions: [],
+            sessions: [],
+            netFlow: { value: 0, unit: 'USD', missingCount: 0 },
+            unassignedTransactionCount: 0,
+          };
+        },
+        async engagementHeatmap() {
+          assert.equal(inSnapshot, true);
+          return { years: [2026], values: [] };
+        },
+        async commitmentPortfolio(_path, from) {
+          assert.equal(inSnapshot, true);
+          portfolioFrom = from;
+          return [];
+        },
+      },
+    };
+    const view = new EngagementDashboardView({ app, containerEl: new TestElement() }, plugin);
+    view.app = app;
+    view.contentEl = new TestElement();
+    await view.onOpen();
+    assert.equal(snapshotOpens, 1);
+    assert.equal(portfolioFrom, '2025-08-03', 'all-time bounds initial commitment lookback to 384 days');
+  } finally {
+    globalThis.createEl = prevCreateEl;
+    globalThis.createSpan = prevCreateSpan;
+    if (prevWindow) globalThis.window = prevWindow; else delete globalThis.window;
   }
 });

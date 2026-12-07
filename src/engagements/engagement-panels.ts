@@ -69,7 +69,7 @@ class MilestoneDetails extends Modal {
 }
 
 export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: EngagementDashboardQueryResult, lineColor = ''): void {
-  const { section } = panel(parent, 'Milestones');
+  const { section, heading } = panel(parent, 'Milestones');
   section.addClass('eh-milestone-panel');
   if (/^#[0-9a-f]{6}$/i.test(lineColor)) section.style.setProperty('--eh-milestone-color', lineColor);
   const groups = new Map<string, EngagementMilestoneRecord[]>();
@@ -87,37 +87,56 @@ export function renderMilestoneTimeline(app: App, parent: HTMLElement, report: E
     button.addEventListener('click', () => new MilestoneDetails(app, milestone).open());
   };
   if (groups.size) {
-    const start = report.startDate ?? [...groups.keys()][0];
-    const wrap = section.createDiv({ cls: 'eh-milestone-scroll', attr: { tabindex: '0', 'aria-label': 'Milestone timeline' } });
-    const track = wrap.createDiv({ cls: 'eh-milestone-track' });
-    const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
-    const columns = ['max-content'];
-    const gap = (from: string, to: string) => columns.push(`minmax(0, ${Math.max(0, day(to) - day(from))}fr)`);
-    const endpoint = (date: string, column: number) => {
-      const el = track.createSpan({ cls: 'eh-milestone-endpoint', text: formatDashboardDate(date) });
-      el.style.gridColumn = String(column);
+    const TIMELINE_WINDOW = 80;
+    const entries = [...groups.entries()];
+    let showAll = entries.length <= TIMELINE_WINDOW;
+    const timelineHost = section.createDiv();
+    const toggleBtn = !showAll ? heading.createEl('button', {
+      text: `Show all ${entries.length} dates`,
+      cls: 'eh-text-control',
+      attr: { type: 'button' },
+    }) : null;
+    const drawTimeline = () => {
+      timelineHost.empty();
+      const visible = showAll ? entries : entries.slice(-TIMELINE_WINDOW);
+      const start = showAll ? (report.startDate ?? visible[0][0]) : visible[0][0];
+      const wrap = timelineHost.createDiv({ cls: 'eh-milestone-scroll', attr: { tabindex: '0', 'aria-label': 'Milestone timeline' } });
+      const track = wrap.createDiv({ cls: 'eh-milestone-track' });
+      const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
+      const columns = ['max-content'];
+      const gap = (from: string, to: string) => columns.push(`minmax(0, ${Math.max(0, day(to) - day(from))}fr)`);
+      const endpoint = (date: string, column: number) => {
+        const el = track.createSpan({ cls: 'eh-milestone-endpoint', text: formatDashboardDate(date) });
+        el.style.gridColumn = String(column);
+      };
+      endpoint(start, 1);
+      let previous = start;
+      let index = 0;
+      for (const [date, milestones] of visible) {
+        gap(previous, date);
+        columns.push('140px');
+        const node = track.createDiv({ cls: `eh-milestone-node ${index++ % 2 === 0 ? 'is-above' : 'is-below'}` });
+        node.style.gridColumn = String(columns.length);
+        node.createEl('button', {
+          cls: 'eh-milestone-connector eh-text-control',
+          attr: { type: 'button', 'aria-label': `Open ${milestones[0].name}` },
+        }).addEventListener('click', () => new MilestoneDetails(app, milestones[0]).open());
+        const callout = node.createDiv({ cls: 'eh-milestone-callout' });
+        callout.createDiv({ cls: 'eh-milestone-date', text: formatDashboardDate(date) });
+        for (const milestone of milestones) tag(callout, milestone);
+        previous = date;
+      }
+      gap(previous, report.endDate);
+      columns.push('max-content');
+      endpoint(report.endDate, columns.length);
+      track.style.gridTemplateColumns = columns.join(' ');
     };
-    endpoint(start, 1);
-    let previous = start;
-    let index = 0;
-    for (const [date, milestones] of groups) {
-      gap(previous, date);
-      columns.push('140px');
-      const node = track.createDiv({ cls: `eh-milestone-node ${index++ % 2 === 0 ? 'is-above' : 'is-below'}` });
-      node.style.gridColumn = String(columns.length);
-      node.createEl('button', {
-        cls: 'eh-milestone-connector eh-text-control',
-        attr: { 'aria-label': `Open ${milestones[0].name}` },
-      }).addEventListener('click', () => new MilestoneDetails(app, milestones[0]).open());
-      const callout=node.createDiv({cls:'eh-milestone-callout'});
-      callout.createDiv({ cls: 'eh-milestone-date', text: formatDashboardDate(date) });
-      for (const milestone of milestones) tag(callout, milestone);
-      previous = date;
-    }
-    gap(previous, report.endDate);
-    columns.push('max-content');
-    endpoint(report.endDate, columns.length);
-    track.style.gridTemplateColumns = columns.join(' ');
+    toggleBtn?.addEventListener('click', () => {
+      showAll = !showAll;
+      toggleBtn.setText(showAll ? `Show latest ${TIMELINE_WINDOW}` : `Show all ${entries.length} dates`);
+      drawTimeline();
+    });
+    drawTimeline();
   } else if (!undated.length) {
     section.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No milestones in this period.' });
   }
@@ -144,6 +163,31 @@ function detailRow(parent: HTMLElement, cells: Array<[string, string]>) {
   for (const [label, text] of cells) row.createEl('td', { text, attr: { 'data-label': label } });
 }
 
+const TABLE_PAGE_SIZE = 100;
+
+function renderPager(host: HTMLElement, visibleCount: number, totalCount: number, noun: string, onMore: () => void, onAll: () => void): void {
+  host.empty();
+  if (totalCount <= TABLE_PAGE_SIZE && visibleCount >= totalCount) return;
+  host.createSpan({
+    cls: 'eh-commitment-muted',
+    text: `Showing ${Math.min(visibleCount, totalCount)} of ${totalCount} ${noun}`,
+  });
+  if (visibleCount < totalCount) {
+    const remaining = totalCount - visibleCount;
+    const nextBatch = Math.min(TABLE_PAGE_SIZE, remaining);
+    host.createEl('button', {
+      text: `Show ${nextBatch} more`,
+      attr: { type: 'button' },
+    }).addEventListener('click', onMore);
+    if (remaining > TABLE_PAGE_SIZE) {
+      host.createEl('button', {
+        text: `Show all (${totalCount})`,
+        attr: { type: 'button' },
+      }).addEventListener('click', onAll);
+    }
+  }
+}
+
 export function renderTransactions(parent: HTMLElement, report: EngagementDashboardQueryResult): void {
   const { section } = panel(parent, 'Transactions');
   if (!report.transactions.length) {
@@ -159,12 +203,21 @@ export function renderTransactions(parent: HTMLElement, report: EngagementDashbo
   if (missingCount) flow.createDiv({ cls: 'eh-commitment-muted', text: `${missingCount} transactions lack a historical conversion rate.` });
   const table = detailTable(section, ['Date', 'Account', 'Description', 'Amount'], 'Transactions in this period');
   const body = table.createEl('tbody');
-  for (const transaction of report.transactions) {
-    detailRow(body, [
-      ['Date', formatDashboardDate(transaction.date)], ['Account', transaction.accountName],
-      ['Description', transaction.description ?? '—'], ['Amount', signedAmount(transaction.amount, transaction.currency)],
-    ]);
-  }
+  const pager = section.createDiv({ cls: 'eh-engagement-pager' });
+  let limit = TABLE_PAGE_SIZE;
+  const drawTransactions = () => {
+    body.empty();
+    for (const transaction of report.transactions.slice(0, limit)) {
+      detailRow(body, [
+        ['Date', formatDashboardDate(transaction.date)], ['Account', transaction.accountName],
+        ['Description', transaction.description ?? '—'], ['Amount', signedAmount(transaction.amount, transaction.currency)],
+      ]);
+    }
+    renderPager(pager, limit, report.transactions.length, 'transactions',
+      () => { limit += TABLE_PAGE_SIZE; drawTransactions(); },
+      () => { limit = report.transactions.length; drawTransactions(); });
+  };
+  drawTransactions();
   const total = section.createDiv({ cls: 'eh-engagement-total' });
   total.createEl('strong', { text: 'Total' });
   for (const amount of report.transactionTotals) total.createSpan({ text: signedAmount(amount.net, amount.currency) });
@@ -186,6 +239,8 @@ export function renderSessions(parent: HTMLElement, sessions: EngagementRecentSe
   const labels = ['Date', 'Time', ...(ownerColumn?['Engagement']:[]), 'Type', 'Duration', 'Notes'];
   const table = detailTable(section, labels, 'Sessions in this period');
   const body = table.createEl('tbody');
+  const pager = section.createDiv({ cls: 'eh-engagement-pager' });
+  let limit = TABLE_PAGE_SIZE;
   const draw = () => {
     body.empty();
     const records = [...sessions];
@@ -199,7 +254,7 @@ export function renderSessions(parent: HTMLElement, sessions: EngagementRecentSe
       return 0;
     });
     let previous: string | null = null;
-    for (const session of records) {
+    for (const session of records.slice(0, limit)) {
       const type = humanizeDashboardCode(session.sessionType);
       if (group.value === 'type' && previous !== session.sessionType) {
         body.createEl('tr', { cls: 'eh-session-group' }).createEl('th', { text: type, attr: { colspan: String(labels.length) } });
@@ -211,9 +266,12 @@ export function renderSessions(parent: HTMLElement, sessions: EngagementRecentSe
         ['Type', type], ['Duration', formatMinutesAsClock(session.durationMinutes)], ['Notes', session.notes ?? '—'],
       ]);
     }
+    renderPager(pager, limit, records.length, 'sessions',
+      () => { limit += TABLE_PAGE_SIZE; draw(); },
+      () => { limit = records.length; draw(); });
   };
-  sort.addEventListener('change', draw);
-  group.addEventListener('change', draw);
+  sort.addEventListener('change', () => { limit = TABLE_PAGE_SIZE; draw(); });
+  group.addEventListener('change', () => { limit = TABLE_PAGE_SIZE; draw(); });
   draw();
 }
 

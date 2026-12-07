@@ -58,36 +58,76 @@ export class EngagementDashboardView extends ReadingView {
     const end=range?.to??today;
     panel.setAttribute('aria-busy', 'true');
     if (!panel.children.length) panel.createDiv({ cls: 'examined-human-loading', text: 'Loading engagement…' });
-    let report: EngagementDashboardQueryResult;
+    let report!: EngagementDashboardQueryResult;
+    let replacement: HTMLElement | null = null;
+    const discardReplacement = () => {
+      if (!replacement) return;
+      disposeHeatmaps(replacement);
+      replacement.remove();
+      replacement = null;
+    };
     try {
-      report = await this.plugin.database.engagementDashboard(this.plugin.settings.databasePath, this.selectedId, start, end, {
-        allTime: start===null, recursive:this.recursive,
-        referenceUnit: this.plugin.settings.valuationReferenceUnit,
+      const dbPath = this.plugin.settings.databasePath;
+      const runWithSnapshot = async <T>(work: () => Promise<T>): Promise<T> =>
+        typeof this.plugin.database.withReadSnapshot === 'function'
+          ? this.plugin.database.withReadSnapshot(dbPath, work)
+          : work();
+
+      await runWithSnapshot(async () => {
+        report = await this.plugin.database.engagementDashboard(dbPath, this.selectedId, start, end, {
+          allTime: start === null, recursive: this.recursive,
+          referenceUnit: this.plugin.settings.valuationReferenceUnit,
+        });
+        if (generation !== this.generation) return;
+        this.engagements = report.engagements;
+        this.selectedId = report.selectedEngagement?.id ?? null;
+        const engagement = report.selectedEngagement;
+        this.search?.setAttribute('placeholder', engagement ? `Search engagements · ${engagement.name}` : 'Search engagements or aliases');
+        replacement = panel.createDiv({ cls: 'examined-human-engagement-report' });
+        if (engagement) {
+          this.renderHierarchy(replacement, engagement);
+          let initialHeatmapLoad: Promise<unknown> | null = null;
+          const trackedDatabase = Object.create(this.plugin.database) as typeof this.plugin.database;
+          trackedDatabase.engagementHeatmap = (...args) => {
+            const p = this.plugin.database.engagementHeatmap(...args);
+            if (!initialHeatmapLoad) initialHeatmapLoad = p.catch(() => null);
+            return p;
+          };
+          const trackedPlugin = { ...this.plugin, database: trackedDatabase };
+          this.renderReport(replacement, report, engagement, today, trackedPlugin);
+          const commitmentPromise = loadCommitmentPortfolio(
+            this.app,
+            this.plugin,
+            start ?? addIsoDays(today, -384),
+            end,
+            today,
+            true,
+          ).then((records) => {
+            if (generation !== this.generation || !replacement) return;
+            this.renderContextualCommitments(replacement, records, engagement, today, start, end);
+          }).catch((error) => {
+            if (generation === this.generation && replacement) {
+              replacement.createDiv({ cls: 'eh-commitment-muted', text: 'Commitments unavailable: ' + String(error) });
+            }
+          });
+          await Promise.all([commitmentPromise, initialHeatmapLoad]);
+        } else {
+          replacement.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No engagements found.' });
+        }
       });
     } catch (error) {
       if (generation !== this.generation) return;
-      disposeHeatmaps(panel);panel.empty();
+      discardReplacement();
+      disposeHeatmaps(panel); panel.empty();
       panel.setAttribute('aria-busy', 'false');
       panel.createDiv({ cls: 'examined-human-error', text: error instanceof Error ? error.message : String(error) });
       return;
     }
-    if (generation !== this.generation) return;
-    this.engagements = report.engagements;
-    this.selectedId = report.selectedEngagement?.id ?? null;
-    const engagement = report.selectedEngagement;
-    this.search?.setAttribute('placeholder', engagement ? `Search engagements · ${engagement.name}` : 'Search engagements or aliases');
-    const replacement = panel.createDiv({ cls: 'examined-human-engagement-report' });
-    if(engagement){
-      this.renderHierarchy(replacement,engagement);
-      this.renderReport(replacement,report,engagement,today);
-      try{
-        const records=await loadCommitmentPortfolio(this.app,this.plugin,start??addIsoDays(today,-3650),end,today,true);
-        if(generation!==this.generation){disposeHeatmaps(replacement);replacement.remove();return;}
-        this.renderContextualCommitments(replacement,records,engagement,today,start,end);
-      }catch(error){replacement.createDiv({cls:'eh-commitment-muted',text:'Commitments unavailable: '+String(error)});}
+    if (generation !== this.generation) {
+      discardReplacement();
+      return;
     }
-    else replacement.createDiv({ cls: 'examined-human-engagement-empty-inline', text: 'No engagements found.' });
-    for (const child of Array.from(panel.children)) if (child !== replacement) { disposeHeatmaps(child);child.remove(); }
+    for (const child of Array.from(panel.children)) if (child !== replacement) { disposeHeatmaps(child); child.remove(); }
     panel.setAttribute('aria-busy', 'false');
   }
 
@@ -210,7 +250,7 @@ export class EngagementDashboardView extends ReadingView {
       details.addEventListener('toggle',()=>{if(details.open)this.expandedCommitments.add(record.id);else this.expandedCommitments.delete(record.id);mountDetails();});
     }
   }
-  private renderReport(parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, today: string): void {
-    renderEngagementReport(this.app, parent, report, engagement, today, this.plugin,this.recursive);
+  private renderReport(parent: HTMLElement, report: EngagementDashboardQueryResult, engagement: EngagementDashboardSummaryRecord, today: string, services: CommandServices = this.plugin): void {
+    renderEngagementReport(this.app, parent, report, engagement, today, services, this.recursive);
   }
 }
