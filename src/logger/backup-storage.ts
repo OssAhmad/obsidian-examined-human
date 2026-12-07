@@ -16,12 +16,6 @@ export function backupDirectoryForDatabase(databasePath: string): string {
   return [directory, '.examined-human-backups'].filter(Boolean).join('/');
 }
 
-const BACKUP_LABELS = [
-  'daily-import', 'medical-import', 'command-center', 'schema-v1-upgrade', 'engagement-note-rename', 'milestones',
-  'meals', 'weekly-import', 'budget-plan', 'planning-sync', 'planning-date-sync',
-] as const;
-export type BackupLabel = typeof BACKUP_LABELS[number];
-
 function databaseFileParts(databasePath: string): { stem: string; extension: string } {
   const slash = databasePath.lastIndexOf('/');
   const fileName = slash >= 0 ? databasePath.slice(slash + 1) : databasePath;
@@ -31,9 +25,9 @@ function databaseFileParts(databasePath: string): { stem: string; extension: str
   return { stem, extension };
 }
 
-export function databaseBackupPath(databasePath: string, label: BackupLabel, timestamp: string): string {
+export function databaseBackupPath(databasePath: string, timestamp: string): string {
   const { stem, extension } = databaseFileParts(databasePath);
-  return `${backupDirectoryForDatabase(databasePath)}/${stem}.before-${label}-${timestamp}${extension}`;
+  return `${backupDirectoryForDatabase(databasePath)}/${stem}.before-daily-import-${timestamp}${extension}`;
 }
 
 export function pluginBackupRetentionPlan(
@@ -46,7 +40,7 @@ export function pluginBackupRetentionPlan(
   if (limit === 0) return [];
   const { stem, extension } = databaseFileParts(databasePath);
   const prefix = `${backupDirectoryForDatabase(databasePath)}/`;
-  const pattern = new RegExp(`^${escapeRegExp(stem)}\\.before-(?:${BACKUP_LABELS.join('|')})-(\\d{17})${escapeRegExp(extension)}$`);
+  const pattern = new RegExp(`^${escapeRegExp(stem)}\\.before-daily-import-(\\d{17})${escapeRegExp(extension)}$`);
   const candidates = files.flatMap((path) => {
     if (!path.startsWith(prefix)) return [];
     const baseName = path.slice(prefix.length);

@@ -203,7 +203,7 @@ The demo database is independent. Nothing seeded in your real database is automa
 Before regular use, review these settings:
 
 - **Planning:** choose your first day of the week and the hours available to automatic commitment projections.
-- **Backup retention:** `0` keeps every Examined Human backup; a positive whole number keeps that many newest backups.
+- **Backup retention:** `0` keeps all Daily import backups. A positive whole number keeps that many newest Daily import backups. Legacy backups created by other features are outside this retention limit.
 - **Default dashboard period:** controls the initial date range in analytical dashboards.
 - **Valuation:** choose the display label and reference asset class only if you want converted net-worth views.
 - **Calendar:** choose the initial hour, desktop day width, mobile day width, and session colors.
@@ -267,11 +267,11 @@ The Financial Dashboard uses the same pattern for opening balances and reconcili
 
 ## Health records
 
-Medical Forms and Daily Medication/Symptoms use the plugin's normal review-and-confirm import workflow. New databases are ready for them. For an older database or an earlier medical review build, open **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**, review the upgrade, and confirm. It creates a verified backup and enables the current health features, including removal of the old People setup. Loading an updated plugin does not upgrade your database automatically. Technical migration details are in [DEVELOPMENT.md](DEVELOPMENT.md#medical-schema-and-single-owner-upgrade).
+Medical Forms and Daily Medication/Symptoms use the plugin's normal review-and-confirm import workflow. New databases are ready for them. For an older database or an earlier medical review build, open **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**, review the upgrade, and confirm. The update enables the current health features, including removal of the old People setup. Loading an updated plugin does not upgrade your database automatically. Technical migration details are in [DEVELOPMENT.md](DEVELOPMENT.md#medical-schema-and-single-owner-upgrade).
 
 Each vault represents one owner; use separate vaults for different people's records. There is no People catalog or person field to set up.
 
-Open **Command Center → Health** to search and manage measurements, symptoms, medications, procedures, units, value types, and aliases. Choose **Add** or **Edit**, review the proposed change, and choose **Apply to database**. The plugin verifies a backup before saving. New records are then available to Daily and Medical Forms.
+Open **Command Center → Health** to search and manage measurements, symptoms, medications, procedures, units, value types, and aliases. Choose **Add** or **Edit**, review the proposed change, and choose **Apply to database**. New records are then available to Daily and Medical Forms.
 
 | Catalog | Required fields | Optional fields |
 | --- | --- | --- |
@@ -315,7 +315,7 @@ Existing Daily Forms can still import legacy Admin Events on their first import.
 
 ### Import and correct a Medical report
 
-Open a source note and run **Import or reimport Medical Form from Active File**. The preview shows its title, dates, section states, measurements, units, notes, and procedures. Confirmation creates a durable import with a backup; the Markdown form is retained. Reimport from the same source note replaces that report after an explicit acknowledgement. Omitted measurements and procedures are deleted; other reports and shared catalogs are retained. The preview counts the old rows being replaced. Changed source text, a stale database snapshot, uncheckpointed WAL, or backup failure blocks persistence.
+Open a source note and run **Import or reimport Medical Form from Active File**. The preview shows its title, dates, section states, measurements, units, notes, and procedures. Confirmation saves the report and retains its source form. Reimport from the same source note replaces that report after an explicit acknowledgement. Omitted measurements and procedures are deleted; other reports and shared catalogs are retained. The preview counts the old rows being replaced. Changed source text, a stale database snapshot, or uncheckpointed WAL blocks persistence.
 
 The source note path identifies an imported report. To move the note, obtain its ID from **Medical Dashboard** and add `report id: ID` to its header before reimporting from the new path. The ID must identify an existing native import. Reusing a source document already attached to another native report is refused; reports are never matched merely by title or date.
 
@@ -464,7 +464,7 @@ Dashboard commands remain available in the Obsidian command palette, prefixed wi
 
 ### Calendar dashboard
 
-The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. Past, current, and future dates can show valid sessions from a discovered, unimported Daily Form as solid cards. Overdue unimported dates are marked in red; canonical data takes precedence. The optional **Show projections** control displays dashed virtual commitment blocks and untimed date-specific reminders. Click a session for its exact time, duration, type, notes, and available details.
+The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. In Calendar and Daily Assessment, sessions fill the day column when alone and share the width during their overlap. Past, current, and future dates can show valid sessions from a discovered, unimported Daily Form as solid cards. Overdue unimported dates are marked in red; canonical data takes precedence. The optional **Show projections** control displays dashed virtual commitment blocks and untimed date-specific reminders. Click any part of a session for its exact time, duration, type, notes, and available details.
 
 Use it to answer: **When did I spend time, and what did I spend it on?**
 
@@ -494,7 +494,7 @@ The active dashboard has been replaced by Commitments. Historical Weekly assessm
 
 ### Commitments
 
-Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** after reviewing the migration preview and backup. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. For batch administration, use **Command Center → Batch**:
+Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** after reviewing the migration preview. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. For batch administration, use **Command Center → Batch**:
 
 ```text
 ENGAGEMENT_UPDATE | Linear Algebra | parent=Mathematics | color=#2563EB | emoji=📐
@@ -720,7 +720,7 @@ Use the **↗ button** beside a dashboard in the EH sidebar to open a new tab on
 - Your notes and database remain in your vault.
 - Examined Human does not upload your data or fetch market prices.
 - Imports and staged changes require review and confirmation.
-- Finalized writes create backups according to your retention setting.
+- Daily imports and reimports create backups. Retention runs after a verified Daily import and applies only to Daily import backups.
 - The plugin refuses unsafe paths and avoids overwriting another program's unfinished database changes.
 - Vault synchronization is your choice and is not provided by the plugin.
 

@@ -11,7 +11,7 @@ function fixture() {
   const original = db.export();
   db.close();
   const { app, state } = persistenceVault({ original, filePath: 'Daily.md', text: 'untouched' });
-  return { logger: new LoggerService(app, 'test', () => 0, () => 6), original, state };
+  return { logger: new LoggerService(app, 'test', () => 1, () => 6), original, state };
 }
 
 const day = '2026-12-07';
@@ -21,17 +21,22 @@ const commands = [
   'MEDICATION_CREATE | Example | tablet | []',
 ];
 
-test('confirmed Command Center batch writes catalog rows with a backup and no Daily receipt', async () => {
+test('confirmed Command Center batch writes catalog rows without creating or pruning backups', async () => {
   const { logger, original, state } = fixture();
+  const prior = ['20260101000000000', '20260102000000000'].map(date => '.examined-human-backups/EH.before-daily-import-' + date + '.db');
+  for (const path of prior) state.backups.set(path, original.slice());
+  state.failBackup = true;
   const preview = await logger.previewAdminCommands('./EH.db', commands, day);
   assert.equal(preview.databasePath, 'EH.db');
   assert.equal(state.writes, 0);
   assert.deepEqual(state.bytes, original);
-  assert.equal(state.backups.size, 0);
+  assert.deepEqual([...state.backups.keys()], prior);
 
   const result = await logger.applyConfirmedAdminCommands(preview);
-  assert.match(result.backupPath, /before-command-center-/);
-  assert.deepEqual(state.backups.get(result.backupPath), original);
+  assert.equal(result.backupPath, null);
+  assert.equal(result.backupsPruned, 0);
+  assert.deepEqual([...state.backups.keys()], prior);
+  for (const path of prior) assert.deepEqual(state.backups.get(path), original);
   assert.equal(state.writes, 1);
   assert.equal(state.text, 'untouched');
   const db = new SQL.Database(state.bytes);

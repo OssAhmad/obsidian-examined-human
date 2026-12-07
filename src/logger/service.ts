@@ -27,15 +27,10 @@ import {
 import {
   backupDirectoryForDatabase,
   databaseBackupPath,
-  type BackupLabel,
   ensureStorageFolder,
   pluginBackupRetentionPlan,
   type StorageEntryType,
 } from './backup-storage.ts';
-import {
-  shouldCreateDatabaseBackup,
-  type DatabaseMutationDurability,
-} from './mutation-policy.ts';
 import { applyAdminEvents } from './admin/command-handlers.ts';
 import type { AdminFieldChange } from './admin/named-fields.ts';
 import { assertSchemaV1, requireIsoDate } from './database-utils.ts';
@@ -68,7 +63,7 @@ export interface BackupMutationMetadata {
 export function backupMutationOutput(metadata: BackupMutationMetadata): string[] {
   const lines = [metadata.backupPath
     ? `Backup: ${metadata.backupPath}`
-    : 'Backup: not created for this ephemeral-only write.'];
+    : 'Backup: automatic backups are limited to Daily imports.'];
   if (metadata.backupsPruned > 0) {
     lines.push(`Backup retention: removed ${metadata.backupsPruned} older plugin backup${metadata.backupsPruned === 1 ? '' : 's'}.`);
   }
@@ -188,8 +183,8 @@ export class LoggerService {
       };
       await assertSource();
       const input = { ...request, sourceChecksum: await sha256Text(request.sourceText), pluginVersion: this.pluginVersion };
-      return this.mutateDatabase(request.databasePath, 'medical-import', db => writeMedicalForm(db, input),
-        'durable', true, request.expectedDatabaseChecksum, assertSource);
+      return this.mutateDatabase(request.databasePath, db => writeMedicalForm(db, input),
+        { expectedDatabaseChecksum: request.expectedDatabaseChecksum, beforePersist: assertSource });
     });
   }
 
@@ -242,14 +237,11 @@ export class LoggerService {
       if (!expectedDatabaseChecksum) throw new Error('Preview and confirm the schema update before applying it.');
       const mutation = await this.mutateDatabase(
         databasePathSetting,
-        'schema-v1-upgrade',
         db => {
           if (!previewSchemaV1Upgrade(db).needed) throw new Error('Already updated.');
           return upgradeV5ToOfficialSchemaV1(db);
         },
-        'durable',
-        false,
-        expectedDatabaseChecksum,
+        { enforceForeignKeys: false, expectedDatabaseChecksum },
       );
       return {
         ...mutation.value,
@@ -278,10 +270,10 @@ export class LoggerService {
         : [];
       const preview=await this.inspectDatabase(databasePath,(db,checksum)=>({rows:affected(db),checksum}));
       if(!preview.rows.length)return;
-      await this.mutateDatabase(databasePath,'engagement-note-rename',db=>{
+      await this.mutateDatabase(databasePath,db=>{
         for(const row of affected(db))db.run('UPDATE engagements SET linked_note_path=? WHERE id=?',[
           newPath+String(row.linked_note_path).slice(oldPath.length),row.id]);
-      },'durable',true,preview.checksum);
+      }, { expectedDatabaseChecksum: preview.checksum });
     });
   }
 
@@ -297,15 +289,15 @@ export class LoggerService {
       const input = await this.dailyInput(request);
       const mutation = await this.mutateDatabase(
         request.databasePath,
-        'daily-import',
         (db) => writeHistoricalDailyNote(db, input),
-        'durable',
-        true,
-        request.expectedDatabaseChecksum,
-        async () => {
-          if (await this.app.vault.read(source) !== request.sourceText) {
-            throw new Error('The Daily Form changed during import. Review it again; no data was written.');
-          }
+        {
+          createDailyBackup: true,
+          expectedDatabaseChecksum: request.expectedDatabaseChecksum,
+          beforePersist: async () => {
+            if (await this.app.vault.read(source) !== request.sourceText) {
+              throw new Error('The Daily Form changed during import. Review it again; no data was written.');
+            }
+          },
         },
       );
       return {
@@ -326,7 +318,6 @@ export class LoggerService {
       const input = await this.dailyInput(request);
       const mutation = await this.mutateDatabase(
         request.databasePath,
-        'milestones',
         (db) => reconcileImportedMilestones(db, input),
       );
       return {
@@ -359,9 +350,7 @@ export class LoggerService {
       }
       const mutation = await this.mutateDatabase(
         request.databasePath,
-        'planning-date-sync',
         (db) => syncPlanningDateProjection(db, request.noteDate, note),
-        'ephemeral',
       );
       return {
         ...mutation.value,
@@ -385,9 +374,9 @@ export class LoggerService {
   applyConfirmedAdminCommands(preview: AdminCommandsPreview) {
     return this.enqueue(async () => {
       if (!preview.databaseChecksum) throw new Error('Preview and confirm the commands before saving.');
-      return this.mutateDatabase(preview.databasePath, 'command-center',
+      return this.mutateDatabase(preview.databasePath,
         db => executeAdminCommands(db, preview.commands, preview.date, preview.firstDayOfWeek),
-        'durable', true, preview.databaseChecksum);
+        { expectedDatabaseChecksum: preview.databaseChecksum });
     });
   }
 
@@ -501,12 +490,13 @@ export class LoggerService {
 
   private async mutateDatabase<T>(
     databasePathSetting: string,
-    backupLabel: BackupLabel,
     operation: (db: Database) => T,
-    durability: DatabaseMutationDurability | ((value: T) => DatabaseMutationDurability) = 'durable',
-    enforceForeignKeysDuringMutation = true,
-    expectedDatabaseChecksum?: string,
-    beforePersist?: () => Promise<void>,
+    { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist }: {
+      createDailyBackup?: boolean;
+      enforceForeignKeys?: boolean;
+      expectedDatabaseChecksum?: string;
+      beforePersist?: () => Promise<void>;
+    } = {},
   ): Promise<{ value: T; backupPath: string | null; databasePath: string; backupsPruned: number; backupRetentionWarning: string | null }> {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
     const databaseFile = this.requireFile(databasePath, 'Examined Human database');
@@ -518,16 +508,15 @@ export class LoggerService {
     const SQL = await getSqlJs();
     const db = new SQL.Database(originalBytes);
     try {
-      const value = runDatabaseTransaction(db, operation, enforceForeignKeysDuringMutation);
+      const value = runDatabaseTransaction(db, operation, enforceForeignKeys);
       const stagedBytes = db.export();
       const stagedChecksum = await sha256Bytes(stagedBytes);
       const currentBytes = await this.readDatabaseBytes(databasePath, databaseFile);
       if (await sha256Bytes(currentBytes) !== originalChecksum) {
         throw new Error('EH.db changed during validation. Refresh and retry; no data was written.');
       }
-      const resolvedDurability = typeof durability === 'function' ? durability(value) : durability;
-      const backupPath = shouldCreateDatabaseBackup(resolvedDurability)
-        ? await this.createBackup(databasePath, originalBytes, originalChecksum, backupLabel)
+      const backupPath = createDailyBackup
+        ? await this.createBackup(databasePath, originalBytes, originalChecksum)
         : null;
       if (beforePersist) await beforePersist();
       // These adapter calls cannot lock out external writers. Recheck after
@@ -577,9 +566,9 @@ export class LoggerService {
     return file;
   }
 
-  private async createBackup(databasePath: string, bytes: Uint8Array<ArrayBuffer>, checksum: string, label: BackupLabel): Promise<string> {
+  private async createBackup(databasePath: string, bytes: Uint8Array<ArrayBuffer>, checksum: string): Promise<string> {
     await this.ensureFolder(normalizePath(backupDirectoryForDatabase(databasePath)));
-    const backupPath = normalizePath(databaseBackupPath(databasePath, label, backupTimestamp()));
+    const backupPath = normalizePath(databaseBackupPath(databasePath, backupTimestamp()));
     const adapter = this.app.vault.adapter;
     if (await adapter.exists(backupPath)) {
       throw new Error(`Refusing to overwrite an existing database backup: ${backupPath}`);

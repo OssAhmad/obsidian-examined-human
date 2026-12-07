@@ -1,7 +1,7 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertSafeWriteFailures, persistenceVault } from '../../test-support/persistence-vault.mjs';
+import { persistenceVault } from '../../test-support/persistence-vault.mjs';
 import { createSchemaV1Database, SQL } from '../../test-support/database.mjs';
 import { writeHealthCatalog, writeMedicalForm } from './medical.ts';
 import { queryRows } from '../read-models/sql.ts';
@@ -19,29 +19,60 @@ function harness(retention = 0) {
   const request = { filePath: input.filePath, databasePath: 'EH.db', sourceText: state.text, replaceExisting: true };
   return { service, request, state, original };
 }
-test('medical service requires reviewed checksum and backs up exact original bytes; concurrent duplicate confirmations are refused',async()=>{
+test('medical service requires a reviewed checksum and serializes writes without backups',async()=>{
   const {service,state,original,request}=harness();
   await assert.rejects(service.importMedical(request),/Preview and confirm/);
   const preview=await service.inspectMedical(request);assert.deepEqual(state.bytes,original);
   const confirmed={...request,expectedDatabaseChecksum:preview.databaseChecksum};
   const results=await Promise.allSettled([service.importMedical(confirmed),service.importMedical(confirmed)]);
   assert.equal(results[0].status,'fulfilled'); assert.equal(results[1].status,'rejected');
-  assert.equal(state.writes,1);assert.deepEqual([...state.backups.values()][0],original);
+  assert.equal(state.writes,1);assert.equal(state.backups.size,0);
   const db=new SQL.Database(state.bytes);try{assert.equal(queryRows(db,'SELECT value_text FROM measurements')[0].value_text,'New finding');}finally{db.close();}
 });
-test('medical service refuses changed note/database, nonempty WAL and failed backup including changes while backing up',async()=>{
-  for(const failure of ['note','database','wal','backup','note-during-backup','database-during-backup','wal-during-backup']){
-    const {service,state,original,request}=harness();const preview=await service.inspectMedical(request);let expected=original;
-    const edit=()=>{const db=new SQL.Database(state.bytes);db.run("UPDATE reports SET title='External edit'");state.bytes=db.export();expected=state.bytes.slice();db.close();};
-    if(failure==='note')state.text+='edited';if(failure==='database')edit();if(failure==='wal')state.walSize=100;if(failure==='backup')state.failBackup=true;
-    if(failure==='note-during-backup')state.onBackup=()=>{state.text+='edited';};if(failure==='database-during-backup')state.onBackup=edit;if(failure==='wal-during-backup')state.onBackup=()=>{state.walSize=100;};
-    await assert.rejects(service.importMedical({...request,expectedDatabaseChecksum:preview.databaseChecksum}));
-    assert.equal(state.writes,0,failure);assert.deepEqual(state.bytes,expected,failure);
+test('medical service refuses changed notes, changed databases, and active WALs', async () => {
+  for (const failure of ['note', 'database', 'wal']) {
+    const { service, state, original, request } = harness();
+    const preview = await service.inspectMedical(request);
+    if (failure === 'note') state.text += 'edited';
+    if (failure === 'database') {
+      const db = new SQL.Database(state.bytes);
+      db.run("UPDATE reports SET title='External edit'");
+      state.bytes = db.export();
+      db.close();
+    }
+    if (failure === 'wal') state.walSize = 100;
+    const expected = failure === 'database' ? state.bytes.slice() : original;
+    await assert.rejects(service.importMedical({ ...request, expectedDatabaseChecksum: preview.databaseChecksum }));
+    assert.equal(state.writes, 0, failure);
+    assert.deepEqual(state.bytes, expected, failure);
   }
 });
-test('Medical import preserves the file on uncertain writes and blocks unsound backups', async () => {
-  await assertSafeWriteFailures(harness, (service, request) => service.inspectMedical(request),
-    (service, request) => service.importMedical(request));
+
+test('Medical import preserves the file and existing Daily backups on uncertain writes', async () => {
+  for (const failure of ['changed', 'unreadable', 'wal']) {
+    const { service, state, original, request } = harness(1);
+    const previousBackup = '.examined-human-backups/EH.before-daily-import-20260101000000000.db';
+    state.backups.set(previousBackup, original);
+    const preview = await service.inspectMedical(request);
+    let persisted;
+    let readsBeforeVerification;
+    state.onWrite = () => {
+      if (failure === 'changed') state.bytes = Uint8Array.of(1, 2, 3);
+      if (failure === 'unreadable') state.failRead = true;
+      if (failure === 'wal') {
+        state.walSize = 100;
+        readsBeforeVerification = state.reads;
+      }
+      persisted = state.bytes.slice();
+    };
+    await assert.rejects(service.importMedical({ ...request, expectedDatabaseChecksum: preview.databaseChecksum }),
+      /write could not be verified/);
+    assert.equal(state.writes, 1, failure);
+    assert.deepEqual(state.bytes, persisted, failure);
+    assert.deepEqual([...state.backups.keys()], [previousBackup], failure);
+    assert.deepEqual(state.backups.get(previousBackup), original, failure);
+    if (failure === 'wal') assert.equal(state.reads, readsBeforeVerification);
+  }
 });
 
 test('existing review database upgrades to single-owner schema only after checksum confirmation', async () => {
@@ -55,7 +86,7 @@ test('existing review database upgrades to single-owner schema only after checks
   assert.deepEqual(state.bytes, original);
   await assert.rejects(service.upgradeToOfficialSchemaV1('EH.db', 'stale checksum'), /changed after preview/);
   await service.upgradeToOfficialSchemaV1('EH.db', preview.databaseChecksum);
-  assert.deepEqual([...state.backups.values()][0], original);
+  assert.equal(state.backups.size, 0);
   assert.equal(state.writes, 1);
   const updated = new SQL.Database(state.bytes);
   try {
@@ -94,7 +125,7 @@ test('unified schema update handles the legacy table-level person foreign key an
   await assert.rejects(service.upgradeToOfficialSchemaV1('EH.db', 'stale'), /changed after preview/);
   await service.upgradeToOfficialSchemaV1('EH.db', preview.databaseChecksum);
   assert.equal(state.writes, 1);
-  assert.deepEqual([...state.backups.values()][0], original);
+  assert.equal(state.backups.size, 0);
   const updated = new SQL.Database(state.bytes);
   try {
     assert.deepEqual(queryRows(updated, 'SELECT * FROM measurements'), measurements);

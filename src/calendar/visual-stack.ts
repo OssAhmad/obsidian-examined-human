@@ -47,10 +47,11 @@ export function layoutVisualStack(
   const positions = new Map<string, VisualEventPosition>();
   const normalMinimumMinutes = settings.normalMinHeightPx / pxPerMinute;
 
-  const useFallback = (event: CalendarEvent): void => {
+  const useFallback = (event: CalendarEvent, nextOverlapStart = settings.dayMinutes): void => {
     positions.set(event.id, {
       startMinutes: event.startMinutes,
-      durationMinutes: Math.max(event.endMinutes - event.startMinutes, normalMinimumMinutes),
+      durationMinutes: Math.min(nextOverlapStart - event.startMinutes,
+        Math.max(event.endMinutes - event.startMinutes, normalMinimumMinutes)),
       stacked: false,
     });
   };
@@ -93,8 +94,14 @@ export function layoutVisualStack(
     }
 
     flushSingletonRun(Math.min(...temporalGroup.map((event) => event.startMinutes)));
-    for (const event of temporalGroup) useFallback(event);
-    previousBoundaryEnd = Math.max(...temporalGroup.map((event) => visualEnd(positions, event)));
+    for (const event of temporalGroup) {
+      positions.set(event.id, {
+        startMinutes: event.startMinutes,
+        durationMinutes: event.endMinutes - event.startMinutes,
+        stacked: false,
+      });
+    }
+    previousBoundaryEnd = Math.max(...temporalGroup.map((event) => event.endMinutes));
   }
   flushSingletonRun();
 
@@ -131,7 +138,7 @@ export function layoutVisualStack(
       }
 
       if (clusterEnd === index) {
-        useFallback(first);
+        useFallback(first, outsideNextStart);
         previousEnd = visualEnd(output, first);
         index += 1;
         continue;
@@ -145,7 +152,7 @@ export function layoutVisualStack(
       if (packed) {
         for (const [id, position] of packed) output.set(id, position);
       } else {
-        for (const event of cluster) useFallback(event);
+        for (const event of cluster) useFallback(event, outsideNextStart);
       }
       previousEnd = visualEnd(output, cluster[cluster.length - 1]);
       index = clusterEnd + 1;

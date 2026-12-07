@@ -10,9 +10,7 @@ import type {
 import type { CalendarEvent, ExerciseSetDetails } from '../events.ts';
 import { formatExerciseNumber, formatMinutesAsClock, parseDatabaseTime, titleForEngagement } from '../events.ts';
 import { dailyTimeTotals, type DailyTimeGrouping } from './daily-time.ts';
-import { layoutOverlappingEvents } from '../calendar/overlap.ts';
-import { layoutVisualStack } from '../calendar/visual-stack.ts';
-import { createSessionElement } from '../calendar/session-element.ts';
+import { renderDaySessions } from '../calendar/session-element.ts';
 import { unresolvedReferencesFromErrors, type UnresolvedReference } from '../commands/unresolved-references.ts';
 import type { DailyEntryActions } from './daily-entry-ui.ts';
 import type { CommitmentEvaluation } from '../commitments/evaluation.ts';
@@ -353,22 +351,11 @@ function renderTimeline(
     const label = gutter.createDiv({ cls: 'examined-human-hour-label', text: `${String(hour).padStart(2, '0')}:00` });
     label.style.top = `${hour * 60 * pxPerMinute}px`;
   }
-  const visualPositions = layoutVisualStack(events, pxPerMinute);
-  for (const positioned of layoutOverlappingEvents(events)) {
-    const vertical = visualPositions.get(positioned.event.id) ?? {
-      startMinutes: positioned.event.startMinutes,
-      durationMinutes: positioned.event.endMinutes - positioned.event.startMinutes,
-      stacked: false,
-    };
-    column.appendChild(createSessionElement(
-      app, positioned.event, positioned.column, positioned.columnCount, vertical,
-      pxPerMinute, options.sessionColors,edit?(event)=>{
-        const ordinal=Number(/^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event.id)?.[1]);
-        if(Number.isSafeInteger(ordinal)&&ordinal>0)edit.open('Sessions',{ordinal});
-        else edit.open('Sessions',{choose:true});
-      }:undefined,
-    ));
-  }
+  renderDaySessions(column, app, events, pxPerMinute, options.sessionColors, edit ? (event) => {
+    const ordinal = Number(/^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event.id)?.[1]);
+    if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open('Sessions', { ordinal });
+    else edit.open('Sessions', { choose: true });
+  } : undefined);
   window.requestAnimationFrame(() => {
     scroll.scrollTop = options.initialScrollHour * 60 * pxPerMinute;
   });

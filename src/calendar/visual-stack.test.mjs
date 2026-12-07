@@ -59,4 +59,11 @@ test('real temporal overlaps keep the existing exact-top fallback', () => {
   assert.equal(positions.get('a').stacked, false);
   assert.equal(positions.get('b').stacked, false);
   assert.equal(positions.get('b').startMinutes, 570);
+  assert.equal(positions.get('b').durationMinutes, 5);
+});
+
+test('the visual minimum for a preceding short card stops at the overlap boundary', () => {
+  const events = [event('short', 535, 540), event('a', 540, 600), event('b', 570, 575)];
+  const positions = layoutVisualStack(events, 0.6);
+  assert.equal(positions.get('short').durationMinutes, 5);
 });

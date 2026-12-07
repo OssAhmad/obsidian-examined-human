@@ -150,12 +150,13 @@ test('future planned sessions preserve notes and surface them on Calendar cards 
     assert.equal(plannedEvent.sourceKind, 'planned');
     assert.equal(plannedEvent.notes, noteText);
 
-    const tallCard = createSessionElement({}, plannedEvent, 0, 1, { startMinutes: 540, durationMinutes: 60, stacked: false }, 1.15, {});
+    const positioned = { event: plannedEvent, spans: [] };
+    const tallCard = createSessionElement({}, positioned, { startMinutes: 540, durationMinutes: 60, stacked: false }, 1.15, {});
     assert.match(tallCard.title, /Notes: Bring formula sheet and solve exercises 1-5/);
     assert.match(tallCard.attributes['aria-label'], /notes: Bring formula sheet and solve exercises 1-5/);
     assert.equal(tallCard.all().some(el => el.className.includes('examined-human-event-note') && el.textContent === noteText), true);
 
-    const shortCard = createSessionElement({}, plannedEvent, 0, 1, { startMinutes: 540, durationMinutes: 20, stacked: false }, 1.15, {});
+    const shortCard = createSessionElement({}, positioned, { startMinutes: 540, durationMinutes: 20, stacked: false }, 1.15, {});
     assert.match(shortCard.title, /Notes: Bring formula sheet and solve exercises 1-5/);
     assert.equal(shortCard.all().some(el => el.className.includes('examined-human-event-note-badge')), true);
   } finally {

@@ -1,9 +1,7 @@
 import { moment, Notice, Platform, type App } from 'obsidian';
 import type { CalendarDayState, CalendarEvent } from '../events.ts';
-import { layoutOverlappingEvents } from './overlap.ts';
-import { createSessionElement } from './session-element.ts';
+import { renderDaySessions } from './session-element.ts';
 import { SessionDetailsModal } from './SessionDetailsModal.ts';
-import { layoutVisualStack } from './visual-stack.ts';
 
 export const GUTTER_WIDTH = 68;
 export const MOBILE_GUTTER_WIDTH = 48;
@@ -14,6 +12,11 @@ export interface CalendarStageActions {
   canAddSession?: (date: string) => boolean;
   onAddSession?: (date: string, dayEvents: CalendarEvent[]) => Promise<void> | void;
   onEditStagedSession?: (event: CalendarEvent) => Promise<void> | void;
+}
+
+export interface CalendarGrid {
+  scroll: HTMLElement;
+  dispose: () => void;
 }
 
 export function stagedDailySessionOrdinal(event: CalendarEvent): number | undefined {
@@ -73,7 +76,7 @@ export function suggestAvailableSessionSlot(
 export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: moment.Moment, rangeEnd: moment.Moment,
   eventsByDate: Map<string, CalendarEvent[]>, dayStates: Record<string, CalendarDayState>,
   dayWidth: number, pxPerMinute: number, sessionColors: Record<string, string>, openDailyLog: (date: string) => Promise<void>,
-  reminders: Record<string,string[]> = {}, gutterWidth = GUTTER_WIDTH, stageActions?: CalendarStageActions): HTMLElement {
+  reminders: Record<string,string[]> = {}, gutterWidth = GUTTER_WIDTH, stageActions?: CalendarStageActions): CalendarGrid {
     const days: moment.Moment[] = [];
     for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, 'day'); day.add(1, 'day'))
       days.push(day.clone());
@@ -91,7 +94,8 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
     const corner = grid.createDiv({ cls: 'examined-human-grid-corner' });
     corner.setText('Time');
 
-    const today = moment().format('YYYY-MM-DD');
+    const now = moment();
+    const today = now.format('YYYY-MM-DD');
     for (let index = 0; index < days.length; index++) {
       const day = days[index];
       const date = day.format('YYYY-MM-DD');
@@ -146,6 +150,36 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       label.style.top = `${hour * 60 * pxPerMinute}px`;
     }
 
+    const columns = new Map<Element, {
+      events: CalendarEvent[];
+      cards?: HTMLElement;
+      nearby: boolean;
+    }>();
+    const openSession = (event: CalendarEvent) => {
+      const onEditStaged = stageActions?.onEditStagedSession && stagedDailySessionOrdinal(event) !== undefined
+        ? () => stageActions.onEditStagedSession?.(event)
+        : undefined;
+      new SessionDetailsModal(app, event, () => openDailyLog(event.date), onEditStaged).open();
+    };
+    const Observer = scroll.ownerDocument?.defaultView?.IntersectionObserver;
+    const observer = Observer ? new Observer(entries => {
+      for (const entry of entries) {
+        const state = columns.get(entry.target);
+        if (!state) continue;
+        state.nearby = entry.isIntersecting;
+        if (state.nearby && !state.cards) {
+          const column = entry.target as HTMLElement;
+          // A static wrapper lets the absolute-positioned cards use the day column.
+          state.cards = column.createDiv();
+          renderDaySessions(state.cards, app, state.events, pxPerMinute, sessionColors, openSession);
+        } else if (!state.nearby && state.cards
+          && !state.cards.contains(state.cards.ownerDocument.activeElement)) {
+          state.cards.remove();
+          state.cards = undefined;
+        }
+      }
+    }, { root: scroll, rootMargin: `0px ${2 * dayWidth}px` }) : null;
+
     for (let index = 0; index < days.length; index++) {
       const day = days[index];
       const date = day.format('YYYY-MM-DD');
@@ -161,39 +195,34 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
       column.dataset.date = date;
       column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
 
-      const events = eventsByDate.get(date) ?? [];
-      const visualPositions = events.some(event => event.planningSource === 'commitment')
-        ? null : layoutVisualStack(events, pxPerMinute);
-      for (const positioned of layoutOverlappingEvents(events)) {
-        const vertical = visualPositions?.get(positioned.event.id) ?? {
-          startMinutes: positioned.event.startMinutes,
-          durationMinutes: positioned.event.endMinutes - positioned.event.startMinutes,
-          stacked: false,
-        };
-        const eventElement = createSessionElement(
-          app,
-          positioned.event,
-          positioned.column,
-          positioned.columnCount,
-          vertical,
-          pxPerMinute,
-          sessionColors,
-          (event) => {
-            const onEditStaged = stageActions?.onEditStagedSession && stagedDailySessionOrdinal(event) !== undefined
-              ? () => stageActions.onEditStagedSession?.(event)
-              : undefined;
-            new SessionDetailsModal(app, event, () => openDailyLog(event.date), onEditStaged).open();
-          },
-        );
-        column.appendChild(eventElement);
+      const events = eventsByDate.get(date);
+      if (events?.length) {
+        if (observer) {
+          columns.set(column, { events, nearby: false });
+          observer.observe(column);
+          column.addEventListener('focusout', (event) => {
+            const state = columns.get(column);
+            if (!state?.cards || state.nearby) return;
+            const destination = event.relatedTarget;
+            const NodeClass = column.ownerDocument.defaultView?.Node;
+            if (NodeClass && destination instanceof NodeClass && state.cards.contains(destination)) return;
+            state.cards.remove();
+            state.cards = undefined;
+          });
+        } else renderDaySessions(column, app, events, pxPerMinute, sessionColors, openSession);
       }
 
       if (relation === 'today') {
-        const now = moment();
         const nowLine = column.createDiv({ cls: 'examined-human-now-line' });
         nowLine.style.top = `${(now.hours() * 60 + now.minutes()) * pxPerMinute}px`;
       }
     }
 
-    return scroll;
+    return {
+      scroll,
+      dispose: () => {
+        observer?.disconnect();
+        columns.clear();
+      },
+    };
 }

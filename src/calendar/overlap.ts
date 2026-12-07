@@ -1,40 +1,52 @@
 import type { CalendarEvent } from '../events.ts';
 
-export interface PositionedEvent {
-  event: CalendarEvent;
+export interface SessionSpan {
+  startMinutes: number;
+  endMinutes: number;
   column: number;
   columnCount: number;
 }
 
+export interface PositionedEvent {
+  event: CalendarEvent;
+  spans: SessionSpan[];
+}
+
 export function layoutOverlappingEvents(events: CalendarEvent[]): PositionedEvent[] {
-  const sorted = events
-    .filter((event) => event.kind === 'timed')
-    .slice()
-    .sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes || a.id.localeCompare(b.id));
-  const result: PositionedEvent[] = [];
-  let group: CalendarEvent[] = [];
-  let groupEnd = -1;
-
-  const flush = () => {
-    if (group.length === 0) return;
-    const columnEnds: number[] = [];
-    const placed = group.map((event) => {
-      let column = columnEnds.findIndex((end) => end <= event.startMinutes);
-      if (column === -1) column = columnEnds.length;
-      columnEnds[column] = event.endMinutes;
-      return { event, column, columnCount: 0 };
-    });
-    for (const item of placed) item.columnCount = columnEnds.length;
-    result.push(...placed);
-    group = [];
+  const positioned = events
+    .filter((event) => event.kind === 'timed' && event.endMinutes > event.startMinutes)
+    .sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes || a.id.localeCompare(b.id))
+    .map((event): PositionedEvent => ({ event, spans: [] }));
+  const boundaries = new Map<number, { starts: PositionedEvent[]; ends: PositionedEvent[] }>();
+  const boundary = (minute: number) => {
+    let change = boundaries.get(minute);
+    if (!change) {
+      change = { starts: [], ends: [] };
+      boundaries.set(minute, change);
+    }
+    return change;
   };
-
-  for (const event of sorted) {
-    if (group.length > 0 && event.startMinutes >= groupEnd) flush();
-    group.push(event);
-    groupEnd = Math.max(groupEnd, event.endMinutes);
-    if (group.length === 1) groupEnd = event.endMinutes;
+  for (const item of positioned) {
+    boundary(item.event.startMinutes).starts.push(item);
+    boundary(item.event.endMinutes).ends.push(item);
   }
-  flush();
-  return result;
+
+  const active = new Set<PositionedEvent>();
+  let startMinutes = 0;
+  for (const [minute, change] of [...boundaries].sort(([a], [b]) => a - b)) {
+    let column = 0;
+    for (const item of active) {
+      const previous = item.spans.at(-1);
+      if (previous?.column === column && previous.columnCount === active.size) {
+        previous.endMinutes = minute;
+      } else {
+        item.spans.push({ startMinutes, endMinutes: minute, column, columnCount: active.size });
+      }
+      column += 1;
+    }
+    for (const item of change.ends) active.delete(item);
+    for (const item of change.starts) active.add(item);
+    startMinutes = minute;
+  }
+  return positioned;
 }

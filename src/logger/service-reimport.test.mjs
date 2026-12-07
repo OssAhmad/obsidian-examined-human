@@ -95,3 +95,17 @@ test('unverified creation leaves the file in place, including when a WAL appears
     if (failure === 'wal') assert.equal(state.reads, 0);
   }
 });
+
+
+test('only Daily backups consume the Daily import retention allowance', async () => {
+  const { service, request, state, original } = harness(1);
+  const oldDaily = '.examined-human-backups/EH.before-daily-import-20260101000000000.db';
+  const legacy = '.examined-human-backups/EH.before-command-center-20260102000000000.db';
+  state.backups.set(oldDaily, original.slice());
+  state.backups.set(legacy, original.slice());
+  const preview = await service.inspectDaily(request);
+  const result = await service.importHistoricalDaily({ ...request, expectedDatabaseChecksum: preview.databaseChecksum });
+  assert.equal(result.backupsPruned, 1);
+  assert.deepEqual([...state.backups.keys()], [legacy, result.backupPath]);
+  assert.deepEqual(state.backups.get(result.backupPath), original);
+});

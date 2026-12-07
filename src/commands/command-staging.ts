@@ -3,7 +3,6 @@ import { chooseDailyNoteTarget } from './DailyNoteTargetModal.ts';
 import { buildDailyNoteList, type DailyNoteListItem } from '../daily/daily-note-index.ts';
 import type { NoteStagingServices } from '../plugin-services.ts';
 import { confirmAction } from '../ui/ActionConfirmationModal.ts';
-import { backupMutationOutput } from '../logger/service.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 
 export async function chooseUnimportedDailyNote(plugin: NoteStagingServices): Promise<DailyNoteListItem | null> {
@@ -35,12 +34,12 @@ export async function applyAdminCommands(options: {
     explanation: `Database: ${preview.databasePath}. Default effective date: ${preview.date}.`,
     confirmLabel: 'Apply to database',
     dryRunOutput: [...preview.commands, ...details].join('\n'),
-    warning: 'Confirming saves the entire batch to the database and creates a verified backup.',
+    warning: 'Confirming saves the entire batch to the database.',
   })) return false;
   if (normalizeVaultDatabasePath(plugin.settings.databasePath) !== preview.databasePath) {
     throw new Error('The configured database changed after preview. Review the commands again.');
   }
-  const result = await plugin.logger.applyConfirmedAdminCommands(preview);
-  new Notice(['Command Center changes saved.', ...backupMutationOutput(result)].join('\n'), 8_000);
+  await plugin.logger.applyConfirmedAdminCommands(preview);
+  new Notice('Command Center changes saved.', 8_000);
   return true;
 }

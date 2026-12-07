@@ -118,11 +118,12 @@ export class InlineAssessment extends InlineReading {
             events.push(event);
             days.set(event.date, events);
           }
-          const scroll = renderCalendarGrid(host, app, moment(spec.date, 'YYYY-MM-DD', true), moment(spec.end, 'YYYY-MM-DD', true),
+          const { scroll, dispose } = renderCalendarGrid(host, app, moment(spec.date, 'YYYY-MM-DD', true), moment(spec.end, 'YYYY-MM-DD', true),
             days, result.dayStates, Platform.isMobile ? settings.mobileDayColumnWidth : settings.dayColumnWidth, 1.15,
             settings.sessionColors, date => this.plugin.openDailyLog?.(date) ?? Promise.resolve());
           scroll.dataset.ehScrollKey = 'inline-calendar';
           scroll.scrollTop = settings.initialScrollHour * 60 * 1.15;
+          return dispose;
         };
       }
       if (spec.kind === 'commitments') {

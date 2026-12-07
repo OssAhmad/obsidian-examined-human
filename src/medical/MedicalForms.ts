@@ -30,10 +30,10 @@ class MedicalConfirmation extends Modal {
     cancel.addEventListener('click', () => this.finish(false));
     const submit = actions.createEl('button', { text: p.reportId ? 'Delete old entries and reimport' : 'Import report', cls: 'mod-cta' });
     if (p.reportId) {
-      this.contentEl.createEl('p', { cls: 'examined-human-daily-confirm-warning', text: `Report ${p.reportId}: ${p.previousMeasurements} old measurements and ${p.previousProcedures} old procedures will be replaced. Omitted entries are deleted. Shared catalogs and other reports are retained. A backup is created first.` });
+      this.contentEl.createEl('p', { cls: 'examined-human-daily-confirm-warning', text: `Report ${p.reportId}: ${p.previousMeasurements} old measurements and ${p.previousProcedures} old procedures will be replaced. Omitted entries are deleted. Shared catalogs and other reports are retained.` });
       submit.disabled = true;
       new Setting(this.contentEl).setName('I understand this replaces the complete report').addToggle(t => t.onChange(v => { submit.disabled = !v; }));
-    } else this.contentEl.createEl('p', { text: 'Confirmation creates a durable report with a database backup. The source form is retained.' });
+    } else this.contentEl.createEl('p', { text: 'Confirmation saves the report to the database. The source form is retained.' });
     submit.addEventListener('click', () => this.finish(true));
   }
   private finish(value: boolean): void { this.resolved = true; this.choose(value); this.close(); }

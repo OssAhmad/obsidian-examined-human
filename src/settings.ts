@@ -230,7 +230,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           definition(
             'backup-retention-limit',
             'Backup retention limit',
-            'Maximum newest EH-created database backups to keep. Use 0 to keep every backup.',
+            'Number of newest Daily import backups to keep. Use 0 to keep them all. Older backups from other actions are kept separately.',
             {
               control: {
                 type: 'number', key: 'backupRetentionLimit', min: 0, step: 1,
@@ -291,7 +291,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           definition(
             'schema-upgrade',
             'Update to schema v1',
-            'Apply all missing Schema v1 updates, including Medical Forms, with one reviewed update and verified backup.',
+            'Apply all missing Schema v1 updates, including Medical Forms, with one reviewed database update.',
             { render: (setting: Setting) => this.renderSchemaUpgrade(setting) },
           ),
         ]),
@@ -584,13 +584,13 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           const confirmed = await confirmAction(this.app, {
             title: 'Update to schema v1',
             explanation: 'Apply all missing Schema v1 updates, including engagement hierarchy, commitments, streak preferences, Medical Forms, and Daily health.',
-            confirmLabel: 'Back up and update',
+            confirmLabel: 'Update to schema v1',
             dryRunOutput: `Current SQLite schema marker: v${preview.currentSchemaVersion}\nTarget official schema marker: v${preview.targetSchemaVersion}\nFood Dictionary needed: ${preview.needsFoodDictionary ? 'yes' : 'already present'}\nFinance foundation needed: ${preview.needsFinanceFoundation ? 'yes' : 'already present'}\nMutable dated budgets needed: ${preview.needsMutableBudgets ? 'yes' : 'already present'}\nValuation history needed: ${preview.needsValuationHistory ? 'yes' : 'already present'}\nOptional canonical session types needed: ${preview.needsOptionalSessionTypes ? 'yes' : 'already present'}\nMedical Forms and Daily health needed: ${preview.needsMedicalFoundation ? 'yes' : 'already present'}\nSingle-owner medical records needed: ${preview.needsSingleOwnerMedical ? 'yes' : 'already present'}\nEngagement hierarchy and commitments needed: ${preview.needsCommitments ? 'yes' : 'already present'}\nCommitment streak preference needed: ${preview.needsStreakPreference ? 'yes' : 'already present'}`,
-            warning: 'A backup, transaction, integrity checks, and post-write verification run before the updated database becomes the source of truth.',
+            warning: 'The upgrade uses a transaction and verifies the updated database. Save an independent copy before upgrading if you need a restore point.',
           });
           if (!confirmed) return;
           const result = await this.plugin.logger.upgradeToOfficialSchemaV1(databasePath, preview.databaseChecksum);
-          new Notice(`Updated ${result.databasePath} to schema v1. ${result.backupPath ? `Backup: ${result.backupPath}` : ''}`, 12_000);
+          new Notice(`Updated ${result.databasePath} to schema v1.`, 12_000);
           await this.plugin.refreshViews();
           this.updateDeclarativeOrLegacy();
         } catch (error) {

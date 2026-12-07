@@ -354,15 +354,11 @@
   --examined-human-event-color: var(--interactive-accent);
   position: absolute;
   z-index: 2;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 1px 4px;
-  box-sizing: border-box;
-  min-height: 18px;
+  left: 2px;
+  width: calc(100% - 4px);
+  min-width: 0;
+  min-height: 0;
   margin: 0;
-  padding: 3px 4px 3px 6px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--examined-human-event-color) 65%, var(--background-modifier-border));
   border-left: 4px solid var(--examined-human-event-color);
@@ -375,8 +371,18 @@
   cursor: pointer;
 }
 
+.examined-human-event,
+.examined-human-event-piece-content {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 1px 4px;
+  box-sizing: border-box;
+  padding: 3px 4px 3px 6px;
+}
+
 .examined-human-event--stacked {
-  min-height: 13px;
   padding: 1px 3px 1px 4px;
   border-left-width: 3px;
   border-radius: 3px;
@@ -397,8 +403,58 @@
   box-shadow: 0 2px 7px rgb(0 0 0 / 22%);
 }
 
+button.examined-human-event.examined-human-event--segmented {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.examined-human-event-piece {
+  --eh-piece-edge: color-mix(in srgb, var(--examined-human-event-color) 65%, var(--background-modifier-border));
+  --eh-piece-top-edge: var(--eh-piece-edge);
+  --eh-piece-bottom-edge: var(--eh-piece-edge);
+  position: absolute;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--examined-human-event-color) 24%, var(--background-primary));
+  box-shadow: inset 4px 0 var(--examined-human-event-color), inset -1px 0 var(--eh-piece-edge),
+    inset 0 1px var(--eh-piece-top-edge), inset 0 -1px var(--eh-piece-bottom-edge);
+  pointer-events: auto;
+}
+
+.examined-human-event-piece--continued { --eh-piece-top-edge: transparent; }
+.examined-human-event-piece--continues { --eh-piece-bottom-edge: transparent; }
+
+.examined-human-event-piece-content {
+  position: absolute;
+  inset: 0;
+  padding-left: 8px;
+}
+
+.examined-human-event:is(:hover, :focus-visible) .examined-human-event-piece {
+  --eh-piece-edge: var(--examined-human-event-color);
+  background: color-mix(in srgb, var(--examined-human-event-color) 34%, var(--background-primary));
+}
+
+.examined-human-event:focus-visible .examined-human-event-piece {
+  outline: 2px solid var(--text-normal);
+  outline-offset: -2px;
+}
+
 .examined-human-day-column--future .examined-human-event {
   border-style: dashed;
+}
+
+.examined-human-day-column--future .examined-human-event-piece::before,
+.examined-human-event--projection .examined-human-event-piece::before {
+  position: absolute;
+  inset: 0;
+  border: 1px dashed var(--examined-human-event-color);
+  content: '';
 }
 
 .examined-human-event.examined-human-event--warning {
@@ -759,7 +815,7 @@
   font-size: 9px;
 }
 
-.is-mobile .examined-human-event {
+.is-mobile :is(.examined-human-event, .examined-human-event-piece-content) {
   padding: 2px 4px;
   font-size: 10px;
 }
@@ -3847,9 +3903,14 @@
 .eh-commitment-square.is-open { border: 1px solid var(--eh-commitment-color); }
 .eh-commitment-square.is-upcoming { background: transparent; border: 1px dashed var(--background-modifier-border); }
 .is-selected-period { outline: 1px solid var(--text-normal); box-shadow: 0 0 4px color-mix(in srgb, var(--text-normal) 65%, transparent); outline-offset: 1px; }
-.examined-human-event.examined-human-event--projection {
+.examined-human-event.examined-human-event--projection:not(.examined-human-event--segmented) {
   border: 2px dashed var(--examined-human-event-color);
   background: color-mix(in srgb, var(--examined-human-event-color) 10%, var(--background-primary));
+}
+
+.examined-human-event--projection .examined-human-event-piece {
+  background: color-mix(in srgb, var(--examined-human-event-color) 10%, var(--background-primary));
+  box-shadow: none;
 }
 .eh-calendar-reminders {
   display: block;

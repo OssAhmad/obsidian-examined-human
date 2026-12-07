@@ -2,9 +2,10 @@ import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
-import { Modal } from '../../test-support/obsidian-stub.mjs';
+import { Modal, Platform, moment } from '../../test-support/obsidian-stub.mjs';
 const { renderDailyAssessmentReport } = await import('./DailyAssessmentReport.ts');
 const { confirmDailyImport } = await import('./DailyImportConfirmationModal.ts');
+const { renderCalendarGrid } = await import('../calendar/calendar-grid.ts');
 
 globalThis.createEl = (tag, options) => new TestElement(tag, options);
 globalThis.createSpan = (options) => new TestElement('span', options);
@@ -56,6 +57,44 @@ test('active-file import preview exposes the same working time selector', async 
   switchChart(Modal.opened.contentEl);
   Modal.opened.close();
   assert.equal(await pending, false);
+});
+
+test('Calendar and Daily Assessment share the full-width overlap layout on desktop and mobile', () => {
+  const date = '2026-08-20';
+  const events = [
+    { id: 'inspection:1', title: 'Examined Human', startMinutes: 540, endMinutes: 660 },
+    { id: 'inspection:2', title: 'Friendships', startMinutes: 570, endMinutes: 690 },
+  ].map(event => ({ ...event, date, kind: 'timed', durationMinutes: 120,
+    engagementName: event.title, engagementType: 'work', sessionType: '' }));
+  const previous = Platform.isMobile;
+  try {
+    for (const mobile of [false, true]) {
+      Platform.isMobile = mobile;
+      const daily = new TestElement();
+      const calendar = new TestElement();
+      const edits = [];
+      renderDailyAssessmentReport({}, daily, { date, imported: false, ready: true, errors: [], warnings: [],
+        completeness: null, metrics: null, events, foods: [], transactions: [], exercises: [] },
+      { ...options, entryActions: { open: (...args) => edits.push(args) } });
+      renderCalendarGrid(calendar, {}, moment(date), moment(date), new Map([[date, events]]), {}, mobile ? 120 : 180, 1, {}, async () => {});
+
+      for (const root of [daily, calendar]) {
+        const cards = root.all().filter(element => element.tag === 'button' && element.className.includes('examined-human-event'));
+        assert.equal(cards.length, 2);
+        assert.deepEqual(cards.map(card => card.children.map(piece => [piece.style.left, piece.style.width])), [
+          [['0%', '100%'], ['0%', '50%']],
+          [['50%', '50%'], ['0%', '100%']],
+        ]);
+        assert.match(cards[0].title, /09:00–11:00 · 02:00/);
+        cards[1].click();
+      }
+      assert.deepEqual(edits, [['Sessions', { ordinal: 2 }]]);
+      assert.match(Modal.opened.contentEl.text(), /Friendships/);
+      Modal.opened.close();
+    }
+  } finally {
+    Platform.isMobile = previous;
+  }
 });
 
 test('only the time summary sits beside the timeline; remaining report sections use full width', () => {

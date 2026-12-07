@@ -5,8 +5,8 @@ Read `docs/ARCHITECTURE.md` before structural changes. It is the durable design 
 ## Product contract
 
 - Desktop and mobile Obsidian plugin reading an Examined Human SQLite database through sql.js.
-- `ExaminedHumanDatabase` access is permanently read-only. Approved mutations belong only in `LoggerService`, with backups, transaction staging, conflict checks, and explicit confirmation.
-- Durable/finalized writes create backups; the today-only planning-projection replacement does not. Backup retention is user-configurable: `0` keeps all, and a positive whole number keeps that many newest backups. Prune only exact EH-created backup names after verified durable writes; never remove unrelated files or turn a cleanup failure into a false database-write failure.
+- `ExaminedHumanDatabase` access is permanently read-only. Approved mutations belong only in `LoggerService`, with transaction staging, conflict checks, and explicit confirmation where required.
+- Only Daily imports and reimports create a verified pre-write backup. After a successful Daily import, retention prunes only exact EH-created Daily import backup names. A limit of 0 keeps all Daily backups. A positive whole number keeps that many newest Daily backups. Preserve legacy backups from other operations and unrelated files. Report cleanup failures separately from the verified database write.
 - The database path must be relative to the vault root. Node filesystem/process modules are forbidden in runtime plugin code; every import workflow must remain mobile-safe.
 - A session title is the engagement's canonical name. Session type is optional; when present, show it only as secondary metadata on sufficiently tall, non-stacked cards and in accessible/details text. Typeless sessions use their engagement type for calendar color.
 - Duration is always displayed as `hh:mm`.
@@ -25,7 +25,7 @@ Read `docs/ARCHITECTURE.md` before structural changes. It is the durable design 
 - Keep `chor` distinct from `chore`: render it gray and tell the user to correct the source data.
 - Build artifacts are `main.js`, `manifest.json`, and `styles.css`.
 - Keep SQL and row mapping out of the view. Keep formatting and color policy centralized in `events.ts`.
-- Close-session visual packing may move displayed endpoints by at most ten minutes. Dense or truly overlapping groups must retain the exact-position fallback.
+- Close-session visual packing may move displayed endpoints by at most ten minutes. Dense groups retain the exact-start fallback. Concurrent sessions use exact times and divide the full day-column width among active sessions at each boundary.
 - Preserve upstream attribution and both copyright lines in `LICENSE`.
 
 ## Architecture

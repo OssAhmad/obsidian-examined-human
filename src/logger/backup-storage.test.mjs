@@ -37,7 +37,7 @@ test('a persisted file still blocks backup folder creation', async () => {
   }, '.examined-human-backups'), /file blocks backup folder creation/);
 });
 
-test('backup retention keeps the requested newest plugin-created database backups', () => {
+test('backup retention keeps the requested newest Daily import backups and leaves legacy backups alone', () => {
   const directory = 'data/.examined-human-backups';
   const files = [
     `${directory}/EH.before-daily-import-20260822111140323.db`,
@@ -48,8 +48,8 @@ test('backup retention keeps the requested newest plugin-created database backup
     `${directory}/EH.before-daily-import-20260822111640323.db`,
   ];
   assert.equal(backupDirectoryForDatabase('data/EH.db'), directory);
-  assert.deepEqual(pluginBackupRetentionPlan('data/EH.db', files, 5), [files[0]]);
-  assert.deepEqual(pluginBackupRetentionPlan('data/EH.db', files, 2), files.slice(0, 4));
+  assert.deepEqual(pluginBackupRetentionPlan('data/EH.db', files, 5), []);
+  assert.deepEqual(pluginBackupRetentionPlan('data/EH.db', files, 2), [files[0]]);
   assert.deepEqual(pluginBackupRetentionPlan('data/EH.db', files, 0), []);
 });
 

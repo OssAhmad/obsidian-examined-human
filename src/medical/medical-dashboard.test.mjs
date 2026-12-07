@@ -106,7 +106,7 @@ test('the single update button passes the reviewed checksum and becomes Already 
   const applied = [];
   const plugin = { settings: { databasePath: 'EH.db' }, logger: {
     async inspectSchemaV1Upgrade() { return { needed, databaseChecksum: 'reviewed' }; },
-    async upgradeToOfficialSchemaV1(...args) { applied.push(args); needed = false; return { databasePath: 'EH.db', backupPath: 'backup.db' }; },
+    async upgradeToOfficialSchemaV1(...args) { applied.push(args); needed = false; return { databasePath: 'EH.db' }; },
   }, async refreshViews() {} };
   const tab = new ExaminedHumanSettingTab({}, plugin);
   tab.updateDeclarativeOrLegacy = () => {};
@@ -122,7 +122,7 @@ test('the single update button passes the reviewed checksum and becomes Already 
   const pending = button.click();
   await Promise.resolve(); await Promise.resolve();
   assert.deepEqual(applied, []);
-  Modal.opened.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Back up and update').trigger('click');
+  Modal.opened.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Update to schema v1').trigger('click');
   await pending;
   assert.deepEqual(applied, [['EH.db', 'reviewed']]);
   assert.equal(button.text, 'Already updated');
