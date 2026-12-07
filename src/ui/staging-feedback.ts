@@ -4,8 +4,8 @@ const FEEDBACK_TIMEOUT_MS = 3800;
 
 export function stagedDraftMessage(label: string, fileName: string, removed = false): string {
   return removed
-    ? `Removed staged draft row from ${fileName} (draft only — EH.db unchanged).`
-    : `Staged ${label} draft in ${fileName} (not yet imported to EH.db).`;
+    ? `Removed staged row from Daily Form (${fileName} — draft only, EH.db unchanged).`
+    : `Staged to Daily Form (${label} draft in ${fileName} — not yet imported to EH.db).`;
 }
 
 export function stagedCommitmentMessage(name: string, fileName: string, removed: boolean): string {

@@ -84,11 +84,42 @@ test('EH-0183 & EH-0173: suggestion list uses vertical rows with ArrowUp/ArrowDo
   await openDailyEntryEditor(plugin,date,'Breakfast');
   const modal=Modal.opened;
   const foodInput=modal.contentEl.all().find(el=>el.tag==='input'&&el.attributes['aria-label']==='Food');
-  foodInput.value='oa';
+  foodInput.value='Oatmeal';
   foodInput.trigger('input');
   const options=modal.contentEl.all().filter(el=>el.className.includes('eh-entry-suggestion-row'));
   assert.equal(options.length,1);
   assert.equal(options[0].attributes.role,'option');
+  assert.match(options[0].text(),/alias:\s*Oatmeal/);
+  foodInput.trigger('keydown',{key:'ArrowDown',preventDefault(){}});
+  assert.equal(options[0].attributes['aria-selected'],'true');
+  foodInput.trigger('keydown',{key:'Enter',preventDefault(){}});
+  assert.equal(foodInput.value,'Oats');
+
+  // Touch selection survives blur before click completes.
+  foodInput.value='Oatmeal';
+  foodInput.trigger('input');
+  const touchOptions=modal.contentEl.all().filter(el=>el.className.includes('eh-entry-suggestion-row'));
+  touchOptions[0].trigger('touchstart',{});
+  foodInput.trigger('blur',{});
+  touchOptions[0].trigger('click',{});
+  assert.equal(foodInput.value,'Oats');
+
+  // Unresolved custom values warn clearly without blocking input.
+  foodInput.value='Mystery Soup';
+  foodInput.trigger('input');
+  assert.match(modal.contentEl.text(),/not in the database/i);
+
+  // Non-food editors avoid loading foodLibrary.
+  let foodLibraryCalls=0;
+  const nonFoodPlugin={
+    ...plugin,
+    database:{
+      async commandCatalog(){return {engagements:[{id:1,name:'Study',aliases:[],type:'work'}],accounts:[],exercises:[],health:{entries:{medication:[],symptom:[]}}};},
+      async foodLibrary(){foodLibraryCalls++;return [];},
+    },
+  };
+  await openDailyEntryEditor(nonFoodPlugin,date,'Transactions');
+  assert.equal(foodLibraryCalls,0);
 
   await openDailyMetricsEditor(plugin,date,{expectedSource:source,onSaved:()=>{saved++;}});
   const metricsModal=Modal.opened;
@@ -101,7 +132,63 @@ test('EH-0183 & EH-0173: suggestion list uses vertical rows with ArrowUp/ArrowDo
   assert.deepEqual(change,{date,sourcePath:file.path,section:'Daily Metrics'});
   assert.equal(readStagedDailyMetrics(source,date).mood,'9');
   assert.equal(readStagedDailyMetrics(source,date).notes,'Felt sharp');
+  assert.match(Notice.messages.at(-1),/Staged to Daily Form/i);
   assert.match(Notice.messages.at(-1),/draft.*not yet imported/i);
+});
+
+test('EH-0183: draft food, transaction, medication, and symptom rows expose explicit Edit buttons hidden on imported dates', () => {
+  const hostDraft = new TestElement();
+  const opened = [];
+  const report = {
+    date: '2026-12-06',
+    imported: false,
+    ready: true,
+    errors: [],
+    warnings: [],
+    completeness: null,
+    metrics: null,
+    events: [],
+    foods: [{ mealType: 'Breakfast', food: 'Oats', amountG: 80, calories: 300, proteinG: 10, carbsG: 50, fatG: 5, saltG: 0, fiberG: 8, cholesterolMg: 0 }],
+    transactions: [{ id: 3, accountName: 'Cash', amount: -12, currency: 'USD', valuationAmount: -12, engagement: 'Food', description: 'Coffee' }],
+    exercises: [],
+    health: {
+      medicationState: 'recorded',
+      symptomsState: 'recorded',
+      intakes: [{ time: '08:00', name: 'Vitamin D', amount: 1, unit: 'cap', notes: '' }],
+      occurrences: [{ time: '14:00', name: 'Fatigue', notes: 'mild' }],
+    },
+  };
+  const prevWindow = globalThis.window;
+  globalThis.window = { requestAnimationFrame: () => 0 };
+  try {
+    renderDailyAssessmentReport({}, hostDraft, report, {
+      dayColumnWidth: 150,
+      sessionColors: {},
+      initialScrollHour: 7,
+      valuationLabel: 'USD',
+      entryActions: { open(section, opts) { opened.push({ section, opts }); }, openMetrics() {}, manual: async () => {}, create: async () => {} },
+    });
+    const editButtons = hostDraft.all().filter(el => el.className.includes('eh-row-edit-button'));
+    assert.equal(editButtons.length, 4);
+    for (const button of editButtons) button.trigger('click', { stopPropagation() {} });
+    assert.deepEqual(opened, [
+      { section: 'Breakfast', opts: { name: 'Oats', amount: 80 } },
+      { section: 'Transactions', opts: { ordinal: 3 } },
+      { section: 'Medication', opts: { name: 'Vitamin D' } },
+      { section: 'Symptoms', opts: { name: 'Fatigue' } },
+    ]);
+
+    const hostImported = new TestElement();
+    renderDailyAssessmentReport({}, hostImported, { ...report, imported: true }, {
+      dayColumnWidth: 150,
+      sessionColors: {},
+      initialScrollHour: 7,
+      valuationLabel: 'USD',
+    });
+    assert.equal(hostImported.all().filter(el => el.className.includes('eh-row-edit-button')).length, 0);
+  } finally {
+    if (prevWindow) globalThis.window = prevWindow; else delete globalThis.window;
+  }
 });
 
 test('EH-0038: createDailyForm uses configured daily note naming convention and creates subfolders', async () => {

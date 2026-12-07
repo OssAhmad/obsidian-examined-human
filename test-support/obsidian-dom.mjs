@@ -31,6 +31,7 @@ export class TestElement {
   focus() {}
   appendText(value) { this.textContent += value; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
   appendChild(child) { child.parent = this; this.children.push(child); }
   empty() { for (const element of this.children.flatMap((child) => child.all())) element.isConnected = false; this.children = []; this.scrollTop = 0; this.scrollLeft = 0; }
@@ -39,6 +40,7 @@ export class TestElement {
   contains(target) { return this.all().includes(target); }
   addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); }
   trigger(name, event = {}) { for (const listener of this.listeners[name] ?? []) listener(event); }
+  click() { this.trigger('click', { stopPropagation() {} }); }
   all() { return [this, ...this.children.flatMap((child) => child.all())]; }
   text() { return this.all().map((element) => element.textContent).join('\n'); }
 }

@@ -142,44 +142,106 @@ function serialize(section:DailyEditSection,values:string[]):string{
   }
   return values.join(' | ');
 }
+let suggestionListSeq = 0;
 function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputElement {
   const wrap=host.createDiv({cls:'eh-entry-field'});
   wrap.createEl('label',{text:field.label});
-  const input=wrap.createEl('input',{type:'text',value:initial,placeholder:field.placeholder??'',attr:{'aria-label':field.label}});
+  const listId = `eh-entry-suggestions-${++suggestionListSeq}`;
+  const input=wrap.createEl('input',{type:'text',value:initial,placeholder:field.placeholder??'',attr:{
+    'aria-label':field.label,
+    role:'combobox',
+    'aria-autocomplete':'list',
+    'aria-expanded':'false',
+    'aria-controls':listId,
+  }});
   if(!field.choices)return input;
   const choices=field.choices;
-  const dropdown=wrap.createDiv({cls:'eh-entry-suggestions',attr:{role:'listbox','aria-label':field.label+' suggestions'}});
+  const dropdown=wrap.createDiv({cls:'eh-entry-suggestions',attr:{id:listId,role:'listbox','aria-label':field.label+' suggestions'}});
   const warning=wrap.createDiv({cls:'eh-commitment-muted'});
-  let active=-1,buttons:HTMLButtonElement[]=[];
+  let active=-1,buttons:HTMLButtonElement[]=[],blurTimer:ReturnType<typeof setTimeout>|undefined,selectingOption=false;
   const selected=(raw:string)=>choices.some(c=>[c.name,...(c.aliases??[])].some(n=>n.toLowerCase()===raw.trim().toLowerCase()));
-  const draw=(showAll=false)=>{
+  const clearBlurTimer=()=>{if(blurTimer!==undefined){clearTimeout(blurTimer);blurTimer=undefined;}};
+  const closeDropdown=()=>{
     dropdown.empty();buttons=[];active=-1;
+    input.setAttribute('aria-expanded','false');
+    input.removeAttribute('aria-activedescendant');
+  };
+  const highlight=(index:number)=>{
+    active=index;
+    buttons.forEach((b,i)=>{
+      const chosen=i===active;
+      if(chosen)b.addClass('is-selected');else b.removeClass('is-selected');
+      b.setAttribute('aria-selected',chosen?'true':'false');
+    });
+    const current=buttons[active];
+    if(current){
+      const id=current.getAttribute?.('id')||current.id;
+      if(id)input.setAttribute('aria-activedescendant',id);
+      current.scrollIntoView?.({block:'nearest'});
+    }else{
+      input.removeAttribute('aria-activedescendant');
+    }
+  };
+  const chooseOption=(name:string)=>{
+    selectingOption=false;
+    clearBlurTimer();
+    input.value=name;
+    closeDropdown();
+    warning.setText('');
+    input.focus();
+  };
+  const draw=(showAll=false)=>{
+    clearBlurTimer();
+    closeDropdown();
     const needle=input.value.toLowerCase().trim();
     warning.setText(needle&&!selected(needle)?'This value is not in the database. You can stage it and resolve it with Command Center or Admin Events.':'');
     if(!needle&&!showAll)return;
     const matches=(needle
       ? choices.filter(c=>[c.name,...(c.aliases??[])].some(n=>n.toLowerCase().includes(needle)))
       : choices).slice(0,15);
-    for(const choice of matches){
-      const button=dropdown.createEl('button',{cls:'eh-entry-suggestion-row',attr:{type:'button',role:'option'}});
+    for(const [index,choice] of matches.entries()){
+      const optionId=`${listId}-opt-${index}`;
+      const button=dropdown.createEl('button',{cls:'eh-entry-suggestion-row',attr:{id:optionId,type:'button',role:'option','aria-selected':'false',tabindex:'-1'}});
       button.createSpan({cls:'eh-entry-suggestion-name',text:choice.name});
-      if(choice.unit)button.createSpan({cls:'eh-entry-suggestion-unit eh-commitment-muted',text:choice.unit});
-      button.addEventListener('mousedown',event=>event.preventDefault());
-      button.addEventListener('click',()=>{input.value=choice.name;dropdown.empty();warning.setText('');input.focus();});
+      const alias=needle&&!choice.name.toLowerCase().includes(needle)?choice.aliases?.find(a=>a.toLowerCase().includes(needle)):undefined;
+      if(alias||choice.unit){
+        const meta=button.createSpan({cls:'eh-entry-suggestion-meta'});
+        if(alias)meta.createSpan({cls:'eh-entry-suggestion-alias eh-commitment-muted',text:`alias: ${alias}`});
+        if(choice.unit)meta.createSpan({cls:'eh-entry-suggestion-unit eh-commitment-muted',text:choice.unit});
+      }
+      button.addEventListener('mousedown',event=>{event.preventDefault();selectingOption=true;clearBlurTimer();});
+      button.addEventListener('pointerdown',()=>{selectingOption=true;clearBlurTimer();});
+      button.addEventListener('touchstart',()=>{selectingOption=true;clearBlurTimer();});
+      button.addEventListener('touchmove',()=>{selectingOption=false;});
+      button.addEventListener('pointercancel',()=>{selectingOption=false;});
+      button.addEventListener('focus',()=>highlight(index));
+      button.addEventListener('click',()=>chooseOption(choice.name));
       buttons.push(button);
     }
+    input.setAttribute('aria-expanded',buttons.length?'true':'false');
   };
   input.addEventListener('input',()=>draw(false));
-  input.addEventListener('focus',()=>draw(true));
-  input.addEventListener('blur',()=>window.setTimeout(()=>{if(!wrap.contains(input.ownerDocument.activeElement))dropdown.empty();},150));
+  input.addEventListener('focus',()=>{selectingOption=false;draw(true);});
+  input.addEventListener('blur',()=>{
+    clearBlurTimer();
+    blurTimer=setTimeout(()=>{
+      blurTimer=undefined;
+      const activeEl=input.ownerDocument?.activeElement??null;
+      if(!selectingOption&&!wrap.contains(activeEl as Node|null))closeDropdown();
+      selectingOption=false;
+    },220);
+  });
   input.addEventListener('keydown',event=>{
-    if((event.key==='ArrowDown'||event.key==='ArrowUp')&&buttons.length){
+    if(event.key==='ArrowDown'||event.key==='ArrowUp'){
       event.preventDefault();
-      active=event.key==='ArrowDown'?(active+1)%buttons.length:(active<=0?buttons.length-1:active-1);
-      buttons.forEach((b,i)=>{if(i===active)b.addClass('is-selected');else b.removeClass('is-selected');});
+      if(!buttons.length)draw(true);
+      if(buttons.length){
+        const next=event.key==='ArrowDown'?(active+1)%buttons.length:(active<=0?buttons.length-1:active-1);
+        highlight(next);
+      }
     }
-    if(event.key==='Enter'&&active>=0){event.preventDefault();buttons[active].click();}
-    if(event.key==='Escape')dropdown.empty();
+    if(event.key==='Enter'&&active>=0&&buttons[active]){event.preventDefault();buttons[active].click();}
+    if(event.key==='Escape'&&buttons.length){event.preventDefault();closeDropdown();}
   });
   if(initial&&!selected(initial))warning.setText('This value is not in the database. Resolve through Command Center or Admin Events before import.');
   return input;
@@ -314,7 +376,11 @@ export async function openDailyEntryEditor(plugin:EntryServices,date:string,sect
   try{
     const target=await targetFor(plugin,date,options.preferredPath);
     if(options.expectedSource!==undefined&&target.text!==options.expectedSource)throw new Error('The source changed since this report was displayed. Refresh before editing.');
-    const [catalog,foods]=await Promise.all([plugin.database.commandCatalog(plugin.settings.databasePath),plugin.database.foodLibrary(plugin.settings.databasePath)]);
+    const needsFoods=section==='Breakfast'||section==='Lunch'||section==='Dinner'||section==='Snacks';
+    const [catalog,foods]=await Promise.all([
+      plugin.database.commandCatalog(plugin.settings.databasePath),
+      needsFoods?plugin.database.foodLibrary(plugin.settings.databasePath):Promise.resolve([]),
+    ]);
     const fields=optionsFor(catalog,foods,section);
     const rows=stagedDailyRows(target.text,date,section);
     let row=options.ordinal!==undefined?rows.find(r=>r.ordinal===options.ordinal):undefined;

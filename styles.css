@@ -3881,10 +3881,24 @@
   outline: 1px solid var(--interactive-accent);
 }
 .eh-entry-suggestion-name { min-width: 0; overflow-wrap: anywhere; }
+.eh-entry-suggestion-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 0 0 auto; }
+.eh-entry-suggestion-alias,
 .eh-entry-suggestion-unit { flex: 0 0 auto; font-size: var(--font-ui-smaller); }
 .eh-entry-row-choice { display: block; width: 100%; margin-block: 5px; padding: 6px; }
 .eh-editable-row { cursor: pointer; }
 .eh-editable-row:hover { background: var(--background-modifier-hover); }
+.eh-row-action-cell { white-space: nowrap; text-align: end; }
+.eh-health-entry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-s);
+  margin-block: 4px;
+}
+.eh-row-edit-button { min-height: 28px; padding: 2px 10px; font-size: var(--font-ui-smaller); flex: 0 0 auto; }
 .eh-entry-fields[hidden] { display: none; }
 @media (max-width: 600px) {
   .eh-entry-fields { grid-template-columns: minmax(0, 1fr); }

@@ -428,7 +428,7 @@ function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:Dail
   const wrap = section.createDiv({ cls: 'examined-human-exercise-table-wrap' });
   const table = wrap.createEl('table', { cls: 'examined-human-exercise-table examined-human-daily-food-table' });
   const header = table.createEl('thead').createEl('tr');
-  for (const label of ['Meal', 'Food', 'Amount g', 'Calories', 'Protein g', 'Carbs g', 'Fat g', 'Salt g', 'Fiber g', 'Cholesterol mg']) {
+  for (const label of ['Meal', 'Food', 'Amount g', 'Calories', 'Protein g', 'Carbs g', 'Fat g', 'Salt g', 'Fiber g', 'Cholesterol mg', ...(edit ? ['Actions'] : [])]) {
     header.createEl('th', { text: label });
   }
   const body = table.createEl('tbody');
@@ -441,6 +441,19 @@ function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:Dail
     for (const value of [food.amountG, food.calories, food.proteinG, food.carbsG, food.fatG, food.saltG, food.fiberG, food.cholesterolMg]) {
       row.createEl('td', { text: decimal(value) });
     }
+    if (edit) {
+      const actionCell = row.createEl('td', { cls: 'eh-row-action-cell' });
+      if (section) {
+        actionCell.createEl('button', {
+          text: 'Edit',
+          cls: 'eh-row-edit-button',
+          attr: { type: 'button', 'aria-label': `Edit ${section} ${food.food}` },
+        }).addEventListener('click', (event) => {
+          event.stopPropagation();
+          edit.open(section, { name: food.food, amount: food.amountG ?? undefined });
+        });
+      }
+    }
   }
   const total = table.createEl('tfoot').createEl('tr');
   total.createEl('th', { text: 'Total', attr: { colspan: '2' } });
@@ -451,6 +464,7 @@ function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:Dail
     const values = foods.map((food) => food[key]).filter((value): value is number => typeof value === 'number');
     total.createEl('th', { text: values.length === 0 ? '—' : decimal(values.reduce((sum, value) => sum + value, 0)) });
   }
+  if (edit) total.createEl('th', { text: '' });
 }
 
 function renderFinance(
@@ -462,7 +476,7 @@ function renderFinance(
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Finance' });
-  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Stage transaction'}}).addEventListener('click',()=>edit.open('Transactions'));
+  if(edit)heading.createEl('button',{text:'+',attr:{type:'button','aria-label':'Stage transaction'}}).addEventListener('click',()=>edit.open('Transactions'));
   heading.createSpan({ text: `${transactions.length} transaction${transactions.length === 1 ? '' : 's'}`, cls: 'examined-human-daily-section-meta' });
   if (transactions.length === 0) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No transactions recorded.' });
@@ -471,7 +485,7 @@ function renderFinance(
   const wrap = section.createDiv({ cls: 'examined-human-exercise-table-wrap' });
   const table = wrap.createEl('table', { cls: 'examined-human-exercise-table examined-human-daily-transaction-table' });
   const header = table.createEl('thead').createEl('tr');
-  for (const label of ['Account', 'Amount', 'Unit', valuationLabel, 'Engagement', 'Description']) header.createEl('th', { text: label });
+  for (const label of ['Account', 'Amount', 'Unit', valuationLabel, 'Engagement', 'Description', ...(edit ? ['Actions'] : [])]) header.createEl('th', { text: label });
   const body = table.createEl('tbody');
   for (const transaction of transactions) {
     const row = body.createEl('tr');
@@ -482,6 +496,17 @@ function renderFinance(
     row.createEl('td', { text: transaction.valuationAmount == null ? '%$% error' : decimal(transaction.valuationAmount) });
     row.createEl('td', { text: transaction.engagement || '—' });
     row.createEl('td', { text: transaction.description || '—' });
+    if (edit) {
+      const actionCell = row.createEl('td', { cls: 'eh-row-action-cell' });
+      actionCell.createEl('button', {
+        text: 'Edit',
+        cls: 'eh-row-edit-button',
+        attr: { type: 'button', 'aria-label': `Edit transaction ${transaction.description || transaction.accountName}` },
+      }).addEventListener('click', (event) => {
+        event.stopPropagation();
+        edit.open('Transactions', { ordinal: transaction.id });
+      });
+    }
   }
   const totals = new Map<string, number>();
   for (const transaction of transactions) totals.set(transaction.currency, (totals.get(transaction.currency) ?? 0) + transaction.amount);
@@ -492,13 +517,13 @@ function renderFinance(
     row.createEl('th', { text: decimal(amount) });
     row.createEl('th', { text: currency });
     row.createEl('th', { text: '' });
-    row.createEl('th', { text: '', attr: { colspan: '2' } });
+    row.createEl('th', { text: '', attr: { colspan: edit ? '3' : '2' } });
   }
   const net = foot.createEl('tr', { cls: 'examined-human-daily-net-flow' });
   net.createEl('th', { text: 'Net flow', attr: { colspan: '3' } });
   const missing = transactions.some((transaction) => transaction.amount !== 0 && transaction.valuationAmount == null);
   const netAmount = transactions.reduce((sum, transaction) => sum + (transaction.valuationAmount ?? 0), 0);
-  net.createEl('th', { text: missing ? '%$% error' : `${decimal(netAmount)} ${valuationLabel}`, attr: { colspan: '3' } });
+  net.createEl('th', { text: missing ? '%$% error' : `${decimal(netAmount)} ${valuationLabel}`, attr: { colspan: edit ? '4' : '3' } });
 }
 
 function renderExercises(container: HTMLElement, exercises: DailyReportExercise[],edit?:DailyEntryActions): void {
@@ -594,8 +619,38 @@ export function renderDailyAssessmentReport(
     }
     if(report.health){
       panel.createEl('p', { text: `Medication: ${report.health.medicationState}; Symptoms: ${report.health.symptomsState}` });
-      for (const i of report.health.intakes){const row=panel.createEl('p', { text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Medication',{name:i.name}));}}
-      for (const s of report.health.occurrences){const row=panel.createEl('p', { text: `${s.time} | ${s.name} | ${s.notes}` });if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Symptoms',{name:s.name}));}}
+      for (const i of report.health.intakes) {
+        const row = panel.createDiv({ cls: 'eh-health-entry-row' });
+        row.createSpan({ text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });
+        if (edit) {
+          row.addClass('eh-editable-row');
+          row.addEventListener('click', () => edit.open('Medication', { name: i.name }));
+          row.createEl('button', {
+            text: 'Edit',
+            cls: 'eh-row-edit-button',
+            attr: { type: 'button', 'aria-label': `Edit medication ${i.name}` },
+          }).addEventListener('click', (event) => {
+            event.stopPropagation();
+            edit.open('Medication', { name: i.name });
+          });
+        }
+      }
+      for (const s of report.health.occurrences) {
+        const row = panel.createDiv({ cls: 'eh-health-entry-row' });
+        row.createSpan({ text: `${s.time} | ${s.name} | ${s.notes}` });
+        if (edit) {
+          row.addClass('eh-editable-row');
+          row.addEventListener('click', () => edit.open('Symptoms', { name: s.name }));
+          row.createEl('button', {
+            text: 'Edit',
+            cls: 'eh-row-edit-button',
+            attr: { type: 'button', 'aria-label': `Edit symptom ${s.name}` },
+          }).addEventListener('click', (event) => {
+            event.stopPropagation();
+            edit.open('Symptoms', { name: s.name });
+          });
+        }
+      }
     }
   }
   if(report.commitmentResults?.length||report.commitmentRecords?.length){
