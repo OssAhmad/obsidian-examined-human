@@ -32,6 +32,14 @@ function renderDatePattern(pattern: string, date: string): string {
   });
 }
 
+function renderNotePath(pattern: string, date: string): string {
+  const segments = renderDatePattern(pattern, date).split('/');
+  if (segments.includes('..')) {
+    throw new Error('Daily note naming convention cannot use ".." segments.');
+  }
+  return segments.filter(part => part && part !== '.').join('/');
+}
+
 export function normalizeDailyNoteNameFormat(raw: string): string {
   const normalized = raw.trim().replace(/\\/g, '/');
   if (!normalized) return DEFAULT_DAILY_NOTE_NAME_FORMAT;
@@ -51,7 +59,7 @@ export function normalizeDailyNoteNameFormat(raw: string): string {
     throw new Error('Daily note naming convention cannot contain *, ?, ", <, >, |, or : characters.');
   }
   const clean = parts.join('/');
-  const samples = ['2025-01-02', '2026-01-02', '2026-02-03', '2026-02-04'].map((date) => renderDatePattern(clean, date));
+  const samples = ['2025-01-02', '2026-01-02', '2026-02-03', '2026-02-04'].map(date => renderNotePath(clean, date));
   if (new Set(samples).size !== samples.length) {
     throw new Error('Include year, month, and day tokens (for example YYYY-MM-DD) so each date has a unique note name.');
   }
@@ -61,7 +69,7 @@ export function normalizeDailyNoteNameFormat(raw: string): string {
 export function formatDailyNoteRelativePath(journalFolder: string, nameFormat: string, date: string): string {
   const folder = normalizeJournalFolder(journalFolder);
   const pattern = normalizeDailyNoteNameFormat(nameFormat);
-  const rendered = renderDatePattern(pattern, date).split('/').filter((part) => part && part !== '.').join('/');
+  const rendered = renderNotePath(pattern, date);
   const filePart = rendered.toLowerCase().endsWith('.md') ? rendered : `${rendered}.md`;
   return folder ? `${folder}/${filePart}` : filePart;
 }

@@ -21,19 +21,9 @@ export function bindRefreshButton(
     button.setAttribute('aria-busy', 'true');
     if (options?.iconOnly) button.addClass('is-refreshing');
     else button.setText('Refreshing…');
-    let pending: Promise<void> | void;
-    let handled = false;
-    try {
-      pending = onRefresh();
-    } catch (error: unknown) {
-      handled = true;
-      options?.onError?.(error);
-      pending = Promise.resolve();
-    }
-    void Promise.resolve(pending)
-      .catch((error: unknown) => {
-        if (!handled) options?.onError?.(error);
-      })
+    const refresh = async () => onRefresh();
+    void refresh()
+      .catch((error: unknown) => { options?.onError?.(error); })
       .finally(() => {
         running = false;
         if (button.isConnected) {

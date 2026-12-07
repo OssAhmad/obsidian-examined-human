@@ -192,7 +192,7 @@ test('EH-0176: staged COMMITMENT_SUPERSEDE handles import date != transition, st
       const body=minimalDailyForm(date)
         .replace('##### Sessions\nENTRIES:','##### Sessions\nENTRIES:\n09:00-10:00 | Practice | Session')
         .replace('##### Commitments\nENTRIES:',['##### Commitments','ENTRIES:',...commitLines].join('\n'))
-        .replace('##### Admin Events\nENTRIES:',['##### Admin Events','ENTRIES:',...adminLines].join('\n'));
+        .replace('#### END', [...(adminLines.length ? ['##### Admin Events', 'ENTRIES:', ...adminLines, ''] : []), '#### END'].join('\n'));
       return writeHistoricalDailyNote(db,{...base,noteDate:date,todayDate:'2026-12-10',fileName:`${date}.md`,filePath:`${date}.md`,sourceText:body});
     };
     // Week 1 closes 2026-11-20 (passed).

@@ -6,7 +6,7 @@ import { requireIsoDate } from '../domain/date.ts';
 import { parseLifetime, parseSchedule, WEEKDAYS } from '../commitments/schedule.ts';
 import { formatNamedCommand } from '../forms/command-fields.ts';
 import type { CommandServices } from '../plugin-services.ts';
-import { stageAdminCommands } from './command-staging.ts';
+import { applyAdminCommands } from './command-staging.ts';
 
 export type CommitmentOperation = 'create' | 'update' | 'discontinue' | 'supersede';
 const OPTIONS = ['week_start', 'planned_start', 'planned_end', 'color', 'emoji', 'notes', 'streak_enabled'] as const;
@@ -74,7 +74,7 @@ export function renderCommitmentCommands(container: HTMLElement, plugin: Command
     return;
   }
   const panel = container.createDiv({ cls: 'examined-human-command-main' });
-  panel.createEl('p', { text: 'Create, edit, discontinue or supersede canonical commitments by staging Admin Events in an unimported Daily Form. Existing outcomes are unchanged until a valid import.' });
+  panel.createEl('p', { text: 'Create, edit, discontinue or supersede canonical commitments. Confirmed commands save to the database and preserve existing outcomes.' });
   panel.createEl('button', { cls: 'mod-cta', text: 'Create commitment' }).addEventListener('click', () => new CommitmentCommandModal(plugin.app, plugin, catalog, 'create', onStaged).open());
   const search = panel.createEl('input', { type: 'search', attr: { placeholder: 'Search commitments…', 'aria-label': 'Search commitments' } });
   const list = panel.createDiv({ cls: 'examined-human-command-main' });
@@ -87,7 +87,7 @@ export function renderCommitmentCommands(container: HTMLElement, plugin: Command
       card.createEl('summary', { text: definition.name + ' · #' + definition.id + (definition.discontinued ? ' · Discontinued' : '') });
       card.createEl('p', { text: definition.start + '..' + (definition.end ?? '') + ' · ' + scheduleText(definition) + ' · ' + scope });
       card.createEl('p', { text: 'Rule: ' + JSON.stringify(definition.condition) });
-      for (const [operation, label] of [['update', 'Stage update'], ['discontinue', 'Stage discontinuation'], ['supersede', 'Stage succession']] as const) {
+      for (const [operation, label] of [['update', 'Review update'], ['discontinue', 'Review discontinuation'], ['supersede', 'Review succession']] as const) {
         if (definition.discontinued && operation !== 'update') continue;
         card.createEl('button', { text: label }).addEventListener('click', () => new CommitmentCommandModal(plugin.app, plugin, catalog, operation, onStaged, definition).open());
       }
@@ -138,7 +138,7 @@ class CommitmentCommandModal extends Modal {
     }
     const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    const stage = actions.createEl('button', { cls: 'mod-cta', text: 'Review and stage command' });
+    const stage = actions.createEl('button', { cls: 'mod-cta', text: 'Review command' });
     stage.addEventListener('click', () => { void this.stage(stage); });
   }
 
@@ -150,7 +150,7 @@ class CommitmentCommandModal extends Modal {
     button.disabled = true;
     try {
       const command = buildCommitmentCommand(this.operation, this.values, this.definition?.id);
-      if (await stageAdminCommands({ plugin: this.plugin, commands: [command] })) { this.close(); await this.onStaged(); }
+      if (await applyAdminCommands({ plugin: this.plugin, commands: [command] })) { this.close(); await this.onStaged(); }
     } catch (error) {
       new Notice(error instanceof Error ? error.message : String(error), 10_000);
     } finally { button.disabled = false; }

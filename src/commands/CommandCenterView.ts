@@ -4,7 +4,7 @@ import { Modal, moment, Notice, Setting, TFile, WorkspaceLeaf } from 'obsidian';
 import { renderCommitmentCommands } from './CommitmentCommandForms.ts';
 import { colorForSession } from '../events.ts';
 import { openEntityEditor, openFoodEditor } from './CommandForms.ts';
-import { chooseUnimportedDailyNote, stageAdminCommands } from './command-staging.ts';
+import { chooseUnimportedDailyNote, applyAdminCommands } from './command-staging.ts';
 import { confirmAction } from '../ui/ActionConfirmationModal.ts';
 import type {
   CommandAccountRecord,
@@ -115,7 +115,7 @@ export class CommandCenterView extends ReadingView {
     identity.createEl('h2', { text: 'Examined Human — Command Center' });
     identity.createDiv({
       cls: 'examined-human-toolbar-status',
-      text: 'Audit canonical dictionaries and stage changes into an unimported Daily Note.',
+      text: 'Review and apply changes to canonical records in the database.',
     });
     const actions = toolbar.createDiv({ cls: 'examined-human-toolbar-actions' });
     this.renderPrimaryAction(actions);
@@ -243,7 +243,7 @@ export class CommandCenterView extends ReadingView {
     const main = layout.createEl('main', { cls: 'examined-human-command-main' });
     const selected = entries.find(entry => entry.id === this.selectedEntityId);
     if (!selected) {
-      main.createDiv({ cls: 'examined-human-daily-empty-inline', text: `No canonical ${HEALTH_CATALOG_LABELS[this.healthKind].toLowerCase()} yet. Stage the first record with Add ${this.healthKind}.` });
+      main.createDiv({ cls: 'examined-human-daily-empty-inline', text: `No canonical ${HEALTH_CATALOG_LABELS[this.healthKind].toLowerCase()} yet. Create the first record with Add ${this.healthKind}.` });
       return;
     }
     this.renderHealthDetails(main, selected);
@@ -253,7 +253,7 @@ export class CommandCenterView extends ReadingView {
     const title = container.createDiv({ cls: 'examined-human-command-food-title' });
     title.createEl('h3', { text: entry.name });
     const actions = title.createDiv({ cls: 'examined-human-command-food-actions' });
-    actions.createEl('button', { text: 'Edit and stage' }).addEventListener('click', () => openHealthEditor(this.app, {
+    actions.createEl('button', { text: 'Edit' }).addEventListener('click', () => openHealthEditor(this.app, {
       plugin: this.plugin, kind: this.healthKind, entry, onStaged: async () => this.refresh(),
     }));
     const details = container.createEl('section', { cls: 'examined-human-daily-panel' });
@@ -268,8 +268,8 @@ export class CommandCenterView extends ReadingView {
     }
     const aliases = container.createEl('section', { cls: 'examined-human-daily-panel' });
     aliases.createEl('h4', { text: 'Aliases' });
-    aliases.createDiv({ cls: 'examined-human-command-aliases', text: entry.aliases.join(', ') || 'No aliases. Add or remove aliases using Edit and stage.' });
-    container.createEl('p', { cls: 'examined-human-daily-validation-note', text: 'Catalog changes are staged in Admin Events and applied by a confirmed Daily import. Previously imported observation and dose unit snapshots are preserved.' });
+    aliases.createDiv({ cls: 'examined-human-command-aliases', text: entry.aliases.join(', ') || 'No aliases. Add or remove aliases using Edit.' });
+    container.createEl('p', { cls: 'examined-human-daily-validation-note', text: 'Catalog changes take effect after confirmation. Previously imported observation and dose unit snapshots are preserved.' });
   }
 
   private renderEntityTab(): void {
@@ -403,7 +403,7 @@ export class CommandCenterView extends ReadingView {
     }
     const add = aliases.createDiv({ cls: 'examined-human-command-alias-add' });
     const input = add.createEl('input', { attr: { placeholder: 'New alias', 'aria-label': `New ${kind} alias` } });
-    add.createEl('button', { text: 'Stage alias' }).addEventListener('click', () => {
+    add.createEl('button', { text: 'Review alias' }).addEventListener('click', () => {
       const alias = input.value.trim();
       if (alias) void this.stage([`${commandPrefix}_ALIAS_ADD | ${entity.name} | [${alias}]`]);
     });
@@ -411,17 +411,17 @@ export class CommandCenterView extends ReadingView {
 
   private renderEngagementActions(actions: HTMLElement, entity: CommandEngagementRecord): void {
     if (entity.status !== 'completed') {
-      actions.createEl('button', { text: 'Stage completion' }).addEventListener('click', () => {
+      actions.createEl('button', { text: 'Review completion' }).addEventListener('click', () => {
         void this.stage([`ENGAGEMENT_COMPLETE | ${entity.name}`]);
       });
     }
     if (entity.status !== 'paused') {
-      actions.createEl('button', { text: 'Stage pause' }).addEventListener('click', () => {
+      actions.createEl('button', { text: 'Review pause' }).addEventListener('click', () => {
         void this.stage([`ENGAGEMENT_PAUSE | ${entity.name}`]);
       });
     }
     if (entity.status !== 'active') {
-      actions.createEl('button', { text: 'Stage reopen' }).addEventListener('click', () => {
+      actions.createEl('button', { text: 'Review reopening' }).addEventListener('click', () => {
         void this.stage([`ENGAGEMENT_REOPEN | ${entity.name}`]);
       });
     }
@@ -438,14 +438,14 @@ export class CommandCenterView extends ReadingView {
 
   private renderBatch(): void {
     const panel = this.contentEl.createEl('section', { cls: 'examined-human-daily-panel examined-human-command-batch' });
-    panel.createEl('h3', { text: 'Batch command staging' });
+    panel.createEl('h3', { text: 'Batch commands' });
     panel.createDiv({
       cls: 'examined-human-daily-section-subtitle',
-      text: 'Paste one valid Admin Event per line. The commands are shown for confirmation, written into a chosen unimported Daily Note, and then validated by the normal note import workflow.',
+      text: 'Paste one command per line. Review the validated batch and confirm to save it to the database.',
     });
     const input = panel.createEl('textarea', { attr: { rows: '12', placeholder: 'SESSION_TYPE_ADD | code | label | description\nENGAGEMENT_TYPE_REMOVE | code\nFOOD_CREATE | …\nENGAGEMENT_CREATE | …' } });
     const actions = panel.createDiv({ cls: 'examined-human-modal-actions' });
-    actions.createEl('button', { cls: 'mod-cta', text: 'Review and stage batch' }).addEventListener('click', () => {
+    actions.createEl('button', { cls: 'mod-cta', text: 'Review batch' }).addEventListener('click', () => {
       const commands = input.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       void this.stage(commands);
     });
@@ -576,7 +576,7 @@ export class CommandCenterView extends ReadingView {
     }
     const add = aliases.createDiv({ cls: 'examined-human-command-alias-add' });
     const aliasInput = add.createEl('input', { attr: { placeholder: 'New alias', 'aria-label': 'New food alias' } });
-    add.createEl('button', { text: 'Stage alias' }).addEventListener('click', () => {
+    add.createEl('button', { text: 'Review alias' }).addEventListener('click', () => {
       const alias = aliasInput.value.trim();
       if (!alias) return;
       void this.stage([`FOOD_ALIAS_ADD | ${food.name} | [${alias}]`]);
@@ -585,7 +585,7 @@ export class CommandCenterView extends ReadingView {
 
   private async stage(commands: string[]): Promise<void> {
     try {
-      const staged = await stageAdminCommands({ plugin: this.plugin, commands });
+      const staged = await applyAdminCommands({ plugin: this.plugin, commands });
       if (staged) await this.refresh();
     } catch (error) {
       new Notice(error instanceof Error ? error.message : String(error), 10_000);
@@ -605,16 +605,16 @@ class FoodDeleteModal extends Modal {
     this.modalEl.addClass('examined-human-command-modal');
     this.contentEl.createEl('h2', { text: `Delete ${this.food.name}?` });
     this.contentEl.createEl('p', {
-      text: 'This stages a deletion in a Daily Note. Existing historical meal text and nutrient snapshots remain, but their canonical food link will be cleared when the note is imported.',
+      text: 'Deleting clears the canonical food link and preserves existing meal text and nutrient snapshots.',
     });
     const actions = this.contentEl.createDiv({ cls: 'examined-human-modal-actions' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    actions.createEl('button', { text: 'Stage deletion', cls: 'mod-warning' }).addEventListener('click', () => { void this.stage(); });
+    actions.createEl('button', { text: 'Review deletion', cls: 'mod-warning' }).addEventListener('click', () => { void this.stage(); });
   }
 
   private async stage(): Promise<void> {
     try {
-      const staged = await stageAdminCommands({ plugin: this.plugin, commands: [`FOOD_DELETE | ${this.food.name}`] });
+      const staged = await applyAdminCommands({ plugin: this.plugin, commands: [`FOOD_DELETE | ${this.food.name}`] });
       if (!staged) return;
       this.close(); await this.onStaged();
     } catch (error) { new Notice(error instanceof Error ? error.message : String(error), 10_000); }
@@ -646,12 +646,12 @@ class FoodAliasMoveModal extends Modal {
     });
     const actions = this.contentEl.createDiv({ cls: 'examined-human-modal-actions' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    actions.createEl('button', { cls: 'mod-cta', text: 'Stage alias move' }).addEventListener('click', () => { void this.stage(); });
+    actions.createEl('button', { cls: 'mod-cta', text: 'Review alias move' }).addEventListener('click', () => { void this.stage(); });
   }
   private async stage(): Promise<void> {
     if (!this.destination) return;
     try {
-      const staged = await stageAdminCommands({
+      const staged = await applyAdminCommands({
         plugin: this.plugin,
         commands: [`FOOD_ALIAS_MOVE | [${this.alias}] | ${this.destination}`],
       });
@@ -690,7 +690,7 @@ class ValuationRateStageModal extends Modal {
     try {
       const lines = this.rates.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       if (lines.length === 0) throw new Error('Enter at least one Valuation Rate.');
-      const target = await chooseUnimportedDailyNote(this.plugin, null);
+      const target = await chooseUnimportedDailyNote(this.plugin);
       if (!target) return;
       const file = this.app.vault.getAbstractFileByPath(target.filePath);
       if (!(file instanceof TFile)) throw new Error(`Daily Note not found: ${target.filePath}`);
@@ -746,12 +746,12 @@ class EntityAliasMoveModal extends Modal {
     });
     const actions = this.contentEl.createDiv({ cls: 'examined-human-modal-actions' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    actions.createEl('button', { cls: 'mod-cta', text: 'Stage alias move' }).addEventListener('click', () => { void this.stage(); });
+    actions.createEl('button', { cls: 'mod-cta', text: 'Review alias move' }).addEventListener('click', () => { void this.stage(); });
   }
   private async stage(): Promise<void> {
     if (!this.destination) return;
     try {
-      const staged = await stageAdminCommands({
+      const staged = await applyAdminCommands({
         plugin: this.plugin,
         commands: [`${this.kind.toUpperCase()}_ALIAS_MOVE | ${this.alias} | ${this.destination}`],
       });

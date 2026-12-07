@@ -173,24 +173,23 @@ export function renderSharedHeatmap(host:HTMLElement,options:HeatmapOptions):voi
         }
         square.addEventListener('click',()=>inspectCell(index));
       };
-      if(grouping==='day')for(let index=0;index<days.cells.length;index++)drawCell(grid,index);
-      else {
-        windowed=mountWindowedHeatmapRows(grid,scroller,days.rows,(row,rowIndex)=>{
-          for(let col=0;col<52;col++)drawCell(row,rowIndex*52+col);
-          if(!buttonsByIndex.has(activeTabIndex)&&buttonsByIndex.size>0){
-            const activeButton=buttonsByIndex.get(activeTabIndex);
-            if(!activeButton){
-              const firstEntry=buttonsByIndex.entries().next().value;
-              if(firstEntry){activeTabIndex=firstEntry[0];setCellTabIndex(firstEntry[1],0);}
-            }
-          }
-        },(_row,rowIndex)=>{
-          const base=rowIndex*52;
-          for(let col=0;col<52;col++)buttonsByIndex.delete(base+col);
-          if(!buttonsByIndex.has(activeTabIndex)&&buttonsByIndex.size>0){
-            const firstEntry=buttonsByIndex.entries().next().value;
-            if(firstEntry){activeTabIndex=firstEntry[0];setCellTabIndex(firstEntry[1],0);}
-          }
+      const ensureTabStop = () => {
+        if (buttonsByIndex.has(activeTabIndex)) return;
+        const first = buttonsByIndex.entries().next().value;
+        if (first) {
+          activeTabIndex = first[0];
+          setCellTabIndex(first[1], 0);
+        }
+      };
+      if (grouping === 'day') {
+        for (let index = 0; index < days.cells.length; index++) drawCell(grid, index);
+      } else {
+        windowed = mountWindowedHeatmapRows(grid, scroller, days.rows, (row, rowIndex) => {
+          for (let col = 0; col < 52; col++) drawCell(row, rowIndex * 52 + col);
+          ensureTabStop();
+        }, (_row, rowIndex) => {
+          for (let col = 0; col < 52; col++) buttonsByIndex.delete(rowIndex * 52 + col);
+          ensureTabStop();
         });
       }
       grid.addEventListener('keydown',event=>{

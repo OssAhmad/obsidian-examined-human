@@ -23,7 +23,7 @@ export function renderDailyReplacementWarning(container: HTMLElement, replacemen
   warning.createEl('strong', { text: 'Replace the entire imported day' });
   warning.createEl('p', { text: dailyReplacementWarning(replacement.date) });
   warning.createEl('p', {
-    text: 'Shared foods, accounts, engagements, exercises, aliases, and weekly/budget plans are retained. Admin Events must be empty: earlier shared changes are not undone or replayed. Replacing valuation rates can change later financial displays. Cross-date milestone conflicts block replacement.',
+    text: 'Shared foods, accounts, engagements, exercises, aliases, and weekly/budget plans are retained. Any legacy Admin Events must be empty. Earlier shared changes are not undone or replayed. Replacing valuation rates can change later financial displays. Cross-date milestone conflicts block replacement.',
   });
   const rows = Object.entries(replacement.records).filter(([, count]) => count > 0);
   if (Object.keys(replacement.records).length === 0) return;

@@ -535,6 +535,11 @@ test('EH-0159: Calendar exposes Add session and Edit staged session via Daily ed
     };
   };
 
+  // Real Obsidian plugin methods live on its prototype.
+  const navigationPrototype = { knownForms: services.knownForms, refreshDraftViews: services.refreshDraftViews };
+  delete services.knownForms;
+  delete services.refreshDraftViews;
+  Object.setPrototypeOf(services, navigationPrototype);
   const view = new TimelineView({ app, containerEl: new TestElement() }, services);
   view.app = app;
   view.contentEl = new TestElement();

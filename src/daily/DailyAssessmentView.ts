@@ -383,7 +383,6 @@ export class DailyAssessmentView extends ReadingView {
         plugin: this.plugin,
         reference,
         catalog,
-        preferredTarget: this.selectedItem?.status === 'imported' ? null : this.selectedItem,
         onStaged: async () => this.refresh(),
       });
     } catch (error) {

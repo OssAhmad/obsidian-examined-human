@@ -105,12 +105,13 @@ test('repository EH Form templates retain active and historical grammar with dis
   }
 });
 
-test('README and both Daily templates document every supported health command without owner fields', async () => {
+test('README documents health commands and current Daily templates omit Admin Events', async () => {
   const commands = ['MEASUREMENT_CREATE', 'MEASUREMENT_UPDATE', 'MEDICATION_CREATE', 'MEDICATION_UPDATE',
     'SYMPTOM_CREATE', 'SYMPTOM_UPDATE', 'PROCEDURE_CREATE', 'PROCEDURE_UPDATE'];
   for (const path of ['README.md', 'EH Forms/the daily form with explanations.md', 'EH Forms/the minimal daily form.md']) {
     const text = await readFile(new URL(`../../${path}`, import.meta.url), 'utf8');
-    for (const command of commands) assert.ok(text.includes(`${command} |`), `${path}: ${command}`);
+    if (path === 'README.md') for (const command of commands) assert.ok(text.includes(`${command} |`), `${path}: ${command}`);
+    else assert.doesNotMatch(text, /^##### Admin Events$/m, path);
     assert.doesNotMatch(text, /^person:/mi, path);
   }
 });

@@ -1,5 +1,5 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
-import { stageAdminCommands } from './command-staging.ts';
+import { applyAdminCommands } from './command-staging.ts';
 import type { CommandServices } from '../plugin-services.ts';
 import type { HealthCatalogEntry, HealthCatalogKind } from '../read-models/medical.ts';
 
@@ -64,7 +64,7 @@ class HealthCommandModal extends Modal {
     this.contentEl.empty();
     const { kind, entry } = this.options;
     this.contentEl.createEl('h2', { text: `${entry ? 'Edit' : 'Add'} ${kind}` });
-    this.contentEl.createEl('p', { text: 'Review the command and stage it in an unimported Daily Form. The normal Daily import applies the change.' });
+    this.contentEl.createEl('p', { text: 'Review and confirm the change to the health catalog.' });
     new Setting(this.contentEl).setName('Canonical name').setDesc('Required. Use the name that identifies this record.').addText(text => {
       text.setValue(this.fields.name).onChange(value => { this.fields.name = value; });
     });
@@ -93,14 +93,14 @@ class HealthCommandModal extends Modal {
     if (entry) this.contentEl.createEl('p', { cls: 'examined-human-daily-validation-note', text: 'Imported observation and dose unit snapshots keep their original meaning. These edits apply to the catalog used for later entries.' });
     const actions = this.contentEl.createDiv({ cls: 'examined-human-modal-actions' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    const stage = actions.createEl('button', { text: entry ? 'Review and stage update' : 'Review and stage creation', cls: 'mod-cta' });
+    const stage = actions.createEl('button', { text: entry ? 'Review update' : 'Review creation', cls: 'mod-cta' });
     stage.addEventListener('click', () => { void this.stage(stage); });
   }
   private async stage(button: HTMLButtonElement): Promise<void> {
     try {
       button.disabled = true;
       const command = healthCatalogCommand(this.options.kind, this.fields, this.options.entry?.name);
-      const staged = await stageAdminCommands({ plugin: this.options.plugin, commands: [command] });
+      const staged = await applyAdminCommands({ plugin: this.options.plugin, commands: [command] });
       if (!staged) return;
       this.close();
       await this.options.onStaged();

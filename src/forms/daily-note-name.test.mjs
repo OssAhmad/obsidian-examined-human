@@ -25,3 +25,9 @@ test('EH-0038: daily note naming convention validates tokens, blocks traversal, 
   assert.throws(() => normalizeDailyNoteNameFormat('YYYY-MM'), /unique note name/);
   assert.throws(() => normalizeDailyNoteNameFormat('YYYY*MM?DD'), /cannot contain/);
 });
+
+
+test('literal formatting cannot expand to a parent-folder segment', () => {
+  assert.throws(() => normalizeDailyNoteNameFormat('[..]/YYYY-MM-DD'), /segments/);
+  assert.throws(() => formatDailyNoteRelativePath('Journal', 'YYYY/[..]/MM/DD', '2026-12-07'), /segments/);
+});

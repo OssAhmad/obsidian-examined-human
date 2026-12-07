@@ -370,7 +370,7 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
   }
   if (imported && !input.replaceExisting) errors.push(`${input.noteDate} is already represented by a canonical imported note.`);
   if (replacement && parsed.adminEvents.length > 0) {
-    errors.push('Reimport requires an empty Admin Events section. Those commands change shared catalogs and cannot be undone or replayed as daily records. Remove the previously executed commands; shared foods, accounts, exercises, engagements, and aliases remain available.');
+    errors.push('Reimport requires an empty Admin Events section when the legacy section exists. Those commands change shared catalogs and cannot be undone or replayed as daily records. Remove the previously executed commands; shared foods, accounts, exercises, engagements, and aliases remain available.');
   }
   if (replacement && errors.length === 0) {
     try {

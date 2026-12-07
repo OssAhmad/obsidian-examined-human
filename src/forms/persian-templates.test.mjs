@@ -1,3 +1,5 @@
+import { applyAdminEvents } from '../logger/admin/command-handlers.ts';
+import { splitAdminFields } from './command-fields.ts';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
@@ -56,8 +58,7 @@ test('all eight Persian templates preserve machine headings, keys, commands and 
         for (const template of [original, text]) {
           assert.doesNotMatch(template, /^(?:fasted|dieted|is_leisure):/m, file);
           assert.match(template, /^##### Commitments$/m, file);
-          assert.match(template, /COMMITMENT_CREATE \|/u, file);
-          assert.match(template, /yearly on MM-DD/u, file);
+          assert.doesNotMatch(template, /^##### Admin Events$/m, file);
         }
       }
     }
@@ -116,7 +117,8 @@ test('Persian records and notes import unchanged through Daily, Weekly, Budget a
     try {
       let daily = render(await translated(file('daily')), 'daily');
       daily = daily.replace(/^notes:$/m, 'notes: یادداشت فارسی با نیم‌فاصله');
-      daily = fill(daily, 'daily', 'Admin Events', [
+      assert.doesNotMatch(daily, /^##### Admin Events$/m);
+      const setupCommands = [
         'ENGAGEMENT_CREATE | پژوهش فارسی | practice | active | شرح فعالیت',
         'ENGAGEMENT_CREATE | مطالعهٔ فارسی | type=course | parent=پژوهش فارسی | color=#16A34A',
         'COMMITMENT_CREATE | بررسی روزانه | 2026-10-24.. | recursive(پژوهش فارسی) | daily | manual @ 09:00-11:00',
@@ -127,7 +129,14 @@ test('Persian records and notes import unchanged through Daily, Weekly, Budget a
         'MEASUREMENT_CREATE | سنجهٔ آزمایشی | number | واحد نمونه | [نام جایگزین سنجه]',
         'MEASUREMENT_CREATE | یافتهٔ متنی | text | | []',
         'PROCEDURE_CREATE | اقدام نمونه | [اقدام آزمایشی]',
-      ]);
+      ];
+      const setupErrors = [];
+      const events = setupCommands.map(raw => {
+        const [command, ...args] = splitAdminFields(raw);
+        return { command, args, raw };
+      });
+      applyAdminEvents(db, events, date, setupErrors);
+      assert.deepEqual(setupErrors, []);
       daily = fill(daily, 'daily', 'Sessions', ['09:00-10:00 | پژوهش فارسی | مطالعهٔ متن فارسی']);
       daily = fill(daily, 'daily', 'Medication', ['08:30 | داروی آزمایشی | 1 | صرفاً دادهٔ ساختگی برای آزمون']);
       daily = fill(daily, 'daily', 'Symptoms', ['10:30 | درد سر | ثبت شرح فارسی']);

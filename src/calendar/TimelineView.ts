@@ -143,6 +143,7 @@ interface ViewportState {
 }
 
 interface RenderOptions {
+  freshDraftDate?: string;
   viewport?: ViewportState;
 }
 
@@ -224,7 +225,7 @@ export class TimelineView extends ReadingView {
     const start = this.rangeStart.format('YYYY-MM-DD');
     const end = this.rangeEnd.format('YYYY-MM-DD');
     if (date < start || date > end) return false;
-    await this.renderCalendar({ viewport: this.captureViewport() });
+    await this.renderCalendar({ viewport: this.captureViewport(), freshDraftDate: date });
     return true;
   }
 
@@ -265,7 +266,7 @@ export class TimelineView extends ReadingView {
         this.plugin.settings.databasePath,
         start, end, today, true,
         async (from, through) => {
-          capturedPending = await readPendingDailySources(this.app, this.plugin.knownForms(), from, through);
+          capturedPending = await readPendingDailySources(this.app, this.plugin.knownForms(), from, through, undefined, options.freshDraftDate);
           return capturedPending;
         },
         this.showProjections ? {now:now.hours()*60+now.minutes(),earliest,latest:latest>earliest?latest:1440} : undefined,
@@ -382,6 +383,16 @@ export class TimelineView extends ReadingView {
       if ((eventsByDate.get(date) ?? []).some((event) => event.sourceKind === 'actual')) return false;
       return (this.plugin.knownForms?.() ?? []).filter((form) => form.kind === 'daily' && form.date === date).length === 1;
     };
+    const editorServices = {
+      app: this.app,
+      settings: this.plugin.settings,
+      database: this.plugin.database,
+      logger: this.plugin.logger,
+      knownForms: () => this.plugin.knownForms(),
+      refreshViews: () => this.plugin.refreshViews(),
+      refreshDraftViews: (change: Parameters<TimelineServices['refreshDraftViews']>[0]) => this.plugin.refreshDraftViews(change),
+    };
+    const displayedSources = this.pendingSourcesForRender;
     const stageActions: CalendarStageActions | undefined = canEdit ? {
       canAddSession: isDateEligible,
       onAddSession: async (date, dayEvents) => {
@@ -395,11 +406,10 @@ export class TimelineView extends ReadingView {
           this.plugin.settings.initialScrollHour ?? 7,
         );
         const generationBefore = this.renderGeneration;
-        const editorServices = { ...this.plugin, app: (this.plugin as { app?: App }).app ?? this.app };
         await openDailyEntryEditor(editorServices, date, 'Sessions', {
           start: slot.start,
           end: slot.end,
-          expectedSource: this.pendingSourcesForRender.get(date) ?? undefined,
+          expectedSource: displayedSources.get(date) ?? undefined,
           onSaved: async () => {
             if (this.renderGeneration === generationBefore) {
               await this.renderCalendar({ viewport: this.captureViewport() });
@@ -410,12 +420,11 @@ export class TimelineView extends ReadingView {
       onEditStagedSession: async (event) => {
         if (!isDateEligible(event.date)) return;
         const ordinal = stagedDailySessionOrdinal(event);
-        if (ordinal === undefined) return;
+        if (ordinal === undefined || displayedSources.get(event.date) == null) return;
         const generationBefore = this.renderGeneration;
-        const editorServices = { ...this.plugin, app: (this.plugin as { app?: App }).app ?? this.app };
         await openDailyEntryEditor(editorServices, event.date, 'Sessions', {
           ordinal,
-          expectedSource: this.pendingSourcesForRender.get(event.date) ?? undefined,
+          expectedSource: displayedSources.get(event.date) ?? undefined,
           onSaved: async () => {
             if (this.renderGeneration === generationBefore) {
               await this.renderCalendar({ viewport: this.captureViewport() });

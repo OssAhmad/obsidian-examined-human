@@ -30,11 +30,7 @@ export class DailyLogModal extends Modal {
   onOpen(): void {
     this.closed = false;
     this.modalEl.addClass('examined-human-daily-log-modal');
-    this.releaseUpdates = this.plugin.watchSourceUpdates(message => {
-      this.updateVersion++;
-      this.pendingMessage = message;
-      this.renderNotice();
-    }, () => this.sourcePath);
+    this.releaseUpdates = this.plugin.watchSourceUpdates(message => this.markDataUpdated(message), () => this.sourcePath);
     this.renderShell();
     this.bodyEl?.createEl('p', { cls: 'examined-human-loading', text: 'Loading Daily Log…' });
     void this.refresh();
@@ -72,8 +68,13 @@ export class DailyLogModal extends Modal {
 
   draftSourceChanged(path: string): void {
     if (this.sourcePath !== path) return;
+    this.markDataUpdated('Daily Form changed');
+  }
+
+  private markDataUpdated(message: string): void {
     this.updateVersion++;
-    this.pendingMessage = 'Daily Form changed';
+    const isNoteUpdate = (value: string) => value === 'Source note updated' || value === 'Daily Form changed';
+    if (!isNoteUpdate(message) || !this.pendingMessage || isNoteUpdate(this.pendingMessage)) this.pendingMessage = message;
     this.renderNotice();
   }
 

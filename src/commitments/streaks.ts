@@ -103,9 +103,8 @@ export function previewInheritedStreak(db: Database, successor: CommitmentDefini
  * closing evaluation, after predecessor periods have had a chance to close. */
 export function captureInitialInheritance(db: Database, successor: CommitmentDefinition): void {
   if (queryRows(db, 'SELECT 1 FROM commitment_results WHERE commitment_id=? LIMIT 1', [successor.id]).length) return;
-  const predecessors = definitions(db).filter(def => def.successor === successor.id && def.inherit);
-  if (!predecessors.length) return;
   const { count, days } = previewInheritedStreak(db, successor);
+  if (!count && !days && !successor.inherited && !successor.inheritedDays) return;
   db.run('UPDATE commitments SET inherited_streak=?,inherited_days=?,continuous_streak=? WHERE id=?',
     [count, days, count, successor.id]);
   successor.inherited = count;

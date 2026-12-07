@@ -33,7 +33,6 @@ import { sanitizeDismissedWarningKeys } from './dashboards/warning-preferences.t
 import { confirmDailyImport } from './daily/DailyImportConfirmationModal.ts';
 import { dailyAssessmentTitle, effectiveDayColumnWidth } from './daily/DailyAssessmentReport.ts';
 import { openReferenceRepair } from './commands/CommandForms.ts';
-import type { DailyNoteListItem } from './daily/daily-note-index.ts';
 import { SourceMonitor } from './refresh/source-monitor.ts';
 import { DashboardSidebarView } from './sidebar/DashboardSidebarView.ts';
 import { CommitmentsView } from './commitments/CommitmentsView.ts';
@@ -507,18 +506,6 @@ export default class ExaminedHumanPlugin extends Plugin {
         });
         const { inspection, partial, failure } = await loadDailyPreview(this, request);
         if (!inspection) throw new Error(failure ?? 'Daily validation could not complete.');
-        const temporalState: DailyNoteListItem['temporalState'] = noteDate < today
-          ? 'overdue'
-          : noteDate === today ? 'current' : 'future';
-        const preferredTarget: DailyNoteListItem = {
-          date: noteDate,
-          fileName: file.name,
-          filePath: file.path,
-          status: noteDate < today ? 'needs-import' : 'current-future',
-          temporalState,
-          importedAt: null,
-          sourceState: null,
-        };
         const future = noteDate >= today;
         const commitmentRecords = await loadDailyCommitments(this.app, this, noteDate, today);
         const confirmed = await confirmDailyImport(this.app, {
@@ -545,7 +532,6 @@ export default class ExaminedHumanPlugin extends Plugin {
                 plugin: this,
                 reference,
                 catalog,
-                preferredTarget,
                 onStaged: async () => this.importActiveForm('daily'),
               });
             }).catch((error) => new Notice(error instanceof Error ? error.message : String(error), 10_000));
@@ -709,7 +695,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     const database = this.database;
     const path = this.settings.databasePath;
     await database.withRefreshSnapshot(path, async () => {
-      await this.sourceMonitor?.acknowledge(() => database.contentSignature(path));
+      await this.sourceMonitor?.acknowledge(() => database.contentSignature(path, true));
       await this.redrawViews();
     });
   }

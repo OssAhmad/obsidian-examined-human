@@ -17,7 +17,7 @@ export function backupDirectoryForDatabase(databasePath: string): string {
 }
 
 const BACKUP_LABELS = [
-  'daily-import', 'medical-import', 'schema-v1-upgrade', 'engagement-note-rename', 'milestones',
+  'daily-import', 'medical-import', 'command-center', 'schema-v1-upgrade', 'engagement-note-rename', 'milestones',
   'meals', 'weekly-import', 'budget-plan', 'planning-sync', 'planning-date-sync',
 ] as const;
 export type BackupLabel = typeof BACKUP_LABELS[number];

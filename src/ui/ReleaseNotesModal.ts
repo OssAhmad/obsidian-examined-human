@@ -17,7 +17,7 @@ export const RELEASE_NOTES = [
   'Medical Forms support measurements, written findings, procedures, and confirmed report replacement with backups.',
   'Daily Forms now group Medication and Symptoms under Medical, and Transactions and Valuation Rates under Financial. Older flat forms remain supported.',
   'All database updates, including medical updates, use Settings → Examined Human → General → Tools and maintenance → Update to schema v1. The button shows Already updated when no updates remain.',
-  'Command Center → Health lists measurements, symptoms, medications, procedures, units, value types, and aliases. Add or edit a record there to stage Daily Admin Events; the confirmed Daily import applies them.',
+  'Command Center → Health lists measurements, symptoms, medications, procedures, units, value types, and aliases. Confirmed catalog changes save directly to the database.',
   'Each vault represents one owner. Medical Forms no longer need a People catalog or a person field. Existing review databases use the same Settings schema update.',
 ];
 

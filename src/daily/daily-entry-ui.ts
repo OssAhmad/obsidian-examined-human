@@ -61,7 +61,6 @@ export async function createDailyForm(plugin:EntryServices,date:string):Promise<
   if(plugin.app.vault.getAbstractFileByPath(path))throw new Error('A note already exists at '+path+'. Add the EH Daily Form there using your template; it will not be overwritten.');
   await plugin.app.vault.create(path,minimalDailyForm(date));
   await plugin.discoverFormsWithNotice();
-  await plugin.refreshViews();
   announceStagingFeedback(`Created draft Daily Form at ${path} (not yet imported to EH.db).`);
 }
 function optionsFor(catalog:CommandCatalog,foods:Choice[],section:DailyEditSection):Field[]{
@@ -194,7 +193,7 @@ function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputE
     clearBlurTimer();
     closeDropdown();
     const needle=input.value.toLowerCase().trim();
-    warning.setText(needle&&!selected(needle)?'This value is not in the database. You can stage it and resolve it with Command Center or Admin Events.':'');
+    warning.setText(needle&&!selected(needle)?'This value is not in the database. You can stage it and resolve it with Command Center.':'');
     if(!needle&&!showAll)return;
     const matches=(needle
       ? choices.filter(c=>[c.name,...(c.aliases??[])].some(n=>n.toLowerCase().includes(needle)))
@@ -243,7 +242,7 @@ function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputE
     if(event.key==='Enter'&&active>=0&&buttons[active]){event.preventDefault();buttons[active].click();}
     if(event.key==='Escape'&&buttons.length){event.preventDefault();closeDropdown();}
   });
-  if(initial&&!selected(initial))warning.setText('This value is not in the database. Resolve through Command Center or Admin Events before import.');
+  if(initial&&!selected(initial))warning.setText('This value is not in the database. Resolve through Command Center before import.');
   return input;
 }
 class DailyRowModal extends Modal {

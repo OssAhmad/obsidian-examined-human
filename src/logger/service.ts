@@ -36,10 +36,10 @@ import {
   shouldCreateDatabaseBackup,
   type DatabaseMutationDurability,
 } from './mutation-policy.ts';
-import {
-  prepareAdminEventStage,
-  type AdminEventStagePreview,
-} from './admin-event-stage.ts';
+import { applyAdminEvents } from './admin/command-handlers.ts';
+import type { AdminFieldChange } from './admin/named-fields.ts';
+import { assertSchemaV1, requireIsoDate } from './database-utils.ts';
+import { splitAdminFields } from '../forms/command-fields.ts';
 import {
   previewSchemaV1Upgrade,
   upgradeV5ToOfficialSchemaV1,
@@ -109,13 +109,35 @@ export interface PlanningDateRequest {
   note: PlanningNoteRequest | null;
 }
 
-export interface AdminEventStageRequest {
-  noteDate: string;
-  fileName: string;
-  filePath: string;
-  sourceText: string;
-  command?: string;
-  commands?: string[];
+export interface AdminCommandsPreview {
+  readonly databasePath: string;
+  readonly databaseChecksum: string;
+  readonly date: string;
+  readonly firstDayOfWeek: number;
+  readonly commands: readonly string[];
+  readonly changes: readonly AdminFieldChange[];
+}
+
+function executeAdminCommands(db: Database, commands: readonly string[], date: string, firstDayOfWeek: number) {
+  assertSchemaV1(db);
+  requireIsoDate(date, 'Command date');
+  if (commands.length === 0) throw new Error('Enter at least one command.');
+  const events = commands.map((raw, index) => {
+    if (!raw.trim() || /\r|\n/.test(raw)) throw new Error('Each command must occupy one nonempty line.');
+    try {
+      const [command, ...args] = splitAdminFields(raw);
+      return { raw, command, args };
+    } catch (error) {
+      throw new Error(`Command ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+  const errors: string[] = [];
+  const changes: AdminFieldChange[] = [];
+  for (const [index, event] of events.entries()) {
+    applyAdminEvents(db, [event], date, errors, firstDayOfWeek, date, changes);
+    if (errors.length) throw new Error(`Command ${index + 1}: ${errors.join('\n')}`);
+  }
+  return changes;
 }
 
 export type FinanceEntryStageRequest = FinanceEntryStageInput;
@@ -350,15 +372,23 @@ export class LoggerService {
     });
   }
 
-  async previewAdminEventStage(request: AdminEventStageRequest): Promise<AdminEventStagePreview> {
-    return prepareAdminEventStage({
-      ...request,
-      sourceChecksum: await sha256Text(request.sourceText),
+  previewAdminCommands(path: string, commands: readonly string[], date: string): Promise<AdminCommandsPreview> {
+    const databasePath = normalizeVaultDatabasePath(path);
+    const firstDayOfWeek = this.firstDayOfWeek();
+    const reviewedCommands = Object.freeze(commands.map(command => command.trim()));
+    return this.inspectDatabase(databasePath, (db, databaseChecksum) => {
+      const changes = runDatabaseTransaction(db, () => executeAdminCommands(db, reviewedCommands, date, firstDayOfWeek));
+      return Object.freeze({ databasePath, databaseChecksum, date, firstDayOfWeek, commands: reviewedCommands, changes });
     });
   }
 
-  stageAdminEvent(preview: AdminEventStagePreview): Promise<AdminEventStagePreview> {
-    return this.stageNotePreview(preview);
+  applyConfirmedAdminCommands(preview: AdminCommandsPreview) {
+    return this.enqueue(async () => {
+      if (!preview.databaseChecksum) throw new Error('Preview and confirm the commands before saving.');
+      return this.mutateDatabase(preview.databasePath, 'command-center',
+        db => executeAdminCommands(db, preview.commands, preview.date, preview.firstDayOfWeek),
+        'durable', true, preview.databaseChecksum);
+    });
   }
 
   previewFinanceEntryStage(request: FinanceEntryStageRequest): Promise<FinanceEntryStagePreview> {

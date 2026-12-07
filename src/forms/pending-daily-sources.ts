@@ -10,6 +10,7 @@ export async function readPendingDailySources(
   startDate: string,
   endDate: string,
   dates?: ReadonlySet<string>,
+  freshDate?: string,
 ): Promise<PendingDailySources> {
   const paths = new Map<string, string | null>();
   for (const form of forms) {
@@ -21,7 +22,7 @@ export async function readPendingDailySources(
     const file = path && app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return [date, null] as const;
     try {
-      return [date, await app.vault.cachedRead(file)] as const;
+      return [date, await (date === freshDate ? app.vault.read(file) : app.vault.cachedRead(file))] as const;
     } catch {
       return [date, null] as const;
     }

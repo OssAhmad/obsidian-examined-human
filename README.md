@@ -33,7 +33,7 @@ This README is the user manual and feature reference. See [CHANGELOG.md](CHANGEL
 
 The usual rhythm is:
 
-1. Define commitments through staged Daily Admin Events and review the calendar projections.
+1. Define commitments through Command Center and review the calendar projections.
 2. Record what actually happened in a Daily Form.
 3. Preview and validate the form.
 4. Confirm the import.
@@ -42,7 +42,7 @@ The usual rhythm is:
 
 Daily history acts like a receipt: changing a note does not silently change its imported data. You can explicitly reimport a complete Daily Form for a past date after reviewing a red replacement warning and confirming deletion of the old day. Today and future Daily Forms can be reviewed but cannot be imported. The former Weekly and Budget workflows are retired; their historical records remain available for read-only analysis.
 
-If you are new, the shortest useful path is: create and test an empty database, copy the explained Daily Form into your journal workflow, seed one engagement through its Admin Events section, and import that form. You can add foods, accounts, exercises, and commitments only when you need them.
+If you are new, the shortest useful path is: create and test an empty database, copy the explained Daily Form into your journal workflow, create one engagement in Command Center, and import that form. You can add foods, accounts, exercises, and commitments only when you need them.
 
 ## Installation
 
@@ -130,7 +130,7 @@ Use the active Daily and Medical templates for 0.9.9:
 | Daily | [Daily Form with explanations](<EH Forms/the daily form with explanations.md>) | [Minimal Daily Form](<EH Forms/the minimal daily form.md>) |
 | Medical | [Medical Form with explanations](<EH Forms/the medical form with explanations.md>) | [Minimal Medical Form](<EH Forms/the minimal medical form.md>) |
 
-The Daily templates include manual commitment confirmations and Admin Events for creating commitments and hierarchical engagements. Neither commitments nor engagements require a separate form. The deprecated dietary-regime fields have been omitted; recorded food and nutrient observations are still supported.
+The Daily templates include manual commitment confirmations. Command Center creates commitments and hierarchical engagements. Neither commitments nor engagements require a separate form. The deprecated dietary-regime fields have been omitted; recorded food and nutrient observations are still supported.
 
 **Deprecated in 0.9.9 — historical reference only.** These files retain their old structure and have `EH form: false` to prevent active discovery. Do not use them for new imports.
 
@@ -169,7 +169,7 @@ An empty database knows the allowed general types, but it does not know the name
 - a **medication** with a dose unit or a **symptom** is required for the corresponding Daily health row;
 - a **measurement** with a value type (and a unit for numbers), or a **procedure**, is required for the corresponding Medical Form row.
 
-The quickest first seed is a Daily Form dated yesterday or earlier. Leave its ordinary sections blank and put your creation commands under **Admin Events → ENTRIES:**. For example, replacing these names and values with real ones:
+Create the first records in **Command Center**, or paste commands into **Batch**, review the preview, and choose **Apply to database**. For example:
 
 ```text
 ENGAGEMENT_CREATE | Learning Examined Human | practice | active |
@@ -178,17 +178,11 @@ EXERCISE_CREATE | Walking | cardio
 FOOD_CREATE | Oats | grain | 389 | 16.9 | 66.3 | 6.9 | 0.01 | 10.6 | 0 | plain oats | [oatmeal]
 ```
 
-If you only want to begin tracking time, the engagement row is enough. Do not invent nutrition figures for real foods; use values you trust.
-
-Open the seed note, run **Examined Human: Import Daily Form from Active File**, review the validation preview, and confirm the import. Creation rows are staged evidence until this import succeeds.
-
-The full Daily validator stages Admin Events in a disposable copy before resolving the rest of the form. This means the same form may create an engagement, food, account, exercise, medication, symptom, type, or alias and then use it in that day's entries. Import a setup Daily Form before importing a separate Medical Form that uses its new measurements or procedures. The real database is still changed only after confirmation.
-
-You can later use the **Command Center** to prepare new records and aliases through forms instead of typing commands manually.
+To begin tracking time, create an engagement. Use trusted nutritional values for real foods. After confirmation, the records are available to Daily and Medical imports.
 
 ### 7. Optional: learn in a temporary database
 
-After your minimum seed import succeeds, you may want to explore immediately without filling your real history with experiments.
+After you create your initial records, you may want to explore immediately without filling your real history with experiments.
 
 1. Write down your real **Database path** exactly.
 2. Change it to a clearly temporary vault-relative path, such as `sandbox/EH-demo.db`.
@@ -232,7 +226,7 @@ Dashboard buttons that say **Stage** do not finish an import. They add reviewabl
 
 ### Daily Forms
 
-A Daily Form can contain observed metrics, a general daily note, sessions, meals, medication, symptoms, transactions, valuation rates, exercise details, milestones, Stoicism notes, and Admin Events.
+A Daily Form can contain observed metrics, a general daily note, sessions, meals, medication, symptoms, transactions, valuation rates, exercise details, milestones, and Stoicism notes.
 
 Session rows use either `interval | engagement | notes` for a typeless session or `interval | type | engagement | notes` when an explicit session type is needed. The four-field form may also leave the type field blank. Typeless sessions inherit their engagement type for calendar color. If the form contains Exercise Details, exactly one session must use type `exercise`; all of that form's exercises and sets attach to that session.
 
@@ -255,7 +249,7 @@ Edit the **complete EH Daily Form** for the date, then run **Import Daily Form f
 
 Replacement covers daily metrics, sessions and their exercise sets, transactions, meals and nutrition assessments, Stoicism entries, the day's milestones and measurements, valuation rates, Medication/Symptoms entries and recording states, and daily import/projection records. Separately imported Medical reports are retained. Old row IDs are discarded. Blank optional sections remove the corresponding old entries; the normal required form sections and validation rules still apply. Other dates are left alone.
 
-Shared foods, engagements, accounts, exercises, aliases, and Weekly/Budget plans are retained. **The Admin Events section must be empty during reimport.** Remove previously executed commands before trying again: deleting those commands from the note does not undo their earlier shared changes. Apply new catalog changes through a separate, not-yet-imported Daily Form. If a milestone belonging to this day has measurements from another or unknown date, or another cross-date link is inconsistent, replacement is blocked until those links are resolved. Changing or removing a dated valuation rate can change financial displays for later dates that carry that rate forward.
+Shared foods, engagements, accounts, exercises, aliases, and Weekly/Budget plans are retained. **Any legacy Admin Events section must be empty during reimport.** Remove previously executed commands before trying again: deleting those commands from the note does not undo their earlier shared changes. Apply new catalog changes directly through Command Center. If a milestone belonging to this day has measurements from another or unknown date, or another cross-date link is inconsistent, replacement is blocked until those links are resolved. Changing or removing a dated valuation rate can change financial displays for later dates that carry that rate forward.
 
 The plugin validates the replacement in memory, creates a backup, and performs deletion and reinsertion together. Validation, stale-preview, WAL, or backup failures leave the old records intact. If the note or database changes after preview, review it again before confirming. Repeating a successful reimport replaces the day again rather than accumulating duplicate sessions, transactions, meals, or other entries.
 
@@ -277,17 +271,7 @@ Medical Forms and Daily Medication/Symptoms use the plugin's normal review-and-c
 
 Each vault represents one owner; use separate vaults for different people's records. There is no People catalog or person field to set up.
 
-Open **Command Center → Health** to inspect existing measurements, symptoms, medications, procedures, units, value types, and aliases. Search by name, alias, unit, or measurement type. Choose **Add** or **Edit and stage**, fill the required fields, then review and stage the command into an unimported Daily Form. Finally import that Daily Form and confirm its preview to apply the catalog change with a backup. Staging alone does not change the database. New medications and symptoms may be used elsewhere in that same Daily Form. An already-imported Daily Form must have empty Admin Events for reimport; stage new catalog changes in an unimported form instead.
-
-### Set up and use Health, step by step
-
-1. Select and test the intended database in Settings. If Health asks for the medical migration, complete that separately confirmed Settings action first.
-2. Create or choose an unimported Daily Form dated before today. Keep its `EH form: unimported` metadata and its **Admin Events → ENTRIES:** area. A setup-only Daily Form may leave its ordinary entries blank.
-3. Open the sidebar's **Command Center**, then **Health**, or run **Examined Human: Health catalogs**. Choose Measurements, Symptoms, Medications, or Procedures and search before creating a duplicate.
-4. Choose **Add measurement**, **Add symptom**, **Add medication**, or **Add procedure**. For an existing record, choose **Edit and stage**. Fill in the fields in the table below.
-5. Choose **Review and stage creation** or **Review and stage update**. If more than one unimported Daily Form is available, choose the destination. Read the exact proposed command and choose **Stage command**.
-6. Open that Daily Form and inspect its Admin Events. To log a new medication or symptom on the same date, add its actual intake or occurrence in the Medical section now. Use **Import Daily Form from Active File** or Daily Assessment, review the preview, and confirm.
-7. Refresh Command Center. Its lists show records actually in the selected database, not pending commands in notes. For a Medical report, import its source note only after the separate catalog-setup Daily import succeeds.
+Open **Command Center → Health** to search and manage measurements, symptoms, medications, procedures, units, value types, and aliases. Choose **Add** or **Edit**, review the proposed change, and choose **Apply to database**. The plugin verifies a backup before saving. New records are then available to Daily and Medical Forms.
 
 | Catalog | Required fields | Optional fields |
 | --- | --- | --- |
@@ -302,7 +286,7 @@ A measurement requires a name and a `number`, `qualitative`, or `text` value typ
 
 ### Health Admin Event reference
 
-Command Center generates these rows for you. For manual entry or Batch staging, put them below **Admin Events → ENTRIES:** in a Daily Form, not in the Medical Form. Names below are placeholders, not a ready-made catalog.
+Command Center generates these rows for you. For manual entry, paste these commands into **Command Center → Batch**. Names below are placeholders, not a ready-made catalog.
 
 ```text
 MEASUREMENT_CREATE | name | value_type | unit | [aliases]
@@ -327,7 +311,7 @@ SYMPTOM_CREATE | Demo headache | [Demo head pain]
 PROCEDURE_CREATE | Demo ultrasound | []
 ```
 
-Full Daily validation applies these commands before resolving that form's health rows. They are not applied by a Medical import or the Calendar's session projection. After a successful Daily import, remove already-executed Admin Events before any full-day reimport; their catalog changes remain in place. Stage later changes in another unimported Daily Form.
+Existing Daily Forms can still import legacy Admin Events on their first import. Remove already-executed commands before reimporting a day. Use Command Center for new catalog changes.
 
 ### Import and correct a Medical report
 
@@ -383,7 +367,7 @@ Medication must be defined in the **Medications catalog with a dose unit**. Each
 
 For a product named `Example medicine 10 mg tablet` with dose unit `tablet`, an amount of `1` means one tablet, not one mg. An alias must identify the same product, not silently combine different strengths or formulations. The entering person or agent checks the canonical unit, converts only when the conversion is established, and retains the original amount and unit in notes when converted. Resolve missing catalog records or units instead of guessing. The stored intake record retains the unit used at entry so a later catalog edit cannot relabel historical doses. Prescriptions, planned doses, and skipped doses do not belong in Medication.
 
-The symptom catalog groups equivalent symptom names while retaining each entry's original notes. Headaches, runny nose, abdominal pain, drowsiness, brain fog, and everyday allergic symptoms or reactions belong here. A clinician's documented finding belongs in the Medical Form for that report. Repeated occurrences can have separate timestamped rows. Use **Command Center → Health** to stage canonical health records and aliases as Daily Admin Events, then confirm a full Daily import.
+The symptom catalog groups equivalent symptom names while retaining each entry's original notes. Headaches, runny nose, abdominal pain, drowsiness, brain fog, and everyday allergic symptoms or reactions belong here. A clinician's documented finding belongs in the Medical Form for that report. Repeated occurrences can have separate timestamped rows. Use **Command Center → Health** to add and confirm canonical health records and aliases.
 
 For example, these are symptom rows:
 
@@ -494,7 +478,7 @@ The time chart can switch between **Time by engagement** and **Time by session t
 
 Daily Assessment lists discovered forms and imported days, newest first. It previews and validates Daily Forms, imports past dates only, and offers explicit full-day reimport for imported dates. A form that fails validation can still show a partial assessment of valid rows and metrics. The import error log lists blockers and offers any available resolution actions. Import and reimport confirmations still require the complete strict validation.
 
-When a form refers to an unknown engagement, food, exercise, or account, Daily Assessment can help stage the missing canonical record or alias into that unimported note. Revalidate after staging.
+When a form refers to an unknown engagement, food, exercise, or account, Daily Assessment can help fix the missing canonical record or alias. Revalidate after confirming the change.
 
 For an unimported date, use **Create Daily Form** when none exists, or the **+** buttons to stage sessions, food, transactions, exercises, medication and symptoms. Click or drag an empty part of the timeline to prefill the session interval. Select existing rows to edit or delete their exact source lines. Catalog suggestions include canonical names and aliases; an unknown name remains a draft and blocks strict import until resolved. Manual commitment confirmations are staged under the Daily Form's Commitments section. If the note changes after the report or dialog opens, refresh instead of overwriting it. Imported dates are read-only here; a full confirmed reimport is required to correct canonical facts. Embedded reports remain read-only.
 
@@ -510,18 +494,16 @@ The active dashboard has been replaced by Commitments. Historical Weekly assessm
 
 ### Commitments
 
-Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** after reviewing the migration preview and backup. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. Stage administration in an unimported Daily Form:
+Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** after reviewing the migration preview and backup. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. For batch administration, use **Command Center → Batch**:
 
-```md
-##### Admin Events
-ENTRIES:
+```text
 ENGAGEMENT_UPDATE | Linear Algebra | parent=Mathematics | color=#2563EB | emoji=📐
 COMMITMENT_CREATE | Math weekly | 2026-11-28.. | recursive(Mathematics) | weekly | sessions.duration >= 10h
 COMMITMENT_CREATE | Read | 2026-11-28.. | Reading | daily | manual @ 1900-2200
 COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | manual
 ```
 
-In **Command Center → Engagements**, use the existing editor to stage a parent, optional linked Markdown note path, color or emoji alongside ordinary engagement attributes. In **Command Center → Commitments**, search for an existing commitment, expand its definition, and stage an update, discontinuation or succession; the Create button stages a new definition. Enter only changed fields for updates (use `null` to clear an optional attribute). These actions preview and confirm Markdown Admin Events; nothing is canonical until a valid full Daily import. Active semantic commitments must be superseded rather than rewritten.
+In **Command Center → Engagements**, edit fields such as parent, linked note, color, and emoji. Use **Commitments** to create, edit, discontinue, or supersede a commitment. Confirm the preview to save. Omitted fields keep their current values and `null` clears an optional field. Supersede active commitments to change their evaluation rules.
 
 Named updates preserve omitted fields; `null` clears an optional value, and JSON-style quotes protect delimiters in text values. The old positional catalog commands remain supported. Commitments support `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), `yearly` (whole calendar year), and `yearly on MM-DD` (annual anniversary), inclusive date bounds and a blank end for indefinite recurrence. Weekly schedules capture the default first day of week (Monday unless changed in Settings); append `week_start=Sat` to override it. One-off commitments replace separate appointments; optional `planned_start=09:00 | planned_end=10:00` identifies a planned time, not logged activity.
 
@@ -638,7 +620,7 @@ Use it to answer: **How consistently am I training, and what does the recorded p
 
 ### Command Center
 
-The Command Center is the maintenance workspace for engagements, foods, exercises, accounts, health catalogs, aliases, valuation rates, and batches of Admin Events. Search existing records, prepare changes, choose an unimported Daily Form, review the proposed rows, and stage them. Its **Health** tab lists measurements, symptoms, medications, and procedures with their names, units, types, and aliases. Add or edit there to stage the corresponding Daily Admin Events. Raw Admin Events can also maintain the type vocabularies with `SESSION_TYPE_ADD`, `SESSION_TYPE_REMOVE`, `ENGAGEMENT_TYPE_ADD`, and `ENGAGEMENT_TYPE_REMOVE`; removal deactivates a type for new input without deleting historical references.
+The Command Center applies confirmed catalog and commitment changes directly. Use **Batch** to maintain type vocabularies with `SESSION_TYPE_ADD`, `SESSION_TYPE_REMOVE`, `ENGAGEMENT_TYPE_ADD`, and `ENGAGEMENT_TYPE_REMOVE`. Removing a type deactivates it for new input and preserves historical references. Valuation observations are still staged in a dated Daily Form.
 
 Use it to answer: **What canonical names does my system know, and what correction should I stage next?**
 
@@ -685,9 +667,9 @@ If you chose Journal-folder discovery, also verify the configured Journal folder
 
 ### Import reports an unknown name
 
-Sessions and plans need a known engagement; transactions also need a known account; meals need a known food; structured exercise rows need a known exercise. Correct a misspelling, use an existing alias, or stage the missing canonical record through Daily Assessment or Command Center, then revalidate.
+Sessions and plans need a known engagement; transactions also need a known account; meals need a known food; structured exercise rows need a known exercise. Correct a misspelling, use an existing alias, or create the missing canonical record through Daily Assessment or Command Center, then revalidate.
 
-A full Daily Form may create the missing record or alias under Admin Events and use it elsewhere in that same form. A full Daily import commits the canonical food and its meal records together.
+Create or repair the missing record in Command Center, then review the Daily Form again.
 
 ### A typeless session is rejected or missing from the Calendar
 
@@ -711,7 +693,7 @@ Staging changes only the selected note. Open that Daily Form and complete its co
 
 ### There is no Daily Form available for staging
 
-Create one from the Daily template, set a valid date and `EH form: unimported`, and ensure the discovery mode includes its location. Use **Discover forms** if needed. Keep an Admin Events section with a standalone `ENTRIES:` marker. An already-imported day is not a target for new Admin Events; use a different unimported day. The picker also omits unimported dates earlier than your earliest imported day; use a suitable later date (today works if it has not been finalized).
+For dated valuation observations, create a Daily Form, set a valid date and `EH form: unimported`, and ensure the discovery mode includes its location. Catalog commands can be confirmed directly in Command Center.
 
 ### What belongs in a report, and what belongs in the Daily Form?
 

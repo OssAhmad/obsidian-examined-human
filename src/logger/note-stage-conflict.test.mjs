@@ -18,10 +18,10 @@ test('shared staging rejects a concurrent edit at the atomic write boundary', as
       current = transform(current);
     },
   } }, 'test');
-  const preview = { filePath: file.path, fileName: file.name, sourceChecksum: await sha256Text(initial), updatedText: 'staged form', commands: [] };
-  await assert.rejects(logger.stageAdminEvent(preview), /changed during preview/);
+  const preview = { filePath: file.path, fileName: file.name, sourceChecksum: await sha256Text(initial), updatedText: 'staged form', lines: [] };
+  await assert.rejects(logger.stageValuationRates(preview), /changed during preview/);
   assert.equal(current, 'a concurrent user edit');
   current = initial; race = false;
-  await logger.stageAdminEvent(preview);
+  await logger.stageValuationRates(preview);
   assert.equal(current, 'staged form');
 });

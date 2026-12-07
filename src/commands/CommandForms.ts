@@ -1,7 +1,6 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
 import { formatNamedCommand } from '../forms/command-fields.ts';
-import { stageAdminCommands } from './command-staging.ts';
-import type { DailyNoteListItem } from '../daily/daily-note-index.ts';
+import { applyAdminCommands } from './command-staging.ts';
 import type {
   CommandAccountRecord,
   CommandCatalog,
@@ -57,7 +56,6 @@ export interface ReferenceRepairOptions {
   plugin: CommandServices;
   reference: UnresolvedReference;
   catalog: CommandCatalog;
-  preferredTarget: DailyNoteListItem | null;
   onStaged: () => Promise<void>;
 }
 
@@ -113,7 +111,7 @@ class ReferenceRepairModal extends Modal {
     else this.renderAliasFields(kindLabel);
     const actions = this.contentEl.createDiv({ cls: 'examined-human-modal-actions' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    const stage = actions.createEl('button', { cls: 'mod-cta', text: 'Stage correction in Daily Note' });
+    const stage = actions.createEl('button', { cls: 'mod-cta', text: 'Review catalog correction' });
     stage.addEventListener('click', () => { void this.stage(stage); });
   }
 
@@ -192,7 +190,7 @@ class ReferenceRepairModal extends Modal {
       return;
     }
     new Setting(this.contentEl).setName(`Existing ${kindLabel}`)
-      .setDesc(`EH will stage “${this.options.reference.rawName}” as an alias of the selected canonical record.`)
+      .setDesc(`EH will save “${this.options.reference.rawName}” as an alias of the selected canonical record.`)
       .addDropdown((dropdown) => {
         for (const choice of choices) dropdown.addOption(choice.name, choice.name);
         return dropdown.setValue(this.selectedExistingName).onChange((value) => { this.selectedExistingName = value; });
@@ -234,10 +232,9 @@ class ReferenceRepairModal extends Modal {
     try {
       const commands = this.commands();
       button.disabled = true;
-      const staged = await stageAdminCommands({
+      const staged = await applyAdminCommands({
         plugin: this.options.plugin,
         commands,
-        preferredTarget: this.options.preferredTarget,
       });
       if (!staged) return;
       this.close();
@@ -257,7 +254,6 @@ class ReferenceRepairModal extends Modal {
 export interface FoodEditorOptions {
   plugin: CommandServices;
   food?: FoodLibraryRecord;
-  preferredTarget?: DailyNoteListItem | null;
   onStaged: () => Promise<void>;
 }
 
@@ -326,7 +322,7 @@ class FoodEditorModal extends Modal {
     }
     const actions = this.contentEl.createDiv({ cls: 'examined-human-modal-actions' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    const stage = actions.createEl('button', { cls: 'mod-cta', text: this.food ? 'Stage food update' : 'Stage new food' });
+    const stage = actions.createEl('button', { cls: 'mod-cta', text: this.food ? 'Review food update' : 'Review new food' });
     stage.addEventListener('click', () => { void this.stage(stage); });
   }
 
@@ -353,10 +349,9 @@ class FoodEditorModal extends Modal {
       const commands = this.food && this.name.trim() !== this.food.name
         ? [`FOOD_RENAME | ${this.food.name} | ${commandValue(this.name, 'Canonical food name')}`, command]
         : [command];
-      const staged = await stageAdminCommands({
+      const staged = await applyAdminCommands({
         plugin: this.options.plugin,
         commands,
-        preferredTarget: this.options.preferredTarget,
       });
       if (!staged) return;
       this.close();
@@ -442,7 +437,7 @@ class EntityEditorModal extends Modal {
       .addText((text) => text.setValue(this.aliases).onChange((value) => { this.aliases = value; }));
     const actions = this.contentEl.createDiv({ cls: 'examined-human-modal-actions' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-    const button = actions.createEl('button', { cls: 'mod-cta', text: this.options.entity ? 'Stage update' : 'Stage creation' });
+    const button = actions.createEl('button', { cls: 'mod-cta', text: this.options.entity ? 'Review update' : 'Review creation' });
     button.addEventListener('click', () => { void this.stage(button); });
   }
 
@@ -526,7 +521,7 @@ class EntityEditorModal extends Modal {
       const priorAliases = existing?.aliases ?? [];
       const allAliases = [...new Set([...priorAliases, ...this.aliases.split(',').map(alias => alias.trim()).filter(Boolean)])];
       if (allAliases.length > priorAliases.length) fields.set('aliases', '[' + allAliases.join(', ') + ']');
-      if (!fields.size) throw new Error('No engagement changes to stage.');
+      if (!fields.size) throw new Error('No engagement changes to review.');
       return [formatNamedCommand(existing ? 'ENGAGEMENT_UPDATE' : 'ENGAGEMENT_CREATE', priorName, fields)];
     }
     if (this.options.kind === 'exercise') {
@@ -552,7 +547,7 @@ class EntityEditorModal extends Modal {
   private async stage(button: HTMLButtonElement): Promise<void> {
     try {
       button.disabled = true;
-      const staged = await stageAdminCommands({ plugin: this.options.plugin, commands: this.commands() });
+      const staged = await applyAdminCommands({ plugin: this.options.plugin, commands: this.commands() });
       if (!staged) return;
       this.close(); await this.options.onStaged();
     } catch (error) {

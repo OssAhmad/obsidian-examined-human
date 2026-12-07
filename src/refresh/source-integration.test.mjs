@@ -105,8 +105,9 @@ test('refresh readers and the source signature share one snapshot until the next
     readBinary: async () => { reads++; return bytes.slice().buffer; },
   } } });
   await reader.withRefreshSnapshot('EH.db', async () => {
-    await reader.contentSignature('./EH.db');
+    const displayed = await reader.contentSignature('./EH.db', true);
     bytes = changed;
+    assert.notEqual(await reader.contentSignature('EH.db'), displayed, 'background checks must read the current file');
     const [, assessment] = await Promise.all([
       reader.dailyNoteIndex('EH.db'),
       reader.dailyAssessment('EH.db', date, date),
@@ -114,12 +115,12 @@ test('refresh readers and the source signature share one snapshot until the next
     ]);
     assert.equal(assessment.metrics?.mood, null);
   });
-  assert.equal(reads, 1);
+  assert.equal(reads, 2);
   await reader.withRefreshSnapshot('EH.db', async () => {
     const assessment = await reader.dailyAssessment('EH.db', date, date);
     assert.equal(assessment.metrics?.mood, 4);
   });
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
 });
 
 test('Calendar with no applicable projections loads only the visible notes', async () => {
@@ -360,4 +361,31 @@ test('EH-0158: loadCommitmentPortfolio skips note reads for closed-only days and
   assert.equal(open[0].outcomes[0].state, 'open');
   assert.equal(open[0].outcomes[0].progress?.evidence[0].value, 75, 'includes valid draft from earlier in the week and ignores duplicates');
   assert.equal(open[0].outcomes[0].progress?.passed, true);
+});
+
+
+test('the last overlapping report releases its read snapshot', async () => {
+  const db = createSchemaV1Database();
+  const bytes = db.export();
+  db.close();
+  let reads = 0;
+  let finishSecond;
+  const secondHeld = new Promise(resolve => { finishSecond = resolve; });
+  const reader = new ExaminedHumanDatabase({ vault: { adapter: {
+    stat: async () => null,
+    readBinary: async () => { reads++; return bytes.slice().buffer; },
+  } } });
+  let second;
+  await reader.withReadSnapshot('EH.db', async () => {
+    await reader.dailyNoteIndex('EH.db');
+    second = reader.withReadSnapshot('EH.db', async () => {
+      await secondHeld;
+      await reader.dailyNoteIndex('EH.db');
+    });
+  });
+  finishSecond();
+  await second;
+  assert.equal(reads, 1);
+  await reader.dailyNoteIndex('EH.db');
+  assert.equal(reads, 2, 'independent reads must see a fresh database after all snapshot owners exit');
 });

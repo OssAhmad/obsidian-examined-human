@@ -17,14 +17,16 @@ export async function loadDailyPreview(plugin: Pick<FormWorkflowServices, 'datab
   return { sourceText: request.sourceText, inspection, partial, failure };
 }
 
-export function loadDailyCommitments(app: App, plugin: FormWorkflowServices, date: string, today: string) {
+export function loadDailyCommitments(app: App, plugin: Pick<FormWorkflowServices, 'database' | 'settings' | 'knownForms'>, date: string, today: string) {
   return loadCommitmentPortfolio(app, plugin, date, date, today).catch(() => undefined);
 }
 
 export async function loadDailyReport(app: App, plugin: FormWorkflowServices, date: string, today: string) {
-  const settings = plugin.settings;
+  const settings = { ...plugin.settings };
+  const database = plugin.database;
+  const services = { database, settings, logger: plugin.logger, knownForms: () => plugin.knownForms() };
   const run = async () => {
-    const assessment = await plugin.database.dailyAssessment(settings.databasePath, date, today,
+    const assessment = await database.dailyAssessment(settings.databasePath, date, today,
       { label: settings.valuationUnitLabel, referenceUnit: settings.valuationReferenceUnit }, settings.sleepDayBoundaryHour);
     const sources = plugin.knownForms().filter(form => form.kind === 'daily' && form.date === date);
     const sourcePath = sources.length === 1 ? sources[0].filePath : null;
@@ -39,7 +41,7 @@ export async function loadDailyReport(app: App, plugin: FormWorkflowServices, da
           noteDate: date, todayDate: today,
           fileName: file.name, filePath: file.path, sourceText: await app.vault.read(file),
         });
-        const { sourceText, inspection, partial, failure } = await loadDailyPreview(plugin, request);
+        const { sourceText, inspection, partial, failure } = await loadDailyPreview(services, request);
         displayedSource = sourceText;
         const preview = inspection?.ready ? inspection : partial;
         if (preview) {
@@ -52,11 +54,10 @@ export async function loadDailyReport(app: App, plugin: FormWorkflowServices, da
         report = reportWithDailyDiagnostics(report, inspection, Boolean(preview && !inspection?.ready), failure);
       }
     }
-    report.commitmentRecords = await loadDailyCommitments(app, plugin, date, today);
+    report.commitmentRecords = await loadDailyCommitments(app, services, date, today);
     return { report, sourcePath, displayedSource, parsedPreview };
   };
-  const db = plugin.database as Partial<{ withReadSnapshot: <T>(path: string, work: () => Promise<T>) => Promise<T> }>;
-  return db.withReadSnapshot ? db.withReadSnapshot(settings.databasePath, run) : run();
+  return typeof database.withReadSnapshot === 'function' ? database.withReadSnapshot(settings.databasePath, run) : run();
 }
 
 export async function loadWeeklyReport(

@@ -45,7 +45,6 @@ import type { HeatmapRange } from './heatmap/calendar.ts';
 import type { CommitmentDefinition } from './commitments/definitions.ts';
 
 interface RefreshSnapshot {
-  path: string;
   owners: number;
   bytes?: Promise<Uint8Array<ArrayBuffer>>;
   database?: Promise<Database>;
@@ -53,33 +52,23 @@ interface RefreshSnapshot {
 }
 
 export class ExaminedHumanDatabase {
-  private snapshot: RefreshSnapshot | null = null;
+  private readonly snapshots = new Map<string, RefreshSnapshot>();
 
   async withReadSnapshot<T>(path: string, work: () => Promise<T>): Promise<T> {
-    // Invalid settings still need to reach every view's normal error handling.
     let normalizedPath: string;
     try {
       normalizedPath = this.normalizeVaultPath(path);
     } catch {
       return work();
     }
-    const existing = this.snapshot?.path === normalizedPath ? this.snapshot : null;
-    if (existing) {
-      existing.owners++;
-      try {
-        return await work();
-      } finally {
-        existing.owners--;
-      }
-    }
-    const snapshot: RefreshSnapshot = { path: normalizedPath, owners: 1, operations: new Set() };
-    this.snapshot = snapshot;
+    const snapshot = this.snapshots.get(normalizedPath) ?? { owners: 0, operations: new Set<Promise<unknown>>() };
+    this.snapshots.set(normalizedPath, snapshot);
+    snapshot.owners++;
     try {
       return await work();
     } finally {
-      snapshot.owners--;
-      if (snapshot.owners === 0) {
-        if (this.snapshot === snapshot) this.snapshot = null;
+      if (--snapshot.owners === 0) {
+        this.snapshots.delete(normalizedPath);
         await Promise.allSettled(snapshot.operations);
         const database = await snapshot.database?.catch(() => undefined);
         database?.close();
@@ -282,16 +271,17 @@ export class ExaminedHumanDatabase {
     return `${stats.size}:${stats.mtime}:wal:${walFingerprint}`;
   }
 
-  async contentSignature(databasePath: string): Promise<string> {
-    const bytes = await this.sourceBytes(this.normalizeVaultPath(databasePath));
+  async contentSignature(databasePath: string, useRefreshSnapshot = false): Promise<string> {
+    const path = this.normalizeVaultPath(databasePath);
+    const bytes = await (useRefreshSnapshot ? this.sourceBytes(path) : this.readBytes(path));
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const checksum = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
     return `${this.normalizeVaultPath(databasePath)}:${checksum}`;
   }
 
   private sourceBytes(path: string): Promise<Uint8Array<ArrayBuffer>> {
-    const snapshot = this.snapshot;
-    return snapshot?.path === path
+    const snapshot = this.snapshots.get(path);
+    return snapshot
       ? snapshot.bytes ??= this.readBytes(path)
       : this.readBytes(path);
   }
@@ -334,8 +324,8 @@ export class ExaminedHumanDatabase {
 
   private async withDatabase<T>(databasePath: string, operation: (db: Database) => T | Promise<T>): Promise<T> {
     const path = this.normalizeVaultPath(databasePath);
-    const snapshot = this.snapshot;
-    if (snapshot?.path === path) {
+    const snapshot = this.snapshots.get(path);
+    if (snapshot) {
       const pending = (snapshot.database ??= this.openDatabase(path)).then(operation);
       snapshot.operations.add(pending);
       try {

@@ -1,22 +1,12 @@
-import { moment, Notice, TFile } from 'obsidian';
-import { chooseAdminEventStageTarget, confirmAdminEventStage } from './AdminEventStageModal.ts';
+import { moment, Notice } from 'obsidian';
+import { chooseDailyNoteTarget } from './DailyNoteTargetModal.ts';
 import { buildDailyNoteList, type DailyNoteListItem } from '../daily/daily-note-index.ts';
 import type { NoteStagingServices } from '../plugin-services.ts';
-import { announceStagingFeedback } from '../ui/staging-feedback.ts';
+import { confirmAction } from '../ui/ActionConfirmationModal.ts';
+import { backupMutationOutput } from '../logger/service.ts';
+import { normalizeVaultDatabasePath } from '../database-path.ts';
 
-export interface StageCommandsOptions {
-  plugin: NoteStagingServices;
-  commands: string[];
-  preferredTarget?: DailyNoteListItem | null;
-  latestTargetDate?: string;
-}
-
-export async function chooseUnimportedDailyNote(
-  plugin: NoteStagingServices,
-  preferredTarget: DailyNoteListItem | null | undefined,
-  latestDate?: string,
-): Promise<DailyNoteListItem | null> {
-  if (preferredTarget && preferredTarget.status !== 'imported' && (!latestDate || preferredTarget.date <= latestDate)) return preferredTarget;
+export async function chooseUnimportedDailyNote(plugin: NoteStagingServices): Promise<DailyNoteListItem | null> {
   const today = moment().format('YYYY-MM-DD');
   const index = await plugin.database.dailyNoteIndex(plugin.settings.databasePath);
   const candidates = (await buildDailyNoteList(
@@ -24,34 +14,33 @@ export async function chooseUnimportedDailyNote(
     index,
     today,
     plugin.knownForms(),
-  )).filter((item) => item.status !== 'imported' && (!latestDate || item.date <= latestDate));
+  )).filter((item) => item.status !== 'imported');
   if (candidates.length === 0) {
-    new Notice(latestDate ? `Use an unimported EH Daily Form dated ${latestDate} or earlier.`
-      : 'There are no unimported EH Daily Notes available to receive this command.');
+    new Notice('There are no unimported EH Daily Notes for valuation observations.');
     return null;
   }
   if (candidates.length === 1) return candidates[0];
-  return chooseAdminEventStageTarget(plugin.app, candidates);
+  return chooseDailyNoteTarget(plugin.app, candidates);
 }
 
-export async function stageAdminCommands(options: StageCommandsOptions): Promise<DailyNoteListItem | null> {
-  const commands = options.commands.map((command) => command.trim()).filter(Boolean);
-  if (commands.length === 0) throw new Error('No Admin Event commands were supplied.');
-  const target = await chooseUnimportedDailyNote(options.plugin, options.preferredTarget, options.latestTargetDate);
-  if (!target) return null;
-  const file = options.plugin.app.vault.getAbstractFileByPath(target.filePath);
-  if (!(file instanceof TFile)) throw new Error(`Daily Note not found: ${target.filePath}`);
-  const preview = await options.plugin.logger.previewAdminEventStage({
-    noteDate: target.date,
-    fileName: target.fileName,
-    filePath: target.filePath,
-    sourceText: await options.plugin.app.vault.read(file),
-    commands,
-  });
-  if (!await confirmAdminEventStage(options.plugin.app, preview)) return null;
-  await options.plugin.logger.stageAdminEvent(preview);
-  announceStagingFeedback(
-    `${commands.length === 1 ? 'Staged draft command' : `Staged ${commands.length} draft commands`} in ${target.fileName} (not yet imported to EH.db).`,
-  );
-  return target;
+export async function applyAdminCommands(options: {
+  plugin: NoteStagingServices;
+  commands: readonly string[];
+}): Promise<boolean> {
+  const { plugin, commands } = options;
+  const preview = await plugin.logger.previewAdminCommands(plugin.settings.databasePath, commands, moment().format('YYYY-MM-DD'));
+  const details = preview.changes.map(change => `${change.entity} · ${change.field}: ${change.before ?? 'empty'} → ${change.after ?? 'empty'}`);
+  if (!await confirmAction(plugin.app, {
+    title: 'Apply Command Center changes',
+    explanation: `Database: ${preview.databasePath}. Default effective date: ${preview.date}.`,
+    confirmLabel: 'Apply to database',
+    dryRunOutput: [...preview.commands, ...details].join('\n'),
+    warning: 'Confirming saves the entire batch to the database and creates a verified backup.',
+  })) return false;
+  if (normalizeVaultDatabasePath(plugin.settings.databasePath) !== preview.databasePath) {
+    throw new Error('The configured database changed after preview. Review the commands again.');
+  }
+  const result = await plugin.logger.applyConfirmedAdminCommands(preview);
+  new Notice(['Command Center changes saved.', ...backupMutationOutput(result)].join('\n'), 8_000);
+  return true;
 }

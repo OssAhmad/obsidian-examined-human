@@ -150,5 +150,5 @@ export function minimalDailyForm(date:string):string{
     '##### Medical','###### Medication','ENTRIES:','','###### Symptoms','ENTRIES:','',
     '##### Financial','###### Transactions','ENTRIES:','','###### Valuation Rates','ENTRIES:','',
     '##### Exercise Details','ENTRIES:','','##### Milestones','ENTRIES:','','##### Stoicism','score:','notes:','',
-    '##### Commitments','ENTRIES:','','##### Admin Events','ENTRIES:','','#### END',''].join('\n');
+    '##### Commitments','ENTRIES:','','#### END',''].join('\n');
 }

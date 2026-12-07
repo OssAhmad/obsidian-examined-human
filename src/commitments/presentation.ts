@@ -16,7 +16,7 @@ export function commitmentScopeLabel(record:CommitmentRecord):string{
     return name+(scope.recursive?' + descendants':'');
   }).join(', ');
 }
-export async function loadCommitmentPortfolio(app:App,plugin:DashboardServices & Pick<ExaminedHumanPluginServices,'knownForms'>,
+export async function loadCommitmentPortfolio(app:App,plugin:Pick<ExaminedHumanPluginServices,'database'|'settings'|'knownForms'>,
   from:string,through:string,today:string,includeHistory=false,commitmentId?:number,fresh?:{date:string;sourcePath:string}):Promise<CommitmentRecord[]>{
   const forms=plugin.knownForms();
   return plugin.database.commitmentPortfolio(
