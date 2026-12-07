@@ -22,34 +22,83 @@ export type CommitmentRecord = Omit<ReturnType<typeof queryCommitmentOccurrences
 const FACT_COLUMNS: Record<string,string> = {'nutrition.calories':'calories','nutrition.protein':'protein_g',
   'nutrition.carbs':'carbs_g','nutrition.fat':'fat_g','nutrition.salt':'salt_g','nutrition.fiber':'fiber_g','nutrition.cholesterol':'cholesterol_mg'};
 
+export interface CommitmentPortfolioDraftPlan {
+  records: Array<Omit<ReturnType<typeof queryCommitmentOccurrences>[number], 'outcomes'> & {
+    heatmapOutcomes?: Array<ReturnType<typeof queryCommitmentOccurrences>[number]['outcomes'][number] & { selected: boolean }>;
+    outcomes: ReturnType<typeof queryCommitmentOccurrences>[number]['outcomes'];
+  }>;
+  earliest: string;
+  imported: Set<string>;
+  neededDates: Set<string>;
+  hasOpen: boolean;
+}
+
+export function planCommitmentPortfolioDraftDates(
+  db: Database,
+  from: string,
+  through: string,
+  today: string,
+  includeHistory = false,
+  commitmentId?: number,
+): CommitmentPortfolioDraftPlan {
+  const historyFrom = addIsoDays(through, -384);
+  const records = queryCommitmentOccurrences(db, includeHistory && historyFrom < from ? historyFrom : from, through, today, undefined, commitmentId)
+    .map(record => ({
+      ...record,
+      heatmapOutcomes: includeHistory ? record.outcomes.filter(o => o.end >= historyFrom).map(o => ({ ...o, selected: o.start <= through && o.end >= from })) : undefined,
+      outcomes: record.outcomes.filter(o => o.start <= through && o.end >= from),
+    }));
+  const open = records.flatMap(r => r.outcomes.filter(o => o.state === 'open'));
+  if (!open.length) {
+    return { records, earliest: today, imported: new Set(), neededDates: new Set(), hasOpen: false };
+  }
+  const earliest = open.map(o => o.start).sort()[0] ?? today;
+  const imported = new Set(queryRows(db, 'SELECT DISTINCT note_date FROM imported_notes WHERE note_date BETWEEN ? AND ?', [earliest, today]).map(row => String(row.note_date)));
+  const neededDates = new Set<string>();
+  for (const outcome of open) {
+    const cap = outcome.end < today ? outcome.end : today;
+    for (let date = outcome.start; date <= cap; date = addIsoDays(date, 1)) {
+      if (!imported.has(date)) neededDates.add(date);
+    }
+  }
+  return { records, earliest, imported, neededDates, hasOpen: true };
+}
+
 /** Closed outcomes are never evaluated by this read model. Only open
  * occurrences receive a provisional observation; future staged rows do not
  * constitute progress before their date. */
-export function queryCommitmentPortfolio(db:Database,from:string,through:string,today:string,pending:PendingDailySources= new Map(),reference='USD',includeHistory=false,commitmentId?:number):CommitmentRecord[] {
-  const historyFrom=addIsoDays(through,-384);
-  const records=queryCommitmentOccurrences(db,includeHistory&&historyFrom<from?historyFrom:from,through,today,undefined,commitmentId)
-    .map(record=>({...record,heatmapOutcomes:includeHistory?record.outcomes.filter(o=>o.end>=historyFrom).map(o=>({...o,selected:o.start<=through&&o.end>=from})):undefined,
-      outcomes:record.outcomes.filter(o=>o.start<=through&&o.end>=from)}));
+export function queryCommitmentPortfolio(
+  db: Database,
+  from: string,
+  through: string,
+  today: string,
+  pending: PendingDailySources = new Map(),
+  reference = 'USD',
+  includeHistory = false,
+  commitmentId?: number,
+  precomputedPlan?: CommitmentPortfolioDraftPlan,
+): CommitmentRecord[] {
+  const plan = precomputedPlan ?? planCommitmentPortfolioDraftDates(db, from, through, today, includeHistory, commitmentId);
+  const { records, earliest, imported, hasOpen } = plan;
   if(!records.length)return [];
   const names=new Map(queryRows(db,'SELECT id,name FROM engagements').map(row=>[Number(row.id),String(row.name)]));
   const ids=new Map([...names].map(([id,name])=>[name,id]));
-  const open=records.flatMap(r=>r.outcomes.filter(o=>o.state==='open'));
-  const earliest=open.map(o=>o.start).sort()[0]??today;
-  const imported=new Set(queryRows(db,'SELECT DISTINCT note_date FROM imported_notes WHERE note_date BETWEEN ? AND ?',[earliest,today]).map(row=>String(row.note_date)));
   const draft=new Map<string,{review:DailyInspection|null;confirmations:ReturnType<typeof parseConfirmations>}>();
-  for(const [date,text] of pending) {
-    if(!text||date<earliest||date>today||imported.has(date))continue;
-    try {
-      const form=findEhForm(text,'daily');
-      if(!form)continue;
-      const sections=dailyFormSections(form.body,[]);
-      const confirmations=parseConfirmations(db,entryLines(sections.get('commitments')?.content??''),date,()=>{});
-      const review=reviewDailyNote(db,{noteDate:date,todayDate:today,fileName:date+'.md',filePath:date+'.md',
-        sourceText:text,nutritionThresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0},valuationReferenceUnit:reference});
-      draft.set(date,{review,confirmations});
-    } catch { /* A malformed/unavailable form never counts as evidence. */ }
+  if (hasOpen) {
+    for(const [date,text] of pending) {
+      if(!text||date<earliest||date>today||imported.has(date))continue;
+      try {
+        const form=findEhForm(text,'daily');
+        if(!form)continue;
+        const sections=dailyFormSections(form.body,[]);
+        const confirmations=parseConfirmations(db,entryLines(sections.get('commitments')?.content??''),date,()=>{});
+        const review=reviewDailyNote(db,{noteDate:date,todayDate:today,fileName:date+'.md',filePath:date+'.md',
+          sourceText:text,nutritionThresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0},valuationReferenceUnit:reference});
+        draft.set(date,{review,confirmations});
+      } catch { /* A malformed/unavailable form never counts as evidence. */ }
+    }
   }
-  const events=open.length?querySessions(db,earliest,today,today,true,pending).events:[];
+  const events=hasOpen?querySessions(db,earliest,today,today,true,pending).events:[];
   const activity=events.flatMap(event=>{
     const engagement=ids.get(event.engagementName);
     return engagement==null||(!imported.has(event.date)&&!draft.has(event.date))?[]:

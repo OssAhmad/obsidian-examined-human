@@ -39,7 +39,7 @@ import { addIsoDays } from './domain/date.ts';
 import { queryRows } from './read-models/sql.ts';
 import { projectCommitments, type ProjectionOptions } from './commitments/projection.ts';
 import { hasEngagementHierarchy } from './domain/engagement-hierarchy.ts';
-import { queryCommitmentPortfolio } from './read-models/commitment-progress.ts';
+import { planCommitmentPortfolioDraftDates, queryCommitmentPortfolio } from './read-models/commitment-progress.ts';
 import { queryEngagementHeatmap, queryCommitmentHeatmap } from './read-models/heatmap.ts';
 import type { HeatmapRange } from './heatmap/calendar.ts';
 import type { CommitmentDefinition } from './commitments/definitions.ts';
@@ -164,8 +164,26 @@ export class ExaminedHumanDatabase {
   commitments(databasePath:string,from:string,through:string,today:string,engagementId?:number){
     return this.withDatabase(databasePath,db=>queryCommitmentOccurrences(db,from,through,today,engagementId));
   }
-  commitmentPortfolio(databasePath:string,from:string,through:string,today:string,pending?:PendingDailySources,reference='USD',includeHistory=false,commitmentId?:number){
-    return this.withDatabase(databasePath,db=>queryCommitmentPortfolio(db,from,through,today,pending,reference,includeHistory,commitmentId));
+  commitmentPortfolio(
+    databasePath: string,
+    from: string,
+    through: string,
+    today: string,
+    pending?: PendingDailySources | ((dates: ReadonlySet<string>) => Promise<PendingDailySources>),
+    reference = 'USD',
+    includeHistory = false,
+    commitmentId?: number,
+  ) {
+    return this.withDatabase(databasePath, async db => {
+      if (typeof pending === 'function') {
+        const plan = planCommitmentPortfolioDraftDates(db, from, through, today, includeHistory, commitmentId);
+        const resolved = plan.neededDates.size > 0
+          ? await pending(plan.neededDates)
+          : new Map<string, string | null>();
+        return queryCommitmentPortfolio(db, from, through, today, resolved, reference, includeHistory, commitmentId, plan);
+      }
+      return queryCommitmentPortfolio(db, from, through, today, pending, reference, includeHistory, commitmentId);
+    });
   }
   engagementHeatmap(databasePath:string,id:number,recursive:boolean,range:HeatmapRange,firstDay:number){
     return this.withDatabase(databasePath,db=>queryEngagementHeatmap(db,id,recursive,range,firstDay));

@@ -2,7 +2,6 @@ import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import type { Evidence } from './evaluation.ts';
 import { hasManualCondition } from './definitions.ts';
 import { formatMinutesAsClock } from '../events.ts';
-import { addIsoDays } from '../domain/date.ts';
 import { TFile, type App } from 'obsidian';
 import type { DashboardServices } from '../plugin-services.ts';
 import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
@@ -20,17 +19,29 @@ export function commitmentScopeLabel(record:CommitmentRecord):string{
 export async function loadCommitmentPortfolio(app:App,plugin:DashboardServices & Pick<ExaminedHumanPluginServices,'knownForms'>,
   from:string,through:string,today:string,includeHistory=false,commitmentId?:number,fresh?:{date:string;sourcePath:string}):Promise<CommitmentRecord[]>{
   const forms=plugin.knownForms();
-  const pending=new Map(await readPendingDailySources(app,forms,addIsoDays(from<today?from:today,-366),today));
-  if(fresh){
-    const file=app.vault.getAbstractFileByPath(fresh.sourcePath);
-    const matches=forms.filter(form=>form.kind==='daily'&&form.date===fresh.date);
-    // A just-written note may not have reached Obsidian's cachedRead yet.
-    // Retain duplicate-source protection and read the actual staged text.
-    if(file instanceof TFile&&matches.length<=1&&(!matches.length||matches[0].filePath===fresh.sourcePath))
-      pending.set(fresh.date,await app.vault.read(file));
-    else pending.set(fresh.date,null);
-  }
-  return plugin.database.commitmentPortfolio(plugin.settings.databasePath,from,through,today,pending,plugin.settings.valuationReferenceUnit,includeHistory,commitmentId);
+  return plugin.database.commitmentPortfolio(
+    plugin.settings.databasePath,
+    from,
+    through,
+    today,
+    async (neededDates) => {
+      const sorted = [...neededDates].sort();
+      const pending = new Map(await readPendingDailySources(app, forms, sorted[0], sorted[sorted.length - 1], neededDates));
+      if (fresh && neededDates.has(fresh.date)) {
+        const file = app.vault.getAbstractFileByPath(fresh.sourcePath);
+        const matches = forms.filter(form => form.kind === 'daily' && form.date === fresh.date);
+        // A just-written note may not have reached Obsidian's cachedRead yet.
+        // Retain duplicate-source protection and read the actual staged text.
+        if (file instanceof TFile && matches.length <= 1 && (!matches.length || matches[0].filePath === fresh.sourcePath))
+          pending.set(fresh.date, await app.vault.read(file));
+        else pending.set(fresh.date, null);
+      }
+      return pending;
+    },
+    plugin.settings.valuationReferenceUnit,
+    includeHistory,
+    commitmentId,
+  );
 }
 export function outcomeEvidence(outcome:CommitmentOutcome):Evidence[]{
   if(outcome.progress)return outcome.progress.evidence;

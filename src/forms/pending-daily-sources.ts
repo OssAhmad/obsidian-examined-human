@@ -9,10 +9,12 @@ export async function readPendingDailySources(
   forms: ReadonlyArray<Omit<DiscoveredEhForm, 'formText'>>,
   startDate: string,
   endDate: string,
+  dates?: ReadonlySet<string>,
 ): Promise<PendingDailySources> {
   const paths = new Map<string, string | null>();
   for (const form of forms) {
     if (form.kind !== 'daily' || !form.date || form.date < startDate || form.date > endDate) continue;
+    if (dates && !dates.has(form.date)) continue;
     paths.set(form.date, paths.has(form.date) ? null : form.filePath);
   }
   return new Map(await Promise.all([...paths].map(async ([date, path]) => {

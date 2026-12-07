@@ -6,6 +6,9 @@ const { default: ExaminedHumanPlugin } = await import('../main.ts');
 const { ExaminedHumanDatabase } = await import('../examined-human-database.ts');
 const { DailyAssessmentView } = await import('../daily/DailyAssessmentView.ts');
 const { loadDailyReport } = await import('../reports/assessment-loaders.ts');
+const { loadCommitmentPortfolio } = await import('../commitments/presentation.ts');
+const { createCommitment, evaluateClosingCommitments } = await import('../commitments/domain.ts');
+const { applyDailyRowEdit } = await import('../logger/daily-row-edit.ts');
 const { TFile } = await import('../../test-support/obsidian-stub.mjs');
 const { minimalDailyForm } = await import('../logger/daily-row-edit.ts');
 
@@ -289,4 +292,72 @@ test('EH-0158: loadDailyReport shares one read-only snapshot on imported and dra
     await loadDailyReport(app, plugin, draftDate, draftDate);
   });
   assert.equal(reads, 1, 'reports inside an active global refresh share the single refresh snapshot');
+});
+
+test('EH-0158: loadCommitmentPortfolio skips note reads for closed-only days and reads only unimported open-period drafts', async () => {
+  const db = createSchemaV1Database();
+  db.run(`INSERT INTO engagements(id, name, type_id) SELECT 1, 'Math', id FROM engagement_types WHERE code='course';`);
+  createCommitment(db, ['Weekly math', '2026-11-16..', 'Math', 'weekly', 'sessions.duration >= 1h'], 1);
+  // Close prior week (2026-11-16..2026-11-22) with stored outcome.
+  db.run('INSERT INTO imported_notes(note_date, file_name, file_path) VALUES (?, ?, ?)', ['2026-11-20', '2026-11-20.md', 'Journal/2026-11-20.md']);
+  db.run('INSERT INTO imported_notes(note_date, file_name, file_path) VALUES (?, ?, ?)', ['2026-11-22', '2026-11-22.md', 'Journal/2026-11-22.md']);
+  db.run(`INSERT INTO sessions(engagement_id, date, start_time, end_time, duration_minutes) VALUES (1, '2026-11-20', '09:00', '10:30', 90)`);
+  evaluateClosingCommitments(db, '2026-11-22');
+  // Also import 2026-11-24 inside current open week (2026-11-23..2026-11-29).
+  db.run('INSERT INTO imported_notes(note_date, file_name, file_path) VALUES (?, ?, ?)', ['2026-11-24', '2026-11-24.md', 'Journal/2026-11-24.md']);
+  const bytes = db.export();
+  db.close();
+
+  const noteFiles = new Map();
+  const noteTexts = new Map();
+  const makeNote = (path, date, sessionLine) => {
+    const file = new TFile(path);
+    noteFiles.set(path, file);
+    let text = minimalDailyForm(date);
+    if (sessionLine) text = applyDailyRowEdit(text, date, { section: 'Sessions', line: sessionLine });
+    noteTexts.set(path, text);
+  };
+  makeNote('Journal/2026-11-20.md', '2026-11-20', '08:00-09:00 | study | Math | outside week');
+  makeNote('Journal/2026-11-24.md', '2026-11-24', '08:00-09:00 | study | Math | already imported');
+  makeNote('Journal/2026-11-25.md', '2026-11-25', '09:00-10:15 | study | Math | open week draft');
+  makeNote('Journal/2026-11-26-a.md', '2026-11-26', '10:00-11:00 | study | Math | dup a');
+  makeNote('Journal/2026-11-26-b.md', '2026-11-26', '11:00-12:00 | study | Math | dup b');
+  makeNote('Journal/2026-11-29.md', '2026-11-29', null);
+
+  const readPaths = [];
+  const app = {
+    vault: {
+      getAbstractFileByPath: (path) => noteFiles.get(path) ?? null,
+      cachedRead: async (file) => { readPaths.push(file.path); return noteTexts.get(file.path); },
+      read: async (file) => { readPaths.push(file.path); return noteTexts.get(file.path); },
+      adapter: {
+        stat: async () => null,
+        readBinary: async () => bytes.slice().buffer,
+      },
+    },
+  };
+  const plugin = {
+    settings: { databasePath: 'EH.db', valuationReferenceUnit: 'USD' },
+    database: new ExaminedHumanDatabase(app),
+    knownForms: () => [
+      { kind: 'daily', date: '2026-11-20', filePath: 'Journal/2026-11-20.md', fileName: '2026-11-20.md' },
+      { kind: 'daily', date: '2026-11-24', filePath: 'Journal/2026-11-24.md', fileName: '2026-11-24.md' },
+      { kind: 'daily', date: '2026-11-25', filePath: 'Journal/2026-11-25.md', fileName: '2026-11-25.md' },
+      { kind: 'daily', date: '2026-11-26', filePath: 'Journal/2026-11-26-a.md', fileName: '2026-11-26-a.md' },
+      { kind: 'daily', date: '2026-11-26', filePath: 'Journal/2026-11-26-b.md', fileName: '2026-11-26-b.md' },
+      { kind: 'daily', date: '2026-11-29', filePath: 'Journal/2026-11-29.md', fileName: '2026-11-29.md' },
+    ],
+  };
+
+  // Historical closed-only day: zero journal reads.
+  const closed = await loadCommitmentPortfolio(app, plugin, '2026-11-20', '2026-11-20', '2026-11-29');
+  assert.equal(readPaths.length, 0, 'closed historical range must skip all pending note reads');
+  assert.equal(closed[0].outcomes[0].state, 'passed');
+
+  // Open weekly period queried for today: reads only unimported unique drafts inside 2026-11-23..2026-11-29.
+  const open = await loadCommitmentPortfolio(app, plugin, '2026-11-29', '2026-11-29', '2026-11-29');
+  assert.deepEqual(readPaths.sort(), ['Journal/2026-11-25.md', 'Journal/2026-11-29.md']);
+  assert.equal(open[0].outcomes[0].state, 'open');
+  assert.equal(open[0].outcomes[0].progress?.evidence[0].value, 75, 'includes valid draft from earlier in the week and ignores duplicates');
+  assert.equal(open[0].outcomes[0].progress?.passed, true);
 });
