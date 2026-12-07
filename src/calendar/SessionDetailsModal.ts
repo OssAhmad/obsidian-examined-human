@@ -13,7 +13,12 @@ interface ExerciseTableColumn {
 }
 
 export class SessionDetailsModal extends Modal {
-  constructor(app: App, private event: CalendarEvent, private onOpenDailyLog?: () => Promise<void> | void) {
+  constructor(
+    app: App,
+    private event: CalendarEvent,
+    private onOpenDailyLog?: () => Promise<void> | void,
+    private onEditStagedSession?: () => Promise<void> | void,
+  ) {
     super(app);
   }
 
@@ -66,12 +71,29 @@ export class SessionDetailsModal extends Modal {
     contentEl.createEl('h3', { text: this.event.sourceKind === 'planned' ? 'Planned notes & instructions' : 'Notes' });
     contentEl.createDiv({ cls: 'examined-human-session-notes', text: this.event.notes?.trim() || 'No notes recorded.' });
 
-    if (this.event.sourceKind === 'planned' && this.event.planningSource === 'daily-note' && this.onOpenDailyLog) {
+    const showDayLogAction = this.event.sourceKind === 'planned' && this.event.planningSource === 'daily-note' && Boolean(this.onOpenDailyLog);
+    const showStagedEditAction = this.event.sourceKind === 'planned'
+      && this.event.planningSource === 'daily-note'
+      && Boolean(this.event.pendingReview)
+      && Boolean(this.onEditStagedSession);
+    if (showStagedEditAction || showDayLogAction) {
       const actions = contentEl.createDiv({ cls: 'examined-human-daily-log-actions' });
-      actions.createEl('button', { text: 'Edit in day log', cls: 'mod-cta' }).addEventListener('click', () => {
-        this.close();
-        void Promise.resolve(this.onOpenDailyLog?.());
-      });
+      if (showStagedEditAction) {
+        actions.createEl('button', { text: 'Edit staged session', cls: 'mod-cta', attr: { type: 'button' } }).addEventListener('click', () => {
+          this.close();
+          void Promise.resolve(this.onEditStagedSession?.());
+        });
+      }
+      if (showDayLogAction) {
+        actions.createEl('button', {
+          text: 'Edit in day log',
+          cls: showStagedEditAction ? '' : 'mod-cta',
+          attr: { type: 'button' },
+        }).addEventListener('click', () => {
+          this.close();
+          void Promise.resolve(this.onOpenDailyLog?.());
+        });
+      }
     }
   }
 

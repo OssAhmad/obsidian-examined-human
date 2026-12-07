@@ -14,6 +14,7 @@ export interface SessionQueryResult {
   events: CalendarEvent[];
   issues: DataIssue[];
   dayStates: Record<string, CalendarDayState>;
+  importedDates?: string[];
   projection?: ProjectionResult;
 }
 
@@ -249,5 +250,10 @@ export function querySessions(
     }
   }
   events.sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes || a.id.localeCompare(b.id));
-  return { events, issues, dayStates };
+  return {
+    events,
+    issues,
+    dayStates,
+    ...(includePlanning && importedDates.size > 0 ? { importedDates: [...importedDates].sort() } : {}),
+  };
 }

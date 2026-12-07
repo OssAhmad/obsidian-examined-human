@@ -372,7 +372,7 @@ export async function openDailyMetricsEditor(plugin: EntryServices, date: string
   }
 }
 
-export async function openDailyEntryEditor(plugin:EntryServices,date:string,section:DailyEditSection,options:EditorOptions={}):Promise<void>{
+export async function openDailyEntryEditor(plugin:ManualServices,date:string,section:DailyEditSection,options:EditorOptions={}):Promise<void>{
   try{
     const target=await targetFor(plugin,date,options.preferredPath);
     if(options.expectedSource!==undefined&&target.text!==options.expectedSource)throw new Error('The source changed since this report was displayed. Refresh before editing.');

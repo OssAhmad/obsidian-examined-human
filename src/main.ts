@@ -674,9 +674,13 @@ export default class ExaminedHumanPlugin extends Plugin {
       records=await loadCommitmentPortfolio(this.app,this,change.date,change.date,today,false,change.section?undefined:change.commitmentId,change);
     }catch{/* A missing commitment schema must not prevent a Daily row preview. */}
     try{
-      const types=[DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
+      const types=[DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE,EXAMINED_HUMAN_CALENDAR_VIEW_TYPE];
       for(const leaf of types.flatMap(type=>this.app.workspace.getLeavesOfType(type))){
         const view=leaf.view;
+        if(view instanceof TimelineView){
+          if(change.section==='Sessions')await view.refreshStagedCalendar(change.date).catch(()=>false);
+          continue;
+        }
         if(view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof DailyAssessmentView||view instanceof EngagementDashboardView){
           if(records)patchRenderedCommitments(view.contentEl,records);
           if(view instanceof DailyAssessmentView){

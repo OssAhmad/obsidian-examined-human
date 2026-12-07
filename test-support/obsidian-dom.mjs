@@ -39,8 +39,11 @@ export class TestElement {
   querySelectorAll() { return this.children.flatMap((child) => child.all()); }
   contains(target) { return this.all().includes(target); }
   addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); }
-  trigger(name, event = {}) { for (const listener of this.listeners[name] ?? []) listener(event); }
-  click() { this.trigger('click', { stopPropagation() {} }); }
+  trigger(name, event = {}) {
+    const normalized = { stopPropagation() {}, preventDefault() {}, ...event };
+    for (const listener of this.listeners[name] ?? []) listener(normalized);
+  }
+  click() { this.trigger('click'); }
   all() { return [this, ...this.children.flatMap((child) => child.all())]; }
   text() { return this.all().map((element) => element.textContent).join('\n'); }
 }

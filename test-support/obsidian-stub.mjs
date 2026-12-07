@@ -19,6 +19,8 @@ export class Modal {
   constructor(app) { this.app = app; this.contentEl = new TestElement(); this.modalEl = new TestElement(); }
   open() { Modal.opened = this; this.onOpen(); }
   close() { this.onClose(); }
+  onOpen() {}
+  onClose() {}
   setTitle(title) { this.title = title; }
 }
 export class Notice {

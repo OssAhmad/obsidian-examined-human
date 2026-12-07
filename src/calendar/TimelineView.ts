@@ -6,8 +6,16 @@ import type { TimelineServices } from '../plugin-services.ts';
 import type { CalendarDayState, CalendarEvent } from '../events.ts';
 import type { SessionQueryResult } from '../read-models/calendar.ts';
 import type { ProjectionWarningSummary } from '../commitments/projection.ts';
-import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
-import { GUTTER_WIDTH, MOBILE_GUTTER_WIDTH, renderCalendarGrid } from './calendar-grid.ts';
+import { readPendingDailySources, type PendingDailySources } from '../forms/pending-daily-sources.ts';
+import { openDailyEntryEditor } from '../daily/daily-entry-ui.ts';
+import {
+  type CalendarStageActions,
+  GUTTER_WIDTH,
+  MOBILE_GUTTER_WIDTH,
+  renderCalendarGrid,
+  stagedDailySessionOrdinal,
+  suggestAvailableSessionSlot,
+} from './calendar-grid.ts';
 import { DASHBOARD_WARNING_KEYS } from '../dashboards/warning-preferences.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { formatMinutesAsClock } from '../events.ts';
@@ -150,6 +158,8 @@ export class TimelineView extends ReadingView {
   private resizeTimer: number | null = null;
   private warningNoticeShown = false;
   private showProjections = true;
+  private pendingSourcesForRender: Map<string, string | null> = new Map();
+  private importedDatesForRender: Set<string> = new Set();
 
   constructor(leaf: WorkspaceLeaf, private plugin: TimelineServices) {
     super(leaf, plugin);
@@ -210,6 +220,14 @@ export class TimelineView extends ReadingView {
     await this.renderCalendar({ viewport: this.captureViewport() });
   }
 
+  async refreshStagedCalendar(date: string): Promise<boolean> {
+    const start = this.rangeStart.format('YYYY-MM-DD');
+    const end = this.rangeEnd.format('YYYY-MM-DD');
+    if (date < start || date > end) return false;
+    await this.renderCalendar({ viewport: this.captureViewport() });
+    return true;
+  }
+
   private get pxPerMinute(): number {
     const base = Platform.isMobile ? MOBILE_PX_PER_MINUTE : DESKTOP_PX_PER_MINUTE;
     return base * ZOOM_LEVELS[this.zoomIndex];
@@ -236,6 +254,7 @@ export class TimelineView extends ReadingView {
 
     const loading = this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Examined Human sessions…' });
     let result: SessionQueryResult;
+    let capturedPending: PendingDailySources = new Map();
     try {
       const start = this.rangeStart.format('YYYY-MM-DD');
       const end = this.rangeEnd.format('YYYY-MM-DD');
@@ -245,7 +264,10 @@ export class TimelineView extends ReadingView {
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
         start, end, today, true,
-        (from, through) => readPendingDailySources(this.app, this.plugin.knownForms(), from, through),
+        async (from, through) => {
+          capturedPending = await readPendingDailySources(this.app, this.plugin.knownForms(), from, through);
+          return capturedPending;
+        },
         this.showProjections ? {now:now.hours()*60+now.minutes(),earliest,latest:latest>earliest?latest:1440} : undefined,
       );
     } catch (error) {
@@ -256,6 +278,8 @@ export class TimelineView extends ReadingView {
     }
     if (generation !== this.renderGeneration) return;
     loading.remove();
+    this.pendingSourcesForRender = new Map(capturedPending);
+    this.importedDatesForRender = new Set(result.importedDates ?? []);
 
     const eventsByDate = new Map<string, CalendarEvent[]>();
     for (const event of [...result.events,...(result.projection?.events??[])]) {
@@ -349,8 +373,59 @@ export class TimelineView extends ReadingView {
     dayStates: Record<string, CalendarDayState>,
     reminders?: Record<string,string[]>,
   ): void {
+    const canEdit = Boolean(
+      this.plugin.logger
+      && typeof (this.plugin.database as { commandCatalog?: unknown }).commandCatalog === 'function',
+    );
+    const isDateEligible = (date: string): boolean => {
+      if (!canEdit || this.importedDatesForRender.has(date)) return false;
+      if ((eventsByDate.get(date) ?? []).some((event) => event.sourceKind === 'actual')) return false;
+      return (this.plugin.knownForms?.() ?? []).filter((form) => form.kind === 'daily' && form.date === date).length === 1;
+    };
+    const stageActions: CalendarStageActions | undefined = canEdit ? {
+      canAddSession: isDateEligible,
+      onAddSession: async (date, dayEvents) => {
+        if (!isDateEligible(date)) return;
+        const nowMoment = moment();
+        const slot = suggestAvailableSessionSlot(
+          dayEvents,
+          nowMoment.format('YYYY-MM-DD'),
+          date,
+          nowMoment.hours() * 60 + nowMoment.minutes(),
+          this.plugin.settings.initialScrollHour ?? 7,
+        );
+        const generationBefore = this.renderGeneration;
+        const editorServices = { ...this.plugin, app: (this.plugin as { app?: App }).app ?? this.app };
+        await openDailyEntryEditor(editorServices, date, 'Sessions', {
+          start: slot.start,
+          end: slot.end,
+          expectedSource: this.pendingSourcesForRender.get(date) ?? undefined,
+          onSaved: async () => {
+            if (this.renderGeneration === generationBefore) {
+              await this.renderCalendar({ viewport: this.captureViewport() });
+            }
+          },
+        });
+      },
+      onEditStagedSession: async (event) => {
+        if (!isDateEligible(event.date)) return;
+        const ordinal = stagedDailySessionOrdinal(event);
+        if (ordinal === undefined) return;
+        const generationBefore = this.renderGeneration;
+        const editorServices = { ...this.plugin, app: (this.plugin as { app?: App }).app ?? this.app };
+        await openDailyEntryEditor(editorServices, event.date, 'Sessions', {
+          ordinal,
+          expectedSource: this.pendingSourcesForRender.get(event.date) ?? undefined,
+          onSaved: async () => {
+            if (this.renderGeneration === generationBefore) {
+              await this.renderCalendar({ viewport: this.captureViewport() });
+            }
+          },
+        });
+      },
+    } : undefined;
     const scroll = renderCalendarGrid(this.contentEl, this.app, this.rangeStart, this.rangeEnd, eventsByDate, dayStates,
-      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date), reminders, this.gutterWidth);
+      this.dayWidth, this.pxPerMinute, this.plugin.settings.sessionColors, date => this.plugin.openDailyLog(date), reminders, this.gutterWidth, stageActions);
     this.scrollEl = scroll;
     scroll.addEventListener('scroll', () => this.scheduleEdgeCheck(), { passive: true });
   }
