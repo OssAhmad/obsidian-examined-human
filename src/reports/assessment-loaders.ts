@@ -23,36 +23,40 @@ export function loadDailyCommitments(app: App, plugin: FormWorkflowServices, dat
 
 export async function loadDailyReport(app: App, plugin: FormWorkflowServices, date: string, today: string) {
   const settings = plugin.settings;
-  const assessment = await plugin.database.dailyAssessment(settings.databasePath, date, today,
-    { label: settings.valuationUnitLabel, referenceUnit: settings.valuationReferenceUnit }, settings.sleepDayBoundaryHour);
-  const sources = plugin.knownForms().filter(form => form.kind === 'daily' && form.date === date);
-  const sourcePath = sources.length === 1 ? sources[0].filePath : null;
-  let report = reportFromAssessment(date, assessment);
-  let displayedSource: string | undefined;
-  let parsedPreview = false;
-  if (!assessment.imported) {
-    if (sources.length > 1) throw new Error(`Two EH Daily Forms declare ${date}.`);
-    const file = sourcePath ? app.vault.getAbstractFileByPath(sourcePath) : null;
-    if (file instanceof TFile) {
-      const request = dailyRequest(settings, {
-        noteDate: date, todayDate: today,
-        fileName: file.name, filePath: file.path, sourceText: await app.vault.read(file),
-      });
-      const { sourceText, inspection, partial, failure } = await loadDailyPreview(plugin, request);
-      displayedSource = sourceText;
-      const preview = inspection?.ready ? inspection : partial;
-      if (preview) {
-        parsedPreview=true;
-        report = reportFromInspection(preview);
-        if (!inspection?.ready) {
-          for (const event of report.events) event.pendingReview = true;
+  const run = async () => {
+    const assessment = await plugin.database.dailyAssessment(settings.databasePath, date, today,
+      { label: settings.valuationUnitLabel, referenceUnit: settings.valuationReferenceUnit }, settings.sleepDayBoundaryHour);
+    const sources = plugin.knownForms().filter(form => form.kind === 'daily' && form.date === date);
+    const sourcePath = sources.length === 1 ? sources[0].filePath : null;
+    let report = reportFromAssessment(date, assessment);
+    let displayedSource: string | undefined;
+    let parsedPreview = false;
+    if (!assessment.imported) {
+      if (sources.length > 1) throw new Error(`Two EH Daily Forms declare ${date}.`);
+      const file = sourcePath ? app.vault.getAbstractFileByPath(sourcePath) : null;
+      if (file instanceof TFile) {
+        const request = dailyRequest(settings, {
+          noteDate: date, todayDate: today,
+          fileName: file.name, filePath: file.path, sourceText: await app.vault.read(file),
+        });
+        const { sourceText, inspection, partial, failure } = await loadDailyPreview(plugin, request);
+        displayedSource = sourceText;
+        const preview = inspection?.ready ? inspection : partial;
+        if (preview) {
+          parsedPreview=true;
+          report = reportFromInspection(preview);
+          if (!inspection?.ready) {
+            for (const event of report.events) event.pendingReview = true;
+          }
         }
+        report = reportWithDailyDiagnostics(report, inspection, Boolean(preview && !inspection?.ready), failure);
       }
-      report = reportWithDailyDiagnostics(report, inspection, Boolean(preview && !inspection?.ready), failure);
     }
-  }
-  report.commitmentRecords = await loadDailyCommitments(app, plugin, date, today);
-  return { report, sourcePath, displayedSource, parsedPreview };
+    report.commitmentRecords = await loadDailyCommitments(app, plugin, date, today);
+    return { report, sourcePath, displayedSource, parsedPreview };
+  };
+  const db = plugin.database as Partial<{ withReadSnapshot: <T>(path: string, work: () => Promise<T>) => Promise<T> }>;
+  return db.withReadSnapshot ? db.withReadSnapshot(settings.databasePath, run) : run();
 }
 
 export async function loadWeeklyReport(

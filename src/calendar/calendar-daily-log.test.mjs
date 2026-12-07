@@ -278,3 +278,31 @@ test('EH-0185: bindRefreshButton recovers from synchronous throws and supports i
   assert.equal(iconBtn.textContent, '');
   assert.ok(!iconBtn.className.includes('is-refreshing'));
 });
+
+test('EH-0158: DailyLogModal renders stable header and Close button immediately and discards stale rapid date loads', async () => {
+  const { app, services } = fixture();
+  const pendingResolvers = new Map();
+  const baseAssessment = services.database.dailyAssessment;
+  services.database.dailyAssessment = async (path, date) => {
+    await new Promise(resolve => { pendingResolvers.set(date, resolve); });
+    const result = await baseAssessment(path, date);
+    return { ...result, metrics: { notes: `Notes for ${date}` } };
+  };
+  const modal = new DailyLogModal(app, services, '2001-10-24');
+  modal.open();
+  assert.match(modal.contentEl.text(), /Daily Log — 2001-10-24/);
+  assert.match(modal.contentEl.text(), /Loading Daily Log…/);
+  assert.ok(modal.contentEl.all().some(el => el.tag === 'button' && el.textContent === 'Close'));
+  assert.ok(modal.contentEl.all().some(el => el.tag === 'button' && el.textContent === 'Refresh'));
+
+  while (!pendingResolvers.has('2001-10-24')) await new Promise(setImmediate);
+  const secondLoad = modal.setDate('2001-10-25');
+  assert.match(modal.contentEl.text(), /Daily Log — 2001-10-25/);
+  pendingResolvers.get('2001-10-24')();
+  while (!pendingResolvers.has('2001-10-25')) await new Promise(setImmediate);
+  pendingResolvers.get('2001-10-25')();
+  await secondLoad;
+  assert.match(modal.contentEl.text(), /Notes for 2001-10-25/);
+  assert.doesNotMatch(modal.contentEl.text(), /Notes for 2001-10-24/);
+  modal.close();
+});

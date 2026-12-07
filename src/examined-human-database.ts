@@ -46,6 +46,7 @@ import type { CommitmentDefinition } from './commitments/definitions.ts';
 
 interface RefreshSnapshot {
   path: string;
+  owners: number;
   bytes?: Promise<Uint8Array<ArrayBuffer>>;
   database?: Promise<Database>;
   operations: Set<Promise<unknown>>;
@@ -54,24 +55,40 @@ interface RefreshSnapshot {
 export class ExaminedHumanDatabase {
   private snapshot: RefreshSnapshot | null = null;
 
-  async withRefreshSnapshot(path: string, refresh: () => Promise<void>): Promise<void> {
+  async withReadSnapshot<T>(path: string, work: () => Promise<T>): Promise<T> {
     // Invalid settings still need to reach every view's normal error handling.
     let normalizedPath: string;
     try {
       normalizedPath = this.normalizeVaultPath(path);
     } catch {
-      return refresh();
+      return work();
     }
-    const snapshot: RefreshSnapshot = { path: normalizedPath, operations: new Set() };
+    const existing = this.snapshot?.path === normalizedPath ? this.snapshot : null;
+    if (existing) {
+      existing.owners++;
+      try {
+        return await work();
+      } finally {
+        existing.owners--;
+      }
+    }
+    const snapshot: RefreshSnapshot = { path: normalizedPath, owners: 1, operations: new Set() };
     this.snapshot = snapshot;
     try {
-      await refresh();
+      return await work();
     } finally {
-      this.snapshot = null;
-      await Promise.allSettled(snapshot.operations);
-      const database = await snapshot.database?.catch(() => undefined);
-      database?.close();
+      snapshot.owners--;
+      if (snapshot.owners === 0) {
+        if (this.snapshot === snapshot) this.snapshot = null;
+        await Promise.allSettled(snapshot.operations);
+        const database = await snapshot.database?.catch(() => undefined);
+        database?.close();
+      }
     }
+  }
+
+  async withRefreshSnapshot(path: string, refresh: () => Promise<void>): Promise<void> {
+    return this.withReadSnapshot(path, refresh);
   }
   constructor(private app: App) {}
 

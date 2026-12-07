@@ -20,6 +20,8 @@ export class DailyLogModal extends Modal {
   private refreshAgain = false;
   private pendingMessage: string | null = null;
   private noticeEl: HTMLElement | null = null;
+  private headingEl: HTMLElement | null = null;
+  private bodyEl: HTMLElement | null = null;
 
   constructor(app: App, private plugin: FormWorkflowServices, private date: string, private dismissed?: () => void) {
     super(app);
@@ -33,8 +35,23 @@ export class DailyLogModal extends Modal {
       this.pendingMessage = message;
       this.renderNotice();
     }, () => this.sourcePath);
-    this.contentEl.createEl('p', { text: 'Loading Daily Log…' });
+    this.renderShell();
+    this.bodyEl?.createEl('p', { cls: 'examined-human-loading', text: 'Loading Daily Log…' });
     void this.refresh();
+  }
+
+  setDate(date: string): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (date === this.date) return this.refreshing ?? Promise.resolve();
+    this.date = date;
+    this.sourcePath = null;
+    this.generation++;
+    this.headingEl?.setText(`Daily Log — ${moment(this.date, 'YYYY-MM-DD').format('ddd, MMM D, YYYY')}`);
+    if (this.bodyEl) {
+      this.bodyEl.empty();
+      this.bodyEl.createEl('p', { cls: 'examined-human-loading', text: 'Loading Daily Log…' });
+    }
+    return this.refresh(true);
   }
 
   refresh(force = false): Promise<void> {
@@ -62,47 +79,56 @@ export class DailyLogModal extends Modal {
 
   private async refreshContent(): Promise<void> {
     const generation = ++this.generation;
+    const requestedDate = this.date;
     const version = this.updateVersion;
     this.activeVersion = version;
     const scroll = captureScrollState(this.contentEl);
     try {
       const today = moment().format('YYYY-MM-DD');
       const settings = this.plugin.settings;
-      const { report, sourcePath, displayedSource, parsedPreview } = await loadDailyReport(this.app, this.plugin, this.date, today);
+      const { report, sourcePath, displayedSource, parsedPreview } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
+      if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
       this.sourcePath = sourcePath;
-      if (this.closed || generation !== this.generation) return;
-      this.renderHeader();
-      const editing=!report.imported?makeDailyEntryActions(this.plugin,this.date,sourcePath??undefined,()=>this.refresh(),displayedSource,()=>{}):undefined;
-      if(editing&&!sourcePath)this.contentEl.createEl('button',{text:'Create Daily Form'}).addEventListener('click',editing.create);
-      renderDailyAssessmentReport(this.app, this.contentEl, report, {
+      const body = this.ensureBody();
+      body.empty();
+      const editing=!report.imported?makeDailyEntryActions(this.plugin,requestedDate,sourcePath??undefined,()=>this.refresh(true),displayedSource,()=>{}):undefined;
+      if(editing&&!sourcePath)body.createEl('button',{text:'Create Daily Form'}).addEventListener('click',editing.create);
+      renderDailyAssessmentReport(this.app, body, report, {
         dayColumnWidth: settings.dayColumnWidth, sessionColors: settings.sessionColors,
         initialScrollHour: settings.initialScrollHour, valuationLabel: settings.valuationUnitLabel,
         timeGrouping: this.timeGrouping, onTimeGroupingChange: grouping => { this.timeGrouping = grouping; },
         entryActions:sourcePath&&parsedPreview?editing:undefined,
       });
     } catch (error) {
-      if (this.closed || generation !== this.generation) return;
-      this.renderHeader();
-      this.contentEl.createEl('p', { text: error instanceof Error ? error.message : String(error) });
+      if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
+      const body = this.ensureBody();
+      body.empty();
+      body.createEl('p', { text: error instanceof Error ? error.message : String(error) });
     }
-    if (this.closed || generation !== this.generation) return;
-    this.contentEl.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'For imports, please visit the Daily Assessment dashboard.' });
-    this.contentEl.createDiv({ cls: 'examined-human-daily-log-actions' }).createEl('button', { text: 'Close' })
-      .addEventListener('click', () => this.close());
+    if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
+    this.bodyEl?.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'For imports, please visit the Daily Assessment dashboard.' });
     if (!this.refreshAgain && version === this.updateVersion) this.pendingMessage = null;
     this.renderNotice();
     restoreScrollState(this.contentEl, scroll);
     window.requestAnimationFrame(() => {
-      if (!this.closed && generation === this.generation) restoreScrollState(this.contentEl, scroll);
+      if (!this.closed && generation === this.generation && requestedDate === this.date) restoreScrollState(this.contentEl, scroll);
     });
   }
 
-  private renderHeader(): void {
+  private ensureBody(): HTMLElement {
+    if (!this.bodyEl?.isConnected) this.renderShell();
+    return this.bodyEl!;
+  }
+
+  private renderShell(): void {
     this.contentEl.empty();
     const header = this.contentEl.createDiv({ cls: 'examined-human-toolbar examined-human-daily-toolbar' });
-    header.createEl('h2', { text: `Daily Log — ${moment(this.date, 'YYYY-MM-DD').format('ddd, MMM D, YYYY')}` });
+    this.headingEl = header.createEl('h2', { text: `Daily Log — ${moment(this.date, 'YYYY-MM-DD').format('ddd, MMM D, YYYY')}` });
     bindRefreshButton(header.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
     this.noticeEl = this.contentEl.createDiv();
+    this.bodyEl = this.contentEl.createDiv({ cls: 'examined-human-daily-log-body' });
+    this.contentEl.createDiv({ cls: 'examined-human-daily-log-actions' }).createEl('button', { text: 'Close', attr: { type: 'button' } })
+      .addEventListener('click', () => this.close());
   }
 
   private renderNotice(): void {
@@ -117,6 +143,8 @@ export class DailyLogModal extends Modal {
     this.releaseUpdates?.();
     this.releaseUpdates = null;
     this.noticeEl = null;
+    this.headingEl = null;
+    this.bodyEl = null;
     this.contentEl.empty();
     this.dismissed?.();
   }

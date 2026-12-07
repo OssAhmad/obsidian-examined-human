@@ -94,7 +94,8 @@ export class DailyAssessmentView extends ReadingView {
     this.contentEl.empty();
     this.contentEl.addClass('examined-human-daily-view');
     this.contentEl.createDiv({ cls: 'examined-human-loading', text: 'Loading Daily Assessment…' });
-    try {
+    const db = this.plugin.database as Partial<{ withReadSnapshot: <T>(path: string, work: () => Promise<T>) => Promise<T> }>;
+    const run = async () => {
       const today = moment().format('YYYY-MM-DD');
       const index = await this.plugin.database.dailyNoteIndex(this.plugin.settings.databasePath);
       const items = await buildDailyNoteList(this.app, index, today, this.plugin.knownForms(), true);
@@ -157,6 +158,9 @@ export class DailyAssessmentView extends ReadingView {
         : [];
       if (generation !== this.renderGeneration) return;
       this.renderDashboard();
+    };
+    try {
+      await (db.withReadSnapshot ? db.withReadSnapshot(this.plugin.settings.databasePath, run) : run());
     } catch (error) {
       if (generation !== this.renderGeneration) return;
       this.contentEl.empty();

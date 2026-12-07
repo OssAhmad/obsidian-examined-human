@@ -5,6 +5,9 @@ import { createSchemaV1Database } from '../../test-support/database.mjs';
 const { default: ExaminedHumanPlugin } = await import('../main.ts');
 const { ExaminedHumanDatabase } = await import('../examined-human-database.ts');
 const { DailyAssessmentView } = await import('../daily/DailyAssessmentView.ts');
+const { loadDailyReport } = await import('../reports/assessment-loaders.ts');
+const { TFile } = await import('../../test-support/obsidian-stub.mjs');
+const { minimalDailyForm } = await import('../logger/daily-row-edit.ts');
 
 test('real plugin timers and file events detect changes without refreshing the reader', async () => {
   const timers = [];
@@ -222,4 +225,68 @@ test('EH-0185: mid-refresh debounced DB/WAL events are not dropped, WAL checkpoi
   await plugin.refreshViews();
   assert.equal(healthy.containerEl.all().some(el => el.className === 'examined-human-update-notice'), false);
   assert.equal(failing.containerEl.all().some(el => el.className === 'examined-human-update-notice'), false);
+});
+
+test('EH-0158: loadDailyReport shares one read-only snapshot on imported and draft days and reuses global refresh snapshot', async () => {
+  const db = createSchemaV1Database();
+  const importedDate = '2026-07-13';
+  const draftDate = '2026-07-14';
+  db.run('INSERT INTO imported_notes(note_date, file_name, file_path, imported_at) VALUES (?, ?, ?, ?)', [importedDate, `${importedDate}.md`, `Journal/${importedDate}.md`, '2026-07-14T00:00:00Z']);
+  const bytes = db.export();
+  db.close();
+  let reads = 0;
+  let inspectReads = 0;
+  const draftFile = new TFile(`Journal/${draftDate}.md`);
+  const draftText = minimalDailyForm(draftDate);
+  const app = {
+    vault: {
+      getAbstractFileByPath: (path) => path === draftFile.path ? draftFile : null,
+      read: async () => draftText,
+      cachedRead: async () => draftText,
+      adapter: {
+        stat: async () => null,
+        readBinary: async () => { reads++; return bytes.slice().buffer; },
+      },
+    },
+  };
+  const database = new ExaminedHumanDatabase(app);
+  const plugin = {
+    settings: {
+      databasePath: 'EH.db',
+      valuationUnitLabel: 'USD',
+      valuationReferenceUnit: 'USD',
+      sleepDayBoundaryHour: 21,
+      mealCalorieLimitKcal: 0,
+      dailyCalorieLimitKcal: 0,
+      minimumProteinG: 0,
+    },
+    database,
+    knownForms: () => [{ kind: 'daily', date: draftDate, filePath: draftFile.path, fileName: draftFile.name }],
+    logger: {
+      inspectDaily: async () => {
+        inspectReads++;
+        return {
+          date: draftDate, imported: false, ready: true, errors: [], warnings: [], completeness: null,
+          preview: { daily_metrics: {}, sessions: [], meals: [], transactions: [], exercises: [], health: undefined },
+          databaseChecksum: 'chk',
+        };
+      },
+    },
+  };
+
+  await loadDailyReport(app, plugin, importedDate, draftDate);
+  assert.equal(reads, 1, 'imported day shares one read-only snapshot across assessment and commitments');
+  assert.equal(inspectReads, 0);
+
+  reads = 0;
+  await loadDailyReport(app, plugin, draftDate, draftDate);
+  assert.equal(reads, 1, 'draft day shares one read-only snapshot across assessment, partial review, and commitments');
+  assert.equal(inspectReads, 1, 'strict inspection still runs on its isolated clone');
+
+  reads = 0;
+  await database.withRefreshSnapshot('EH.db', async () => {
+    await loadDailyReport(app, plugin, importedDate, draftDate);
+    await loadDailyReport(app, plugin, draftDate, draftDate);
+  });
+  assert.equal(reads, 1, 'reports inside an active global refresh share the single refresh snapshot');
 });
