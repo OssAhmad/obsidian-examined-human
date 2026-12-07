@@ -253,3 +253,28 @@ test('EH-0185: bindRefreshButton responds to touch taps cleanly, prevents double
   assert.equal(button.disabled, false);
   assert.equal(button.textContent, 'Refresh');
 });
+
+test('EH-0185: bindRefreshButton recovers from synchronous throws and supports iconOnly sidebar buttons', async () => {
+  const button = new TestElement('button', { text: 'Refresh' });
+  const errors = [];
+  bindRefreshButton(button, () => { throw new Error('sync boom'); }, { onError: (error) => errors.push(error.message) });
+  button.trigger('click');
+  assert.equal(button.disabled, true);
+  await new Promise(setImmediate);
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, 'Refresh');
+  assert.deepEqual(errors, ['sync boom']);
+
+  const iconBtn = new TestElement('button', { cls: 'clickable-icon eh-navigation-refresh' });
+  let release;
+  bindRefreshButton(iconBtn, () => new Promise(resolve => { release = resolve; }), { iconOnly: true });
+  iconBtn.trigger('click');
+  assert.equal(iconBtn.disabled, true);
+  assert.equal(iconBtn.textContent, '');
+  assert.ok(iconBtn.className.includes('is-refreshing'));
+  release();
+  await new Promise(setImmediate);
+  assert.equal(iconBtn.disabled, false);
+  assert.equal(iconBtn.textContent, '');
+  assert.ok(!iconBtn.className.includes('is-refreshing'));
+});

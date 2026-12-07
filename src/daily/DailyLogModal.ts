@@ -16,6 +16,8 @@ export class DailyLogModal extends Modal {
   private sourcePath: string | null = null;
   private timeGrouping: DailyTimeGrouping = 'engagement';
   private updateVersion = 0;
+  private activeVersion = 0;
+  private refreshAgain = false;
   private pendingMessage: string | null = null;
   private noticeEl: HTMLElement | null = null;
 
@@ -35,10 +37,19 @@ export class DailyLogModal extends Modal {
     void this.refresh();
   }
 
-  refresh(): Promise<void> {
+  refresh(force = false): Promise<void> {
     if (this.closed) return Promise.resolve();
-    if (this.refreshing) return this.refreshing;
-    this.refreshing = this.refreshContent().finally(() => { this.refreshing = null; });
+    if (this.refreshing) {
+      this.refreshAgain ||= force || this.updateVersion !== this.activeVersion;
+      return this.refreshing;
+    }
+    const run = async (): Promise<void> => {
+      do {
+        this.refreshAgain = false;
+        await this.refreshContent();
+      } while (this.refreshAgain && !this.closed);
+    };
+    this.refreshing = run().finally(() => { this.refreshing = null; });
     return this.refreshing;
   }
 
@@ -52,6 +63,7 @@ export class DailyLogModal extends Modal {
   private async refreshContent(): Promise<void> {
     const generation = ++this.generation;
     const version = this.updateVersion;
+    this.activeVersion = version;
     const scroll = captureScrollState(this.contentEl);
     try {
       const today = moment().format('YYYY-MM-DD');
@@ -77,7 +89,7 @@ export class DailyLogModal extends Modal {
     this.contentEl.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'For imports, please visit the Daily Assessment dashboard.' });
     this.contentEl.createDiv({ cls: 'examined-human-daily-log-actions' }).createEl('button', { text: 'Close' })
       .addEventListener('click', () => this.close());
-    if (version === this.updateVersion) this.pendingMessage = null;
+    if (!this.refreshAgain && version === this.updateVersion) this.pendingMessage = null;
     this.renderNotice();
     restoreScrollState(this.contentEl, scroll);
     window.requestAnimationFrame(() => {

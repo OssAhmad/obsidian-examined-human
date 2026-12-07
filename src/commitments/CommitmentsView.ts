@@ -35,7 +35,7 @@ export class CommitmentsView extends ReadingView {
     const today=moment().format('YYYY-MM-DD');
     const selection=renderPeriodControl(controls,this.app,'commitments',this.range,(value)=>{this.range=value;void this.refresh();});
     this.range=selection;
-    bindRefreshButton(controls.createEl('button',{text:'Refresh'}),()=>{void this.plugin.refreshViews();});
+    bindRefreshButton(controls.createEl('button',{text:'Refresh'}),()=>this.plugin.refreshViews());
     const search=this.contentEl.createEl('input',{type:'search',placeholder:'Search commitment or engagement',value:this.search});
     const filters=this.contentEl.createDiv({cls:'eh-portfolio-filters'});
     const select=(items:string[],value:string,fn:(v:string)=>void)=>{const el=filters.createEl('select');for(const item of items)el.createEl('option',{text:item,value:item});el.value=value;el.addEventListener('change',()=>fn(el.value));return el;};

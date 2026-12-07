@@ -3,6 +3,7 @@ import { DASHBOARDS, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, opensDashboardInNew
 import { DASHBOARD_COLORS, formatMinutesAsClock } from '../events.ts';
 import type { DashboardNavigationServices } from '../plugin-services.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
+import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { parseSidebarConfiguration, type SidebarBlock, type SidebarSection } from './config.ts';
 import { resolveDateRange } from '../analytics/spec.ts';
 import { renderAnalysis, type DisposeRenderer } from '../analytics/render.ts';
@@ -45,7 +46,7 @@ export class DashboardSidebarView extends ReadingView {
     header.createEl('h2',{text:'Examined Human'});
     const refresh=header.createEl('button',{cls:'clickable-icon eh-navigation-refresh',attr:{'aria-label':'Refresh all EH dashboards'}});
     setIcon(refresh,'refresh-cw');
-    refresh.addEventListener('click',()=>{void this.plugin.refreshViews().catch(e=>new Notice(String(e)));});
+    bindRefreshButton(refresh,()=>this.plugin.refreshViews(),{iconOnly:true,onError:e=>new Notice(String(e))});
     const today=moment().format('YYYY-MM-DD');
     let sections: SidebarSection[];
     try { sections=parseSidebarConfiguration(this.plugin.settings.sidebarConfiguration??'',today,this.plugin.settings.firstDayOfWeek); }

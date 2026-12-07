@@ -134,3 +134,30 @@ test('Calendar restores fractional horizontal offsets and ignores obsolete anima
   current();
   assert.ok(Math.abs(view.scrollEl.scrollLeft - (1234.5 + 28 * 180)) < 0.001);
 });
+
+test('EH-0185: rapid second refresh after mid-refresh source update reruns and clears notice; failed render keeps notice', async () => {
+  const { view } = fixture();
+  view.getViewType = () => 'test';
+  let release;
+  let loads = 0;
+  view.refreshContent = async () => {
+    loads++;
+    if (loads === 1) {
+      await new Promise(resolve => { release = resolve; });
+    }
+  };
+  const first = view.refresh();
+  view.markDataUpdated('Updated data available');
+  const second = view.refresh();
+  assert.equal(second, first);
+  release();
+  await first;
+  assert.equal(loads, 2);
+  assert.equal(view.containerEl.all().some((el) => el.className === 'examined-human-update-notice'), false);
+
+  view.markDataUpdated('Updated data available');
+  view.refreshContent = async () => { throw new Error('boom'); };
+  await assert.rejects(view.refresh(), /boom/);
+  assert.equal(view.containerEl.all().some((el) => el.className === 'examined-human-update-notice'), true);
+  flushFrames();
+});

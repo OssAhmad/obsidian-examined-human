@@ -135,3 +135,91 @@ test('Calendar with no applicable projections loads only the visible notes', asy
   assert.deepEqual(result.events, []);
   assert.equal(result.projection, undefined);
 });
+
+test('EH-0185: mid-refresh debounced DB/WAL events are not dropped, WAL checkpoint clears on refresh, and a failed view does not block other views', async () => {
+  const timers = [];
+  const events = new Map();
+  const timeouts = new Map();
+  globalThis.window = {
+    requestAnimationFrame: (callback) => callback(),
+    setInterval(callback, interval) { timers.push({ callback, interval }); return timers.length; },
+    setTimeout(callback) { const id = timeouts.size + 1; timeouts.set(id, callback); return id; },
+    clearTimeout(id) { timeouts.delete(id); },
+  };
+  const db = createSchemaV1Database();
+  const empty = db.export();
+  db.run('INSERT INTO daily_metrics(date, mood) VALUES (?, ?)', ['2026-07-14', 5]);
+  const updated = db.export();
+  db.close();
+  const state = { bytes: empty, mtime: 1, walSize: 0 };
+  const leavesByType = new Map();
+  const app = {
+    workspace: { getLeavesOfType: (type) => leavesByType.get(type) ?? [] },
+    vault: {
+      on(event, callback) { events.set(event, callback); return {}; },
+      adapter: {
+        async stat(path) {
+          if (path.endsWith('-wal')) return state.walSize > 0 ? { size: state.walSize, mtime: state.mtime } : null;
+          return { size: state.bytes.length, mtime: state.mtime };
+        },
+        async readBinary() { return state.bytes.slice().buffer; },
+      },
+    },
+  };
+  const plugin = new ExaminedHumanPlugin(app);
+  plugin.manifest = { version: 'test' };
+  plugin.loadSettings = async () => {};
+  for (const method of ['registerView', 'addRibbonIcon', 'addCommand', 'addSettingTab', 'registerInterval', 'registerEvent', 'register']) plugin[method] = () => {};
+  await plugin.onload();
+  await plugin.sourceMonitor.check(true);
+
+  const healthy = new DailyAssessmentView({ app }, plugin);
+  healthy.startReadingUpdates();
+  let releaseHealthy;
+  let notifyHealthyStarted;
+  const healthyStarted = new Promise(resolve => { notifyHealthyStarted = resolve; });
+  let healthyRenders = 0;
+  healthy.refreshContent = async () => {
+    healthyRenders++;
+    if (healthyRenders === 1) {
+      await new Promise(resolve => { releaseHealthy = resolve; notifyHealthyStarted(); });
+    }
+    healthy.contentEl.empty();
+  };
+  const failing = new DailyAssessmentView({ app }, plugin);
+  failing.startReadingUpdates();
+  let failRender = false;
+  failing.refreshContent = async () => { if (failRender) throw new Error('view failed'); };
+  leavesByType.set('examined-human-daily-assessment', [{ view: healthy }, { view: failing }]);
+
+  // 1. Debounced WAL/DB event firing during an active refresh must run right after refresh completes.
+  const firstRefresh = plugin.refreshViews();
+  await healthyStarted;
+  state.bytes = updated; state.mtime++;
+  events.get('modify')({ path: plugin.settings.databasePath });
+  for (const callback of timeouts.values()) callback(); timeouts.clear();
+  releaseHealthy();
+  await firstRefresh;
+  await plugin.sourceMonitor.check();
+  assert.match(healthy.containerEl.text(), /Updated data available/);
+
+  // 2. One failing view rejects refreshViews(), yet healthy views still clear their notice.
+  failRender = true;
+  await assert.rejects(plugin.refreshViews(), /view failed/);
+  assert.equal(healthy.containerEl.all().some(el => el.className === 'examined-human-update-notice'), false);
+  assert.equal(failing.containerEl.all().some(el => el.className === 'examined-human-update-notice'), true);
+
+  // 3. WAL frame blocks detection -> checkpoint clears and notifies -> refresh clears all notices.
+  failRender = false;
+  state.walSize = 128; state.mtime++;
+  await plugin.sourceMonitor.check(true);
+  assert.match(healthy.containerEl.text(), /WAL checkpoint/);
+  state.walSize = 0; state.mtime++;
+  events.get('modify')({ path: `${plugin.settings.databasePath}-wal` });
+  for (const callback of timeouts.values()) callback(); timeouts.clear();
+  await plugin.sourceMonitor.check();
+  assert.match(healthy.containerEl.text(), /Updated data available/);
+  await plugin.refreshViews();
+  assert.equal(healthy.containerEl.all().some(el => el.className === 'examined-human-update-notice'), false);
+  assert.equal(failing.containerEl.all().some(el => el.className === 'examined-human-update-notice'), false);
+});

@@ -3098,6 +3098,7 @@
 .eh-navigation-emblem { display: flex; color: var(--text-muted); }
 .eh-navigation-emblem svg { width: 23px; height: 23px; }
 .eh-navigation-header .eh-navigation-refresh { flex-shrink: 0; }
+.eh-navigation-header .eh-navigation-refresh.is-refreshing { opacity: 0.6; cursor: progress; }
 .eh-navigation-summary {
   padding: 0 5px 14px;
   margin-bottom: 8px;

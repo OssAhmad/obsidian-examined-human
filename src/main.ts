@@ -94,6 +94,7 @@ export default class ExaminedHumanPlugin extends Plugin {
   private lastTodayPlanningSyncError: string | null = null;
   private sourceMonitor: SourceMonitor | null = null;
   private sourceCheckTimer: number | null = null;
+  private pendingDatabaseCheck = false;
   private sourceListeners = new Set<{ listener: (message: string) => void; notePath: () => string | readonly string[] | null }>();
   private dashboardNavigation: Promise<void> = Promise.resolve();
   private sidebarCreation: Promise<WorkspaceLeaf | null> | null = null;
@@ -222,7 +223,11 @@ export default class ExaminedHumanPlugin extends Plugin {
           if (this.sourceCheckTimer != null) window.clearTimeout(this.sourceCheckTimer);
           this.sourceCheckTimer = window.setTimeout(() => {
             this.sourceCheckTimer = null;
-            if (!this.logger.isRunning && !this.refreshPromise) void this.sourceMonitor?.check(true);
+            if (this.logger.isRunning || this.refreshPromise) {
+              this.pendingDatabaseCheck = true;
+              return;
+            }
+            void this.sourceMonitor?.check(true);
           }, 200);
         }
       } catch { /* An invalid source is surfaced by the shared checker. */ }
@@ -644,11 +649,16 @@ export default class ExaminedHumanPlugin extends Plugin {
   async refreshViews(): Promise<void> {
     if (this.refreshPromise) return this.refreshPromise;
     if (this.logger.isRunning) return;
+    this.pendingDatabaseCheck = false;
     this.refreshPromise = this.performAuthoritativeRefresh();
     try {
       await this.refreshPromise;
     } finally {
       this.refreshPromise = null;
+      if (this.pendingDatabaseCheck && !this.logger.isRunning) {
+        this.pendingDatabaseCheck = false;
+        void this.sourceMonitor?.check(true);
+      }
     }
   }
 
@@ -703,45 +713,45 @@ export default class ExaminedHumanPlugin extends Plugin {
   private async redrawViews(): Promise<void> {
     const calendarRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE)
       .map(async (leaf) => {
-        if (leaf.view instanceof TimelineView) await leaf.view.refresh();
+        if (leaf.view instanceof TimelineView) await leaf.view.refresh(true);
       });
     const dailyRefreshes = [EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, DAILY_LOG_VIEW_TYPE]
       .flatMap(type => this.app.workspace.getLeavesOfType(type))
       .map(async (leaf) => {
-        if (leaf.view instanceof DailyAssessmentView) await leaf.view.refresh();
+        if (leaf.view instanceof DailyAssessmentView) await leaf.view.refresh(true);
       });
     const commandCenterRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE)
       .map(async (leaf) => {
-        if (leaf.view instanceof CommandCenterView) await leaf.view.refresh();
+        if (leaf.view instanceof CommandCenterView) await leaf.view.refresh(true);
       });
     const engagementRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE)
       .map(async (leaf) => {
-        if (leaf.view instanceof EngagementDashboardView) await leaf.view.refresh();
+        if (leaf.view instanceof EngagementDashboardView) await leaf.view.refresh(true);
       });
     const financialRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE)
       .map(async (leaf) => {
-        if (leaf.view instanceof FinancialDashboardView) await leaf.view.refresh();
+        if (leaf.view instanceof FinancialDashboardView) await leaf.view.refresh(true);
       });
     const nutritionRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE)
       .map(async (leaf) => {
-        if (leaf.view instanceof NutritionDashboardView) await leaf.view.refresh();
+        if (leaf.view instanceof NutritionDashboardView) await leaf.view.refresh(true);
       });
     const exerciseRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE)
       .map(async (leaf) => {
-        if (leaf.view instanceof ExerciseDashboardView) await leaf.view.refresh();
+        if (leaf.view instanceof ExerciseDashboardView) await leaf.view.refresh(true);
       });
     const recordsRefreshes = this.app.workspace.getLeavesOfType(MEDICAL_DASHBOARD_VIEW_TYPE).map(async leaf => {
-      if (leaf.view instanceof MedicalDashboardView) await leaf.view.refresh();
+      if (leaf.view instanceof MedicalDashboardView) await leaf.view.refresh(true);
     });
     const navigationRefreshes = this.app.workspace.getLeavesOfType(DASHBOARD_SIDEBAR_VIEW_TYPE).map(async leaf => {
-      if (leaf.view instanceof DashboardSidebarView) await leaf.view.refresh();
+      if (leaf.view instanceof DashboardSidebarView) await leaf.view.refresh(true);
     });
     const commitmentRefreshes = this.app.workspace.getLeavesOfType(COMMITMENTS_VIEW_TYPE).map(async leaf => {
-      if (leaf.view instanceof CommitmentsView) await leaf.view.refresh();
+      if (leaf.view instanceof CommitmentsView) await leaf.view.refresh(true);
     });
     const results = await Promise.allSettled([
       ...Array.from(this.inlineRefreshers, async refresh => refresh()),
-      this.dailyLogModal?.refresh(),
+      this.dailyLogModal?.refresh(true),
       ...navigationRefreshes,
       ...commitmentRefreshes,
       ...recordsRefreshes,

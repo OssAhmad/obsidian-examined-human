@@ -12,6 +12,7 @@ export abstract class ReadingView extends ItemView {
   private releaseUpdates: (() => void) | null = null;
   private pendingMessage: string | null = null;
   private updateVersion = 0;
+  private activeVersion = 0;
   private renderedContext: string | null = null;
   private refreshing: Promise<void> | null = null;
   private activeContext = '';
@@ -59,9 +60,9 @@ export abstract class ReadingView extends ItemView {
     this.renderUpdateNotice();
   }
 
-  refresh(): Promise<void> {
+  refresh(force = false): Promise<void> {
     if (this.refreshing) {
-      this.refreshAgain ||= this.scrollContext() !== this.activeContext;
+      this.refreshAgain ||= force || this.scrollContext() !== this.activeContext || this.updateVersion !== this.activeVersion;
       return this.refreshing;
     }
     const run = async (): Promise<void> => {
@@ -70,6 +71,7 @@ export abstract class ReadingView extends ItemView {
         this.activeContext = this.scrollContext();
         const scrollVersion = ++this.scrollVersion;
         const version = this.updateVersion;
+        this.activeVersion = version;
         const positions = this.renderedContext === this.activeContext ? captureScrollState(this.contentEl) : [];
         await this.refreshContent();
         if (this.readingClosed) return;
@@ -83,7 +85,7 @@ export abstract class ReadingView extends ItemView {
             restoreScrollState(this.contentEl, positions);
           }
         });
-        if (version === this.updateVersion) this.pendingMessage = null;
+        if (!this.refreshAgain && version === this.updateVersion) this.pendingMessage = null;
         this.renderUpdateNotice();
       } while (this.refreshAgain && !this.readingClosed);
     };
