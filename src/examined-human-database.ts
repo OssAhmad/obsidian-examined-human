@@ -138,12 +138,12 @@ export class ExaminedHumanDatabase {
         : pendingSources;
       const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending);
       if (projectionOptions && defs.length) {
-        const activity = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false).events;
+        const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false);
         const engagements = queryRows(db, `SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db)?'e.color':'NULL'} AS color
           FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map(row => ({
             id: Number(row.id), name: String(row.name), type: String(row.type), color: row.color == null ? null : String(row.color),
           }));
-        result.projection = projectCommitments(defs, engagements, activity, {from:startDate,through:endDate,today:todayDate,...projectionOptions});
+        result.projection = projectCommitments(defs, engagements, history.events, {from:startDate,through:endDate,today:todayDate,importedDates:new Set(history.importedDates),...projectionOptions});
       }
       return result;
     });

@@ -8,6 +8,7 @@ import { closingPeriod, daysInPeriod, type Period } from './schedule.ts';
 import { compareValue, type Condition, type Predicate } from './conditions.ts';
 import { definitions, hasCommitmentSchema, type CommitmentDefinition } from './definitions.ts';
 import { captureInitialInheritance, updateStreak } from './streaks.ts';
+import { importedSessionObservations, measureSessionEvidence } from './session-evidence.ts';
 export interface Evidence {
   predicate: Predicate;
   value: number;
@@ -65,63 +66,16 @@ function factValue(db: Database, p: Extract<Predicate, {
 function evaluatePredicate(db: Database, p: Predicate, def: CommitmentDefinition, period: Period, ids: Set<number>, imported: Set<string>, reference: string): Evidence {
   const complete = imported.size === daysInPeriod(period);
   let value = 0, covered = complete;
-  const contributions: Record<number, number> = {};
+  let contributions: Record<number, number> = {};
   if (p.kind === 'manual') {
     const rows = queryRows(db, 'SELECT date,time FROM commitment_confirmations WHERE commitment_id=? AND date BETWEEN ? AND ?', [def.id, period.start, period.end]);
     value = rows.filter(r => imported.has(String(r.date)) && (!p.window || inWindow(String(r.time), p.window))).length;
     return { predicate: p, value, passed: value > 0 };
   }
   if (p.kind === 'duration' || p.kind === 'count' || p.kind === 'distinct_days') {
-    const days = new Map<string, Array<{
-      start: number;
-      end: number;
-      id: number;
-    }>>();
-    for (const row of queryRows(db, 'SELECT date,engagement_id,start_time,end_time FROM sessions WHERE date BETWEEN ? AND ?', [period.start, period.end])) {
-      const date = String(row.date);
-      if (!imported.has(date) || !ids.has(Number(row.engagement_id)))
-        continue;
-      const start = inputTimeMinutes(String(row.start_time)), end = inputTimeMinutes(String(row.end_time), true);
-      if (start == null || end == null)
-        continue;
-      const left = Math.max(start, p.window?.start ?? 0), right = Math.min(end, p.window?.end ?? 1440);
-      if (right <= left)
-        continue;
-      const entries = days.get(date) ?? [];
-      entries.push({ start: left, end: right, id: Number(row.engagement_id) });
-      days.set(date, entries);
-    }
-    if (p.kind === 'distinct_days')
-      value = days.size;
-    else if (p.kind === 'count')
-      value = [...days.values()].reduce((s, a) => s + a.length, 0);
-    else
-      for (const intervals of days.values()) {
-        let right = 0;
-        for (const i of intervals.sort((a, b) => a.start - b.start)) {
-          value += Math.max(0, i.end - Math.max(i.start, right));
-          right = Math.max(right, i.end);
-        }
-      }
-    for (const id of ids) {
-      let contribution = 0;
-      for (const intervals of days.values()) {
-        const own = intervals.filter(i => i.id === id);
-        if (p.kind === 'count')
-          contribution += own.length;
-        else if (p.kind === 'distinct_days')
-          contribution += Number(own.length > 0);
-        else {
-          let right = 0;
-          for (const i of own.sort((a, b) => a.start - b.start)) {
-            contribution += Math.max(0, i.end - Math.max(i.start, right));
-            right = Math.max(right, i.end);
-          }
-        }
-      }
-      if (contribution)
-        contributions[id] = contribution;
-    }
+    const result = measureSessionEvidence(importedSessionObservations(db, period, imported), ids, period, p);
+    value = result.value;
+    contributions = result.contributions;
   }
   else if (p.kind === 'money') {
     for (const row of queryRows(db, `SELECT t.date,t.category,t.amount,a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.date BETWEEN ? AND ?`, [period.start, period.end])) {

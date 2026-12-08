@@ -3,8 +3,12 @@ export interface Period {
   start: string;
   end: string;
 }
+export interface WeeklyFixedSlot { day: number; start: number; end: number }
 export type Schedule = {
-  kind: 'once' | 'daily' | 'weekly' | 'monthly' | 'seasonal' | 'yearly';
+  kind: 'once' | 'daily' | 'monthly' | 'seasonal' | 'yearly';
+} | {
+  kind: 'weekly';
+  fixedSlots?: WeeklyFixedSlot[];
 } | {
   kind: 'weekdays';
   days: number[];

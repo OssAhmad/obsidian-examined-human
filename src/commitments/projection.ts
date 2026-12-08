@@ -3,14 +3,14 @@ import { inputTimeMinutes } from '../domain/time.ts';
 import { formatMinutesAsClock, type CalendarEvent } from '../events.ts';
 import type { CommitmentDefinition } from './definitions.ts';
 import type { Condition, Predicate } from './conditions.ts';
-import type { Period } from './schedule.ts';
+import { weekday, type Period, type WeeklyFixedSlot } from './schedule.ts';
 
 type Interval = { start: number; end: number };
 type Activity = Interval & { date: string; engagement: number };
 type SessionPredicate = Extract<Predicate, { kind: 'duration' | 'count' | 'distinct_days' }>;
 export type ProjectionDefinition = CommitmentDefinition & { scopeIds: number[]; outcomes: Array<Period & { state: string }> };
 export interface ProjectionEngagement { id: number; name: string; type: string; color?: string | null }
-export interface ProjectionOptions { from: string; through: string; today: string; now: number; earliest: number; latest: number }
+export interface ProjectionOptions { from: string; through: string; today: string; now: number; earliest: number; latest: number; importedDates?: ReadonlySet<string> }
 export interface ProjectionWarningSummary {
   commitmentId: number;
   commitmentName: string;
@@ -57,6 +57,8 @@ function sessionRequirements(condition: Condition): SessionPredicate[] {
   if ('left' in condition) return condition.kind === 'and'
     ? [...sessionRequirements(condition.left), ...sessionRequirements(condition.right)] : [];
   return (condition.kind === 'duration' || condition.kind === 'count' || condition.kind === 'distinct_days')
+    && !('sessionType' in condition && condition.sessionType != null)
+    && !('scope' in condition && condition.scope === 'all')
     && (condition.compare === '>=' || condition.compare === '>') && condition.target > 0 ? [condition] : [];
 }
 function target(p: SessionPredicate): number {
@@ -137,6 +139,16 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
   for (const a of actual.filter(a=>a.date<options.today)) {
     const lengths=history.get(a.engagement)??[]; lengths.push(a.end-a.start); history.set(a.engagement,lengths);
   }
+  const weeklyReservations: Array<{def: ProjectionDefinition; period: Period; owner: number; slots: WeeklyFixedSlot[]}> = [];
+  function warn(def: ProjectionDefinition, reason: string, dates: readonly string[]) {
+    const key=`${def.id}\0${reason}`;
+    let bucket=warningBuckets.get(key);
+    if(!bucket) {
+      bucket={commitmentId:def.id,commitmentName:def.name,reason,dates:new Set()};
+      warningBuckets.set(key,bucket);
+    }
+    for (const date of dates) bucket.dates.add(date);
+  }
   let sequence = 0;
   function append(def: ProjectionDefinition, period: Period, date: string, interval: Interval, engagement: number, estimated: boolean, overflow = false, countAsSession = true) {
     const owner=byId.get(engagement);
@@ -173,7 +185,36 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
         (result.reminders[period.end]??=[]).push(def.name);
       continue;
     }
+    if(def.schedule.kind==='weekly'&&def.schedule.fixedSlots?.length) {
+      const owner=def.scopes[0]?.id??engagement;
+      if(byId.has(owner))weeklyReservations.push({def,period,owner,slots:def.schedule.fixedSlots});
+    }
     for(const predicate of requirements) demands.push({def,period,predicate,ids:new Set(def.scopeIds)});
+  }
+  // Reserve recurring times in every visible period before allocating any flexible work.
+  // Include the end of the last visible week in the budget, even if its slot card is offscreen.
+  weeklyReservations.sort((a,b)=>a.period.start.localeCompare(b.period.start)||a.def.id-b.def.id);
+  for(const {def,period,owner,slots} of weeklyReservations) {
+    const first=[options.today,period.start,def.start].sort().at(-1)!;
+    for(let date=first;date<=period.end;date=addIsoDays(date,1)) {
+      if((def.end&&date>def.end)||(def.discontinued&&date>=def.discontinued)||options.importedDates?.has(date))continue;
+      for(const slot of slots) {
+        if(slot.day!==weekday(date)||(date===options.today&&slot.end<=options.now))continue;
+        const interval={start:slot.start,end:slot.end};
+        if((actualBusy.get(date)??[]).some(i=>intersects(i,interval))) {
+          const covered=unionMinutes(actual.filter(a=>a.date===date&&def.scopeIds.includes(a.engagement)&&intersects(a,interval))
+            .map(a=>({start:Math.max(a.start,interval.start),end:Math.min(a.end,interval.end)})));
+          if(covered<interval.end-interval.start)warn(def,'Fixed slot overlaps a recorded or draft session; the slot was not counted.',[date]);
+          continue;
+        }
+        if((hard.get(date)??[]).some(i=>intersects(i,interval))) {
+          warn(def,'Fixed slot overlaps another fixed projection; the slot was not counted.',[date]);
+          continue;
+        }
+        append(def,period,date,interval,owner,false);
+        const list=hard.get(date)??[];list.push(interval);hard.set(date,list);
+      }
+    }
   }
   // Narrower scopes and nearer deadlines first: a child allocation also
   // contributes to eligible parent targets without duplicate planned time.
@@ -187,6 +228,7 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
     const fixedStart=def.plannedStart?inputTimeMinutes(def.plannedStart):null;
     const fixedEnd=def.plannedEnd?inputTimeMinutes(def.plannedEnd,true):null;
     for(let date=first;date<=end;date=addIsoDays(date,1)){
+      if(def.schedule.kind==='weekly'&&def.schedule.fixedSlots?.length&&options.importedDates?.has(date))continue;
       const start=Math.max(options.earliest,predicate.window?.start??0,fixedStart??0,date===options.today?options.now:0);
       const finish=Math.min(options.latest,predicate.window?.end??1440,fixedEnd??1440);
       if(finish>start)eligible.push({date,window:{start,end:finish}});
@@ -227,17 +269,11 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
     }
     if(remaining>0) {
       const reason=placementFailureReason(predicate,remaining,options,fixedStart,fixedEnd,eligible.length,first,end);
-      const key=`${def.id}\0${reason}`;
-      let bucket=warningBuckets.get(key);
-      if(!bucket){
-        bucket={commitmentId:def.id,commitmentName:def.name,reason,dates:new Set()};
-        warningBuckets.set(key,bucket);
-      }
+      const dates:string[]=[];
       if(eligible.length===0){
-        for(let date=first;date<=end;date=addIsoDays(date,1))bucket.dates.add(date);
-      } else {
-        bucket.dates.add(period.start===period.end?period.start:period.end);
-      }
+        for(let date=first;date<=end;date=addIsoDays(date,1))dates.push(date);
+      }else dates.push(period.end);
+      warn(def,reason,dates);
     }
   }
   result.warningGroups=[...warningBuckets.values()].map(bucket=>{

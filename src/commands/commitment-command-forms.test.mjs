@@ -114,3 +114,26 @@ test('Commitment Command Center renders readable rules, Set update/Discontinuati
     db.close();
   }
 });
+
+test('EH-0155: graphical condition model round-trips typed and global evidence', () => {
+  const text = 'sessions.duration(session_type="study", scope=all) < 35m @ 09:00-10:00';
+  const condition = parseCondition(text);
+  assert.equal(serializeClauseDraft(extractConditionClauses(condition).clauses[0]), text);
+  assert.equal(formatConditionSyntax(condition), text);
+  assert.match(describeConditionPlain(condition), /of type "study" across all engagements/);
+  assert.throws(() => parseCondition('sessions.duration(scope=elsewhere) < 35m'), /scope must be linked or all/);
+  assert.throws(() => parseCondition('sessions.duration(session_type="study", session_type="work") < 35m'), /Duplicate field/);
+  assert.throws(() => parseCondition('sessions.duration(engagement_type="course") < 35m'), /Unknown session predicate option/);
+  const compound = 'manual AND (sessions.distinct_days(session_type="study") >= 2 OR sessions.count(session_type="a,) and b", scope=all) >= 3)';
+  assert.deepEqual(parseCondition(formatConditionSyntax(parseCondition(compound))), parseCondition(compound));
+});
+
+test('weekly graphical commands preserve fixed slots through create, edit, and succession', () => {
+  const values = { name: 'Weekly math', lifetime: '2026-01-02..', scope: 'Math', schedule: 'weekly',
+    condition: 'sessions.duration >= 12h', fixed_slots: 'Mon 09:00-10:00, Wed 14:00-15:00' };
+  const creation = splitAdminFields(buildCommitmentCommand('create', values));
+  assert.equal(creation.at(-1), 'fixed_slots="Mon 09:00-10:00, Wed 14:00-15:00"');
+  assert.match(buildCommitmentCommand('supersede', { ...values, inherit: 'true' }, 1), /fixed_slots=.*Mon 09:00-10:00/);
+  assert.match(buildCommitmentCommand('update', { fixed_slots: 'null' }, 1), /fixed_slots=null/);
+  assert.throws(() => buildCommitmentCommand('create', { ...values, schedule: 'daily' }), /weekly linked session-duration minimum/);
+});

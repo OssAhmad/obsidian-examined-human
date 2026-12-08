@@ -505,6 +505,28 @@ COMMITMENT_CREATE | Read | 2026-11-28.. | Reading | daily | manual @ 1900-2200
 COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | manual
 ```
 
+#### Session-type rules
+
+Use a canonical session type code to count only explicitly typed sessions. For example, this commitment is attached to Leisure, but measures the selected type across all engagements:
+
+```text
+COMMITMENT_CREATE | Limit distracting sessions | 2026-12-09.. | Leisure | daily | sessions.duration(session_type="kos gav", scope=all) < 35m
+```
+
+Replace the example date, engagement, and type with your own. The rule builder offers **Session type** and **Evidence scope**. The same options work for `sessions.count` and `sessions.distinct_days`. Omit `scope=all` (or use `scope=linked`) to keep the commitment's existing direct or recursive engagement scope. Typeless sessions never match a session-type rule. The scope controls what counts as evidence, not where the commitment is filed. These rules measure recorded or eligible draft sessions; they do not generate Calendar allocations.
+
+#### Fixed weekly sessions
+
+To reserve repeating class or meeting times and still project the rest of a weekly study target, choose weekly cadence in **Command Center → Commitments** and fill in **Fixed weekly sessions**, or use **Batch**:
+
+```text
+COMMITMENT_CREATE | Linear algebra weekly | 2026-12-09.. | Linear Algebra | weekly | sessions.duration >= 12h | fixed_slots=Mon 09:00-10:00, Wed 09:00-10:00, Fri 09:00-10:00
+```
+
+For a full week with those three one-hour slots available, the planner can reserve three hours at the specified times and look for the other nine. Recorded and staged sessions take precedence. Reserved slots and flexible projections are plans, not proof that you did the work. Log the actual sessions and import the closing day to finalize the result. Fixed slots in this first pass serve weekly minimum-duration targets, not caps. To change the slots on an active commitment, use **Set succession**. The graphical editor carries them into the successor unless you clear them; in Batch include `fixed_slots=` again to carry them over.
+
+#### Editing and reviewing commitments
+
 In **Command Center → Engagements**, edit fields such as parent, linked note, color, and emoji. Use **Commitments** to create, edit, discontinue, or supersede a commitment. The rule builder supports structured conditions and raw syntax; presentation settings include a HEX color picker. Confirm the preview to save. Omitted fields keep their current values and `null` clears an optional field. Supersede active commitments to change their evaluation rules.
 
 Named updates preserve omitted fields; `null` clears an optional value, and JSON-style quotes protect delimiters in text values. The old positional catalog commands remain supported. Commitments support `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), `yearly` (whole calendar year), and `yearly on MM-DD` (annual anniversary), inclusive date bounds and a blank end for indefinite recurrence. Weekly schedules capture the default first day of week (Monday unless changed in Settings); append `week_start=Sat` to override it. One-off commitments replace separate appointments; optional `planned_start=09:00 | planned_end=10:00` identifies a planned time, not logged activity.

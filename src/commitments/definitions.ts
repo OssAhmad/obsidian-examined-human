@@ -1,13 +1,14 @@
 import type { Database } from 'sql.js';
 import { hasTableColumns, queryRows } from '../read-models/sql.ts';
 import type { EngagementScope } from '../domain/engagement-hierarchy.ts';
-import { resolveEntity, lastInsertId } from '../logger/database-utils.ts';
+import { resolveEntity, lastInsertId, resolveTaxonomy } from '../logger/database-utils.ts';
 import { resolveHealth } from '../logger/medical.ts';
 import { requireIsoDate } from '../domain/date.ts';
 import { normalizeInputTime } from '../domain/time.ts';
 import { decodeSelector, splitQuotedFields, decodeCommandValue } from '../forms/command-fields.ts';
 import { parseLifetime, parseSchedule, parseWeekday, type Schedule } from './schedule.ts';
 import { parseCondition, type Condition } from './conditions.ts';
+import { parseWeeklyFixedSlots, withWeeklyFixedSlots } from './fixed-slots.ts';
 export function hasCommitmentSchema(db: Database): boolean {
   return hasTableColumns(db, 'commitments', ['schedule', 'week_start', 'condition', 'continuous_streak'])
     && hasTableColumns(db, 'commitment_results', ['period_start', 'period_end', 'evidence'])
@@ -95,6 +96,11 @@ function resolveCondition(db: Database, node: Condition): Condition {
     throw new Error('Commitment target must be finite.');
   if (node.kind === 'medication')
     return { ...node, catalogId: resolveHealth(db, 'medication', node.name).id };
+  if ((node.kind === 'duration' || node.kind === 'count' || node.kind === 'distinct_days') && node.sessionType) {
+    const type = resolveTaxonomy(db, 'session_types', node.sessionType);
+    if (!type) throw new Error(`Unknown or inactive session type: ${node.sessionType}`);
+    return { ...node, sessionType: type.code };
+  }
   return node;
 }
 export function hasManualCondition(node: Condition): boolean {
@@ -111,7 +117,7 @@ export function createCommitment(db: Database, args: string[], defaultWeekStart 
   const opts = new Map<string, string>();
   for (const option of options) {
     const i = option.indexOf('='), key = option.slice(0, i).trim().toLowerCase();
-    if (i < 1 || !['week_start', 'planned_start', 'planned_end', 'color', 'emoji', 'notes', 'streak_enabled'].includes(key) || opts.has(key))
+    if (i < 1 || !['week_start', 'planned_start', 'planned_end', 'fixed_slots', 'color', 'emoji', 'notes', 'streak_enabled'].includes(key) || opts.has(key))
       throw new Error(`Unknown or duplicate commitment option: ${option}`);
     opts.set(key, decodeCommandValue(option.slice(i + 1)) ?? '');
   }
@@ -122,12 +128,14 @@ export function createCommitment(db: Database, args: string[], defaultWeekStart 
     if (!plannedStart || !plannedEnd || plannedStart >= plannedEnd)
       throw new Error('Provide a valid planned start and end.');
   }
+  const rawSlots = opts.get('fixed_slots');
+  const storedSchedule = withWeeklyFixedSlots(schedule, rawSlots ? parseWeeklyFixedSlots(rawSlots) : [], condition, plannedStart, plannedEnd);
   const color = opts.get('color') ?? null;
   const preference = opts.has('streak_enabled') ? streakPreference(db, opts.get('streak_enabled')!) : null;
   if (color && !/^#[0-9a-f]{6}$/i.test(color))
     throw new Error('Use #RRGGBB for commitment color.');
   db.run(`INSERT INTO commitments(name,start_date,end_date,schedule,week_start,condition,planned_start,planned_end,color,emoji,notes)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?)`, [name.trim(), start, schedule.kind === 'once' ? (end ?? start) : end, JSON.stringify(schedule), first, JSON.stringify(condition),
+  VALUES(?,?,?,?,?,?,?,?,?,?,?)`, [name.trim(), start, schedule.kind === 'once' ? (end ?? start) : end, JSON.stringify(storedSchedule), first, JSON.stringify(condition),
     plannedStart, plannedEnd, color, opts.get('emoji') ?? null, opts.get('notes') ?? null]);
   const id = lastInsertId(db);
   if (opts.has('streak_enabled')) db.run('UPDATE commitments SET streak_enabled=? WHERE id=?', [preference, id]);
@@ -149,6 +157,25 @@ export function updateCommitment(db: Database, selector: string, fields: Map<str
   ensureSchema(db);
   const id = resolveCommitment(db, selector), def = definitions(db).find(d => d.id === id)!;
   const pairedFields=['start_date','end_date','planned_start','planned_end'];
+  const semanticFields=['schedule','condition','fixed_slots'];
+  const existingSlots=def.schedule.kind==='weekly' ? def.schedule.fixedSlots??[] : [];
+  const changedScheduleOrSlots = semanticFields.some(key => fields.has(key));
+  const editsPlannedTimes = fields.has('planned_start') || fields.has('planned_end');
+  if (changedScheduleOrSlots || (existingSlots.length && editsPlannedTimes)) {
+    if (date >= def.start) throw new Error('Active commitment semantics are immutable; supersede it instead.');
+    const scheduleText = fields.get('schedule'), conditionText = fields.get('condition');
+    if ((fields.has('schedule') && !scheduleText) || (fields.has('condition') && !conditionText))
+      throw new Error('Schedule and condition cannot be cleared.');
+    const schedule = scheduleText ? parseSchedule(scheduleText) : def.schedule;
+    const condition = conditionText ? resolveCondition(db,parseCondition(conditionText)) : def.condition;
+    const rawSlots = fields.get('fixed_slots');
+    const slots = fields.has('fixed_slots') ? (rawSlots ? parseWeeklyFixedSlots(rawSlots) : []) : existingSlots;
+    const plannedStart = fields.has('planned_start') ? fields.get('planned_start') ?? null : def.plannedStart;
+    const plannedEnd = fields.has('planned_end') ? fields.get('planned_end') ?? null : def.plannedEnd;
+    const storedSchedule = withWeeklyFixedSlots(schedule,slots,condition,plannedStart,plannedEnd);
+    if (changedScheduleOrSlots)
+      db.run('UPDATE commitments SET schedule=?,condition=? WHERE id=?',[JSON.stringify(storedSchedule),JSON.stringify(condition),id]);
+  }
   if(pairedFields.some(key=>fields.has(key))){
     if(date>=def.start)throw new Error('Active commitment semantics are immutable; supersede it instead.');
     const value=(key:string,fallback:string|null)=>fields.has(key)?fields.get(key)??null:fallback;
@@ -164,7 +191,7 @@ export function updateCommitment(db: Database, selector: string, fields: Map<str
       [start,end,plannedStart,plannedEnd,id]);
   }
   for (const [key, value] of fields) {
-    if(pairedFields.includes(key))continue;
+    if(pairedFields.includes(key)||semanticFields.includes(key))continue;
     if (key === 'streak_enabled') {
       db.run('UPDATE commitments SET streak_enabled=? WHERE id=?', [streakPreference(db, value), id]);
       continue;
@@ -179,11 +206,7 @@ export function updateCommitment(db: Database, selector: string, fields: Map<str
     }
     if (date >= def.start)
       throw new Error('Active commitment semantics are immutable; supersede it instead.');
-    if (key === 'condition' && value)
-      db.run('UPDATE commitments SET condition=? WHERE id=?', [JSON.stringify(resolveCondition(db, parseCondition(value))), id]);
-    else if (key === 'schedule' && value)
-      db.run('UPDATE commitments SET schedule=? WHERE id=?', [JSON.stringify(parseSchedule(value)), id]);
-    else if (key === 'week_start' && value)
+    if (key === 'week_start' && value)
       db.run('UPDATE commitments SET week_start=? WHERE id=?', [parseWeekday(value), id]);
     else if (key === 'scope' && value) {
       const scopes = parseScopes(db, value);

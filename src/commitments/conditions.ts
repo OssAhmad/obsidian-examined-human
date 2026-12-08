@@ -1,4 +1,5 @@
 import { inputTimeMinutes } from '../domain/time.ts';
+import { parseNamedFields, splitQuotedFields } from '../forms/command-fields.ts';
 export type Compare = '>=' | '<=' | '>' | '<' | '=' | '!=';
 export interface Window {
   start: number;
@@ -9,6 +10,8 @@ export type Predicate = {
   window?: Window;
 } | {
   kind: 'duration' | 'count' | 'distinct_days';
+  sessionType?: string;
+  scope?: 'all';
   compare: Compare;
   target: number;
   window?: Window;
@@ -36,6 +39,34 @@ export type Condition = Predicate | {
   left: Condition;
   right: Condition;
 };
+
+export type SessionPredicate = Extract<Predicate, { kind: 'duration' | 'count' | 'distinct_days' }>;
+
+export function sessionSelectorSyntax(sessionType?: string, globalScope?: boolean): string {
+  const options = [
+    ...(sessionType ? [`session_type=${JSON.stringify(sessionType)}`] : []),
+    ...(globalScope ? ['scope=all'] : []),
+  ];
+  return options.length ? `(${options.join(', ')})` : '';
+}
+
+function sessionSelector(raw?: string): Pick<SessionPredicate, 'sessionType' | 'scope'> {
+  if (raw === undefined) return {};
+  const fields = parseNamedFields(splitQuotedFields(raw, ','));
+  for (const key of fields.keys()) {
+    if (key !== 'session_type' && key !== 'scope') throw new Error(`Unknown session predicate option: ${key}`);
+  }
+  const scope = fields.get('scope')?.toLowerCase();
+  if (fields.has('scope') && scope !== 'all' && scope !== 'linked')
+    throw new Error('Session scope must be linked or all.');
+  const sessionType = fields.get('session_type')?.trim();
+  if (fields.has('session_type') && !sessionType) throw new Error('Enter a nonempty session type code.');
+  return { ...(sessionType ? { sessionType } : {}), ...(scope === 'all' ? { scope } : {}) };
+}
+
+function sessionSelectorPlain(predicate: SessionPredicate): string {
+  return `${predicate.sessionType ? ` of type ${JSON.stringify(predicate.sessionType)}` : ''}${predicate.scope === 'all' ? ' across all engagements' : ''}`;
+}
 
 export type EvidenceDomain = 'sessions' | 'finance' | 'nutrition' | 'daily' | 'health' | 'manual' | 'milestones';
 /** A compound condition may belong to several domains, without creating
@@ -125,11 +156,11 @@ export function formatConditionSyntax(condition: Condition): string {
     case 'manual':
       return `manual${windowSyntax(condition.window)}`;
     case 'duration':
-      return `sessions.duration ${condition.compare} ${formatDurationSyntax(condition.target)}${windowSyntax(condition.window)}`;
+      return `sessions.duration${sessionSelectorSyntax(condition.sessionType, condition.scope === 'all')} ${condition.compare} ${formatDurationSyntax(condition.target)}${windowSyntax(condition.window)}`;
     case 'count':
-      return `sessions.count ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+      return `sessions.count${sessionSelectorSyntax(condition.sessionType, condition.scope === 'all')} ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
     case 'distinct_days':
-      return `sessions.distinct_days ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
+      return `sessions.distinct_days${sessionSelectorSyntax(condition.sessionType, condition.scope === 'all')} ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
     case 'money':
       return `transactions.${condition.direction}.${condition.currency} ${condition.compare} ${condition.target}`;
     case 'fact':
@@ -159,11 +190,11 @@ export function describeConditionPlain(condition: Condition): string {
     case 'manual':
       return `Manual confirmation${windowPlain(condition.window)}`;
     case 'duration':
-      return `Session duration ${condition.compare} ${formatDurationPlain(condition.target)}${windowPlain(condition.window)}`;
+      return `Session duration${sessionSelectorPlain(condition)} ${condition.compare} ${formatDurationPlain(condition.target)}${windowPlain(condition.window)}`;
     case 'count':
-      return `Session count ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+      return `Session count${sessionSelectorPlain(condition)} ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
     case 'distinct_days':
-      return `Active days ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
+      return `Active days${sessionSelectorPlain(condition)} ${condition.compare} ${condition.target}${windowPlain(condition.window)}`;
     case 'money': {
       const dir = condition.direction === 'outflow' ? 'Spending' : condition.direction === 'inflow' ? 'Income' : 'Net cash flow';
       return `${dir} (${condition.currency}) ${condition.compare} ${condition.target}`;
@@ -187,14 +218,16 @@ export function parsePredicate(raw: string): Predicate {
   let m = new RegExp('^manual' + TIME + '$', 'i').exec(raw);
   if (m)
     return { kind: 'manual', window: parseWindow(m[1]) };
-  m = new RegExp('^sessions\\.(duration|count|distinct_days)\\s*' + OP + '\\s*' + NUMBER + '(h|m)?' + TIME + '$', 'i').exec(raw);
+  const sessionPrefix = /^sessions\.(duration|count|distinct_days)(?:\(((?:[^()"\\]|"(?:[^"\\]|\\.)*")*)\))?\s*/.source;
+  m = new RegExp(sessionPrefix + OP + '\\s*' + NUMBER + '(h|m)?' + TIME + '$', 'i').exec(raw);
   if (m) {
-    const kind = m[1].toLowerCase() as 'duration' | 'count' | 'distinct_days';
-    if (kind !== 'duration' && (m[4] || !Number.isSafeInteger(Number(m[3]))))
+    const kind = m[1].toLowerCase() as SessionPredicate['kind'];
+    if (kind !== 'duration' && (m[5] || !Number.isSafeInteger(Number(m[4]))))
       throw new Error('Counts require whole numbers without units.');
-    if (kind === 'duration' && !m[4])
+    if (kind === 'duration' && !m[5])
       throw new Error('Use h or m for session duration.');
-    return { kind, compare: m[2] as Compare, target: Number(m[3]) * (m[4]?.toLowerCase() === 'h' ? 60 : 1), window: parseWindow(m[5]) };
+    return { kind, compare: m[3] as Compare, target: Number(m[4]) * (m[5]?.toLowerCase() === 'h' ? 60 : 1),
+      window: parseWindow(m[6]), ...sessionSelector(m[2]) };
   }
   m = new RegExp('^transactions\\.(outflow|inflow|net)\\.([\\p{L}\\p{N}_-]+)\\s*' + OP + '\\s*(-?\\d+(?:\\.\\d+)?)$', 'iu').exec(raw);
   if (m)

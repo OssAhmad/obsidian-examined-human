@@ -79,3 +79,47 @@ test('EH-0175: 91-day window aggregates infeasible schedule-window warnings and 
   assert.ok(result.overflowMinutes>0);
   assert.ok(result.events.some(e=>e.title==='Study Math'&&e.date==='2026-12-04'));
 });
+
+test('EH-0178: fixed weekly slots are honored and only the unreserved target is filled',()=>{
+  const schedule = {kind:'weekly',fixedSlots:[1,3,5].map(day=>({day,start:540,end:600}))};
+  const d=def(5,'Linear algebra','sessions.duration >= 12h',[2],{schedule});
+  const result=projectCommitments([d],owners,[],opts);
+  const fixed=result.events.filter(e=>!e.timeEstimated);
+  const flexible=result.events.filter(e=>e.timeEstimated);
+  assert.deepEqual(fixed.map(e=>[e.date,e.startMinutes,e.endMinutes]),[
+    ['2026-11-30',540,600],['2026-12-02',540,600],['2026-12-04',540,600],
+  ]);
+  assert.equal(flexible.reduce((sum,e)=>sum+e.durationMinutes,0),540);
+  assert.ok(flexible.every(e=>fixed.every(f=> f.date!==e.date||f.startMinutes>=e.endMinutes||f.endMinutes<=e.startMinutes)));
+  assert.deepEqual(result.warnings,[]);
+});
+
+test('EH-0178: drafts replace slots, conflicting observations are not credited, and imported dates stay locked',()=>{
+  const schedule = {kind:'weekly',fixedSlots:[1,3,5].map(day=>({day,start:540,end:600}))};
+  const d=def(5,'Linear algebra','sessions.duration >= 4h',[2],{schedule});
+  const done={...fact('2026-11-30',540,600),planningSource:'daily-form'};
+  const collision=fact('2026-12-02',550,575,'Math');
+  const result=projectCommitments([d],owners,[done,collision],{...opts,importedDates:new Set(['2026-12-04'])});
+  assert.ok(result.events.every(e=>e.timeEstimated&&e.date!=='2026-12-04'));
+  assert.equal(result.events.reduce((sum,e)=>sum+e.durationMinutes,0),180);
+  assert.deepEqual(result.warningGroups.map(({dates})=>dates),[['2026-12-02']]);
+  assert.match(result.warnings[0],/fixed slot overlaps a recorded or draft session/i);
+});
+
+test('EH-0178: fixed projections from different commitments cannot double-book a weekly slot',()=>{
+  const schedule = {kind:'weekly',fixedSlots:[{day:1,start:540,end:600}]};
+  const priority=def(5,'Algebra','sessions.duration >= 1h',[2],{schedule});
+  const second=def(6,'Math','sessions.duration >= 1h',[1],{schedule});
+  const result=projectCommitments([second,priority],owners,[],opts);
+  assert.deepEqual(result.events.filter(e=>!e.timeEstimated).map(e=>e.title),['Algebra']);
+  assert.equal(result.events.filter(e=>e.title==='Math').reduce((n,e)=>n+e.durationMinutes,0),60);
+  assert.match(result.warnings[0],/another fixed projection/);
+});
+
+test('EH-0178: partial view still reserves fixed slots after its last visible date',()=>{
+  const schedule = {kind:'weekly',fixedSlots:[{day:5,start:540,end:600}]};
+  const d=def(5,'Linear algebra','sessions.duration >= 1h',[2],{schedule});
+  const result=projectCommitments([d],owners,[],{...opts,through:'2026-12-02'});
+  assert.deepEqual(result.events,[]);
+  assert.deepEqual(result.warnings,[]);
+});

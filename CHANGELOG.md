@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Filter commitment session evidence by canonical session type across linked engagements or across all engagements.
+- Reserve fixed recurring Calendar sessions for weekly duration minimums and project only the remaining workload. These reservations do not become recorded sessions.
+
 ## [0.9.10] - 2026-12-07
 
 - Apply confirmed catalog and commitment changes directly from Command Center. The commitment editor adds a rule builder, lifecycle actions, and a HEX color picker. New Daily Forms omit Admin Events; legacy first imports still support them.

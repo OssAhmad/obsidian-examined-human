@@ -6,6 +6,7 @@ import {
   describeConditionPlain,
   formatConditionSyntax,
   parseCondition,
+  sessionSelectorSyntax,
   type Compare,
   type Condition,
   type Predicate,
@@ -14,12 +15,13 @@ import {
 import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { formatTimeOfDay } from '../events.ts';
 import { parseLifetime, parseSchedule, WEEKDAYS, type Schedule } from '../commitments/schedule.ts';
+import { formatWeeklyFixedSlots, parseWeeklyFixedSlots, withWeeklyFixedSlots } from '../commitments/fixed-slots.ts';
 import { formatNamedCommand } from '../forms/command-fields.ts';
 import type { CommandServices } from '../plugin-services.ts';
 import { applyAdminCommands } from './command-staging.ts';
 
 export type CommitmentOperation = 'create' | 'update' | 'discontinue' | 'supersede';
-const OPTIONS = ['week_start', 'planned_start', 'planned_end', 'color', 'emoji', 'notes', 'streak_enabled'] as const;
+const OPTIONS = ['week_start', 'planned_start', 'planned_end', 'fixed_slots', 'color', 'emoji', 'notes', 'streak_enabled'] as const;
 const UPDATE_FIELDS = ['name', 'start_date', 'end_date', 'scope', 'schedule', 'condition', ...OPTIONS] as const;
 const COMPARE_OPS: ReadonlyArray<{ op: Compare; label: string }> = [
   { op: '>=', label: 'at least (>=)' },
@@ -39,6 +41,8 @@ export interface ConditionClauseDraft {
   compare: Compare;
   target: string;
   durationUnit: 'm' | 'h';
+  sessionType?: string;
+  allEngagements?: boolean;
   currency: string;
   itemName: string;
   windowStart: string;
@@ -81,8 +85,10 @@ export function buildCommitmentCommand(operation: CommitmentOperation, values: R
   const schedule = required(values.schedule, 'Schedule');
   const condition = required(values.condition, 'Condition');
   parseLifetime(lifetime);
-  parseSchedule(schedule);
-  parseCondition(condition);
+  const parsedSchedule = parseSchedule(schedule);
+  const parsedCondition = parseCondition(condition);
+  if (values.fixed_slots?.trim()) withWeeklyFixedSlots(parsedSchedule, parseWeeklyFixedSlots(values.fixed_slots),
+    parsedCondition, values.planned_start?.trim() || null, values.planned_end?.trim() || null);
   // Scope/condition use their existing nested grammar, not a quoted whole field.
   if ([scope, condition].some(value => value.includes('|'))) throw new Error('Use the documented scope and and/or condition syntax, not a vertical bar.');
   const options = OPTIONS.flatMap(key => values[key]?.trim() ? [key + '=' + JSON.stringify(values[key].trim())] : []);
@@ -106,7 +112,7 @@ export function scheduleReadableText(definition: CommitmentDefinition): string {
   const s = definition.schedule;
   switch (s.kind) {
     case 'daily': return 'Daily';
-    case 'weekly': return `Weekly (week starts ${WEEKDAYS[definition.weekStart] ?? 'Mon'})`;
+    case 'weekly': return `Weekly (week starts ${WEEKDAYS[definition.weekStart] ?? 'Mon'})${s.fixedSlots?.length ? ' · Fixed: ' + formatWeeklyFixedSlots(s.fixedSlots) : ''}`;
     case 'monthly': return 'Monthly';
     case 'seasonal': return 'Seasonal (quarterly)';
     case 'yearly': return 'Yearly';
@@ -163,6 +169,8 @@ export function predicateToClauseDraft(predicate: Predicate): ConditionClauseDra
         durationUnit: isHours ? 'h' : 'm',
         currency: 'USD',
         itemName: '',
+        ...(predicate.sessionType ? { sessionType: predicate.sessionType } : {}),
+        ...(predicate.scope === 'all' ? { allEngagements: true } : {}),
         windowStart,
         windowEnd,
       };
@@ -177,6 +185,8 @@ export function predicateToClauseDraft(predicate: Predicate): ConditionClauseDra
         durationUnit: 'm',
         currency: 'USD',
         itemName: '',
+        ...(predicate.sessionType ? { sessionType: predicate.sessionType } : {}),
+        ...(predicate.scope === 'all' ? { allEngagements: true } : {}),
         windowStart,
         windowEnd,
       };
@@ -241,9 +251,10 @@ export function serializeClauseDraft(clause: ConditionClauseDraft): string {
   const windowSuffix = clause.windowStart && clause.windowEnd ? ` @ ${clause.windowStart}-${clause.windowEnd}` : '';
   if (clause.type === 'manual') return `manual${windowSuffix}`;
   const target = clause.target.trim() || '0';
-  if (clause.type === 'sessions.duration') return `sessions.duration ${clause.compare} ${target}${clause.durationUnit}${windowSuffix}`;
-  if (clause.type === 'sessions.count' || clause.type === 'sessions.distinct_days') {
-    return `${clause.type} ${clause.compare} ${target}${windowSuffix}`;
+  if (clause.type === 'sessions.duration' || clause.type === 'sessions.count' || clause.type === 'sessions.distinct_days') {
+    const selector = sessionSelectorSyntax(clause.sessionType, clause.allEngagements);
+    const unit = clause.type === 'sessions.duration' ? clause.durationUnit : '';
+    return `${clause.type}${selector} ${clause.compare} ${target}${unit}${windowSuffix}`;
   }
   if (clause.type.startsWith('transactions.')) {
     const currency = (clause.currency.trim() || 'USD').toUpperCase();
@@ -375,6 +386,7 @@ export class CommitmentCommandModal extends Modal {
   private scheduleWeekdays = new Set<number>([1, 3, 5]);
   private scheduleMonthDay = '01-01';
   private weekStart = 6;
+  private fixedSlots = '';
   private plannedStart = '';
   private plannedEnd = '';
   private colorValue = '';
@@ -416,6 +428,7 @@ export class CommitmentCommandModal extends Modal {
       if (definition.schedule.kind === 'weekdays') this.scheduleWeekdays = new Set(definition.schedule.days);
       if (definition.schedule.kind === 'anniversary') this.scheduleMonthDay = definition.schedule.monthDay;
       this.weekStart = definition.weekStart;
+      this.fixedSlots = definition.schedule.kind === 'weekly' ? formatWeeklyFixedSlots(definition.schedule.fixedSlots ?? []) : '';
       this.plannedStart = definition.plannedStart ?? '';
       this.plannedEnd = definition.plannedEnd ?? '';
       this.colorValue = definition.color ?? '';
@@ -442,6 +455,7 @@ export class CommitmentCommandModal extends Modal {
         schedule: this.scheduleText(),
         condition: this.rawConditionText,
         week_start: WEEKDAYS[definition.weekStart],
+        fixed_slots: this.fixedSlots,
         planned_start: definition.plannedStart ?? '',
         planned_end: definition.plannedEnd ?? '',
         color: definition.color ?? '',
@@ -742,6 +756,16 @@ export class CommitmentCommandModal extends Modal {
         WEEKDAYS.forEach((name, idx) => ws.createEl('option', { value: String(idx), text: name }));
         ws.value = String(this.weekStart);
         ws.addEventListener('change', () => { this.weekStart = Number(ws.value); });
+        const slotsField = detailHost.createDiv({ cls: 'eh-entry-field' });
+        slotsField.createEl('label', { text: 'Fixed weekly sessions (optional)' });
+        const slots = slotsField.createEl('input', {
+          type: 'text',
+          value: this.fixedSlots,
+          placeholder: 'Mon 09:00-10:00, Wed 14:00-15:00',
+          attr: { 'aria-label': 'Fixed weekly sessions' },
+        });
+        slots.addEventListener('input', () => { this.fixedSlots = slots.value; });
+        slotsField.createEl('p', { text: 'Use a linked session-duration minimum. Fixed sessions reserve Calendar time; they are not logged activity.' });
       }
     };
     select.addEventListener('change', () => {
@@ -905,6 +929,24 @@ export class CommitmentCommandModal extends Modal {
           } else if (clause.type in CONDITION_FACT_META && CONDITION_FACT_META[clause.type]?.unit) {
             typeRow.createSpan({ cls: 'eh-commitment-muted', text: CONDITION_FACT_META[clause.type].unit });
           }
+        }
+
+        if (clause.type.startsWith('sessions.')) {
+          const options = card.createDiv({ cls: 'eh-command-inline-controls' });
+          const typeLabel = options.createEl('label', { text: 'Session type ' });
+          const filter = typeLabel.createEl('select', { attr: { 'aria-label': `Condition ${idx + 1} session type` } });
+          filter.createEl('option', { value: '', text: 'Any session type' });
+          const codes = new Set(this.catalog.sessionTypes ?? []);
+          if (clause.sessionType) codes.add(clause.sessionType);
+          for (const code of codes) filter.createEl('option', { value: code, text: code });
+          filter.value = clause.sessionType ?? '';
+          filter.addEventListener('change', () => { clause.sessionType = filter.value || undefined; updatePreview(); });
+          const scopeLabel = options.createEl('label', { text: 'Evidence scope ' });
+          const scope = scopeLabel.createEl('select', { attr: { 'aria-label': `Condition ${idx + 1} evidence scope` } });
+          scope.createEl('option', { value: 'linked', text: 'Linked engagements' });
+          scope.createEl('option', { value: 'all', text: 'All engagements' });
+          scope.value = clause.allEngagements ? 'all' : 'linked';
+          scope.addEventListener('change', () => { clause.allEngagements = scope.value === 'all'; updatePreview(); });
         }
 
         if (clause.type.startsWith('transactions.')) {
@@ -1149,6 +1191,7 @@ export class CommitmentCommandModal extends Modal {
         next.schedule = this.scheduleText();
         next.condition = this.conditionText();
         next.week_start = WEEKDAYS[this.weekStart];
+        next.fixed_slots = this.scheduleKind === 'weekly' ? this.fixedSlots.trim() : '';
         next.planned_start = this.plannedStart.trim();
         next.planned_end = this.plannedEnd.trim();
       }
@@ -1172,6 +1215,7 @@ export class CommitmentCommandModal extends Modal {
     values.schedule = this.scheduleText();
     values.condition = this.conditionText();
     values.week_start = WEEKDAYS[this.weekStart];
+    if (this.scheduleKind === 'weekly' && this.fixedSlots.trim()) values.fixed_slots = this.fixedSlots.trim();
     if (this.plannedStart.trim()) values.planned_start = this.plannedStart.trim();
     if (this.plannedEnd.trim()) values.planned_end = this.plannedEnd.trim();
     if (this.colorValue.trim()) values.color = this.colorValue.trim();

@@ -70,3 +70,69 @@ test('open upper-bound commitments pass while below target and fail once crossed
     assert.equal(portfolio.find(r=>r.id===spendId)?.outcomes[0].progress?.passed,false);
   }finally{db.close();}
 });
+
+test('EH-0155: typed global duration matches draft and import with overlap, clipping and canonical receipts', async () => {
+  const { writeHistoricalDailyNote, inspectDailyNote } = await import('../logger/daily-note.ts');
+  const { replacementInput } = await import('../../test-support/daily-reimport.mjs');
+  const db = createSchemaV1Database();
+  try {
+    db.run("INSERT INTO session_types(code,label) VALUES('kos gav','Distraction')");
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 1,'Examined Leisure',id FROM engagement_types WHERE code='leisure'");
+    db.run("INSERT INTO engagements(id,name,type_id,parent_id) SELECT 2,'Child',id,1 FROM engagement_types WHERE code='leisure'");
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 3,'Outside',id FROM engagement_types WHERE code='leisure'");
+    const range = today + '..';
+    const create = (name, scope, rule) => createCommitment(db, [name, range, scope, 'daily', rule]);
+    const global = create('Global cap', 'Examined Leisure', 'sessions.duration(session_type="KOS GAV", scope=all) < 35m @ 09:00-10:00');
+    const linked = create('Linked count', 'recursive(Examined Leisure)', 'sessions.count(session_type="kos gav", scope=linked) = 1');
+    assert.throws(() => create('Typo', 'Examined Leisure', 'sessions.duration(session_type="kos guy") < 35m'), /Unknown or inactive session type/);
+    const pending = new Map();
+    const getDraft = id => queryCommitmentPortfolio(db, today, today, today, pending, 'USD', false, id)[0].outcomes[0].progress;
+    assert.equal(getDraft(global).passed, false, 'no reviewed note or import is not evidence of staying under the cap');
+    let note = minimalDailyForm(today);
+    for (const line of [
+      '08:55-09:20 | kos gav | Child |',
+      '09:15-09:35 | kos gav | Outside |',
+      '09:35-09:55 | Outside | typeless',
+      '09:35-09:55 | study | Child | another type',
+    ]) note = applyDailyRowEdit(note, today, { section: 'Sessions', line });
+    pending.set(today, note);
+    const draftGlobal = getDraft(global);
+    assert.equal(draftGlobal.evidence[0].value, 35);
+    assert.equal(draftGlobal.passed, false);
+    assert.equal(draftGlobal.draft, true);
+    assert.deepEqual(draftGlobal.evidence[0].contributions, { 2: 20, 3: 20 });
+    const draftLinked = getDraft(linked);
+    assert.equal(draftLinked.evidence[0].value, 1);
+    assert.equal(draftLinked.passed, true);
+    const input = { ...replacementInput(today), todayDate: '2026-11-30', sourceText: note };
+    const preview = inspectDailyNote(db, input);
+    assert.equal(preview.ready, true, preview.errors.join('\n'));
+    const { commitmentResults } = writeHistoricalDailyNote(db, input);
+    for (const [id, draft] of [[global, draftGlobal], [linked, draftLinked]]) {
+      const result = commitmentResults.find(item => item.commitmentId === id);
+      assert.equal(result.passed, draft.passed);
+      assert.deepEqual(result.evidence, draft.evidence);
+    }
+    const before = queryRows(db, 'SELECT passed, evidence FROM commitment_results WHERE commitment_id = ?', [global]);
+    db.run("UPDATE session_types SET is_active=0 WHERE code='kos gav'");
+    assert.throws(() => create('Inactive', 'Examined Leisure', 'sessions.duration(session_type="kos gav") < 35m'), /Unknown or inactive session type/);
+    pending.set(today, minimalDailyForm(today));
+    const [closed] = queryCommitmentPortfolio(db, today, today, '2026-11-30', pending, 'USD', false, global);
+    assert.equal(closed.outcomes[0].state, 'failed');
+    assert.equal(closed.outcomes[0].progress, undefined);
+    assert.deepEqual(queryRows(db, 'SELECT passed, evidence FROM commitment_results WHERE commitment_id = ?', [global]), before);
+  } finally { db.close(); }
+});
+
+test('EH-0155: a missing imported day cannot make a weekly upper bound pass', () => {
+  const db = createSchemaV1Database();
+  try {
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 1,'Study',id FROM engagement_types WHERE code='course'");
+    const id = createCommitment(db, ['Weekly type cap', '2026-11-23..', 'Study', 'weekly', 'sessions.duration(session_type="study", scope=all) < 35m']);
+    db.run('INSERT INTO imported_notes(note_date,file_name,file_path) VALUES(?,?,?)', [today, today+'.md', today+'.md']);
+    const result = evaluateClosingCommitments(db,today).find(item => item.commitmentId === id);
+    assert.equal(result.evidence[0].value, 0);
+    assert.equal(result.passed, false);
+    assert.equal(result.importedDays, 1);
+  } finally { db.close(); }
+});

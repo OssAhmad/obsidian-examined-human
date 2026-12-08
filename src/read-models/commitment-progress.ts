@@ -3,10 +3,10 @@ import { queryRows } from './sql.ts';
 import { queryCommitmentOccurrences } from './commitment-occurrences.ts';
 import { evaluate, rate, type Evidence } from '../commitments/evaluation.ts';
 import { compareValue } from '../commitments/conditions.ts';
-import { sessionMeasure } from '../commitments/projection.ts';
+import { importedSessionObservations, measureSessionEvidence, type SessionObservation } from '../commitments/session-evidence.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
 import { dailyFormSections, entryLines, findEhForm } from '../forms/form-document.ts';
-import { querySessions } from './calendar.ts';
+import { reviewDailySessions } from '../logger/daily/resolve.ts';
 import { reviewDailyNote, type DailyInspection } from '../logger/daily-note.ts';
 import { inputTimeMinutes } from '../domain/time.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
@@ -83,6 +83,7 @@ export function queryCommitmentPortfolio(
   if(!records.length)return [];
   const names=new Map(queryRows(db,'SELECT id,name FROM engagements').map(row=>[Number(row.id),String(row.name)]));
   const ids=new Map([...names].map(([id,name])=>[name,id]));
+  const activity: SessionObservation[] = hasOpen ? importedSessionObservations(db, { start: earliest, end: today }, imported) : [];
   const draft=new Map<string,{review:DailyInspection|null;confirmations:ReturnType<typeof parseConfirmations>}>();
   if (hasOpen) {
     for(const [date,text] of pending) {
@@ -94,16 +95,15 @@ export function queryCommitmentPortfolio(
         const confirmations=parseConfirmations(db,entryLines(sections.get('commitments')?.content??''),date,()=>{});
         const review=reviewDailyNote(db,{noteDate:date,todayDate:today,fileName:date+'.md',filePath:date+'.md',
           sourceText:text,nutritionThresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0},valuationReferenceUnit:reference});
+        if (!review) continue;
         draft.set(date,{review,confirmations});
+        for (const event of reviewDailySessions(db, date, text)) {
+          const engagement = ids.get(event.engagementName);
+          if (engagement != null) activity.push({ date, engagement, start: event.startMinutes, end: event.endMinutes, sessionType: event.sessionType || null });
+        }
       } catch { /* A malformed/unavailable form never counts as evidence. */ }
     }
   }
-  const events=hasOpen?querySessions(db,earliest,today,today,true,pending).events:[];
-  const activity=events.flatMap(event=>{
-    const engagement=ids.get(event.engagementName);
-    return engagement==null||(!imported.has(event.date)&&!draft.has(event.date))?[]:
-      [{date:event.date,engagement,start:event.startMinutes,end:event.endMinutes}];
-  });
   return records.map(record=>({...record,scopeNames:record.scopeIds.map(id=>names.get(id)??'#'+id),outcomes:record.outcomes.map(outcome=>{
     if(outcome.state!=='open')return outcome;
     try {
@@ -114,8 +114,19 @@ export function queryCommitmentPortfolio(
         let value=item.value;
         const inWindow=(time:string)=>{const n=inputTimeMinutes(time);return n!=null&&(!('window' in p)||!p.window||n>=p.window.start&&n<p.window.end);};
         if(p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days'){
-          value=sessionMeasure(activity,new Set(record.scopeIds),outcome,p);
-          hasDraft||=activity.some(a=>draft.has(a.date)&&a.date>=outcome.start&&a.date<=outcome.end&&record.scopeIds.includes(a.engagement));
+          const measured = measureSessionEvidence(activity, new Set(record.scopeIds), outcome, p);
+          hasDraft ||= [...measured.dates].some(date => draft.has(date));
+          const needsCoverage = (p.sessionType != null || p.scope === 'all') && p.compare !== '>=' && p.compare !== '>';
+          let covered = true;
+          if (needsCoverage) {
+            for (let date = outcome.start; date <= outcome.end && date <= today; date = addIsoDays(date, 1)) {
+              if (imported.has(date)) continue;
+              if (draft.has(date)) hasDraft = true;
+              else { covered = false; break; }
+            }
+          }
+          return { predicate: p, value: measured.value, passed: covered && compareValue(measured.value, p.compare, p.target),
+            ...(Object.keys(measured.contributions).length ? { contributions: measured.contributions } : {}) };
         }else for(const [date,entry] of draft){
           if(date<outcome.start||date>outcome.end)continue;
           const review=entry.review?.preview;
