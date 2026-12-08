@@ -12,7 +12,7 @@ Examined Human runs on desktop and mobile. Your notes and database remain in you
 
 **Access and privacy.** EH discovers opted-in Markdown forms using Obsidian’s vault file index and reads eligible forms; the optional Journal-folder mode searches that folder. It writes only within the vault through the guarded workflows described below. Copy buttons write their displayed diagnostics or configuration to the system clipboard only when clicked. SQLite runs via bundled SQL.js WebAssembly (with in-memory linear memory); the binary is supplied locally, including to the isolated analytical worker. EH does not intentionally send vault data over the network or depend on a remote API.
 
-> Manifest version: **0.9.9**
+> Current release: [**0.9.10**](https://github.com/OssAhmad/obsidian-examined-human/releases/tag/0.9.10)
 > Requires Obsidian **1.8.7 or newer**
 
 This README is the user manual and feature reference. See [CHANGELOG.md](CHANGELOG.md) for the release history and upgrade notes.
@@ -22,7 +22,7 @@ This README is the user manual and feature reference. See [CHANGELOG.md](CHANGEL
 - [Install](#installation) and [complete first-time setup](#first-time-setup-from-installation-to-a-working-plugin)
 - [Understand staging, importing, and correcting a day](#how-information-moves-from-a-note-into-the-plugin)
 - [Set up health catalogs and import Medical Forms](#health-records)
-- [Look up health Admin Event formats](#health-admin-event-reference)
+- [Look up health catalog command formats](#health-admin-event-reference)
 - [Switch dashboards and understand what they show](#dashboard-guide)
 - [Keep or remove imported forms](#what-to-do-with-forms-after-importing)
 - [Troubleshoot setup and health features](#troubleshooting-the-first-setup)
@@ -48,7 +48,7 @@ If you are new, the shortest useful path is: create and test an empty database, 
 
 ### Install from Community plugins
 
-When Examined Human is available in the Obsidian Community plugins directory:
+Install [Examined Human from the Obsidian Community directory](https://community.obsidian.md/plugins/examined-human), or use these steps in Obsidian:
 
 1. Open **Settings → Community plugins**.
 2. Select **Browse**.
@@ -93,7 +93,7 @@ If you are connecting an older pre-1.0 database and Settings offers an upgrade, 
 
 In the same settings page, set **Journal folder** to the vault-relative folder that contains your Daily Notes. Examined Human searches its subfolders too, so a value such as `Journal` can cover folders like `Journal/2026/daily`.
 
-Leave the field blank only if you intentionally want the vault root to be the Journal folder. The recommended Daily Note filename is `YYYY-MM-DD.md`.
+Leave the field blank only if you intentionally want the vault root to be the Journal folder. New forms default to `YYYY-MM-DD.md`. Use **Daily note naming convention** to generate paths such as `YYYY/MM/YYYY-MM-DD` inside the Journal folder. This does not rename existing notes or change form discovery.
 
 ### 3. Choose how forms are discovered
 
@@ -123,7 +123,7 @@ After its past Daily and Medical Forms are imported, Examined Human normally cha
 
 ### 5. Put the forms into your note workflow
 
-Use the active Daily and Medical templates for 0.9.9:
+Use the active Daily and Medical templates:
 
 | Active form | Explained | Minimal |
 | --- | --- | --- |
@@ -191,10 +191,10 @@ After you create your initial records, you may want to explore immediately witho
 5. Repeat the minimum seed with obviously fictional names, such as `Demo Project`, `Demo Cash`, `Demo Meal`, and `Demo Exercise`.
 6. Add several dummy sessions, a meal, a transaction, exercise sets, and a milestone.
 7. Import the form and open every dashboard described below.
-8. Stage a fictional commitment, import its definition, and inspect its progress and Calendar projections.
+8. Create a fictional commitment in Command Center, confirm the write, and inspect its progress and Calendar projections.
 9. When finished, restore the original Database path and select **Test connection** before returning to real notes.
 
-For health practice, follow the [fictional health examples](<docs/examples/health/00 Start here.md>) or the [combined Medical/Daily review set](<docs/examples/medical-dashboard-review/00 Start here.md>). First stage and import the required catalog definitions in the temporary database; then import the example forms yourself. Do not import fictional health records into your real history. Your Journal folder and discovered notes do not become isolated just because you switch databases, so select only the intended demo notes.
+For health practice, follow the [fictional health examples](<docs/examples/health/00 Start here.md>) or the [combined Medical/Daily review set](<docs/examples/medical-dashboard-review/00 Start here.md>). First create and confirm the required catalog definitions in Command Center with the temporary database selected; then import the example forms yourself. Do not import fictional health records into your real history. Your Journal folder and discovered notes do not become isolated just because you switch databases, so select only the intended demo notes.
 
 The demo database is independent. Nothing seeded in your real database is automatically copied into it. You may keep the demo for later practice or delete it after switching back to the real database and verifying the connection.
 
@@ -261,7 +261,7 @@ The native import commands and planning dashboards have been retired. Existing W
 
 ### Command Center and other staging actions
 
-The Command Center manages your canonical foods, engagements, exercises, accounts, health catalogs, aliases, and valuation rates. Its actions are intentionally staged into a selected unimported Daily Form so you can read the exact change before importing it.
+Command Center previews catalog, alias, and commitment changes and saves them directly when you choose **Apply to database**. No Daily Form is needed for these definitions. Dated observations, including valuation rates, still stage in an unimported Daily Form.
 
 The Financial Dashboard uses the same pattern for opening balances and reconciliations: it stages a normal, clearly marked transaction in a Daily Form. The Daily Form import is the step that applies it.
 
@@ -466,6 +466,8 @@ Dashboard commands remain available in the Obsidian command palette, prefixed wi
 
 The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. In Calendar and Daily Assessment, sessions fill the day column when alone and share the width during their overlap. Past, current, and future dates can show valid sessions from a discovered, unimported Daily Form as solid cards. Overdue unimported dates are marked in red; canonical data takes precedence. The optional **Show projections** control displays dashed virtual commitment blocks and untimed date-specific reminders. Click any part of a session for its exact time, duration, type, notes, and available details.
 
+On an unimported date, use an empty Calendar slot to stage a session or open a draft session to edit or delete it. Staging changes the Daily Form only. Imported sessions and dashed projections cannot be edited this way. If there is a loading issue, invalid draft entry, or projection conflict, open **Errors** for details. Repeated projection conflicts are grouped by commitment and reason.
+
 Use it to answer: **When did I spend time, and what did I spend it on?**
 
 Click a date heading such as **SAT Oct 24** to open its **Daily Log** in a pop-up over the Calendar. It uses the same Daily Assessment report, including medication and symptoms, with no import or reimport controls. Unimported forms can be edited through the shared staging controls. The bottom note directs imports to Daily Assessment. Imported days show stored records; pending Daily Forms show their validated preview. The requested date is retained even outside the recent-note list. Closing the pop-up returns to the unchanged Calendar and its scroll position.
@@ -503,7 +505,7 @@ COMMITMENT_CREATE | Read | 2026-11-28.. | Reading | daily | manual @ 1900-2200
 COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | manual
 ```
 
-In **Command Center → Engagements**, edit fields such as parent, linked note, color, and emoji. Use **Commitments** to create, edit, discontinue, or supersede a commitment. Confirm the preview to save. Omitted fields keep their current values and `null` clears an optional field. Supersede active commitments to change their evaluation rules.
+In **Command Center → Engagements**, edit fields such as parent, linked note, color, and emoji. Use **Commitments** to create, edit, discontinue, or supersede a commitment. The rule builder supports structured conditions and raw syntax; presentation settings include a HEX color picker. Confirm the preview to save. Omitted fields keep their current values and `null` clears an optional field. Supersede active commitments to change their evaluation rules.
 
 Named updates preserve omitted fields; `null` clears an optional value, and JSON-style quotes protect delimiters in text values. The old positional catalog commands remain supported. Commitments support `once`, `daily`, `every Mon, Wed, Fri`, `weekly`, `monthly`, `seasonal` (calendar quarters), `yearly` (whole calendar year), and `yearly on MM-DD` (annual anniversary), inclusive date bounds and a blank end for indefinite recurrence. Weekly schedules capture the default first day of week (Monday unless changed in Settings); append `week_start=Sat` to override it. One-off commitments replace separate appointments; optional `planned_start=09:00 | planned_end=10:00` identifies a planned time, not logged activity.
 
@@ -517,7 +519,7 @@ Read | 21:35
 
 Only past dates can be canonically imported or reimported. At confirmed import, EH evaluates daily and longer-period commitments that close on that date, in the same transaction as the facts. Missing closing-day imports are failed until the user imports them; a weekly occurrence evaluates the whole normal week even if created on the last day. An unrelated later import does not rewrite a stored result. To correct a longer-period result, correct the relevant Daily Forms and reimport the closing date. Financial commitment conditions convert all scoped transactions, including transfers; missing conversion coverage is an import blocker. Supply the necessary rate in the closing Daily Form's Valuation Rates section and preview again.
 
-Active semantic definitions cannot change in place. Stage `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Set `streak_enabled=false` (or `true` / `auto`) on creation or update to control native streak presentation; bounded runs, anniversaries and one-offs do not display automatic streaks. Historical counters remain available in SQL. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
+Active semantic definitions cannot change in place. In Command Center → Batch, preview and apply `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Set `streak_enabled=false` (or `true` / `auto`) on creation or update to control native streak presentation; bounded runs, anniversaries and one-offs do not display automatic streaks. Historical counters remain available in SQL. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
 
 The sidebar and Commitments dashboard share the same stored outcomes and provisional evidence. Use the portfolio search, lifecycle/cadence/domain filters, expandable occurrence history, progress and eligible streaks. The same annual and lifetime weekly heatmaps show the date and stored result of each occurrence. In weekly view, a daily or selected-weekday commitment passes only when every applicable day passed; incomplete periods stay neutral. A green tick with Draft identifies provisional success based on unimported facts; it is not a finalized result. Click the circle beside a manual commitment to stage or remove its confirmation in today's Markdown; if the current time is outside the rule window, enter the actual confirmation time. Mixed conditions become green only when all required conditions pass. No result is written to SQLite until confirmed import. Closing-date import previews show proposed evaluations before any write.
 #### Calendar projections
@@ -586,11 +588,11 @@ Each inline block has a **Refresh** control. Background changes show an update n
 
 ### Engagement Dashboard
 
-Search for a canonical engagement name or alias in the toolbar. Choose **Past days**, **All time**, or **Custom dates**. The activity heatmap uses the engagement's own color when configured, otherwise its type color from Settings. It scales intensity to that engagement and highlights the selected period. Parent engagement reports include descendants by default; switch to direct facts to exclude descendants. Sessions retain their canonical owners. Hover or select a square for the logged time, and switch between **Day** and **Week** at the top of the card. Day mode displays a whole civil year (365 or 366 days), aligned to the configured first weekday, with a selector for years containing imported dates. Week mode displays 52 columns by 100 rows (5,200 consecutive weeks), with optional birthday anchoring in Settings and a scrollable viewport. Click a square for its exact date or week and recorded activity; dates without observations say so. Today uses a gentle blue glow, selected ranges white, engagement start/target dates green, and completion dates red.
+Search for a canonical engagement name or alias in the toolbar. Choose **Past days**, **All time**, or **Custom dates**. The activity heatmap uses the engagement's own color when configured, otherwise its type color from Settings. It scales intensity to that engagement and highlights the selected period. Parent engagement reports include descendants by default; switch to direct facts to exclude descendants. Sessions retain their canonical owners. Hover or select a square for the logged time, use arrow keys to move between focused cells, and switch between **Day** and **Week** at the top of the card. Day mode displays a whole civil year (365 or 366 days), aligned to the configured first weekday, with a selector for years containing imported dates. Week mode displays 52 columns by 100 rows (5,200 consecutive weeks), with optional birthday anchoring in Settings and a scrollable viewport. Click a square for its exact date or week and recorded activity; dates without observations say so. Today uses a gentle blue glow, selected ranges white, engagement start/target dates green, and completion dates red.
 
-The milestone timeline follows the selected range, with alternating callouts above and below its common horizontal line. Open a milestone for its notes, measurements, and owner session. In Settings → Examined Human → Styling, choose a **Milestone timeline color** or reset to your theme accent. The **Sessions** list starts in chronological order and supports grouping by session type and sorting by duration.
+The milestone timeline follows the selected range, with alternating callouts above and below its common horizontal line. Open a milestone for its notes, measurements, and owner session. In Settings → Examined Human → Styling, choose a **Milestone timeline color** or reset to your theme accent. The **Sessions** list starts in chronological order and supports grouping by session type and sorting by duration. Long lists are paginated.
 
-The **Transactions** ledger shows every linked transaction in the selected period and totals by native currency. **Net Flow** converts each amount into the configured reference currency using the latest rate on or before its transaction date. The card reports transactions with missing conversion rates.
+The **Transactions** ledger lets you page through linked transactions in the selected period. Currency totals and Net Flow cover the whole selected period, not just the visible page. **Net Flow** converts each amount into the configured reference currency using the latest rate on or before its transaction date. The card reports transactions with missing conversion rates.
 
 #### Appointments
 
@@ -687,9 +689,9 @@ Close or finish the write in the other SQLite application, then use **Examined H
 
 The general connection test and the optional health feature have different requirements. Run **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** for the selected database, review and confirm, then refresh. Earlier medical review databases also need this action to remove their old People fields. New databases need no separate health upgrade. The current Daily templates contain Medical sections, so an older database requires the upgrade even when those sections have no entries. If the action says the database is already current but Health still fails, check the selected database path and reload the plugin.
 
-### I staged a health record, but it is missing or import still says “Unknown”
+### A health record is missing or import says “Unknown”
 
-Staging changes only the selected note. Open that Daily Form and complete its confirmed Daily import, then refresh Command Center. A new medication or symptom can be defined and used in that same Daily import. A separate Medical Form must wait until its setup Daily Form is imported. Future-dated setup forms cannot be finalized yet; use an unimported form dated before today if the definition is needed now. Check that setup and report imports use the same selected database.
+In **Command Center → Health**, verify the canonical name or alias, confirm **Apply to database** for any new definition, and revalidate the form. Make sure the catalog and the form use the same database. Staging an actual dose or symptom only edits a draft; it becomes a stored observation after a confirmed Daily import.
 
 ### There is no Daily Form available for staging
 
@@ -705,11 +707,11 @@ No automatic conversion or rewriting occurs. Imported measurements keep their un
 
 ### Why is a day or report missing from Medical Dashboard?
 
-Refresh and check the selected database. A Daily medical log appears only after the full Daily Form is imported and at least one health section contains rows or explicit `none`; a day with both sections unrecorded has no entry in this list. A Medical Form requires its own separate import even when its source note also contains an imported Daily Form. Use **Older** and **Newer** when more than 50 records are available. Staged catalog definitions and unimported notes are not imported medical records.
+Refresh and check the selected database. A Daily medical log appears only after the full Daily Form is imported and at least one health section contains rows or explicit `none`; a day with both sections unrecorded has no entry in this list. A Medical Form requires its own separate import even when its source note also contains an imported Daily Form. Use **Older** and **Newer** when more than 50 records are available. Catalog definitions and unimported notes are not imported medical records.
 
 ### Where are Manage health catalogs and the People selector?
 
-The **Health catalogs** command now opens **Command Center → Health**; the old direct-save dialog has been replaced by normal Daily staging. People selection has been removed. Each vault represents one owner; keep another person's records in a separate vault.
+The **Health catalogs** command now opens **Command Center → Health**; review the preview and confirm there to save catalog changes. People selection has been removed. Each vault represents one owner; keep another person's records in a separate vault.
 
 ### How do I open a second dashboard on a phone or read the update notes again?
 
@@ -728,7 +730,7 @@ Keep independent vault backups, especially before connecting or upgrading an exi
 
 ## Current boundaries
 
-Examined Human does not provide reminders, notifications, automatic exchange rates, market-price fetching, recurring transactions, recurrence rules, calendar synchronization, or automatic repair of ambiguous old data. Sessions that cross midnight must be split across two dates.
+Examined Human does not provide reminders, notifications, automatic exchange rates, market-price fetching, recurring transactions, external calendar synchronization, or automatic repair of ambiguous old data. Sessions that cross midnight must be split across two dates.
 
 Medical import supports recorded findings and procedures; it does not provide clinical interpretation, automated unit conversion, OCR, or image analysis.
 

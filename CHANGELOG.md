@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.10] - 2026-12-07
+
+- Apply confirmed catalog and commitment changes directly from Command Center. The commitment editor adds a rule builder, lifecycle actions, and a HEX color picker. New Daily Forms omit Admin Events; legacy first imports still support them.
+- Stage sessions in Calendar, edit eligible draft rows, set a naming pattern for new Daily Forms, and stage Daily Metrics in the graphical editor.
+- Group repeated projection conflicts in the Calendar Errors dialog; improve narrow-screen controls, overlapping session layout, and scroll retention.
+- Improve keyboard navigation and mobile alignment in heatmaps. Use a shared read snapshot and bounded detail pages for life-wide Engagement Dashboard views.
+
 ## [0.9.9] - 2026-11-30
 
 ### Added

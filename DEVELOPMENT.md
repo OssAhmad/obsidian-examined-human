@@ -11,7 +11,7 @@ This document is for maintainers and contributors. The end-user installation and
 Install dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
 ## Repository map
@@ -25,19 +25,19 @@ npm install
 - `src/plugin-services.ts` is the stable capability interface supplied to views and note-staging workflows.
 - `src/forms/form-discovery.ts` discovers bounded active Daily and Medical Forms in Markdown notes.
 - `src/sidebar/dashboard-navigation.ts` and `src/sidebar/DashboardSidebarView.ts` own the dashboard registry, Stoic icon, shared-tab navigation, and compact activity summary.
-- `src/commands/HealthCommandForms.ts` generates health catalog commands; `src/commands/command-staging.ts` stages them through the same picker and confirmation as other Admin Events.
+- `src/commands/HealthCommandForms.ts` and `src/commands/CommitmentCommandForms.ts` produce commands. `src/commands/command-staging.ts` previews and applies confirmed admin batches and provides the unimported Daily Form picker for dated observations.
 - `src/logger/medical.ts`, `src/logger/daily-health.ts`, and `src/logger/admin/health-commands.ts` own report imports, Daily health rows, and health catalog Admin Events.
 - `src/read-models/medical.ts` owns medical catalog/report queries; `src/medical/MedicalDashboardView.ts` renders them without SQL in the view.
 - `src/events.ts` owns the session domain model plus shared formatting and color policy.
 - `src/calendar/TimelineView.ts` renders the calendar viewport.
-- `src/*DashboardView.ts` and the assessment views render the analytical and import interfaces.
+- Feature directories such as `src/engagements/`, `src/commitments/`, `src/dashboards/` and `src/daily/` own the views. Keep query logic in the corresponding read models.
 - `src/settings.ts` defines vault-local configuration and database creation/testing actions.
 - `migrations/000_create_schema_v1.sql` creates an empty official Data Schema v1 database and public taxonomy seeds.
 - `migrations/` also contains the explicit supported legacy upgrade SQL.
 - `EH Forms/` contains explained and minimal user-facing Markdown templates.
 - `scripts/` contains release and privacy-preserving validation tools.
 - `docs/ARCHITECTURE.md` is the durable design record.
-- `docs/ROADMAP.md` tracks planned releases and open design decisions.
+- [Examined Human Plugin Kanban](<Examined Human Plugin Kanban.md>) tracks open work and shipped fixes. Use [CHANGELOG.md](CHANGELOG.md) for release history and [the visual design notes](docs/UI-1.0-DESIGN.md) for design decisions.
 - `docs/RELEASING.md` is the release checklist.
 
 ## Architecture and non-negotiable invariants
@@ -48,7 +48,7 @@ The read boundary and write boundary are intentionally separate:
 
 - `ExaminedHumanDatabase` and dashboard queries are permanently read-only.
 - Approved mutations belong only in `LoggerService`.
-- Durable writes use preview, explicit confirmation, transaction staging, stale-file conflict checks, backup creation, integrity checks, and verified replacement.
+- Confirmed writes use a preview, transaction, stale-file and WAL checks, integrity checks, and verified replacement. Only Daily imports and reimports automatically create verified pre-write backups. Make an independent copy before schema upgrades or high-impact maintenance.
 - Calendar open/refresh performs one narrow, idempotent, backup-free reconciliation for today's Daily Form. Standalone Meals imports and broad Weekly/Budget planning writes are retired; legacy component records remain compatible with full Daily import.
 
 Do not add direct SQLite writes to a view or to the reader. Do not place raw SQL or row mapping in DOM-rendering code.
@@ -76,13 +76,13 @@ The primary domains are:
 
 Schema and parser changes must preserve compatibility rules documented in `docs/ARCHITECTURE.md`. Add or update in-memory SQLite fixtures and parser tests for every changed contract. Never use a personal database or note as a committed fixture.
 
-Pre-1.0 legacy conversion remains an explicit, previewed, confirmed operation. It must preserve historical rows, create and verify a backup, and fail safely when the source is incompatible.
+Pre-1.0 legacy conversion remains an explicit, previewed, confirmed operation. Back up the database independently first. The upgrade must preserve historical rows and fail safely when the source is incompatible.
 
 ### Medical schema and single-owner upgrade
 
 The one Settings action **Update to schema v1** previews all missing foundations: Food Dictionary, Finance, mutable budgets, Valuation, optional session types, medical extension 006, and single-owner layout 007. `PRAGMA user_version` stays `1`; readiness comes from actual schema capabilities. A current database returns `needed: false` and the disabled **Already updated** button, with no backup or write. Preview returns a database checksum; confirmation must match it before mutation.
 
-The guarded writer disables foreign keys before BEGIN for table rebuilds, checks all foreign keys before commit, restores enforcement, verifies again, and persists with a backup and checksum/WAL checks. Migration 007 rebuilds `reports` rather than dropping `person_id` directly because older databases define its foreign key as a table constraint. Report IDs, remaining fields, linked results/receipts/procedures, custom SQL indexes/triggers, and the report AUTOINCREMENT high-water mark are preserved. Extra report columns or dependencies that cannot be recreated stop the transaction rather than discard data. Newly created databases already have this layout. No migration runs on plugin load.
+The guarded writer disables foreign keys before BEGIN for table rebuilds, checks all foreign keys before commit, restores enforcement, verifies again, and persists with checksum/WAL checks. Migration 007 rebuilds `reports` rather than dropping `person_id` directly because older databases define its foreign key as a table constraint. Report IDs, remaining fields, linked results/receipts/procedures, custom SQL indexes/triggers, and the report AUTOINCREMENT high-water mark are preserved. Extra report columns or dependencies that cannot be recreated stop the transaction rather than discard data. Newly created databases already have this layout. No migration runs on plugin load.
 
 `measurements` stores raw `value_text`, nullable numeric `value`, optional comparison operator, `unit_at_time`, `value_type_at_time`, and source ordinal. Numeric results require a catalog unit; qualitative/text results have no numeric unit. `medication_intakes` stores the actual amount and `unit_at_time`. These snapshots are not relabeled by later catalog unit/type edits. Display names remain shared canonical names, so a rename can affect older displays. This is collection, not clinical interpretation, OCR, or automatic unit conversion.
 
@@ -106,7 +106,7 @@ Keep discovery, parsing, validation, and persistence separate:
 5. the guarded writer repeats conflict checks and applies the approved mutation;
 6. post-write integrity and replacement checks verify the result.
 
-Admin Events are applied to the disposable in-memory inspection database before dependent session, meal, exercise, transaction, milestone, valuation, medication, or symptom references are validated. In particular, `prepareDaily` resolves `inspectDailyHealth` after `applyAdminEvents`, not during initial parsing. This lets one Daily Form introduce canonical records or aliases and use them in the same preview and confirmed import. Daily Assessment uses a single full inspection; the standalone Meals inspection and import UI have been removed.
+On first import of a legacy form, Admin Events are applied to the disposable in-memory inspection database before dependent session, meal, exercise, transaction, milestone, valuation, medication, or symptom references are validated. In particular, `prepareDaily` resolves `inspectDailyHealth` after `applyAdminEvents`, not during initial parsing. This lets one Daily Form introduce canonical records or aliases and use them in the same preview and confirmed import. New forms do not include Admin Events. Daily Assessment uses a single full inspection; the standalone Meals inspection and import UI have been removed.
 
 Daily session rows use one shared parser in `src/forms/session-row.ts` and accept exactly two shapes:
 
@@ -131,13 +131,13 @@ The explained templates describe lifecycle and interpretation rules. Minimal tem
 
 Medication rows are `time | medication | amount | notes` (strict 24-hour `HH:mm`, positive amount, required dose unit resolved from the catalog). Symptom rows are `time | symptom | notes`. All row fields are nonempty. Each collection stores an independent state: `unrecorded` for missing/empty entries, `none` for one exclusive standalone `none`, or `recorded` for rows. A `none` notes field does not change collection state. Full Daily replacement deletes health children before their daily owner and retains separately imported Medical reports and shared catalogs. Reimport requires empty Admin Events; it does not replay catalog writes.
 
-### Health catalog commands and staging
+### Confirmed Command Center writes
 
 `queryCommandCatalog` exposes four catalogs with units, value types, and aliases behind `health.available`. Missing optional health schema yields unavailable/empty health lists without breaking Foods, Engagements, Exercises, or Accounts. Command Center displays persisted catalog state only; staged note text is not a pending catalog overlay.
 
 `HealthCommandForms.ts` builds `MEASUREMENT_CREATE/UPDATE`, `MEDICATION_CREATE/UPDATE`, `SYMPTOM_CREATE/UPDATE`, and `PROCEDURE_CREATE/UPDATE`. `command-registry.ts` defines exact arities. Measurement CREATE takes name/type/unit and optional aliases; UPDATE adds the existing name and requires the alias field. Medication CREATE takes name/unit and optional aliases; UPDATE adds the existing name and requires aliases. Symptom/procedure CREATE takes name and optional aliases; UPDATE takes existing name/new name/aliases. UPDATE resolves one canonical record by name or alias and replaces its complete alias list, including clearing it when empty. The writer checks case-insensitive canonical/alias collisions within the selected catalog.
 
-The editor validates delimiters, required names/units, measurement type, and one-alias-per-line input, then calls the shared `stageAdminCommands`. That path chooses a discovered unimported Daily Form, previews the exact commands, asks for staging confirmation, and writes only the bounded Admin Events note edit. It does not save the database or turn the editor's review into an import confirmation. A target may be past, today, or future, but a future Daily Form cannot yet finalize its commands. Final application uses the ordinary full Daily import, not Medical import or Calendar planning synchronization. The legacy command ID `manage-health-catalogs` now opens Command Center → Health; no direct-save catalog modal remains.
+The editor validates delimiters, required fields, and aliases before calling `applyAdminCommands`. The same path serves catalog and commitment forms and Batch. `LoggerService.previewAdminCommands` uses a disposable SQLite snapshot; confirmation shows commands and field changes and binds the database path, checksum, effective date, and weekday setting. `applyConfirmedAdminCommands` rechecks that context, runs the batch atomically, and verifies the saved database. Dated valuation observations and Daily fact/metric edits still update only a bounded, unimported form. The legacy `manage-health-catalogs` command opens Command Center → Health.
 
 ### Medical source imports and dashboard
 
@@ -149,7 +149,7 @@ The saved view type remains `examined-human-records` for existing workspaces; it
 
 ### Calendar Daily Logs
 
-Calendar date headings are native buttons with an ISO-date accessible label. They call `openDailyLog`, which opens `DailyLogModal` over the unchanged Calendar without creating, selecting, or replacing workspace tabs. The modal uses the shared report renderer: imported dates use canonical data, and pending Daily Forms use disposable inspection. It loads the exact requested date without relying on the recent-note index. Import/readiness, replacement, discovery, and correction controls are absent; a bottom note directs imports to Daily Assessment. The plugin tracks the active modal for global refresh and closes it on unload; closing it releases source watchers and invalidates pending rendering. Background updates show a notice without replacing the report, and explicit refresh preserves outer/nested scroll. The old `examined-human-daily-log` read-only view registration remains only to restore previously saved tabs; new calendar clicks always open a modal.
+Calendar date headings are native buttons with an ISO-date accessible label. They call `openDailyLog`, which opens `DailyLogModal` over the unchanged Calendar without creating, selecting, or replacing workspace tabs. The modal uses the shared report renderer: imported dates use canonical data, and pending Daily Forms use disposable inspection. It loads the exact requested date without relying on the recent-note index. Import and reimport controls are absent; shared draft editing is available only on unimported forms, and a bottom note directs imports to Daily Assessment. The plugin tracks the active modal for global refresh and closes it on unload; closing it releases source watchers and invalidates pending rendering. Background updates show a notice without replacing the report, and explicit refresh preserves outer/nested scroll. The old `examined-human-daily-log` read-only view registration remains only to restore previously saved tabs; new calendar clicks always open a modal.
 
 ## Dashboard navigation and presentation
 
@@ -160,6 +160,14 @@ Normal selection reuses the most recent unpinned EH dashboard leaf. Preserve not
 The default sidebar has foldable This day so far, This week so far, and Dashboards sections, with optional YAML configuration and lifetime totals at the bottom. Manual draft checkoffs patch existing cards. The compact sidebar read model counts canonical time, sessions, participating engagements, and session dates across all history through today, excluding projections. Format duration as `hh:mm`. All visible Refresh buttons call the shared refresh boundary; background changes show a per-view notice without redrawing the reader. Preserve nested and outer scroll and selection. The ten-minute authoritative source check remains necessary even when metadata is unchanged.
 
 Daily Assessment and active-file previews share the same time-chart selector: engagement or presentation-only session-type grouping. Use the explicit type, falling back to engagement type; keep exact canonical Sleep separate. Do not rewrite persisted taxonomy to implement grouped chart labels. The release-notes modal and Health editor use scoped responsive widths and scrollable content with visible actions; other plugins' modal styling must remain untouched.
+
+### Calendar staging, diagnostics, and navigation
+
+The Calendar only opens the shared Daily session editor for eligible draft rows and empty slots on unimported dates. Reuse the exact-source staging checks, date boundaries, and naming convention in `src/forms/daily-note-name.ts`; do not edit imported or virtual sessions. Keep load failures and grouped projection diagnostics in the Errors dialog with focus restored on close. Exercise long date-window shifts, overlap boundaries, and narrow layouts in regression tests. For daily and weekly heatmaps, retain one keyboard tab stop, keep focused cells available, and release offscreen references.
+
+### Engagement Dashboard queries
+
+Life-wide views share one read-only snapshot and query bounded detail pages. Keep selected-period totals separate from pagination; page changes must not redefine currency totals or engagement scope. Continue using real-device profiling for performance conclusions.
 
 ## Build and verification
 
@@ -226,7 +234,7 @@ SQL.js, the SQLite WebAssembly runtime, and the required SQL assets are bundled 
 
 `main.js` is tracked as a generated release artifact. Always regenerate it through the production build and never edit it by hand.
 
-After a plugin-facing change, manually test those current artifacts in a disposable or development vault. A Wax Vault deployment contains only the same three files under `.obsidian/plugins/examined-human/`.
+After a plugin-facing change, manually test those current artifacts in a disposable or development vault. For the owner’s Windows test vault, [verify-build-deploy-wax.ps1](verify-build-deploy-wax.ps1) is the build and deploy helper. A Wax Vault deployment contains only the same three files under `.obsidian/plugins/examined-human/`.
 
 Never deploy or copy:
 
@@ -249,7 +257,7 @@ Use synthetic notes and in-memory databases. Tests should cover both accepted in
 - inferred nutrition, activity, and configured-boundary sleep metrics;
 - unknown or ambiguous references;
 - stable imported receipts, confirmed full-day/report replacement, and current/future projections;
-- Admin Events and Command Center staging;
+- legacy first-import Admin Events, confirmed Command Center transactions, and draft-only valuation and Calendar edits;
 - same-form medication/symptom creation and use, catalog alias replacement/collisions, unit/type snapshots, empty/unrecorded/none distinctions, and rejected People commands;
 - Medical source identity, moved-note IDs, report-scoped replacement, retained source forms, and bounded imported-order dashboard paging;
 - fresh single-owner schema, migration 006/007 readiness, and checksum-confirmed upgrade without automatic writes;

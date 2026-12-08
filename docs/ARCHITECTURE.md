@@ -99,9 +99,10 @@ Command Center command
         |
         +--> ExaminedHumanDatabase --> read-only Food, Engagement, Exercise, and Account library queries
         |
-        +--> typed command form --> choose unimported current/future Daily Note
+        +--> typed command form or Batch --> preview changes against a disposable snapshot
                  |
-                 +--> validated commands --> explicit confirmation --> guarded database writer
+                 +--> explicit confirmation --> guarded database writer
+                 +--> dated valuation observations stage separately in an unimported Daily Form
 
 Engagement Dashboard command
         |
@@ -148,7 +149,7 @@ The source database is read into memory for standalone inspections and range que
 | `src/commitments/` | Definitions, condition and cadence grammar, closing-date evaluation, streaks, calendar projections, shared cards and native portfolio. |
 | `src/heatmap/` | Shared annual and 100-year weekly grid geometry and renderer; data comes only from read-models. |
 | `src/dashboards/` | Finance, Nutrition, Exercise and shared dashboard range/format/warning presentation. |
-| `src/medical/`, `src/commands/` | Medical report dashboard/import workflow and typed Command Center editors/staging. |
+| `src/medical/`, `src/commands/` | Medical report dashboard/import workflow and typed Command Center editors and confirmed writes; dated observations use separate staging. |
 | `src/sidebar/` | Dashboard and sidebar registry, fold state, default/programmable sections and safe YAML configuration. |
 | `src/reports/`, `src/analytics/` | Native inline reports, historical weekly read compatibility, bounded SQL worker and visual rendering/color options. |
 | `src/refresh/`, `src/ui/` | Shared reading/source-monitor lifecycle and scroll restoration, generic confirmation and release-notes modals. |
