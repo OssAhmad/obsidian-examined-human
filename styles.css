@@ -4823,22 +4823,53 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 .eh-exercise-sets li { border-radius: var(--radius-s); background: var(--background-secondary); margin-block: 4px; padding: 8px 12px; }
 .eh-exercise-set-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 .eh-exercise-note { margin: 6px 0 0; white-space: pre-wrap; }
+.eh-exercise-muscle-card {
+  max-width: 550px;
+  margin-inline: auto;
+  padding: clamp(10px, 2.3vw, 22px);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: radial-gradient(ellipse at 50% 32%, var(--background-primary), var(--background-secondary));
+}
+.eh-exercise-muscle-inspector {
+  display: grid;
+  align-content: center;
+  text-align: center;
+  min-height: 3.2em;
+  gap: 2px;
+  margin-block-end: 10px;
+}
+.eh-exercise-muscle-inspector strong { font-size: var(--font-ui-medium); }
+.eh-exercise-muscle-inspector span { color: var(--text-muted); font-size: var(--font-ui-small); }
 .eh-exercise-muscle-figures {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   justify-content: center;
-  gap: clamp(6px, 3vw, 36px);
-  max-width: 540px;
-  margin-inline: auto;
-  padding: 16px 10px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-m);
-  background: radial-gradient(ellipse at 50% 30%, var(--background-primary), var(--background-secondary));
+  gap: clamp(5px, 2vw, 24px);
+  direction: ltr;
 }
 .eh-exercise-muscle-figures figure { margin: 0; text-align: center; min-width: 0; }
-.eh-exercise-muscle-figures svg { width: 100%; max-height: 390px; }
-.eh-exercise-muscle-outline { fill: var(--background-primary-alt); stroke: var(--text-faint); stroke-width: 0.9px; }
-.eh-exercise-muscle-shape { stroke: var(--background-secondary); stroke-width: 0.7px; stroke-linejoin: round; }
+.eh-exercise-muscle-figures svg { display: block; width: 100%; max-height: 435px; margin-inline: auto; overflow: visible; }
+.eh-exercise-muscle-figures figcaption { margin-top: 6px; color: var(--text-muted); font-size: var(--font-ui-small); }
+.eh-exercise-muscle-anatomy {
+  fill: var(--background-primary-alt);
+  stroke: var(--text-faint);
+  stroke-width: .24px;
+  pointer-events: none;
+}
+.eh-exercise-muscle-shape {
+  cursor: pointer;
+  stroke: var(--text-muted);
+  stroke-width: .23px;
+  stroke-linejoin: round;
+}
+.eh-exercise-muscle-shape.is-highlighted {
+  stroke: var(--text-normal);
+  stroke-width: .37px;
+  filter: brightness(1.24);
+}
+.eh-exercise-muscle-shape:focus-visible { outline: none; }
+.eh-exercise-muscle-shape:focus-visible > path { stroke: var(--interactive-accent); stroke-width: .5px; }
 .eh-exercise-muscle-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-block: 10px; font-size: var(--font-smallest); }
 .eh-exercise-muscle-legend > span { display: inline-flex; gap: 4px; align-items: center; }
 .eh-exercise-muscle-key { display: inline-block; width: 18px; height: 10px; border-radius: 2px; }
