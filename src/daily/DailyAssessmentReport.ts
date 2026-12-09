@@ -1,4 +1,5 @@
 import type { DailyHealth } from '../logger/daily-health.ts';
+import type { DraftPreviewKeys } from '../logger/daily-direct.ts';
 import { Platform, App, Notice } from 'obsidian';
 import type { DailyAssessmentQueryResult, DailyMealRecord, DailyMetricsRecord } from '../read-models/daily.ts';
 import type {
@@ -56,6 +57,7 @@ export interface DailyAssessmentReport {
   exercises: DailyReportExercise[];
   commitmentResults?: CommitmentEvaluation[];
   commitmentRecords?: CommitmentRecord[];
+  draftConfirmations?: Array<{ key:string; id:number; time:string }>;
 }
 
 export interface DailyAssessmentReportRenderOptions {
@@ -67,6 +69,8 @@ export interface DailyAssessmentReportRenderOptions {
   valuationLabel: string;
   onResolveReference?: (reference: UnresolvedReference) => void;
   entryActions?: DailyEntryActions;
+  draftKeys?: DraftPreviewKeys;
+  inspectionOrdinals?: boolean;
 }
 
 function numberFromRecord(record: Record<string, string | number | null>, key: string): number | null {
@@ -353,7 +357,9 @@ function renderTimeline(
   }
   renderDaySessions(column, app, events, pxPerMinute, options.sessionColors, edit ? (event) => {
     const ordinal = Number(/^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event.id)?.[1]);
-    if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open('Sessions', { ordinal });
+    const rowKey=options.draftKeys?.Sessions?.[event.id];
+    if(rowKey)edit.open('Sessions',{rowKey});
+    else if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open('Sessions', { ordinal });
     else if (/^\d+$/.test(event.id)) edit.open('Sessions', { recordId: Number(event.id) });
     else if (event.sourceKind!=='planned') edit.open('Sessions', { choose: true });
   } : undefined);
@@ -461,6 +467,7 @@ function renderFinance(
   valuationLabel: string,
   edit?:DailyEntryActions,
   preview=false,
+  draftKeys?:Record<string,string>,
 ): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
@@ -478,7 +485,9 @@ function renderFinance(
   const body = table.createEl('tbody');
   for (const transaction of transactions) {
     const row = body.createEl('tr');
-    if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Transactions',{...(preview ? {ordinal:transaction.id} : {recordId:transaction.id})}));}
+    const rowKey=draftKeys?.[transaction.id];
+    const target=rowKey?{rowKey}:preview?{ordinal:transaction.id}:{recordId:transaction.id};
+    if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Transactions',target));}
     row.createEl('td', { text: transaction.accountName });
     row.createEl('td', { text: decimal(transaction.amount) });
     row.createEl('td', { text: transaction.currency });
@@ -493,7 +502,7 @@ function renderFinance(
         attr: { type: 'button', 'aria-label': `Edit transaction ${transaction.description || transaction.accountName}` },
       }).addEventListener('click', (event) => {
         event.stopPropagation();
-        edit.open('Transactions', {...(preview ? { ordinal: transaction.id } : {recordId:transaction.id})});
+        edit.open('Transactions',target);
       });
     }
   }
@@ -594,7 +603,7 @@ export function renderDailyAssessmentReport(
   const fullWidth = reportLayout.createDiv({ cls: 'examined-human-daily-report-full-width' });
   const edit=options.entryActions;
   renderFoods(fullWidth, report.foods,edit);
-  renderFinance(fullWidth, report.transactions, options.valuationLabel,edit,report.validationChecked===true);
+  renderFinance(fullWidth, report.transactions, options.valuationLabel,edit,report.validationChecked===true||options.inspectionOrdinals===true,options.draftKeys?.Transactions);
   renderExercises(fullWidth, report.exercises,edit);
   if (report.health||edit) {
     const panel = fullWidth.createEl('section', { cls: 'examined-human-daily-panel' });
@@ -642,9 +651,16 @@ export function renderDailyAssessmentReport(
       }
     }
   }
-  if(report.commitmentResults?.length||report.commitmentRecords?.length){
+  if(report.commitmentResults?.length||report.commitmentRecords?.length||report.draftConfirmations?.length){
     const panel=fullWidth.createEl('section',{cls:'examined-human-daily-panel'});
     panel.createEl('h3',{text:report.commitmentResults?'Commitment import evaluations':'Commitments'});
+    for(const confirmation of report.draftConfirmations??[]){
+      const name=report.commitmentRecords?.find(record=>record.id===confirmation.id)?.name??'Commitment #'+confirmation.id;
+      const text=name+' · '+confirmation.time+' (draft)';
+      if(edit)panel.createEl('button',{text,cls:'eh-entry-row-choice',attr:{type:'button'}})
+        .addEventListener('click',()=>edit.open('Commitments',{rowKey:confirmation.key}));
+      else panel.createDiv({text});
+    }
     const results=report.commitmentResults??[];
     const groups=[{label:'Daily and date-specific closing results',items:results.filter(r=>r.period.start===r.period.end)},
       {label:'Longer-period closing results',items:results.filter(r=>r.period.start!==r.period.end)}];

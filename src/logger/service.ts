@@ -4,10 +4,13 @@ import { App, normalizePath, TFile, TFolder } from 'obsidian';
 import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
-import { applyDailyMetricsEdit, applyDailyRowEdit, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
-import { addIsoDays } from '../domain/date.ts';
+import { applyDailyMetricsEdit, applyDailyRowEdit, DAILY_EDIT_SECTIONS, stagedDailyRows, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
+import { applyDailyDraftImport, planDailyDraftImport, type DraftImportChoices } from './daily-draft-import.ts';
+import { queryDailyAssessment } from '../read-models/daily.ts';
+import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
+import { parseConfirmations } from '../commitments/manual.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
-import { exportDirectDaily, readDirectDaily, readValidatedDailyDates, readDailyMarkdownDraft, saveDailyDraft, saveDailyMetricsDraft, saveDailyMarkdownDraft, recordDailyValidation, validateDailyDraft, type DirectDailyEdit } from './daily-direct.ts';
+import { exportDirectDaily, readDirectDaily, readValidatedDailyDates, readFutureDraftDates, readDailyMarkdownDraft, saveDailyDraft, saveDailyMetricsDraft, saveDailyMarkdownDraft, recordDailyValidation, validateDailyDraft, inspectDirectDailyDraft, type DailyDraftIssue, type DraftPreviewKeys, type DirectDailyEdit } from './daily-direct.ts';
 import type { NutritionThresholds } from './meals.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
@@ -18,6 +21,7 @@ import { readExerciseForMuscleEditor, writeExerciseMuscleMappings, type Exercise
 import { arrayBufferFrom, sha256Bytes, sha256Text } from './checksum.ts';
 import {
   inspectDailyNote,
+  reviewDailyNote,
   reconcileImportedMilestones,
   writeHistoricalDailyNote,
   type MilestoneReconciliationResult,
@@ -92,6 +96,15 @@ export interface DailyRequest extends Omit<DailyNoteInput, 'sourceChecksum' | 'p
   databasePath: string;
   /** Database snapshot reviewed in the confirmation dialog. */
   expectedDatabaseChecksum?: string;
+}
+
+export type DailyDraftPreviewRequest = Omit<DailyRequest, 'sourceText'>;
+export interface DailyDraftDisplay {
+  assessment?: ReturnType<typeof queryDailyAssessment>;
+  inspection?: DailyInspection | null;
+  issues: DailyDraftIssue[];
+  keys: DraftPreviewKeys;
+  confirmations: Array<{ key: string; id: number; time: string }>;
 }
 
 export interface DailyPreview extends DailyInspection {
@@ -304,16 +317,53 @@ export class LoggerService {
     });
   }
 
-  readDailyEditor(databasePath: string, date: string) {
-    return this.inspectDatabase(databasePath, (db, checksum) => ({...readDirectDaily(db,date),checksum}));
+  readDailyEditor(databasePath: string, date: string, request?: DailyDraftPreviewRequest) {
+    return this.inspectDatabase(databasePath, (db, checksum) => {
+      const editor=readDirectDaily(db,date);
+      let display:DailyDraftDisplay|undefined;
+      if(request&&editor.hasDrafts){
+        const sourceText=readDailyMarkdownDraft(db,date);
+        const confirmations=(issues:DailyDraftIssue[])=>editor.sections.Commitments.flatMap(row=>{
+          if(!row.draft||issues.some(issue=>issue.section==='Commitments'&&issue.key===row.key))return [];
+          try{return parseConfirmations(db,[row.text],date).map(value=>({...value,key:row.key}));}
+          catch{return [];}
+        });
+        if(sourceText!==null){
+          const input={...request,sourceText,sourceChecksum:'',pluginVersion:this.pluginVersion,
+            replaceExisting:true,activeMarkdownOnly:true,validationDraft:true};
+          const strict=inspectDailyNote(db,input,false);
+          const invalid=invalidRowsFromErrors(strict.errors);
+          const rowLocations=new Map(DAILY_EDIT_SECTIONS.flatMap(section=>
+            stagedDailyRows(sourceText,date,section).map(row=>[sourceText.slice(0,row.start).split('\n').length,
+              {section,key:'markdown:'+row.ordinal,text:row.text}] as const)));
+          const issues=invalid.flatMap<DailyDraftIssue>(row=>{
+            const match=rowLocations.get(row.line);
+            if(match)return [{...match,message:row.errors.join(' ')}];
+            return row.section.toLowerCase()==='daily metrics'
+              ? [{section:'Daily Metrics' as const,text:row.text,message:row.errors.join(' ')}] : [];
+          });
+          display={inspection:strict.ready?strict:reviewDailyNote(db,input),issues,keys:{},confirmations:confirmations(issues)};
+        }else{
+          display=inspectDirectDailyDraft(db,date,request.todayDate,request.nutritionThresholds,(issues,keys)=>({
+            assessment:queryDailyAssessment(db,date,request.todayDate,
+              {label:request.valuationLabel??'EHM',referenceUnit:request.valuationReferenceUnit??'USD'},
+              request.sleepDayBoundaryHour,false),
+            issues,keys,confirmations:confirmations(issues),
+          }));
+        }
+      }
+      return {...editor,checksum,display};
+    });
   }
 
   exportDailyMarkdown(databasePath: string, date: string): Promise<string> {
     return this.inspectDatabase(databasePath, db => exportDirectDaily(db,date));
   }
 
-  readValidatedDailyDates(databasePath:string):Promise<string[]> {
-    return this.inspectDatabase(databasePath, db=>readValidatedDailyDates(db));
+  readDailySidebarDates(databasePath:string,today:string) {
+    return this.inspectDatabase(databasePath, db=>({
+      validated:readValidatedDailyDates(db),futureDrafts:readFutureDraftDates(db,today),
+    }));
   }
 
   saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit, _reference='USD') {
@@ -322,6 +372,32 @@ export class LoggerService {
 
   saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues, _reference='USD') {
     return this.enqueue(()=>this.mutateDatabase(databasePath,db=>saveDailyMetricsDraft(db,date,today,values),{expectedDatabaseChecksum:checksum}));
+  }
+
+  async inspectDailyDraftImport(request:DailyRequest) {
+    const input=await this.dailyInput({...request,validationDraft:true});
+    return this.inspectDatabase(request.databasePath,(db,databaseChecksum)=>({
+      databaseChecksum,
+      plan:planDailyDraftImport(db,input.sourceText,input.noteDate),
+      inspection:inspectDailyNote(db,input,false),
+      partial:reviewDailyNote(db,input),
+    }));
+  }
+
+  importDailyFormDraft(request:DailyRequest, choices:DraftImportChoices):Promise<void> {
+    return this.enqueue(async()=>{
+      if(!request.expectedDatabaseChecksum)throw new Error('Review the import before writing a draft.');
+      const source=this.requireFile(request.filePath,'Daily Note');
+      const checkSource=async()=>{
+        if(await this.app.vault.read(source)!==request.sourceText)
+          throw new Error('The Daily Form changed after review. Reopen Import Daily Form. Nothing was saved.');
+      };
+      await checkSource();
+      await this.mutateDatabase(request.databasePath,db=>
+        applyDailyDraftImport(db,request.sourceText,request.noteDate,request.todayDate,request.nutritionThresholds,choices),{
+        expectedDatabaseChecksum:request.expectedDatabaseChecksum,beforePersist:checkSource,
+      });
+    });
   }
 
   applyDailyMarkdownDraft(request:DailyRequest):Promise<void> {
@@ -352,19 +428,16 @@ export class LoggerService {
       });
       return this.mutateDatabase(databasePath,db=>{
         if(input){
-          const preview=inspectDailyNote(db,input);
+          const preview=inspectDailyNote(db,input,false);
           if(!preview.ready)throw new Error(preview.errors.join('\n'));
           writeHistoricalDailyNote(db,input);
           recordDailyValidation(db,date);
         }else validateDailyDraft(db,date,today,thresholds);
-        const closed=date<today?date:addIsoDays(today,-1);
-        const saved=queryRows(db,'SELECT 1 FROM daily_metrics WHERE date=? LIMIT 1',[closed]).length>0;
-        if(saved&&(!input||closed!==date))evaluateClosingCommitments(db,closed,reference);
-        return saved?closed:null;
+        return {commitmentResults:evaluateClosingCommitments(db,date,reference)};
       },{
         expectedDatabaseChecksum:checksum,
         createDailyBackup:input!==null,
-        afterTransaction:async(db,closed)=>{if(closed)await finalizeClosingSqlRules(db,closed,{},reference);},
+        afterTransaction:(db,result)=>finalizeClosingSqlRules(db,date,result,reference),
       });
     });
   }

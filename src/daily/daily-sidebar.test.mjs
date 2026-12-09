@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
 const { DailyAssessmentView, dailySidebarPage, dailySidebarState } = await import('./DailyAssessmentView.ts');
+globalThis.createEl=(tag,options)=>new TestElement(tag,options);
+globalThis.createSpan=(options)=>new TestElement('span',options);
+globalThis.window={requestAnimationFrame:callback=>callback()};
 
 test('daily history pages include unlogged dates across leap days and can page indefinitely', () => {
   const page = dailySidebarPage('2024-03-02');
@@ -37,4 +40,42 @@ test('calendar selection temporarily adds just the selected future day, while hi
   view.renderSidebar(root);
   assert.equal(buttons().length, 35);
   assert.ok(buttons().every(el => !el.className.includes('is-future')));
+});
+
+test('normal Daily Assessment sections render good drafts, and only failures appear above metrics', () => {
+  const view=new DailyAssessmentView({app:{}},{settings:{sessionColors:{},initialScrollHour:7,valuationUnitLabel:'USD'}});
+  const date='2026-08-22';
+  const event={id:'1',date,title:'Valid session',engagementName:'Valid session',engagementType:'study',sessionType:'',
+    kind:'timed',startMinutes:540,endMinutes:600,durationMinutes:60,notes:null,sourceKind:'actual'};
+  const root=new TestElement();
+  const assessment={metrics:null,sessionResult:{events:[event],issues:[]},meals:[],transactions:[],imported:false};
+  const empty={...assessment,sessionResult:{events:[],issues:[]}};
+  view.selectedItem={date};
+  view.assessment=empty;
+  view.editor={hasDrafts:true,display:{assessment,keys:{Sessions:{1:'draft:1'}},confirmations:[],
+    issues:[{section:'Sessions',key:'draft:2',text:'Session missing time',message:'Enter both times.'}]}};
+  view.renderReport(root);
+  assert.match(root.children[0].text(),/Needs attention[\s\S]*Session missing time[\s\S]*Enter both times/);
+  assert.doesNotMatch(root.children[0].text(),/Valid session/);
+  assert.ok(root.all().some(el=>el.className.includes('examined-human-event')&&el.text().includes('Valid session')));
+  view.editor.display.issues=[];
+  root.empty();
+  view.renderReport(root);
+  assert.match(root.children[0].text(),/^\s*Daily metrics/i);
+  assert.doesNotMatch(root.text(),/Needs attention/);
+});
+
+test('saved future drafts stay green above today after changing selection', () => {
+  const view=new DailyAssessmentView({app:{}},{});
+  const root=new TestElement();
+  view.futureDraftDates=['2026-08-23','2026-08-26'];
+  const labels=()=>root.all().filter(el=>el.className.includes('examined-human-daily-date-button'))
+    .slice(0,3).map(el=>el.getAttribute('aria-label'));
+  for(const date of ['2026-08-23','2026-08-21','2026-06-01']){
+    view.selectedDate=date;
+    root.empty();
+    view.renderSidebar(root);
+    assert.deepEqual(labels(),['2026-08-23, Future date, saved draft','2026-08-26, Future date, saved draft','2026-08-22, Today, not validated']);
+    assert.equal(root.all().filter(el=>el.className.includes('is-future-draft')).length,2);
+  }
 });

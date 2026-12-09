@@ -203,6 +203,14 @@ export function readValidatedDailyDates(db:Database):string[]{
     'SELECT DISTINCT note_date AS day FROM imported_notes ORDER BY day DESC';
   return queryRows(db,sql).map(row=>str(row.day));
 }
+export function readFutureDraftDates(db:Database,today:string):string[]{
+  requireIsoDate(today,'Today');
+  if(!hasReview(db))return [];
+  return queryRows(db,`SELECT r.date FROM eh_daily_review r
+    WHERE r.date>? AND r.validated=0 AND (r.draft_metrics IS NOT NULL OR r.draft_markdown IS NOT NULL
+      OR EXISTS(SELECT 1 FROM eh_daily_draft_rows rows WHERE rows.date=r.date))
+    ORDER BY r.date`,[today]).map(row=>str(row.date));
+}
 function markDraft(db:Database,date:string):void {
   ensureReview(db);
   db.run('INSERT INTO eh_daily_review(date,validated) VALUES(?,0) ON CONFLICT(date) DO UPDATE SET validated=0',[date]);
@@ -263,34 +271,55 @@ export function recordDailyValidation(db:Database,date:string):void {
   db.run('INSERT INTO eh_daily_review(date,validated) VALUES(?,1) ON CONFLICT(date) DO UPDATE SET validated=1,draft_metrics=NULL,draft_markdown=NULL',[date]);
 }
 
+export interface DailyDraftIssue { section: DailyEditSection | 'Daily Metrics'; key?: string; text?: string; message: string }
+
 export function validateDailyDraft(db:Database,date:string,today:string,thresholds:NutritionThresholds):void {
   requireIsoDate(today,'Today'); validateDate(date,today);
+  applyDailyDraftRows(db,date,today,thresholds);
+}
+
+/** A display-only capture executes on the disposable Logger snapshot and rolls back. */
+export function inspectDirectDailyDraft<T>(db:Database,date:string,today:string,thresholds:NutritionThresholds,
+  capture:(issues:DailyDraftIssue[], keys:DraftPreviewKeys)=>T):T {
+  return applyDailyDraftRows(db,date,date>today?date:today,thresholds,capture);
+}
+
+export type DraftPreviewKeys = Partial<Record<DailyEditSection, Record<string,string>>>;
+function applyDailyDraftRows(db:Database,date:string,today:string,thresholds:NutritionThresholds):void;
+function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:NutritionThresholds,capture:(issues:DailyDraftIssue[],keys:DraftPreviewKeys)=>T):T;
+function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:NutritionThresholds,capture?:(issues:DailyDraftIssue[],keys:DraftPreviewKeys)=>T):T|void {
   const visible=readDirectDaily(db,date);
   const drafts=stagedRows(db,date);
   const metrics=decodeDraftMetrics(readReview(db,date)?.draft_metrics);
   const errors:string[]=[];
+  const issues:DailyDraftIssue[]=[];
+  const previewKeys:DraftPreviewKeys={};
   // Each failing row rolls back its own partial changes, allowing other errors
   // to be found. The enclosing savepoint also makes validation atomic for direct callers.
   db.run('SAVEPOINT eh_validate_day');
   try {
-    const attempt=(label:string,write:()=>void):boolean=>{
+    const attempt=(label:string,issue:Omit<DailyDraftIssue,'message'>,write:()=>void):boolean=>{
       db.run('SAVEPOINT eh_validate_row');
       try {write();db.run('RELEASE eh_validate_row');return true;}
       catch(error){
         db.run('ROLLBACK TO eh_validate_row');
         db.run('RELEASE eh_validate_row');
-        errors.push(label+': '+(error instanceof Error?error.message:String(error)));
+        const message=error instanceof Error?error.message:String(error);
+        errors.push(label+': '+message);
+        issues.push({...issue,message});
         return false;
       }
     };
+    const displayMetrics={...metrics};
     if(metrics)for(const field of DAILY_METRIC_KEYS){
-      attempt('Daily Metrics / '+field,()=>{
+      const valid=attempt('Daily Metrics / '+field,{section:'Daily Metrics',text:field+': '+metrics[field]},()=>{
         applyDailyMetricsEdit(minimalDailyForm(date),date,{[field]:metrics[field]});
         if((field==='mood'||field==='energy'||field==='stress')&&metrics[field].trim()&&Math.abs(Number(metrics[field]))>2)
           throw new Error('Value must be between -2 and 2.');
       });
+      if(!valid) displayMetrics[field]='';
     }
-    if(metrics&&errors.length===0)attempt('Daily Metrics',()=>writeDirectDailyMetrics(db,date,today,metrics));
+    if(metrics&&(capture||errors.length===0))attempt('Daily Metrics',{section:'Daily Metrics'},()=>writeDirectDailyMetrics(db,date,today,capture?{...metrics,...displayMetrics}:metrics));
     const ownerIds=new Map(visible.sections.Sessions.flatMap(row=>row.key.startsWith('draft:')?[]:[[row.key,Number(row.key)] as const]));
     // Release draft-deleted exercise dependencies before applying session edits.
     const rank=(row:DraftRow)=>row.section==='Exercise Details'&&row.line===null?0:row.section==='Sessions'?1:row.section==='Exercise Details'?3:2;
@@ -299,7 +328,7 @@ export function validateDailyDraft(db:Database,date:string,today:string,threshol
       const key=row.baseKey??draftKey(row.id);
       const ordinal=visible.sections[row.section].findIndex(x=>x.key===key)+1;
       const label=row.section+(ordinal?' row '+ordinal:' (remove entry '+key+')');
-      const ok=attempt(label,()=>{
+      const ok=attempt(label,{section:row.section,key,text:row.line??label},()=>{
         let line=row.line;
         let sessionOrder:number[]|undefined;
         if(row.section==='Exercise Details'&&line!==null){
@@ -315,6 +344,9 @@ export function validateDailyDraft(db:Database,date:string,today:string,threshol
         writeDirectDaily(db,{date,today,section:row.section,key:row.baseKey??undefined,line,thresholds},sessionOrder);
       });
       if(ok&&row.section==='Sessions'&&row.line!==null&&row.baseKey===null)ownerIds.set(key,lastInsertId(db));
+      if(ok&&capture&&row.line!==null&&(['Sessions','Transactions'] as DailyEditSection[]).includes(row.section)) {
+        (previewKeys[row.section] ??= {})[row.baseKey??String(lastInsertId(db))]=key;
+      }
       if(!ok&&row.section==='Sessions')ownerIds.delete(key);
     }
     // Old spreadsheets may have written a title into transaction.category
@@ -324,6 +356,12 @@ export function validateDailyDraft(db:Database,date:string,today:string,threshol
       const id=str(t.id);
       if(!drafts.some(row=>row.section==='Transactions'&&row.baseKey===id))
         errors.push('Transactions entry '+id+': resolve the engagement before validating this day.');
+    }
+    if(capture){
+      const value=capture(issues,previewKeys);
+      db.run('ROLLBACK TO eh_validate_day');
+      db.run('RELEASE eh_validate_day');
+      return value;
     }
     if(errors.length)throw new Error(errors.join('\n'));
     recordDailyValidation(db,date);

@@ -6,6 +6,7 @@ import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.
 import { buildDailyNoteList, type DailyNoteListItem } from './daily-note-index.ts';
 import type { DailyAssessmentQueryResult } from '../read-models/daily.ts';
 import type { DirectDailyContext } from '../logger/daily-direct.ts';
+import type { DailyDraftDisplay } from '../logger/service.ts';
 import type { DailyInspection } from '../logger/daily-note.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
 import { openReferenceRepair } from '../commands/CommandForms.ts';
@@ -51,6 +52,7 @@ export class DailyAssessmentView extends ReadingView {
   private timeGrouping: DailyTimeGrouping = 'engagement';
   private items: DailyNoteListItem[] = [];
   private validatedDates?: Set<string>;
+  private futureDraftDates: string[] = [];
   private selectedItem: DailyNoteListItem | null = null;
   private assessment: DailyAssessmentQueryResult | null = null;
   private inspection: DailyInspection | null = null;
@@ -62,8 +64,9 @@ export class DailyAssessmentView extends ReadingView {
   private displayedSource: string | undefined;
   private reportMain: HTMLElement | null = null;
   private stagedGeneration = 0;
-  private editor: (DirectDailyContext & { checksum: string }) | null = null;
-  private dayErrors: {date:string; messages:string[]} | null = null;
+  private editor: (DirectDailyContext & { checksum: string; display?: DailyDraftDisplay }) | null = null;
+  private draftDisplayFailure: string | null = null;
+  private dayErrors: {date:string; checksum:string; messages:string[]} | null = null;
 
   constructor(leaf: WorkspaceLeaf, private plugin: FormWorkflowServices, private readonly readOnly = false) {
     super(leaf, plugin);
@@ -173,12 +176,25 @@ export class DailyAssessmentView extends ReadingView {
           this.validationFailure = preview.failure;
         }
       }
-      this.editor = !this.readOnly && this.selectedDate && !this.selectedItem?.filePath && this.plugin.logger
-        ? await this.plugin.logger.readDailyEditor(this.plugin.settings.databasePath, this.selectedDate).catch(() => null)
+      let draftDisplayFailure:string|null=null;
+      const date=this.selectedDate;
+      const editor = !this.readOnly && date && (!this.selectedItem?.filePath||this.selectedItem.status==='imported') && this.plugin.logger
+        ? await this.plugin.logger.readDailyEditor(this.plugin.settings.databasePath,date,dailyRequest(this.plugin.settings,{
+          noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
+        })).catch(async(error:unknown)=>{
+          draftDisplayFailure=error instanceof Error?error.message:String(error);
+          return this.plugin.logger.readDailyEditor(this.plugin.settings.databasePath,date).catch(()=>null);
+        })
         : null;
-      this.validatedDates = !this.readOnly && !this.selectedItem?.filePath && this.plugin.logger
-        ? new Set(await this.plugin.logger.readValidatedDailyDates(this.plugin.settings.databasePath).catch(() => index.importedNotes.map(note => note.date)))
-        : undefined;
+      if(generation!==this.renderGeneration)return;
+      this.editor=editor;
+      this.draftDisplayFailure=draftDisplayFailure;
+      // The pinned dates belong to the database, not to the selected note.
+      const sidebarDates = !this.readOnly && this.plugin.logger
+        ? await this.plugin.logger.readDailySidebarDates(this.plugin.settings.databasePath,today).catch(() => null)
+        : null;
+      this.validatedDates = sidebarDates ? new Set(sidebarDates.validated) : undefined;
+      this.futureDraftDates = sidebarDates?.futureDrafts ?? [];
       this.commitments = this.selectedDate
         ? await loadDailyCommitments(this.app, this.plugin, this.selectedDate, today) ?? []
         : [];
@@ -243,30 +259,44 @@ export class DailyAssessmentView extends ReadingView {
     if (!this.selectedItem || !this.assessment) return;
     if (!this.readOnly && (this.inspection || this.validationFailure)) this.renderValidation(main);
     const preview = this.inspection?.ready ? this.inspection : this.pendingReview;
-    let report = preview
-      ? reportFromInspection(preview)
-      : reportFromAssessment(this.selectedItem.date, this.assessment);
+    const draft=this.editor?.display;
+    const renderedInspection=preview??draft?.inspection;
+    let report = renderedInspection
+      ? reportFromInspection(renderedInspection)
+      : reportFromAssessment(this.selectedItem.date, draft?.assessment??this.assessment);
+    if(draft) {
+      // The local preview must not hide valid rows behind full-day blockers.
+      report={...report,errors:[],warnings:[],validationChecked:false,imported:false,commitmentResults:undefined,
+        draftConfirmations:draft.confirmations};
+      for(const event of report.events) {
+        const key=draft.keys.Sessions?.[event.id];
+        if(draft.inspection||key)event.pendingReview=true;
+      }
+    }
     if (this.inspection || this.validationFailure || this.pendingReview) report = reportWithDailyDiagnostics(report, this.inspection, Boolean(this.pendingReview), this.validationFailure);
     report.commitmentRecords=this.commitments;
     const edit=!this.readOnly
       ? makeDailyEntryActions(this.plugin,this.selectedItem.date,preview?this.selectedItem.filePath||undefined:undefined,undefined,preview?this.displayedSource:undefined)
       : undefined;
-    if (this.dayErrors?.date === this.selectedItem.date) {
+    if (this.dayErrors?.date === this.selectedItem.date && this.dayErrors.checksum===this.editor?.checksum) {
       const errors = main.createDiv({cls:'examined-human-daily-validation-callout is-warning', attr:{role:'alert'}});
       errors.createEl('strong',{text:'Day not validated'});
       const list=errors.createEl('ul');
       for(const error of this.dayErrors.messages)list.createEl('li',{text:error});
     }
     if(this.editor?.hasDrafts && edit) {
-      const pending=main.createEl('section',{cls:'examined-human-daily-validation'});
-      pending.createEl('h3',{text:'Saved drafts'});
-      pending.createEl('p',{text:'Drafts do not count in reports until you validate this day.'});
-      for(const section of DAILY_EDIT_SECTIONS){
-        const drafts=this.editor.sections[section].filter(row=>row.draft);
-        if(!drafts.length)continue;
-        pending.createEl('h4',{text:section});
-        for(const row of drafts)pending.createEl('button',{text:row.text,cls:'eh-entry-row-choice',attr:{type:'button'}})
-          .addEventListener('click',()=>edit.open(section,{rowKey:row.key}));
+      const issues=draft?.issues??DAILY_EDIT_SECTIONS.flatMap(section=>
+        this.editor?.sections[section].filter(row=>row.draft).map(row=>({...row,section,message:'Preview unavailable.'}))??[]);
+      if(this.draftDisplayFailure)main.createDiv({text:this.draftDisplayFailure,cls:'examined-human-daily-validation-callout is-warning'});
+      if(issues.length){
+        const pending=main.createEl('section',{cls:'examined-human-daily-validation'});
+        pending.createEl('h3',{text:'Needs attention'});
+        for(const issue of issues){
+          const row=pending.createDiv();
+          row.createEl('button',{text:issue.section+(issue.text?' · '+issue.text:''),cls:'eh-entry-row-choice',attr:{type:'button'}})
+            .addEventListener('click',()=>issue.section==='Daily Metrics'?edit.openMetrics():edit.open(issue.section,{rowKey:issue.key,choose:!issue.key}));
+          row.createDiv({text:issue.message,cls:'examined-human-daily-validation-note'});
+        }
       }
     }
     if (preview) {
@@ -285,6 +315,8 @@ export class DailyAssessmentView extends ReadingView {
       initialScrollHour: this.plugin.settings.initialScrollHour,
       valuationLabel: this.plugin.settings.valuationUnitLabel,
       entryActions:edit,
+      draftKeys:draft?.keys,
+      inspectionOrdinals: Boolean(draft?.inspection),
     });
     if(edit&&this.selectedItem.filePath&&!preview) {
       main.createDiv({text:'No trustworthy parsed preview is available. Repair the original Markdown rows before importing.'});
@@ -327,7 +359,7 @@ export class DailyAssessmentView extends ReadingView {
         new Notice('Day validated.');
       }).catch(async(error:unknown)=>{
         const message=error instanceof Error?error.message:String(error);
-        this.dayErrors={date,messages:message.split('\n').filter(Boolean)};
+        this.dayErrors={date,checksum:editor.checksum,messages:message.split('\n').filter(Boolean)};
         if(this.selectedDate===date)await this.refresh();
       });
     };
@@ -339,7 +371,7 @@ export class DailyAssessmentView extends ReadingView {
       warning.createEl('button',{text:'Cancel'}).addEventListener('click',()=>warning.remove());
       warning.createEl('button',{text:'Validate and replace',cls:'mod-warning'}).addEventListener('click',()=>{warning.remove();validateNow();});
     });
-    const importButton = actions.createEl('button', { text: 'Preview Markdown', cls: 'examined-human-toolbar-button' });
+    const importButton = actions.createEl('button', { text: 'Import Daily Form', cls: 'examined-human-toolbar-button' });
     importButton.addEventListener('click', () => { void this.plugin.previewDailyMarkdown().then(date=>{if(date){this.selectedDate=date;void this.refresh();}}); });
      renderSnippetDateControls(actions, {
       app: this.app, date, onDate,
@@ -376,15 +408,17 @@ export class DailyAssessmentView extends ReadingView {
     });
     const dates = sidebar.createDiv({ cls: 'eh-daily-date-list' });
     const validated = this.validatedDates ?? new Set(this.items.filter(item => item.status === 'imported').map(item => item.date));
+    const futureDrafts=new Set(this.futureDraftDates);
     const dateButton = (host: HTMLElement, date: string): HTMLButtonElement => {
       const state = dailySidebarState(date, today, validated.has(date) || (date === selected && this.isDayValidated(date)));
-      const label = state === 'imported' ? 'Validated' : state === 'current' ? 'Today, not validated' : state === 'overdue' ? 'Not validated' : 'Future date, draft only';
+      const savedFuture=state==='future'&&futureDrafts.has(date);
+      const label = state === 'imported' ? 'Validated' : state === 'current' ? 'Today, not validated' : state === 'overdue' ? 'Not validated' : savedFuture ? 'Future date, saved draft' : 'Future date, draft only';
       const button = host.createEl('button', {
-        cls: ['examined-human-daily-date-button', 'is-' + state, date === selected ? 'is-selected' : ''].join(' '),
+        cls: ['examined-human-daily-date-button', 'is-' + state, savedFuture ? 'is-future-draft' : '', date === selected ? 'is-selected' : ''].join(' '),
         attr: { type: 'button', 'aria-label': date + ', ' + label, 'aria-current': date === selected ? 'date' : 'false' },
       });
       button.createSpan({ cls: 'examined-human-daily-date-primary', text: moment(date, 'YYYY-MM-DD').format('MMM D, YYYY') });
-      button.createSpan({ cls: 'examined-human-daily-date-secondary', text: state === 'future' ? 'Future draft' : moment(date, 'YYYY-MM-DD').format('dddd') });
+      button.createSpan({ cls: 'examined-human-daily-date-secondary', text: state === 'future' ? (savedFuture?'Saved draft':'Future date') : moment(date, 'YYYY-MM-DD').format('dddd') });
       button.addEventListener('click', () => {
         if (date === this.selectedDate) return;
         this.selectedDate = date;
@@ -393,12 +427,15 @@ export class DailyAssessmentView extends ReadingView {
       });
       return button;
     };
-    if (selected > today) dateButton(dates, selected);
+    if (selected > today&&!futureDrafts.has(selected)) dateButton(dates, selected);
+    for (const date of futureDrafts) if(date>today) dateButton(dates,date);
     // Calendar jumps to remote dates do not allocate the intervening DOM. The
     // user can page in either direction from that anchor without losing a day.
     let latest = selected < addIsoDays(today, -(DATE_PAGE_SIZE - 1))
       ? addIsoDays(selected, 8)
       : today;
+    const pinnedToday=latest<today&&futureDrafts.size>0;
+    if(pinnedToday)dateButton(dates,today);
     let oldest = latest;
     const newer = dates.createEl('button', {
       cls: 'eh-daily-date-more', text: 'More recent dates', attr: { type: 'button' },
@@ -421,7 +458,7 @@ export class DailyAssessmentView extends ReadingView {
       const bound = addIsoDays(latest, DATE_PAGE_SIZE);
       const next = bound > today ? today : bound;
       const batch = dayRows.createDiv({ cls: 'eh-daily-date-batch' });
-      for (const date of dailySidebarPage(next).filter(date => date > latest)) dateButton(batch, date);
+      for (const date of dailySidebarPage(next).filter(date => date > latest&&(!pinnedToday||date!==today))) dateButton(batch, date);
       dayRows.prepend(batch);
       latest = next;
       newer.hidden = latest >= today;

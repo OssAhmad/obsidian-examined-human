@@ -481,7 +481,7 @@ function validateReplacementForm(sourceText: string, date: string): void {
   }
 }
 
-export function inspectDailyNote(db: Database, input: DailyNoteInput): DailyInspection {
+export function inspectDailyNote(db: Database, input: DailyNoteInput, previewCommitments = true): DailyInspection {
   db.run('SAVEPOINT daily_inspection');
   let inspection:DailyInspection;
   try {
@@ -490,7 +490,7 @@ export function inspectDailyNote(db: Database, input: DailyNoteInput): DailyInsp
     db.run('ROLLBACK TO daily_inspection');
     db.run('RELEASE daily_inspection');
   }
-  if(inspection.ready && input.noteDate<input.todayDate){
+  if(previewCommitments && inspection.ready && input.noteDate<input.todayDate){
     db.run('SAVEPOINT commitment_preview');
     try{inspection.commitmentResults=writeHistoricalDailyNote(db,input).commitmentResults;}
     catch(error){inspection.ready=false;inspection.errors.push(error instanceof Error?error.message:String(error));}
@@ -695,7 +695,8 @@ function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult 
   insertComponent(db, input, 'milestones', parsed.milestones.length * 2);
   insertComponent(db, input, 'valuation_rates', valuationRateCount);
   writeConfirmations(db,input.noteDate,confirmations);
-  const commitmentResults=input.validationDraft&&input.noteDate===input.todayDate
+  // Validate Day evaluates once, after writing the validation receipt.
+  const commitmentResults=input.validationDraft
     ? [] : evaluateClosingCommitments(db,input.noteDate,input.valuationReferenceUnit);
 
   return {

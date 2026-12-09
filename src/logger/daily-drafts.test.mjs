@@ -7,8 +7,12 @@ import { minimalDailyForm,applyDailyRowEdit } from './daily-row-edit.ts';
 import { inspectDailyNote,writeHistoricalDailyNote } from './daily-note.ts';
 import {
   exportDirectDaily, readDirectDaily, readValidatedDailyDates, saveDailyDraft, saveDailyMarkdownDraft,
-  validateDailyDraft, writeDirectDaily,
+  validateDailyDraft, writeDirectDaily, readFutureDraftDates, inspectDirectDailyDraft,
 } from './daily-direct.ts';
+
+import { queryDailyAssessment } from '../read-models/daily.ts';
+import { createCommitment } from '../commitments/definitions.ts';
+import { applyDailyDraftImport, planDailyDraftImport } from './daily-draft-import.ts';
 
 const today='2026-01-02';
 const tomorrow='2026-01-03';
@@ -63,6 +67,39 @@ test('incomplete drafts persist across database reopen, report all errors, and p
   }finally{db.close();}
 });
 
+test('valid draft data renders for a future day while only invalid rows need attention',()=>{
+  const db=makeDatabase();
+  try{
+    db.run("INSERT INTO foods(name,calories_kcal_per_100g,protein_g_per_100g,carbs_g_per_100g,fat_g_per_100g,salt_g_per_100g) VALUES('Oats',370,12,70,6,0)");
+    stage(db,'Sessions',' | study | Example | Missing time',undefined,tomorrow);
+    stage(db,'Sessions','09:00-10:00 | exercise | Example | Lift',undefined,tomorrow);
+    stage(db,'Exercise Details','Test squat | [40x10] | session: #2',undefined,tomorrow);
+    stage(db,'Breakfast','Oats | 50',undefined,tomorrow);
+    stage(db,'Lunch','Unknown food | 50',undefined,tomorrow);
+    stage(db,'Transactions','-5 | Wallet | Example | fixture',undefined,tomorrow);
+    stage(db,'Transactions','bad | Unknown account | Example',undefined,tomorrow);
+    const editor=readDirectDaily(db,tomorrow);
+    assert.deepEqual(readFutureDraftDates(db,today),[tomorrow]);
+    const preview=inspectDirectDailyDraft(db,tomorrow,today,thresholds,(issues,keys)=>({
+      issues,keys,assessment:queryDailyAssessment(db,tomorrow,today,undefined,21,false),
+    }));
+    assert.deepEqual(preview.issues.map(issue=>issue.section).sort(),['Lunch','Sessions','Transactions']);
+    const [session]=preview.assessment.sessionResult.events;
+    assert.equal(session.startMinutes,540);
+    assert.equal(session.exerciseDetails[0].name,'Test squat');
+    assert.equal(preview.keys.Sessions[session.id],editor.sections.Sessions[1].key);
+    assert.equal(preview.assessment.meals[0].food,'Oats');
+    assert.equal(preview.assessment.metrics.calories,185);
+    assert.equal(preview.assessment.transactions[0].amount,-5);
+    assert.equal(preview.keys.Transactions[preview.assessment.transactions[0].id],editor.sections.Transactions[0].key);
+    for(const table of ['sessions','daily_meals','transactions','exercise_sets','daily_metrics'])assert.equal(count(db,table),0);
+    const empty='2026-01-04';
+    stage(db,'Sessions',' | | Pending',undefined,empty);
+    stage(db,'Sessions',null,readDirectDaily(db,empty).sections.Sessions[0].key,empty);
+    assert.deepEqual(readFutureDraftDates(db,today),[tomorrow]);
+  }finally{db.close();}
+});
+
 test('future dates accept only draft rows, and edits preserve canonical rows until validated',()=>{
   const db=makeDatabase();
   try{
@@ -106,4 +143,178 @@ test('whole Markdown draft round trips with no writes, and explicit validation s
     assert.equal(count(db,'sessions'),1);
     assert.equal(count(db,'note_sources'),0);
   }finally{db.close();}
+});
+
+test('a saved Markdown draft displays only valid sessions and links each bad row to its editor key', async()=>{
+  const { persistenceVault }=await import('../../test-support/persistence-vault.mjs');
+  const { LoggerService }=await import('./service.ts');
+  const db=makeDatabase();
+  const draft=applyDailyRowEdit(applyDailyRowEdit(minimalDailyForm(tomorrow),tomorrow,{
+    section:'Sessions',line:' | study | Example | missing time',
+  }),tomorrow,{section:'Sessions',line:'13:00-14:00 | study | Example | good time'});
+  saveDailyMarkdownDraft(db,tomorrow,draft);
+  const bytes=db.export();
+  db.close();
+  const {app,state}=persistenceVault({original:bytes,filePath:'unused.md',text:''});
+  const logger=new LoggerService(app,'test');
+  const editor=await logger.readDailyEditor('EH.db',tomorrow,{
+    databasePath:'EH.db',noteDate:tomorrow,todayDate:today,fileName:tomorrow,filePath:'@eh/days/'+tomorrow,
+    nutritionThresholds:thresholds,
+  });
+  assert.deepEqual(editor.display.issues.map(({section,key})=>({section,key})),[{section:'Sessions',key:'markdown:1'}]);
+  assert.match(editor.display.issues[0].message,/invalid interval/);
+  assert.deepEqual(editor.display.inspection.preview.sessions.map(row=>row.ordinal),[2]);
+  assert.equal(state.writes,0);
+  assert.deepEqual(state.bytes,bytes);
+});
+
+test('row-by-row import revises matched entries, keeps omitted entries, and can be repeated without duplicates',()=>{
+  const db=makeDatabase();
+  try{
+    writeDirectDaily(db,{date:today,today,section:'Sessions',line:'07:00-08:00 | Example | original',thresholds});
+    writeDirectDaily(db,{date:today,today,section:'Sessions',line:'07:30-08:30 | Example | omitted overlap',thresholds});
+    writeDirectDaily(db,{date:today,today,section:'Transactions',line:'-10 | Wallet | Example | coffee',thresholds});
+    stage(db,'Sessions','11:00-11:30 | Example | existing draft');
+    const before=readDirectDaily(db,today);
+    let note=minimalDailyForm(today);
+    for(const [section,line] of [['Sessions','07:00-08:10 | Example | updated'],
+      ['Sessions','09:00-10:00 | exercise | Example | new'],
+      ['Transactions','-12 | Wallet | Example | coffee'],
+      ['Exercise Details','Test squat | [40x10] | | session: #2']])
+      note=applyDailyRowEdit(note,today,{section,line});
+    const plan=planDailyDraftImport(db,note,today);
+    assert.deepEqual(plan.rows[0].candidates.map(row=>row.key),[before.sections.Sessions[0].key]);
+    assert.deepEqual(plan.rows[1].candidates,[]);
+    assert.equal(applyDailyDraftImport(db,note,today,today,thresholds,{}),4);
+    assert.equal(count(db,'sessions'),2);
+    assert.equal(count(db,'exercise_sets'),0);
+    const working=readDirectDaily(db,today);
+    assert.deepEqual(working.sections.Sessions.map(row=>row.text.split('|').at(-1).trim()),['updated','omitted overlap','existing draft','new']);
+    assert.match(working.sections['Exercise Details'][0].text,/session: #4$/);
+    assert.equal(applyDailyDraftImport(db,note,today,today,thresholds,{}),0);
+    assert.equal(readDirectDaily(db,today).sections.Sessions.length,4);
+    validateDailyDraft(db,today,today,thresholds);
+    assert.equal(count(db,'sessions'),4);
+    assert.equal(count(db,'exercise_sets'),1);
+    assert.equal(queryRows(db,'SELECT id FROM sessions WHERE notes=?',['updated'])[0].id,Number(before.sections.Sessions[0].key));
+  }finally{db.close();}
+});
+
+test('reviewed merge rejects ambiguous replacements and stale inputs without touching canonical rows',async()=>{
+  const { persistenceVault }=await import('../../test-support/persistence-vault.mjs');
+  const { LoggerService }=await import('./service.ts');
+  const db=makeDatabase();
+  for(const line of ['07:00-08:00 | Example | first','07:00-07:30 | Example | second'])
+    writeDirectDaily(db,{date:today,today,section:'Sessions',line,thresholds});
+  const original=db.export();
+  db.close();
+  const path='Journal/merge.md';
+  const text=applyDailyRowEdit(minimalDailyForm(today),today,{
+    section:'Sessions',line:'07:00-08:10 | Example | new notes',
+  });
+  const {app,state}=persistenceVault({original,filePath:path,text});
+  const logger=new LoggerService(app,'test');
+  const request={databasePath:'EH.db',noteDate:today,todayDate:today,fileName:'merge.md',filePath:path,sourceText:text,
+    nutritionThresholds:thresholds,activeMarkdownOnly:true,replaceExisting:true};
+  const reviewed=await logger.inspectDailyDraftImport(request);
+  assert.equal(state.writes,0);
+  assert.equal(reviewed.plan.rows[0].candidates.length,2);
+  const input={...request,expectedDatabaseChecksum:reviewed.databaseChecksum};
+  await assert.rejects(logger.importDailyFormDraft(input,{}),/Review the matching row/);
+  const choice={'Sessions:1':reviewed.plan.rows[0].candidates[1].key};
+  state.text=text+'\nChanged';
+  await assert.rejects(logger.importDailyFormDraft(input,choice),/changed after review/);
+  assert.deepEqual(state.bytes,original);
+  state.text=text;
+  await logger.importDailyFormDraft(input,choice);
+  assert.equal(state.writes,1);
+  assert.equal(state.text,text);
+  const after=await logger.readDailyEditor('EH.db',today);
+  assert.equal(after.validated,false);
+  assert.deepEqual(after.sections.Sessions.map(row=>Boolean(row.draft)),[false,true]);
+  const canonical=new SQL.Database(state.bytes);
+  try{
+    assert.deepEqual(queryRows(canonical,'SELECT notes FROM sessions ORDER BY id').map(row=>row.notes),['first','second']);
+    assert.equal(queryRows(canonical,'SELECT COUNT(*) AS n FROM commitment_results')[0].n,0);
+  }finally{canonical.close();}
+  await assert.rejects(logger.importDailyFormDraft(input,choice),/database changed after preview/);
+  assert.equal(state.writes,1);
+});
+
+test('Validate Day evaluates the selected date, even today or a blank day; Save does not', async()=>{
+  const { persistenceVault }=await import('../../test-support/persistence-vault.mjs');
+  const { LoggerService }=await import('./service.ts');
+  const db=makeDatabase();
+  createCommitment(db,['Daily practice',yesterday+'..','Example','daily','sessions.duration >= 30m']);
+  db.run('INSERT INTO daily_metrics(date) VALUES(?)',[yesterday]);
+  const original=db.export();
+  db.close();
+  const {app,state}=persistenceVault({original,filePath:'unused.md',text:''});
+  const logger=new LoggerService(app,'test');
+  const edit={date:today,today,section:'Sessions',line:'07:00-08:00 | study | Example | Practice',thresholds};
+  const get=()=>logger.readDailyEditor('EH.db',today);
+  const outcomes=()=>{
+    const stored=new SQL.Database(state.bytes);
+    try{return queryRows(stored,'SELECT period_end,passed,evidence FROM commitment_results ORDER BY period_end');}
+    finally{stored.close();}
+  };
+  await logger.saveDailyEntry('EH.db',(await get()).checksum,{...edit,line:' | study | Example | Incomplete'});
+  assert.deepEqual(outcomes(),[]);
+  const broken=await get();
+  await assert.rejects(logger.validateDailyDay('EH.db',broken.checksum,today,today,thresholds),/invalid interval/);
+  assert.deepEqual(outcomes(),[]);
+  await logger.saveDailyEntry('EH.db',broken.checksum,{...edit,key:broken.sections.Sessions[0].key});
+  await logger.validateDailyDay('EH.db',(await get()).checksum,today,today,thresholds);
+  assert.deepEqual(outcomes().map(r=>[r.period_end,r.passed]),[[today,1]]);
+  const empty=await logger.readDailyEditor('EH.db',tomorrow);
+  await logger.validateDailyDay('EH.db',empty.checksum,tomorrow,tomorrow,thresholds);
+  assert.deepEqual(outcomes().map(r=>[r.period_end,r.passed,JSON.parse(r.evidence).importedDays]),[[today,1,1],[tomorrow,0,1]]);
+});
+
+test('LoggerService saves direct drafts without a note, then guards whole Markdown apply and validation', async()=>{
+  const { persistenceVault }=await import('../../test-support/persistence-vault.mjs');
+  const { LoggerService }=await import('./service.ts');
+  const db=makeDatabase();
+  createCommitment(db,['Daily practice',today+'..','Example','daily','sessions.duration >= 30m']);
+  const original=db.export();
+  db.close();
+  const path='Journal/fixture.md';
+  const text=applyDailyRowEdit(minimalDailyForm(today),today,{
+    section:'Sessions',line:'07:00-08:00 | | Example | from explicitly reviewed note',
+  });
+  const { app,state }=persistenceVault({original,filePath:path,text});
+  const logger=new LoggerService(app,'test');
+  const initial=await logger.readDailyEditor('EH.db',today);
+  await logger.saveDailyEntry('EH.db',initial.checksum,{date:today,today,section:'Sessions',
+    line:' | study | Unknown engagement | local draft',thresholds});
+  assert.equal(state.writes,1);
+  const local=await logger.readDailyEditor('EH.db',today);
+  assert.match(local.sections.Sessions[0].text,/local draft/);
+  await assert.rejects(logger.validateDailyDay('EH.db',local.checksum,today,today,thresholds),/Unknown engagement/);
+  assert.equal(state.writes,1);
+  const req={databasePath:'EH.db',noteDate:today,todayDate:today,fileName:'fixture.md',filePath:path,sourceText:text,
+    nutritionThresholds:thresholds,activeMarkdownOnly:true,replaceExisting:true,validationDraft:true};
+  const peek=await logger.inspectDaily(req);
+  assert.equal(peek.ready,true,peek.errors.join('\n'));
+  await assert.rejects(logger.applyDailyMarkdownDraft(req),/Review the Markdown preview/);
+  state.text += '\nEdited after preview';
+  await assert.rejects(logger.applyDailyMarkdownDraft({...req,expectedDatabaseChecksum:peek.databaseChecksum}),/changed after preview/);
+  assert.equal(state.writes,1);
+  state.text=text;
+  await logger.applyDailyMarkdownDraft({...req,expectedDatabaseChecksum:peek.databaseChecksum});
+  const applied=await logger.readDailyEditor('EH.db',today);
+  assert.equal(applied.hasMarkdownDraft,true);
+  assert.match(applied.sections.Sessions[0].text,/from explicitly reviewed note/);
+  const bytesBeforeValidation=state.bytes.slice();
+  assert.equal(state.backups.size,0);
+  const outcome=await logger.validateDailyDay('EH.db',applied.checksum,today,today,thresholds);
+  assert.equal(outcome.value.commitmentResults[0].passed,true);
+  assert.equal(outcome.value.commitmentResults[0].period.end,today);
+  assert.equal(state.writes,3);
+  assert.deepEqual([...state.backups.values()], [bytesBeforeValidation]);
+  const final=await logger.readDailyEditor('EH.db',today);
+  assert.equal(final.validated,true);
+  assert.equal(final.hasDrafts,false);
+  assert.equal(final.sections.Sessions.length,1);
+  assert.equal(final.sections.Sessions[0].draft,undefined);
 });

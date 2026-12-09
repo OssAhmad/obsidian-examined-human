@@ -43,6 +43,7 @@ function fixture(pending = false, blocked = false, readOnly = true) {
     },
     logger: new Proxy({}, { get(_object, name) {
       if (name === 'inspectDaily') return async () => inspection;
+      if (!readOnly && name === 'readDailySidebarDates') return async () => ({validated:[],futureDrafts:[]});
       throw new Error(`Read-only log accessed mutation service: ${String(name)}`);
     } }),
   };
@@ -53,8 +54,8 @@ function fixture(pending = false, blocked = false, readOnly = true) {
 
 test('Daily Assessment uses one full inspection and exposes no separate Meals import', async () => {
   const { view } = fixture(true, false, false);
-  // The fixture's logger rejects every call except inspectDaily. A separate
-  // component read/write must never be invoked during the full assessment.
+  // Only inspection and the date index are allowed. A separate component
+  // read/write must never be invoked during the full assessment.
   await view.setState({ date: '2001-10-24' });
   assert.match(view.contentEl.text(), /Import readiness/);
   assert.match(view.contentEl.text(), /Pending daily note/);

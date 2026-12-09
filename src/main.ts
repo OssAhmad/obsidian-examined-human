@@ -125,7 +125,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     });
     this.addCommand({
       id: 'import-daily-form-from-active-file',
-      name: 'Preview Daily Markdown from Current Note',
+      name: 'Import Daily Form',
       callback: () => { void this.importDailyFromActiveNote(); },
     });
     this.addCommand({
@@ -356,8 +356,8 @@ export default class ExaminedHumanPlugin extends Plugin {
         file=await new Promise<TFile | null>(resolve=>{
           const modal=new Modal(this.app);
           modal.onOpen=()=>{
-            modal.contentEl.createEl('h2',{text:'Preview Daily Markdown'});
-            modal.contentEl.createEl('p',{text:'Choose a recent note or enter its vault-relative path. Preview does not change the database.'});
+            modal.contentEl.createEl('h2',{text:'Import Daily Form'});
+            modal.contentEl.createEl('p',{text:'Choose a recent note or enter its vault-relative path. Nothing is saved until you confirm.'});
             const open=(note:TFile)=>{resolve(note);modal.close();};
             const recent=this.app.workspace.getLastOpenFiles().slice(0,12);
             for(const path of recent){
@@ -367,7 +367,7 @@ export default class ExaminedHumanPlugin extends Plugin {
             }
             const path=modal.contentEl.createEl('input',{type:'text',placeholder:'Folder/Daily note.md',attr:{'aria-label':'Vault-relative Markdown path'}});
             const status=modal.contentEl.createDiv({attr:{role:'alert'}});
-            modal.contentEl.createEl('button',{text:'Preview'}).addEventListener('click',()=>{
+            modal.contentEl.createEl('button',{text:'Review import'}).addEventListener('click',()=>{
               const named=this.app.vault.getAbstractFileByPath(path.value.trim());
               if(named instanceof TFile && named.extension==='md')open(named);
               else status.setText('Markdown note not found.');
@@ -383,21 +383,25 @@ export default class ExaminedHumanPlugin extends Plugin {
       if(forms.length!==1||!forms[0].date)throw new Error('Choose a note containing exactly one dated EH Daily Form.');
       const noteDate=forms[0].date, today=moment().format('YYYY-MM-DD');
       const request=dailyRequest(this.settings,{noteDate,todayDate:today,fileName:file.name,filePath:file.path,sourceText,replaceExisting:true,activeMarkdownOnly:true});
-      const {inspection,partial,failure}=await loadDailyPreview(this,{...request,validationDraft:true});
-      if(!inspection)throw new Error(failure??'Could not preview the Daily Form.');
+      const {inspection,partial,plan,databaseChecksum}=await this.logger.inspectDailyDraftImport(request);
+      const choices:Record<string,string>={};
+      const hasChanges=plan.wholeNewDraft||plan.metrics.length>0||plan.rows.some(row=>!row.unchangedKey);
       const confirmed=await confirmDailyImport(this.app,{
-        title:`Preview Daily Markdown — ${noteDate}`, explanation:'This preview does not save anything. Use the button below to replace the working draft for this date. Finalized records stay unchanged until you validate the day.',
-        confirmLabel:'Replace working draft', saveDraft:true, inspection, partialInspection:partial,
+        title:'Import Daily Form · '+noteDate,
+        explanation:'Review the rows below. Import saves them into the day’s draft. Rows missing from this form stay as they are. Validate the day separately in Daily Assessment.',
+        confirmLabel:'Import into draft', saveDraft:true, inspection, partialInspection:partial,
+        blockedReason:plan.blockers.length?plan.blockers.join(' '):undefined,
+        canConfirm:hasChanges, draftMerge:{plan,choices},
         dayColumnWidth:effectiveDayColumnWidth(this.settings),sessionColors:this.settings.sessionColors,
         initialScrollHour:this.settings.initialScrollHour,valuationLabel:this.settings.valuationUnitLabel,
       });
       if(!confirmed)return null;
-      await this.logger.applyDailyMarkdownDraft({...request,expectedDatabaseChecksum:inspection.databaseChecksum});
+      await this.logger.importDailyFormDraft({...request,expectedDatabaseChecksum:databaseChecksum},choices);
       new Notice('Saved as a database draft. Validate the day when ready.');
       await this.refreshViews();
       return noteDate;
     } catch (error) {
-      new Notice(`Daily Markdown preview: ${error instanceof Error?error.message:String(error)}`,10000);
+      new Notice(`Daily Form import: ${error instanceof Error?error.message:String(error)}`,10000);
       return null;
     }
   }

@@ -5175,6 +5175,13 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 }
 .examined-human-daily-date-button.is-future .examined-human-daily-date-primary { color: var(--text-normal); }
 .examined-human-daily-date-button.is-selected { border-color: var(--interactive-accent); }
+.examined-human-daily-date-button.is-future-draft {
+  border-color: var(--color-green);
+  background: color-mix(in srgb, var(--color-green) 38%, var(--background-primary));
+}
+.examined-human-daily-date-button.is-future-draft.is-selected {
+  box-shadow: inset 0 0 0 1px var(--color-green);
+}
 
 @container eh-daily (max-width: 720px) {
   .examined-human-daily-sidebar { inline-size: 100%; padding: 8px 10px; }

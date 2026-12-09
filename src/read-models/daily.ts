@@ -127,9 +127,10 @@ export function queryDailyAssessment(
   todayDate: string,
   valuationOptions: FinancialValuationOptions = { label: 'EHM', referenceUnit: 'USD' },
   sleepDayBoundaryHour = 21,
+  includePlanning = true,
 ): DailyAssessmentQueryResult {
   validateSchema(db);
-  const sessionResult = querySessions(db, date, date, todayDate);
+  const sessionResult = querySessions(db, date, date, todayDate, includePlanning);
   const hasCoreMetrics = hasColumns(db, 'daily_metrics', [
     'date', 'mood', 'energy', 'stress', 'weight_kg', 'sleep_hours',
     'calories', 'protein_g',

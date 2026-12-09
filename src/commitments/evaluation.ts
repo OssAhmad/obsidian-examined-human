@@ -1,5 +1,5 @@
 import type { Database } from 'sql.js';
-import { queryRows } from '../read-models/sql.ts';
+import { hasTableColumns, queryRows } from '../read-models/sql.ts';
 import { engagementScopeIds } from '../domain/engagement-hierarchy.ts';
 import { resolveHealth } from '../logger/medical.ts';
 import { inputTimeMinutes } from '../domain/time.ts';
@@ -133,6 +133,9 @@ function inWindow(raw: string, window: {
 }
 export function canonicalDayDates(db:Database,start:string,end:string):Set<string>{
   const saved = queryRows(db, 'SELECT note_date AS day FROM imported_notes WHERE note_date BETWEEN ? AND ? UNION SELECT date AS day FROM daily_metrics WHERE date BETWEEN ? AND ?', [start,end,start,end]);
+  if(hasTableColumns(db,'eh_daily_review',['date','validated'])){
+    saved.push(...queryRows(db,'SELECT date AS day FROM eh_daily_review WHERE validated=1 AND date BETWEEN ? AND ?',[start,end]));
+  }
   return new Set(saved.map(row=>String(row.day)));
 }
 export function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string, sqlPassed?: boolean): CommitmentEvaluation {

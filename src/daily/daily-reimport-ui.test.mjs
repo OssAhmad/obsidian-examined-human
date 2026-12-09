@@ -5,6 +5,7 @@ import { Modal, TFile, Notice } from '../../test-support/obsidian-stub.mjs';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
 import { replacementDatabase, replacementInput } from '../../test-support/daily-reimport.mjs';
 import { inspectDailyNote, writeHistoricalDailyNote } from '../logger/daily-note.ts';
+import { saveDailyDraft } from '../logger/daily-direct.ts';
 
 globalThis.createEl = (tag, options) => new TestElement(tag, options);
 globalThis.createSpan = (options) => new TestElement('span', options);
@@ -55,7 +56,7 @@ function confirmReplacement(modal) {
   button.trigger('click');
 }
 
-test('current-note preview is read-only and explicit confirmation only replaces the working draft', async () => {
+test('Import Daily Form previews exact replacement rows and only merges after confirmation', async () => {
   const inspection = preview();
   const input = replacementInput();
   const file = new TFile(input.filePath);
@@ -70,9 +71,14 @@ test('current-note preview is read-only and explicit confirmation only replaces 
   const plugin = new ExaminedHumanPlugin(app);
   let writes = 0;
   plugin.logger = {
-    async inspectDaily(request) { assert.equal(request.replaceExisting, true); assert.equal(request.activeMarkdownOnly, true); return inspection; },
+    async inspectDailyDraftImport(request) {
+      assert.equal(request.activeMarkdownOnly,true);
+      return {inspection,databaseChecksum:inspection.databaseChecksum,partial:null,plan:{metrics:[],blockers:[],unchangedOnMerge:[],wholeNewDraft:false,
+        rows:[{id:'Sessions:1',section:'Sessions',line:'07:00-08:00 | Practice | changed',candidates:[{key:'17',text:'07:00-08:00 | Practice | original'}]}]}};
+    },
     async importHistoricalDaily() { assert.fail('preview must not change canonical data'); },
-    async applyDailyMarkdownDraft(request) {
+    async importDailyFormDraft(request,choices) {
+      assert.deepEqual(choices,{'Sessions:1':'17'});
       assert.equal(request.expectedDatabaseChecksum, inspection.databaseChecksum);
       assert.equal(request.replaceExisting, true);
       assert.equal(request.activeMarkdownOnly, true);
@@ -90,7 +96,9 @@ test('current-note preview is read-only and explicit confirmation only replaces 
   await opened.pending;
   assert.equal(writes, 0, 'closing cannot write');
   opened = await openModal(action);
-  const confirm = opened.modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Replace working draft');
+  assert.match(opened.modal.contentEl.text(),/Current:.*original/);
+  assert.match(opened.modal.contentEl.text(),/From this form:.*changed/);
+  const confirm = opened.modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Import into draft');
   assert.ok(confirm);
   assert.equal(writes,0,'opening the preview does not save');
   confirm.trigger('click');
@@ -99,10 +107,13 @@ test('current-note preview is read-only and explicit confirmation only replaces 
   assert.ok(Notice.messages.includes('Saved as a database draft. Validate the day when ready.'));
 });
 
-test('stored Daily Assessment exposes direct edits and Copy as Markdown without a replacement banner', async () => {
+test('stored Daily Assessment keeps future draft cards pinned while switching to a validated note-backed date', async () => {
   const db = replacementDatabase();
   const input = replacementInput();
   writeHistoricalDailyNote(db, input);
+  const future='2026-08-24';
+  saveDailyDraft(db,{date:future,today:input.todayDate,section:'Sessions',
+    line:'09:00-10:00 | Practice | future',thresholds:input.nutritionThresholds});
   const bytes = db.export();
   db.close();
   const file = new TFile(input.filePath);
@@ -122,8 +133,13 @@ test('stored Daily Assessment exposes direct edits and Copy as Markdown without 
   plugin.logger = new LoggerService(app, 'test');
   plugin.knownForms = () => [{ kind: 'daily', date: input.noteDate, filePath: input.filePath, fileName: input.fileName }];
   const view = new DailyAssessmentView({ app }, plugin);
+  const firstSidebarDate=()=>view.contentEl.all().find(el=>el.className.includes('examined-human-daily-date-button'));
+  await view.setState({ date:input.todayDate });
+  assert.equal(firstSidebarDate().getAttribute('aria-label'),future+', Future date, saved draft');
   await view.setState({ date: input.noteDate });
   assert.match(view.contentEl.text(), /Validated/i);
+  assert.equal(firstSidebarDate().getAttribute('aria-label'),future+', Future date, saved draft');
+  assert.match(firstSidebarDate().className,/is-future-draft/);
   assert.match(view.contentEl.text(), /Copy as Markdown/);
   assert.ok(view.contentEl.all().some(el => el.className.includes('eh-row-edit-button')));
   assert.equal(
@@ -203,7 +219,7 @@ test('three Daily surfaces retain valid rows and strict diagnostics for the same
       const sessionCards = root.all().filter(el => el.className.split(' ').includes('examined-human-event'));
       assert.equal(sessionCards.length, 1);
       assert.match(sessionCards[0].text(), /Practice/);
-      assert.ok(!root.all().some(el => el.tag === 'button' && /^import daily/i.test(el.textContent) && !el.disabled));
+      assert.ok(!root.all().some(el => el.tag === 'button' && /^import daily/i.test(el.textContent) && el.textContent!=='Import Daily Form' && !el.disabled));
     }
   } finally {
     modal.close();
