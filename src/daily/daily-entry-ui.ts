@@ -28,7 +28,7 @@ type EntryServices=Pick<FormWorkflowServices,'app'|'logger'|'database'|'settings
 type ManualServices=Pick<EntryServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'refreshDraftViews'>;
 type Choice={name:string;aliases?:string[];unit?:string|null};
 interface Field {label:string;choices?:Choice[];placeholder?:string;value?:string}
-interface EditorOptions {recordId?:number;ownerSessionId?:number;prefill?:readonly string[];ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
+interface EditorOptions {rowKey?:string;recordId?:number;ownerSessionId?:number;prefill?:readonly string[];ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
 type Target={file:TFile;text:string;direct?:undefined}|{file?:undefined;text:string;direct:DirectDailyContext & {checksum:string}};
 type EditorRow=StagedDailyRow & {key?:string};
 function editorRows(target:Target,date:string,section:DailyEditSection):EditorRow[]{
@@ -156,18 +156,18 @@ function rawValues(section:DailyEditSection,text:string):string[]|null{
   if(section==='Commitments')return splitQuotedFields(text.trim(),'|').map(v=>v.trim());
   return text.trim().split('|').map(v=>v.trim());
 }
-function serialize(section:DailyEditSection,values:string[],setNotes:readonly (string|null)[]=[]):string{
+function serialize(section:DailyEditSection,values:string[],setNotes:readonly (string|null)[]=[],draft=false):string{
   if(values.some((v,i)=>!(section==='Exercise Details'&&i===2)&&/[\r\n|]/.test(v)))throw new Error('Use one-line values without pipe delimiters. Use the raw row editor for advanced syntax.');
   if(section==='Sessions'){
     const [start,end,type,engagement,notes]=values;
-    if(!start||!end||!engagement)throw new Error('Enter start, end and engagement (unknown catalog names are allowed).');
+    if(!draft&&(!start||!end||!engagement))throw new Error('Enter start, end and engagement (unknown catalog names are allowed).');
     return type?[start+'-'+end,type,engagement,notes].join(' | '):[start+'-'+end,engagement,notes].join(' | ');
   }
   if(section==='Exercise Details'){
     const [exercise,sets,notes,owner]=values;
-    if(!/^[1-9]\d*$/.test(owner??''))throw new Error('Choose which workout session owns these sets.');
+    if(!draft&&!/^[1-9]\d*$/.test(owner??''))throw new Error('Choose which workout session owns these sets.');
     const encoded=serializeExerciseNotes(notes||null,setNotes);
-    const cells=[exercise,sets,encoded.notesCell,`session: #${owner}`];
+    const cells=[exercise,sets,encoded.notesCell,owner ? `session: #${owner}` : ''];
     if(encoded.setNotesCell)cells.push(encoded.setNotesCell);
     return cells.join(' | ');
   }
@@ -274,7 +274,7 @@ function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputE
     if(event.key==='Enter'&&active>=0&&buttons[active]){event.preventDefault();buttons[active].click();}
     if(event.key==='Escape'&&buttons.length){event.preventDefault();closeDropdown();}
   });
-  if(initial&&!selected(initial))warning.setText('This value is not in the database. Resolve through Command Center before import.');
+  if(initial&&!selected(initial))warning.setText('This value is not in the database. Resolve through Command Center before validating this day.');
   return input;
 }
 class DailyRowModal extends Modal {
@@ -330,7 +330,7 @@ class DailyRowModal extends Modal {
     rawToggle.checked=!!this.row&&(!hasRawFields||sets?.valid===false);
     const serializeFields=()=>{
       const record=sets?.read();
-      return serialize(this.section,inputs.map((input,index)=>input?.value.trim()??(index===1?record?.sets??'':'')),record?.setNotes);
+      return serialize(this.section,inputs.map((input,index)=>input?.value.trim()??(index===1?record?.sets??'':'')),record?.setNotes,Boolean(this.target.direct));
     };
     rawInput.hidden=!rawToggle.checked;box.hidden=rawToggle.checked;
     rawToggle.addEventListener('change',()=>{
@@ -457,7 +457,7 @@ export async function openDailyEntryEditor(plugin:ManualServices,date:string,sec
     ]);
     const fields=optionsFor(catalog,foods,section);
     const rows=editorRows(target,date,section);
-    let row=options.recordId!==undefined?rows.find(r=>r.key===String(options.recordId)):options.ordinal!==undefined?rows.find(r=>r.ordinal===options.ordinal):undefined;
+    let row=options.rowKey!==undefined?rows.find(r=>r.key===options.rowKey):options.recordId!==undefined?rows.find(r=>r.key===String(options.recordId)):options.ordinal!==undefined?rows.find(r=>r.ordinal===options.ordinal):undefined;
     let chooseRows:EditorRow[]|undefined=options.choose&&!row?rows:undefined;
     if(options.name!==undefined){
       const matches=rows.filter(r=>{
@@ -472,7 +472,7 @@ export async function openDailyEntryEditor(plugin:ManualServices,date:string,sec
       });
       if(matches.length===1)row=matches[0];else chooseRows=matches.length?matches:rows;
     }
-    if((options.recordId!==undefined||options.ordinal!==undefined)&&!row)throw new Error('The selected entry is unavailable. Refresh and retry.');
+    if((options.rowKey!==undefined||options.recordId!==undefined||options.ordinal!==undefined)&&!row)throw new Error('The selected entry is unavailable. Refresh and retry.');
     if(chooseRows&&!chooseRows.length)throw new Error('No entries in this section.');
     new DailyRowModal(plugin.app,plugin,date,target,section,fields,options,row,chooseRows).open();
   }catch(error){new Notice(String(error),8000);}

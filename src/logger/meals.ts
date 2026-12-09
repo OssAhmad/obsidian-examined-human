@@ -262,7 +262,8 @@ function evaluateDieted(
 export function inspectMeals(db: Database, content: string, thresholds: NutritionThresholds, reviewSections?: ReadonlyMap<string, string>, diagnostics?: RowDiagnostics): MealInspection {
   const errors: string[] = [];
   const warnings: string[] = [];
-  for (const [label, value] of Object.entries(thresholds)) {
+  for (const label of ['mealCalorieLimitKcal', 'dailyCalorieLimitKcal', 'minimumProteinG'] as const) {
+    const value = thresholds[label];
     if (!Number.isFinite(value) || value < 0) errors.push(`${label} must be a non-negative number.`);
   }
 

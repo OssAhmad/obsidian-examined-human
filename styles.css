@@ -5146,3 +5146,53 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
     .eh-inline-assessment
   ) { --eh-ui-control-size: 44px; }
 }
+
+/* Daily Assessment date history. */
+.examined-human-daily-sidebar {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.examined-human-daily-sidebar::-webkit-scrollbar { display: none; }
+.eh-daily-date-list { min-inline-size: 0; }
+.eh-daily-date-more {
+  width: 100%;
+  min-height: 36px;
+  margin-block: 4px;
+  white-space: normal;
+}
+.eh-daily-date-more[hidden] { display: none; }
+.examined-human-daily-date-button.is-imported {
+  border-color: color-mix(in srgb, var(--color-green) 28%, transparent);
+  background: color-mix(in srgb, var(--color-green) 8%, transparent);
+}
+.examined-human-daily-date-button.is-future {
+  border-color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
+}
+.examined-human-daily-date-button.is-future .examined-human-daily-date-primary { color: var(--text-normal); }
+.examined-human-daily-date-button.is-selected { border-color: var(--interactive-accent); }
+
+@container eh-daily (max-width: 720px) {
+  .examined-human-daily-sidebar { inline-size: 100%; padding: 8px 10px; }
+  .eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch { display: flex; flex: 0 0 auto; gap: 5px; }
+  .eh-daily-date-more { inline-size: 120px; flex: 0 0 120px; }
+}
+@media (max-width: 760px) {
+  .examined-human-daily-sidebar { inline-size: 100%; padding: 8px 10px; }
+  .eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch { display: flex; flex: 0 0 auto; gap: 5px; }
+  .eh-daily-date-more { inline-size: 120px; flex: 0 0 120px; }
+}
+.is-mobile .examined-human-daily-sidebar {
+  display: flex;
+  padding: 8px 10px;
+  inline-size: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-right: 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.is-mobile :is(.eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch) { display: flex; flex: 0 0 auto; gap: 5px; }
+.is-mobile .examined-human-daily-date-button { inline-size: 132px; flex: 0 0 132px; }
+.is-mobile .eh-daily-date-more { inline-size: 120px; flex: 0 0 120px; }

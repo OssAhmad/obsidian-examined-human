@@ -26,6 +26,7 @@ export interface ExaminedHumanPluginServices extends ReadingServices {
   refreshViews(): Promise<void>;
   refreshDraftViews(change:DraftCommitmentChange): Promise<void>;
   importDailyFromActiveNote(): Promise<void>;
+  previewDailyMarkdown(file?: TFile): Promise<string | null>;
   knownForms(): FormDiscoveryResult['forms'];
   discoverFormsWithNotice(): Promise<void>;
   syncTodayPlanningFromDailyForm(): Promise<void>;
@@ -57,7 +58,7 @@ export type CommandServices = DashboardServices & NoteStagingServices;
 
 export type FormWorkflowServices = DashboardServices & Pick<
   ExaminedHumanPluginServices,
-  'app' | 'importDailyFromActiveNote' | 'discoverFormsWithNotice' | 'knownForms' | 'markImportedEhFormFileIfComplete' | 'removeImportedFormAfterImport'
+  'app' | 'importDailyFromActiveNote' | 'previewDailyMarkdown' | 'discoverFormsWithNotice' | 'knownForms' | 'markImportedEhFormFileIfComplete' | 'removeImportedFormAfterImport'
 >;
 
 export type TimelineServices = DashboardServices & Pick<

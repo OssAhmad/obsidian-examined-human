@@ -1,7 +1,7 @@
 import { MedicalDashboardView, MEDICAL_DASHBOARD_VIEW_TYPE } from './medical/MedicalDashboardView.ts';
 import { ReleaseNotesModal, RELEASE_NOTES_ID } from './ui/ReleaseNotesModal.ts';
 import { importMedicalActiveFile } from './medical/MedicalForms.ts';
-import { addIcon, moment, Notice, Platform, Plugin, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
+import { addIcon, Modal, moment, Notice, Platform, Plugin, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import { ExaminedHumanDatabase } from './examined-human-database.ts';
 import { DailyAssessmentView, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE } from './daily/DailyAssessmentView.ts';
 import { DailyLogModal } from './daily/DailyLogModal.ts';
@@ -125,7 +125,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     });
     this.addCommand({
       id: 'import-daily-form-from-active-file',
-      name: 'Import Daily Form from Current Note',
+      name: 'Preview Daily Markdown from Current Note',
       callback: () => { void this.importDailyFromActiveNote(); },
     });
     this.addCommand({
@@ -347,9 +347,62 @@ export default class ExaminedHumanPlugin extends Plugin {
     return { file, sourceText, form: matches[0] };
   }
 
-  importDailyFromActiveNote(): Promise<void> { return this.importActiveForm('daily'); }
+  importDailyFromActiveNote(): Promise<void> { return this.previewDailyMarkdown().then(() => undefined); }
 
-  private async importActiveForm(kind: 'daily'): Promise<void> {
+  async previewDailyMarkdown(chosen?: TFile): Promise<string | null> {
+    try {
+      let file=chosen ?? this.app.workspace.getActiveFile();
+      if(!(file instanceof TFile) || file.extension !== 'md') {
+        file=await new Promise<TFile | null>(resolve=>{
+          const modal=new Modal(this.app);
+          modal.onOpen=()=>{
+            modal.contentEl.createEl('h2',{text:'Preview Daily Markdown'});
+            modal.contentEl.createEl('p',{text:'Choose a recent note or enter its vault-relative path. Preview does not change the database.'});
+            const open=(note:TFile)=>{resolve(note);modal.close();};
+            const recent=this.app.workspace.getLastOpenFiles().slice(0,12);
+            for(const path of recent){
+              const note=this.app.vault.getAbstractFileByPath(path);
+              if(note instanceof TFile&&note.extension==='md')modal.contentEl.createEl('button',{text:note.path,cls:'eh-entry-row-choice'})
+                .addEventListener('click',()=>open(note));
+            }
+            const path=modal.contentEl.createEl('input',{type:'text',placeholder:'Folder/Daily note.md',attr:{'aria-label':'Vault-relative Markdown path'}});
+            const status=modal.contentEl.createDiv({attr:{role:'alert'}});
+            modal.contentEl.createEl('button',{text:'Preview'}).addEventListener('click',()=>{
+              const named=this.app.vault.getAbstractFileByPath(path.value.trim());
+              if(named instanceof TFile && named.extension==='md')open(named);
+              else status.setText('Markdown note not found.');
+            });
+          };
+          modal.onClose=()=>resolve(null);
+          modal.open();
+        });
+      }
+      if(!file)return null;
+      const sourceText=await this.app.vault.read(file);
+      const forms=formsInText(file,sourceText,['daily']);
+      if(forms.length!==1||!forms[0].date)throw new Error('Choose a note containing exactly one dated EH Daily Form.');
+      const noteDate=forms[0].date, today=moment().format('YYYY-MM-DD');
+      const request=dailyRequest(this.settings,{noteDate,todayDate:today,fileName:file.name,filePath:file.path,sourceText,replaceExisting:true,activeMarkdownOnly:true});
+      const {inspection,partial,failure}=await loadDailyPreview(this,{...request,validationDraft:true});
+      if(!inspection)throw new Error(failure??'Could not preview the Daily Form.');
+      const confirmed=await confirmDailyImport(this.app,{
+        title:`Preview Daily Markdown — ${noteDate}`, explanation:'This preview does not save anything. Use the button below to replace the working draft for this date. Finalized records stay unchanged until you validate the day.',
+        confirmLabel:'Replace working draft', saveDraft:true, inspection, partialInspection:partial,
+        dayColumnWidth:effectiveDayColumnWidth(this.settings),sessionColors:this.settings.sessionColors,
+        initialScrollHour:this.settings.initialScrollHour,valuationLabel:this.settings.valuationUnitLabel,
+      });
+      if(!confirmed)return null;
+      await this.logger.applyDailyMarkdownDraft({...request,expectedDatabaseChecksum:inspection.databaseChecksum});
+      new Notice('Saved as a database draft. Validate the day when ready.');
+      await this.refreshViews();
+      return noteDate;
+    } catch (error) {
+      new Notice(`Daily Markdown preview: ${error instanceof Error?error.message:String(error)}`,10000);
+      return null;
+    }
+  }
+
+  async importActiveForm(kind: 'daily'): Promise<void> {
     try {
       const { file, sourceText, form } = await this.activeForm(kind);
 

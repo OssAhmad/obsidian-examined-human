@@ -7,7 +7,8 @@ import { queryRows } from '../read-models/sql.ts';
 import { applyDailyMetricsEdit, applyDailyRowEdit, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
-import { exportDirectDaily, readDirectDaily, writeDirectDaily, writeDirectDailyMetrics, type DirectDailyEdit } from './daily-direct.ts';
+import { exportDirectDaily, readDirectDaily, readValidatedDailyDates, readDailyMarkdownDraft, saveDailyDraft, saveDailyMetricsDraft, saveDailyMarkdownDraft, recordDailyValidation, validateDailyDraft, type DirectDailyEdit } from './daily-direct.ts';
+import type { NutritionThresholds } from './meals.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
 import { getSqlJs } from '../sql-runtime.ts';
@@ -311,27 +312,61 @@ export class LoggerService {
     return this.inspectDatabase(databasePath, db => exportDirectDaily(db,date));
   }
 
-  private saveDirectDaily(databasePath:string,checksum:string,date:string,today:string,reference:string,write:(db:Database)=>void) {
-    return this.enqueue(() => this.mutateDatabase(databasePath, db => {
-      write(db);
-      // Today remains live. The first later write settles the preceding day,
-      // while explicit edits to an older day re-evaluate that closing date.
-      const closed=date<today?date:addIsoDays(today,-1);
-      const saved=queryRows(db,'SELECT 1 FROM daily_metrics WHERE date=? LIMIT 1',[closed]).length>0;
-      if(saved)evaluateClosingCommitments(db,closed,reference);
-      return saved?closed:null;
-    }, {
-      expectedDatabaseChecksum:checksum,
-      afterTransaction: async (db,closed)=>{if(closed)await finalizeClosingSqlRules(db,closed,{},reference);},
-    }));
+  readValidatedDailyDates(databasePath:string):Promise<string[]> {
+    return this.inspectDatabase(databasePath, db=>readValidatedDailyDates(db));
   }
 
-  saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit, reference='USD') {
-    return this.saveDirectDaily(databasePath,checksum,edit.date,edit.today,reference,db=>writeDirectDaily(db,edit));
+  saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit, _reference='USD') {
+    return this.enqueue(()=>this.mutateDatabase(databasePath,db=>saveDailyDraft(db,edit),{expectedDatabaseChecksum:checksum}));
   }
 
-  saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues, reference='USD') {
-    return this.saveDirectDaily(databasePath,checksum,date,today,reference,db=>writeDirectDailyMetrics(db,date,today,values));
+  saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues, _reference='USD') {
+    return this.enqueue(()=>this.mutateDatabase(databasePath,db=>saveDailyMetricsDraft(db,date,today,values),{expectedDatabaseChecksum:checksum}));
+  }
+
+  applyDailyMarkdownDraft(request:DailyRequest):Promise<void> {
+    return this.enqueue(async()=>{
+      if(!request.expectedDatabaseChecksum)throw new Error('Review the Markdown preview before applying it as a draft.');
+      const source=this.requireFile(request.filePath,'Daily Note');
+      const checkSource=async()=>{
+        if(await this.app.vault.read(source)!==request.sourceText)
+          throw new Error('The Daily Form changed after preview. Review it again; nothing was saved.');
+      };
+      await checkSource();
+      await this.mutateDatabase(request.databasePath,db=>saveDailyMarkdownDraft(db,request.noteDate,request.sourceText),{
+        expectedDatabaseChecksum:request.expectedDatabaseChecksum,
+        beforePersist:checkSource,
+      });
+    });
+  }
+
+  validateDailyDay(databasePath:string,checksum:string,date:string,today:string,thresholds:NutritionThresholds,reference='USD') {
+    return this.enqueue(async()=>{
+      if(date>today)throw new Error('Future days can be drafted but not validated.');
+      const snapshot=await this.inspectDatabase(databasePath,(db,current)=>({markdown:readDailyMarkdownDraft(db,date),current}));
+      if(snapshot.current!==checksum)throw new Error('The database changed after preview. Refresh and retry; no data was written.');
+      const input=snapshot.markdown===null?null:await this.dailyInput({
+        databasePath, noteDate:date, todayDate:today, fileName:date, filePath:'@eh/days/'+date,
+        sourceText:snapshot.markdown, nutritionThresholds:thresholds, valuationReferenceUnit:reference,
+        replaceExisting:true, activeMarkdownOnly:true, validationDraft:true,
+      });
+      return this.mutateDatabase(databasePath,db=>{
+        if(input){
+          const preview=inspectDailyNote(db,input);
+          if(!preview.ready)throw new Error(preview.errors.join('\n'));
+          writeHistoricalDailyNote(db,input);
+          recordDailyValidation(db,date);
+        }else validateDailyDraft(db,date,today,thresholds);
+        const closed=date<today?date:addIsoDays(today,-1);
+        const saved=queryRows(db,'SELECT 1 FROM daily_metrics WHERE date=? LIMIT 1',[closed]).length>0;
+        if(saved&&(!input||closed!==date))evaluateClosingCommitments(db,closed,reference);
+        return saved?closed:null;
+      },{
+        expectedDatabaseChecksum:checksum,
+        createDailyBackup:input!==null,
+        afterTransaction:async(db,closed)=>{if(closed)await finalizeClosingSqlRules(db,closed,{},reference);},
+      });
+    });
   }
 
   importHistoricalDaily(request: DailyRequest): Promise<DailyWriteResult> {
@@ -343,10 +378,14 @@ export class LoggerService {
       if (await this.app.vault.read(source) !== request.sourceText) {
         throw new Error('The Daily Form changed after preview. Review it again before importing; no data was written.');
       }
-      const input = await this.dailyInput(request);
+      const input = await this.dailyInput({...request,validationDraft:false});
       const mutation = await this.mutateDatabase(
         request.databasePath,
-        (db) => writeHistoricalDailyNote(db, input),
+        db=>{
+          const result=writeHistoricalDailyNote(db,input);
+          recordDailyValidation(db,input.noteDate);
+          return result;
+        },
         {
           createDailyBackup: true,
           afterTransaction: (db, value) => finalizeClosingSqlRules(db, input.noteDate, value, input.valuationReferenceUnit),

@@ -18,6 +18,7 @@ export interface MealComponentState {
 export interface MealImportInput {
   noteDate: string;
   todayDate: string;
+  finalizeCurrentDay?: boolean;
   sourceFilePath: string;
   sourceChecksum: string;
   pluginVersion: string;
@@ -178,7 +179,7 @@ export function writeMealInspection(db: Database, input: MealImportInput): MealI
   if (!input.sourceChecksum.trim()) throw new Error('The source Daily Note checksum is required.');
   if (!input.pluginVersion.trim()) throw new Error('The plugin version is required for import provenance.');
 
-  const isHistorical = input.noteDate < input.todayDate;
+  const isHistorical = input.noteDate < input.todayDate || (input.finalizeCurrentDay === true && input.noteDate === input.todayDate);
   const fullImportExists = rows(
     db,
     'SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1',

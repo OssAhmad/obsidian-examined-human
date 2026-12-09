@@ -79,6 +79,26 @@ test('ordinary row editor writes a single database entry without opening or edit
   assert.equal(edit.line, '-12 | Cash | Demo | Item');
 });
 
+test('a session with missing times and an unknown engagement saves a draft without needing a note', async () => {
+  let result;
+  const plugin={
+    app:{vault:{read:()=>assert.fail('must not read any note')}},
+    settings:{databasePath:'EH.db',journalFolder:'Journal'},
+    database:{async commandCatalog(){return {engagements:[],accounts:[],exercises:[],health:{entries:{medication:[],symptom:[]}}};}},
+    logger:{
+      async readDailyEditor(){return {checksum:'checked',sections:{Sessions:[]},sessions:[]};},
+      async saveDailyEntry(_path,_checksum,edit){result=edit;},
+    },
+    async refreshViews(){},
+  };
+  await openDailyEntryEditor(plugin,'2026-08-22','Sessions',{prefill:['','','study','Half a name','notes']});
+  const modal=Modal.opened;
+  modal.onClose=()=>{};
+  modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Save').trigger('click');
+  await new Promise(setImmediate);
+  assert.equal(result.line,'- | study | Half a name | notes');
+});
+
 test('EH-0183 & EH-0173: suggestion list uses vertical rows with ArrowUp/ArrowDown and Daily Metrics modal stages draft metrics', async () => {
   const date='2026-08-22',file=new TFile('Journal/'+date+'.md');
   let source=minimalDailyForm(date),saved=0,change;

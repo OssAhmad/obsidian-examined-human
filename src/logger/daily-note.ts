@@ -45,6 +45,8 @@ export interface DailyNoteInput {
   replaceExisting?: boolean;
   /** Explicit current-note import: detect directly saved days and retain no Markdown source link. */
   activeMarkdownOnly?: boolean;
+  /** Internal promotion of a user-reviewed DB draft, including today's date. */
+  validationDraft?: boolean;
 }
 
 export interface DashboardCompleteness {
@@ -377,7 +379,11 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
     errors.push(error instanceof Error ? error.message : String(error));
   }
   if (imported && !input.replaceExisting) errors.push(`${input.noteDate} is already represented by a canonical imported note.`);
-  if ((replacement || input.activeMarkdownOnly) && parsed.adminEvents.length > 0) {
+  if(input.validationDraft){
+    const forbidden=parsed.adminEvents.filter(event=>event.command!=='ENGAGEMENT_CREATE');
+    for(const event of forbidden)errors.push(event.command+': only ENGAGEMENT_CREATE may run when validating a Markdown draft.');
+    parsed.adminEvents=parsed.adminEvents.filter(event=>event.command==='ENGAGEMENT_CREATE');
+  }else if ((replacement || input.activeMarkdownOnly) && parsed.adminEvents.length > 0) {
     errors.push('Reimport requires an empty Admin Events section when the legacy section exists. Those commands change shared catalogs and cannot be undone or replayed as daily records. Remove the previously executed commands; shared foods, accounts, exercises, engagements, and aliases remain available.');
   }
   if (replacement && errors.length === 0) {
@@ -389,7 +395,7 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
   }
   if (reviewBody) {
     const diagnostics = new RowDiagnostics(reviewBody.body, input.sourceText.slice(0, reviewBody.bodyStart).split('\n').length);
-    inspectAdminRows(db, parsed.adminEvents, input.noteDate, replacement != null, errors, input.firstDayOfWeek,input.todayDate,adminFieldChanges);
+    inspectAdminRows(db, parsed.adminEvents, input.noteDate, replacement != null && !input.validationDraft, errors, input.firstDayOfWeek,input.todayDate,adminFieldChanges);
     try{
       parseConfirmations(db,parsed.confirmationLines??[],input.noteDate,(index,message)=>errors.push(rowError(parsed.confirmationLocations?.[index],message)));
     }catch(error){errors.push(error instanceof Error?error.message:String(error));}
@@ -541,7 +547,7 @@ export function writeHistoricalDailyNote(db: Database, input: DailyNoteInput): D
 }
 
 function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult {
-  if (input.noteDate >= input.todayDate) throw new Error('Today and future Daily Forms cannot be imported. Wait until the date has ended.');
+  if (input.noteDate > input.todayDate || (input.noteDate === input.todayDate && !input.validationDraft)) throw new Error('Today and future Daily Forms cannot be imported. Wait until the date has ended.');
   const prepared = prepareDaily(db, input);
   if (!prepared.inspection.ready) throw new Error(prepared.inspection.errors.join('\n\n'));
   const parsed = prepared.parsed;
@@ -561,6 +567,7 @@ function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult 
       sourceChecksum: input.sourceChecksum,
       pluginVersion: input.pluginVersion,
       inspection: parsed.mealInspection,
+      finalizeCurrentDay: input.validationDraft === true,
     });
   } else {
     insertComponent(db, input, 'meals', parsed.mealInspection.foodRowCount);
@@ -688,7 +695,8 @@ function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult 
   insertComponent(db, input, 'milestones', parsed.milestones.length * 2);
   insertComponent(db, input, 'valuation_rates', valuationRateCount);
   writeConfirmations(db,input.noteDate,confirmations);
-  const commitmentResults=evaluateClosingCommitments(db,input.noteDate,input.valuationReferenceUnit);
+  const commitmentResults=input.validationDraft&&input.noteDate===input.todayDate
+    ? [] : evaluateClosingCommitments(db,input.noteDate,input.valuationReferenceUnit);
 
   return {
     commitmentResults,

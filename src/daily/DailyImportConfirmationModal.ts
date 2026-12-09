@@ -17,6 +17,7 @@ export interface DailyImportConfirmationOptions {
   initialScrollHour: number;
   valuationLabel: string;
   canConfirm?: boolean;
+  saveDraft?: boolean;
   blockedReason?: string;
   onResolveReference?: (reference: UnresolvedReference) => void;
   entryActions?:DailyEntryActions;
@@ -45,7 +46,7 @@ class DailyImportConfirmationModal extends Modal {
     this.contentEl.createEl('h2', { text: this.options.title });
     this.contentEl.createEl('p', { text: this.options.explanation });
     const replacement = this.options.inspection.replacement;
-    if (replacement) renderDailyReplacementWarning(this.contentEl, replacement);
+    if (replacement && !this.options.saveDraft) renderDailyReplacementWarning(this.contentEl, replacement);
     const strict = this.options.inspection;
     const partial = !strict.ready && this.options.partialInspection;
     const report = reportWithDailyDiagnostics(reportFromInspection(partial || strict), strict, Boolean(partial));
@@ -74,19 +75,19 @@ class DailyImportConfirmationModal extends Modal {
       const blocked = this.contentEl.createDiv({ cls: 'examined-human-daily-validation-callout is-warning' });
       blocked.createEl('strong', { text: 'Import unavailable' });
       blocked.createDiv({ text: this.options.blockedReason });
-    } else if (rendered && this.options.inspection.ready) {
+    } else if (!this.options.saveDraft && rendered && this.options.inspection.ready) {
       const warning = this.contentEl.createEl('p', { cls: 'examined-human-daily-confirm-warning' });
       warning.createEl('strong', { text: replacement ? 'The old day has not been changed. ' : 'Nothing has been imported yet. ' });
       warning.appendText('Confirm only after reviewing the complete assessment above.');
     }
 
     const canConfirm = this.options.canConfirm !== false
-      && rendered
-      && this.options.inspection.ready
+      && (this.options.saveDraft || (rendered && this.options.inspection.ready))
       && !this.options.blockedReason;
-    let acknowledged = !replacement;
+    const needsAck=Boolean(replacement && !this.options.saveDraft);
+    let acknowledged = !needsAck;
     let checkbox: HTMLInputElement | null = null;
-    if (canConfirm && replacement) {
+    if (canConfirm && needsAck && replacement) {
       const label = this.contentEl.createEl('label', { cls: 'examined-human-daily-replacement-acknowledgement' });
       checkbox = label.createEl('input', { type: 'checkbox' });
       label.createSpan({ text: `I understand: all old daily records for ${replacement.date} will be deleted and replaced, not merged.` });
@@ -95,8 +96,8 @@ class DailyImportConfirmationModal extends Modal {
     actions.createEl('button', { text: 'Close' }).addEventListener('click', () => this.finish(false));
     if (canConfirm) {
       const confirm = actions.createEl('button', {
-        text: replacement ? `Delete and reimport ${replacement.date}` : this.options.confirmLabel,
-        cls: replacement ? 'mod-warning' : 'mod-cta',
+        text: replacement && needsAck ? `Delete and reimport ${replacement.date}` : this.options.confirmLabel,
+        cls: needsAck ? 'mod-warning' : 'mod-cta',
       });
       confirm.disabled = !acknowledged;
       checkbox?.addEventListener('change', () => {

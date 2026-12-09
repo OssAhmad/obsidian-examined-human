@@ -17,6 +17,12 @@ Examined Human runs on desktop and mobile. Your notes and database remain in you
 
 This README is the user manual and feature reference. See [CHANGELOG.md](CHANGELOG.md) for the release history and upgrade notes.
 
+## Daily Assessment: save now, validate later
+
+Save in Daily Assessment keeps entries as database drafts, even if a time or engagement is missing. **Validate Day** checks the whole day before its draft entries count in reports. Past unvalidated dates are red, today is blue until validated, and validated days are faint green. Use the calendar to select a future date; it only appears in the sidebar while selected.
+
+**Copy as Markdown** copies the selected day's working version. **Preview Daily Markdown** shows a chosen note without changing the database; **Replace working draft** saves that version separately, and **Validate Day** is still required. No daily Markdown note is needed for routine entry.
+
 ## Find your way
 
 - [Install](#installation) and [complete first-time setup](#first-time-setup-from-installation-to-a-working-plugin)

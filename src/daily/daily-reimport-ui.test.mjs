@@ -55,7 +55,7 @@ function confirmReplacement(modal) {
   button.trigger('click');
 }
 
-test('only the current-note command requires the full replacement warning and acknowledgement', async () => {
+test('current-note preview is read-only and explicit confirmation only replaces the working draft', async () => {
   const inspection = preview();
   const input = replacementInput();
   const file = new TFile(input.filePath);
@@ -71,7 +71,8 @@ test('only the current-note command requires the full replacement warning and ac
   let writes = 0;
   plugin.logger = {
     async inspectDaily(request) { assert.equal(request.replaceExisting, true); assert.equal(request.activeMarkdownOnly, true); return inspection; },
-    async importHistoricalDaily(request) {
+    async importHistoricalDaily() { assert.fail('preview must not change canonical data'); },
+    async applyDailyMarkdownDraft(request) {
       assert.equal(request.expectedDatabaseChecksum, inspection.databaseChecksum);
       assert.equal(request.replaceExisting, true);
       assert.equal(request.activeMarkdownOnly, true);
@@ -89,10 +90,13 @@ test('only the current-note command requires the full replacement warning and ac
   await opened.pending;
   assert.equal(writes, 0, 'closing cannot write');
   opened = await openModal(action);
-  confirmReplacement(opened.modal);
+  const confirm = opened.modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Replace working draft');
+  assert.ok(confirm);
+  assert.equal(writes,0,'opening the preview does not save');
+  confirm.trigger('click');
   await opened.pending;
   assert.equal(writes, 1);
-  assert.ok(Notice.messages.includes('Day replaced successfully.'));
+  assert.ok(Notice.messages.includes('Saved as a database draft. Validate the day when ready.'));
 });
 
 test('stored Daily Assessment exposes direct edits and Copy as Markdown without a replacement banner', async () => {
@@ -115,10 +119,11 @@ test('stored Daily Assessment exposes direct edits and Copy as Markdown without 
   const plugin = new ExaminedHumanPlugin(app);
   plugin.settings = { ...plugin.settings, databasePath: 'EH.db' };
   plugin.database = new ExaminedHumanDatabase(app);
+  plugin.logger = new LoggerService(app, 'test');
   plugin.knownForms = () => [{ kind: 'daily', date: input.noteDate, filePath: input.filePath, fileName: input.fileName }];
   const view = new DailyAssessmentView({ app }, plugin);
   await view.setState({ date: input.noteDate });
-  assert.match(view.contentEl.text(), /Saved/);
+  assert.match(view.contentEl.text(), /Validated/i);
   assert.match(view.contentEl.text(), /Copy as Markdown/);
   assert.ok(view.contentEl.all().some(el => el.className.includes('eh-row-edit-button')));
   assert.equal(
