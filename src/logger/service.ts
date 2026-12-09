@@ -9,6 +9,7 @@ import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
 import { getSqlJs } from '../sql-runtime.ts';
 import createSchemaV1Sql from '../../migrations/000_create_schema_v1.sql';
+import { seedNewDatabaseStarterCatalog } from './starter-catalog-seed.ts';
 import { arrayBufferFrom, sha256Bytes, sha256Text } from './checksum.ts';
 import {
   inspectDailyNote,
@@ -205,6 +206,7 @@ export class LoggerService {
       let bytes: Uint8Array;
       try {
         db.run(createSchemaV1Sql);
+        seedNewDatabaseStarterCatalog(db);
         db.run('PRAGMA foreign_keys = ON');
         assertMealImportSchema(db);
         verifyDatabaseIntegrity(db);
