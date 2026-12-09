@@ -1,10 +1,11 @@
 import type { Database } from 'sql.js';
-import { queryRows } from './sql.ts';
+import { hasTableColumns, queryRows } from './sql.ts';
 import { queryCommitmentOccurrences } from './commitment-occurrences.ts';
 import { canonicalDayDates, evaluate, rate, type Evidence } from '../commitments/evaluation.ts';
 import { compareValue } from '../commitments/conditions.ts';
 import { importedSessionObservations, measureSessionEvidence, type SessionObservation } from '../commitments/session-evidence.ts';
-import { parseConfirmations } from '../commitments/manual.ts';
+import { parseConfirmations, type Confirmation } from '../commitments/manual.ts';
+import { stagedDailyRows } from '../logger/daily-row-edit.ts';
 import { dailyFormSections, entryLines, findEhForm } from '../forms/form-document.ts';
 import { reviewDailySessions } from '../logger/daily/resolve.ts';
 import { reviewDailyNote, type DailyInspection } from '../logger/daily-note.ts';
@@ -65,6 +66,36 @@ export function planCommitmentPortfolioDraftDates(
   return { records, earliest, imported, neededDates, hasOpen: true };
 }
 
+/** Manual drafts overlay just the affected dates, without writing results or
+ * counting unrelated database drafts as evidence. */
+function manualDraftOverrides(db:Database,start:string,end:string,canonical:ReadonlyMap<string,Confirmation[]>){
+  const overrides=new Map<string,{rows:Confirmation[];affected:Set<number>}>();
+  if(!hasTableColumns(db,'eh_daily_review',['date','draft_markdown'])||!hasTableColumns(db,'eh_daily_draft_rows',['date','section','base_key','line']))return overrides;
+  const changes=queryRows(db,"SELECT date,base_key,line FROM eh_daily_draft_rows WHERE section='Commitments' AND date BETWEEN ? AND ? ORDER BY date,id",[start,end]);
+  const full=queryRows(db,'SELECT date,draft_markdown FROM eh_daily_review WHERE draft_markdown IS NOT NULL AND date BETWEEN ? AND ?',[start,end]);
+  const byDate=new Map<string,typeof changes>();
+  for(const row of changes){const date=String(row.date),group=byDate.get(date)??[];group.push(row);byDate.set(date,group);}
+  for(const [date,group] of byDate){
+    const kept=new Map((canonical.get(date)??[]).map(row=>[row.id+':'+row.time,row]));
+    const affected=new Set<number>();
+    for(const row of group){
+      if(row.base_key!=null){const key=String(row.base_key);const prior=kept.get(key);if(prior)affected.add(prior.id);kept.delete(key);}
+      if(typeof row.line==='string')for(const next of parseConfirmations(db,[row.line],date,()=>{})){
+        kept.set(next.id+':'+next.time,next);affected.add(next.id);
+      }
+    }
+    overrides.set(date,{rows:[...kept.values()],affected});
+  }
+  for(const source of full){
+    const date=String(source.date);
+    try{
+      const rows=parseConfirmations(db,stagedDailyRows(String(source.draft_markdown),date,'Commitments').map(row=>row.text),date,()=>{});
+      overrides.set(date,{rows,affected:new Set([...(canonical.get(date)??[]),...rows].map(row=>row.id))});
+    }catch{ /* Unreadable legacy markup cannot replace valid confirmations. */ }
+  }
+  return overrides;
+}
+
 /** Closed outcomes are never evaluated by this read model. Only open
  * occurrences receive a provisional observation; future staged rows do not
  * constitute progress before their date. */
@@ -86,6 +117,12 @@ export function queryCommitmentPortfolio(
   const ids=new Map([...names].map(([id,name])=>[name,id]));
   const activity: SessionObservation[] = hasOpen ? importedSessionObservations(db, { start: earliest, end: today }, imported) : [];
   const draft=new Map<string,{review:DailyInspection|null;confirmations:ReturnType<typeof parseConfirmations>}>();
+  const canonicalManual=new Map<string,Confirmation[]>();
+  if(hasOpen)for(const row of queryRows(db,'SELECT date,commitment_id,time FROM commitment_confirmations WHERE date BETWEEN ? AND ?',[earliest,today])){
+    const date=String(row.date),list=canonicalManual.get(date)??[];
+    list.push({id:Number(row.commitment_id),time:String(row.time)});canonicalManual.set(date,list);
+  }
+  const dbManual=hasOpen?manualDraftOverrides(db,earliest,today,canonicalManual):new Map<string,{rows:Confirmation[];affected:Set<number>}>();
   if (hasOpen) {
     for(const [date,text] of pending) {
       if(!text||date<earliest||date>today||imported.has(date))continue;
@@ -110,6 +147,14 @@ export function queryCommitmentPortfolio(
     try {
       const canonical=evaluate(db,record,outcome,reference);
       let hasDraft=false;
+      const manualDays=new Map<string,Confirmation[]>();
+      for(const date of new Set([...canonicalManual.keys(),...draft.keys(),...dbManual.keys()])){
+        if(date<outcome.start||date>outcome.end)continue;
+        const overlay=dbManual.get(date);
+        if(overlay?.affected.has(record.id))hasDraft=true;
+        if(!overlay&&draft.get(date)?.confirmations.some(row=>row.id===record.id))hasDraft=true;
+        manualDays.set(date,overlay?.rows??(imported.has(date)?canonicalManual.get(date):draft.get(date)?.confirmations)??[]);
+      }
       const evidence=canonical.evidence.map(item=>{
         const p=item.predicate;
         if(p.kind==='sql')return item;
@@ -130,13 +175,12 @@ export function queryCommitmentPortfolio(
           }
           return { predicate: p, value: measured.value, passed: covered && compareValue(measured.value, p.compare, p.target), sessions: measured.sessions,
             ...(Object.keys(measured.contributions).length ? { contributions: measured.contributions } : {}) };
+        }else if(p.kind==='manual'){
+          value=[...manualDays.values()].flat().filter(c=>c.id===record.id&&inWindow(c.time)).length;
         }else for(const [date,entry] of draft){
           if(date<outcome.start||date>outcome.end)continue;
           const review=entry.review?.preview;
-          if(p.kind==='manual'){
-            const count=entry.confirmations.filter(c=>c.id===record.id&&inWindow(c.time)).length;
-            value+=count;hasDraft||=count>0;
-          }else if(p.kind==='medication'&&review?.health){
+          if(p.kind==='medication'&&review?.health){
             const count=review.health.intakes.filter(i=>(p.catalogId!=null?i.medicationId===p.catalogId:i.name.toLowerCase()===p.name.toLowerCase())&&inWindow(i.time)).length;
             value+=count;hasDraft||=count>0;
           }else if(p.kind==='money'&&review){
@@ -176,7 +220,7 @@ export function queryCommitmentPortfolio(
         if('left' in node){const l=walk(node.left),r=walk(node.right);return node.kind==='and'?l&&r:l||r;}
         return evidence[i++]?.passed??false;
       };
-      const manualDates=[...draft].filter(([date,entry])=>date>=outcome.start&&date<=outcome.end&&entry.confirmations.some(c=>c.id===record.id)).map(([date])=>date);
+      const manualDates=[...manualDays].filter(([,rows])=>rows.some(c=>c.id===record.id)).map(([date])=>date).sort();
       return {...outcome,progress:{evidence,passed:walk(record.condition),draft:hasDraft,manualDates}};
     } catch(error){return {...outcome,progress:{evidence:[],passed:false,draft:false,warning:String(error)}};}
   })}));

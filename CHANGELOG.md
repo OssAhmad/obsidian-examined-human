@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [0.10.2] - 2026-12-09
+
+- Restore visible manual commitment checkmarks from saved daily drafts. Checking and unchecking are reflected before validation without recording a final outcome.
+- Show medication and symptom drafts before validation and fix validating them on a new day.
+- Cover saving, reopening, previewing, and validating the Daily Assessment sections with an end-to-end draft regression test.
+
 ## [0.10.1] - 2026-12-09
 
 - Save Daily Assessment entries as database drafts without a Markdown note, including incomplete entries. Valid rows appear in their usual sections; rows needing fixes appear above Daily Metrics.

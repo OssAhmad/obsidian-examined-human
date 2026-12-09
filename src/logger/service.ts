@@ -7,6 +7,7 @@ import { queryRows } from '../read-models/sql.ts';
 import { applyDailyMetricsEdit, applyDailyRowEdit, DAILY_EDIT_SECTIONS, stagedDailyRows, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
 import { applyDailyDraftImport, planDailyDraftImport, type DraftImportChoices } from './daily-draft-import.ts';
 import { queryDailyAssessment } from '../read-models/daily.ts';
+import { queryDailyHealth } from '../read-models/medical.ts';
 import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
@@ -345,9 +346,9 @@ export class LoggerService {
           display={inspection:strict.ready?strict:reviewDailyNote(db,input),issues,keys:{},confirmations:confirmations(issues)};
         }else{
           display=inspectDirectDailyDraft(db,date,request.todayDate,request.nutritionThresholds,(issues,keys)=>({
-            assessment:queryDailyAssessment(db,date,request.todayDate,
+            assessment:{...queryDailyAssessment(db,date,request.todayDate,
               {label:request.valuationLabel??'EHM',referenceUnit:request.valuationReferenceUnit??'USD'},
-              request.sleepDayBoundaryHour,false),
+              request.sleepDayBoundaryHour,false), health:queryDailyHealth(db,date)},
             issues,keys,confirmations:confirmations(issues),
           }));
         }

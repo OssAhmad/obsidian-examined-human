@@ -23,6 +23,7 @@ import { parseExerciseSets } from '../logger/daily-note.ts';
 import type { DirectDailyContext } from '../logger/daily-direct.ts';
 import type { Condition } from '../commitments/conditions.ts';
 import { manualTimeAllowed, matchingConfirmationRows } from '../commitments/manual-interaction.ts';
+import { dailyNutritionThresholds } from './request.ts';
 
 type EntryServices=Pick<FormWorkflowServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'refreshDraftViews'|'discoverFormsWithNotice'>;
 type ManualServices=Pick<EntryServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'refreshDraftViews'>;
@@ -347,7 +348,7 @@ class DailyRowModal extends Modal {
       try{
         const {file,direct}=this.target;
         if(direct){
-          await this.plugin.logger.saveDailyEntry(this.plugin.settings.databasePath,direct.checksum,{date:this.date,today:moment().format('YYYY-MM-DD'),section:this.section,key:this.row?.key,line,thresholds:this.plugin.settings}, this.plugin.settings.valuationReferenceUnit);
+          await this.plugin.logger.saveDailyEntry(this.plugin.settings.databasePath,direct.checksum,{date:this.date,today:moment().format('YYYY-MM-DD'),section:this.section,key:this.row?.key,line,thresholds:dailyNutritionThresholds(this.plugin.settings)}, this.plugin.settings.valuationReferenceUnit);
           this.close(); await this.plugin.refreshViews();
         }else{
           await this.plugin.logger.stageDailyRow({databasePath:this.plugin.settings.databasePath,filePath:file.path,noteDate:this.date,
@@ -500,7 +501,7 @@ async function performManualConfirmation(plugin:ManualServices|DashboardNavigati
     const matching=rows.filter(row=>matchingConfirmationRows([row],id,name).length>0);
     const today=moment().format('YYYY-MM-DD'),time=moment().format('HH:mm');
     if(target.direct&&date===today&&(matching.length===1||matching.length===0&&(!condition||manualTimeAllowed(condition,time)))){
-      await plugin.logger.saveDailyEntry(plugin.settings.databasePath,target.direct.checksum,{date,today,section:'Commitments',key:matching[0]?.key,line:matching.length?null:'#'+id+' | '+time,thresholds:plugin.settings},plugin.settings.valuationReferenceUnit);
+      await plugin.logger.saveDailyEntry(plugin.settings.databasePath,target.direct.checksum,{date,today,section:'Commitments',key:matching[0]?.key,line:matching.length?null:'#'+id+' | '+time,thresholds:dailyNutritionThresholds(plugin.settings)},plugin.settings.valuationReferenceUnit);
       await plugin.refreshViews();await onSaved?.();return;
     }
     if(target.file&&date===today&&matching.length===1){

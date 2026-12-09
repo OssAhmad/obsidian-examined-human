@@ -413,6 +413,8 @@ export function writeDirectDaily(db:Database,edit:DirectDailyEdit,sessionOrder?:
     const health=one?inspectDailyHealth(db,dailyFormBody(one,date)):null;
     const table=section==='Medication'?'medication_intakes':'symptom_entries';
     const ordinal=Number(queryRows(db,`SELECT COALESCE(MAX(source_ordinal),-1)+1 AS n FROM ${table} WHERE date=?`,[date])[0].n);
+    // First observations need their daily_health foreign-key parent before insertion.
+    db.run(`INSERT INTO daily_health(date,medication_state,symptoms_state) VALUES(?,'unrecorded','unrecorded') ON CONFLICT(date) DO NOTHING`,[date]);
     if(line===null)db.run(`DELETE FROM ${table} WHERE id=? AND date=?`,[id,date]);
     else if(section==='Medication'){
       const h=health?.intakes[0];if(!h)throw new Error('Enter one medication intake.');
@@ -424,7 +426,6 @@ export function writeDirectDaily(db:Database,edit:DirectDailyEdit,sessionOrder?:
       else db.run('UPDATE symptom_entries SET time=?,symptom_id=?,notes=? WHERE id=? AND date=?',[h.time,h.symptomId,h.notes,id,date]);
     }
     const col=section==='Medication'?'medication_state':'symptoms_state';
-    db.run(`INSERT INTO daily_health(date,medication_state,symptoms_state) VALUES(?,'unrecorded','unrecorded') ON CONFLICT(date) DO NOTHING`,[date]);
     db.run(`UPDATE daily_health SET ${col}=CASE WHEN EXISTS(SELECT 1 FROM ${table} WHERE date=?) THEN 'recorded' ELSE 'unrecorded' END WHERE date=?`,[date,date]);
     return;
   }
