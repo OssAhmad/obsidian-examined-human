@@ -3405,6 +3405,15 @@ button.examined-human-event.examined-human-event--segmented {
   overflow-y: auto;
 }
 
+
+/* Let the sidebar own vertical scrolling, including over custom SQL rows. */
+.examined-human-dashboard-sidebar .eh-dashboard-fold { overflow: clip; }
+.examined-human-dashboard-sidebar .eh-analysis-table-scroll {
+  max-height: none;
+  overflow-x: auto;
+  overscroll-behavior: contain auto;
+  touch-action: pan-x pan-y;
+}
 .eh-navigation-header {
   display: flex;
   align-items: center;
