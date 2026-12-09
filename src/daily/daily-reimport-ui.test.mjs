@@ -55,44 +55,47 @@ function confirmReplacement(modal) {
   button.trigger('click');
 }
 
-test('active-file command and Daily Assessment both require the full replacement warning and acknowledgement', async () => {
+test('only the current-note command requires the full replacement warning and acknowledgement', async () => {
   const inspection = preview();
-  for (const surface of ['command', 'assessment']) {
-    const input = replacementInput();
-    const file = new TFile(input.filePath);
-    const app = { vault: { getAbstractFileByPath: () => file, read: async () => input.sourceText } };
-    const plugin = new ExaminedHumanPlugin(app);
-    let writes = 0;
-    plugin.logger = {
-      async inspectDaily(request) { assert.equal(request.replaceExisting, true); return inspection; },
-      async importHistoricalDaily(request) {
-        assert.equal(request.expectedDatabaseChecksum, inspection.databaseChecksum);
-        assert.equal(request.replaceExisting, true);
-        writes++;
-        return { replaced: true, sessionCount: 2, transactionCount: 1, exerciseCount: 1, foodRowCount: 1, milestoneCount: 1, adminEventCount: 0 };
-      },
-    };
-    plugin.markImportedEhFormFileIfComplete = async () => true;
-    plugin.removeImportedFormAfterImport = async () => 'disabled';
-    plugin.refreshViews = async () => {};
-    plugin.activeForm = async () => ({ file, sourceText: input.sourceText, form: { date: input.noteDate } });
-    const view = new DailyAssessmentView({ app }, plugin);
-    view.selectedItem = { date: input.noteDate, fileName: input.fileName, filePath: input.filePath, status: 'imported', temporalState: 'imported' };
-    const action = () => surface === 'command' ? plugin.importActiveForm('daily') : view.handleImport();
-    let opened = await openModal(action);
-    assert.equal(writes, 0, 'preview cannot write');
-    opened.modal.close();
-    await opened.pending;
-    assert.equal(writes, 0, 'closing cannot write');
-    opened = await openModal(action);
-    confirmReplacement(opened.modal);
-    await opened.pending;
-    assert.equal(writes, 1, surface);
-    assert.ok(Notice.messages.includes('Day replaced successfully.'));
-  }
+  const input = replacementInput();
+  const file = new TFile(input.filePath);
+  file.extension = 'md';
+  const app = {
+    workspace: { getActiveFile: () => file },
+    vault: {
+      getMarkdownFiles: () => assert.fail('must not enumerate unrelated files'),
+      read: async candidate => { assert.equal(candidate, file); return input.sourceText; },
+    },
+  };
+  const plugin = new ExaminedHumanPlugin(app);
+  let writes = 0;
+  plugin.logger = {
+    async inspectDaily(request) { assert.equal(request.replaceExisting, true); assert.equal(request.activeMarkdownOnly, true); return inspection; },
+    async importHistoricalDaily(request) {
+      assert.equal(request.expectedDatabaseChecksum, inspection.databaseChecksum);
+      assert.equal(request.replaceExisting, true);
+      assert.equal(request.activeMarkdownOnly, true);
+      writes++;
+      return { replaced: true };
+    },
+  };
+  plugin.markImportedEhFormFileIfComplete = async () => assert.fail('must not modify the source note');
+  plugin.removeImportedFormAfterImport = async () => assert.fail('must not remove the source note');
+  plugin.refreshViews = async () => {};
+  const action = () => plugin.importDailyFromActiveNote();
+  let opened = await openModal(action);
+  assert.equal(writes, 0, 'preview cannot write');
+  opened.modal.close();
+  await opened.pending;
+  assert.equal(writes, 0, 'closing cannot write');
+  opened = await openModal(action);
+  confirmReplacement(opened.modal);
+  await opened.pending;
+  assert.equal(writes, 1);
+  assert.ok(Notice.messages.includes('Day replaced successfully.'));
 });
 
-test('rendered imported Daily Assessment omits inline replacement warning banner until Reimport confirmation', async () => {
+test('stored Daily Assessment exposes direct edits and Copy as Markdown without a replacement banner', async () => {
   const db = replacementDatabase();
   const input = replacementInput();
   writeHistoricalDailyNote(db, input);
@@ -115,11 +118,13 @@ test('rendered imported Daily Assessment omits inline replacement warning banner
   plugin.knownForms = () => [{ kind: 'daily', date: input.noteDate, filePath: input.filePath, fileName: input.fileName }];
   const view = new DailyAssessmentView({ app }, plugin);
   await view.setState({ date: input.noteDate });
-  assert.match(view.contentEl.text(), /Imported/);
+  assert.match(view.contentEl.text(), /Saved/);
+  assert.match(view.contentEl.text(), /Copy as Markdown/);
+  assert.ok(view.contentEl.all().some(el => el.className.includes('eh-row-edit-button')));
   assert.equal(
     view.contentEl.all().some(el => el.className.includes('daily-replacement-warning')),
     false,
-    'imported Daily Assessment panel must not show red replacement warning banner before Reimport click',
+    'the direct editor must not display a full-day replacement warning',
   );
 });
 

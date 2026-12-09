@@ -14,7 +14,7 @@ import {
   GUTTER_WIDTH,
   MOBILE_GUTTER_WIDTH,
   renderCalendarGrid,
-  stagedDailySessionOrdinal,
+  canonicalSessionId,
   suggestAvailableSessionSlot,
 } from './calendar-grid.ts';
 import { DASHBOARD_WARNING_KEYS } from '../dashboards/warning-preferences.ts';
@@ -174,8 +174,6 @@ export class TimelineView extends ReadingView {
   private scrollTimer: number | null = null;
   private warningNoticeShown = false;
   private showProjections = true;
-  private pendingSourcesForRender: Map<string, string | null> = new Map();
-  private importedDatesForRender: Set<string> = new Set();
 
   constructor(leaf: WorkspaceLeaf, private plugin: TimelineServices) {
     super(leaf, plugin);
@@ -306,8 +304,6 @@ export class TimelineView extends ReadingView {
       this.resetCalendarContent();
     }
     loading?.remove();
-    this.pendingSourcesForRender = new Map(capturedPending);
-    this.importedDatesForRender = new Set(result.importedDates ?? []);
 
     const eventsByDate = new Map<string, CalendarEvent[]>();
     for (const events of [result.events, result.projection?.events ?? []]) {
@@ -408,20 +404,10 @@ export class TimelineView extends ReadingView {
     reminders?: Record<string,string[]>,
   ): void {
     const canEdit = Boolean(
-      this.plugin.logger
-      && typeof (this.plugin.database as { commandCatalog?: unknown }).commandCatalog === 'function',
+      this.plugin.logger && 'readDailyEditor' in this.plugin.logger
+      && typeof this.plugin.database.commandCatalog === 'function',
     );
-    const draftCounts = new Map<string, number>();
-    if (canEdit) {
-      for (const form of this.plugin.knownForms()) {
-        if (form.kind !== 'daily' || !form.date) continue;
-        draftCounts.set(form.date, (draftCounts.get(form.date) ?? 0) + 1);
-      }
-    }
-    const canStageDate = (date: string): boolean => !this.importedDatesForRender.has(date)
-      && !(eventsByDate.get(date) ?? []).some(event => event.sourceKind === 'actual');
-    const hasCurrentDraft = (date: string): boolean => canStageDate(date)
-      && this.plugin.knownForms().filter(form => form.kind === 'daily' && form.date === date).length === 1;
+    const today = moment().format('YYYY-MM-DD');
     const editorServices = {
       app: this.app,
       settings: this.plugin.settings,
@@ -431,45 +417,20 @@ export class TimelineView extends ReadingView {
       refreshViews: () => this.plugin.refreshViews(),
       refreshDraftViews: (change: Parameters<TimelineServices['refreshDraftViews']>[0]) => this.plugin.refreshDraftViews(change),
     };
-    const displayedSources = this.pendingSourcesForRender;
     const stageActions: CalendarStageActions | undefined = canEdit ? {
-      canAddSession: date => draftCounts.get(date) === 1 && canStageDate(date),
+      canAddSession: date => date <= today,
       onAddSession: async (date, dayEvents) => {
-        if (!hasCurrentDraft(date)) return;
-        const nowMoment = moment();
+        if (date > today) return;
+        const now = moment();
         const slot = suggestAvailableSessionSlot(
-          dayEvents,
-          nowMoment.format('YYYY-MM-DD'),
-          date,
-          nowMoment.hours() * 60 + nowMoment.minutes(),
-          this.plugin.settings.initialScrollHour ?? 7,
+          dayEvents, today, date, now.hours() * 60 + now.minutes(), this.plugin.settings.initialScrollHour ?? 7,
         );
-        const generationBefore = this.renderGeneration;
-        await openDailyEntryEditor(editorServices, date, 'Sessions', {
-          start: slot.start,
-          end: slot.end,
-          expectedSource: displayedSources.get(date) ?? undefined,
-          onSaved: async () => {
-            if (this.renderGeneration === generationBefore) {
-              await this.renderCalendar({ viewport: this.captureViewport() });
-            }
-          },
-        });
+        await openDailyEntryEditor(editorServices, date, 'Sessions', { start: slot.start, end: slot.end });
       },
-      onEditStagedSession: async (event) => {
-        if (!hasCurrentDraft(event.date)) return;
-        const ordinal = stagedDailySessionOrdinal(event);
-        if (ordinal === undefined || displayedSources.get(event.date) == null) return;
-        const generationBefore = this.renderGeneration;
-        await openDailyEntryEditor(editorServices, event.date, 'Sessions', {
-          ordinal,
-          expectedSource: displayedSources.get(event.date) ?? undefined,
-          onSaved: async () => {
-            if (this.renderGeneration === generationBefore) {
-              await this.renderCalendar({ viewport: this.captureViewport() });
-            }
-          },
-        });
+      onEditSession: async (event) => {
+        const recordId = canonicalSessionId(event);
+        if (recordId === undefined || event.date > today) return;
+        await openDailyEntryEditor(editorServices, event.date, 'Sessions', { recordId });
       },
     } : undefined;
     const grid = renderCalendarGrid(this.contentEl, this.app, this.rangeStart, this.rangeEnd, eventsByDate, dayStates,

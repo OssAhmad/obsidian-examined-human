@@ -23,11 +23,11 @@ Five fictional source notes are dated October 20, 21, 22, 24, and 25. Each conta
 
 ## Import and browse
 
-1. Start with `2026-10-20.md`. Use **Import Daily Form from Active File**. Its two Admin Events create the fictional engagement and cash account used by the other notes. Review the source and confirmation before importing.
+1. Start with `2026-10-20.md`. Use **Import Daily Form from Current Note**. Before importing, use Command Center to create the fictional engagement and cash account listed under Admin Events, then remove those two legacy command rows from the fixture note. Review the source and confirmation before importing.
 2. In that same note run **Import or reimport Medical Form from Active File**. This is a separate import. Repeat both imports for October 21, 22, 24, and 25.
 3. Open **Medical Dashboard**. Its left-hand list contains only imported EH Medical Forms. Select a report and check that its entries remain in original row order. Long names wrap and the list scrolls vertically only. Daily medication and symptoms are shown in Daily Assessment or Calendar Daily Logs.
 4. Open **Daily Assessment** and select the same dates, or click a date heading in Calendar to open its read-only Daily Log. Check Medical entries and their states, plus the nested Financial data. Calendar logs have no import controls; use Daily Assessment for imports.
 5. October 20 and 22 contain medication and symptoms. October 21 explicitly records `none` in both sections. October 24 leaves Medication blank, while October 25 leaves Symptoms blank. A blank must display as unrecorded, distinct from `none`.
 6. Medical reimport should replace only the selected report after acknowledgement. For Daily reimport of October 20, first remove its two already-executed Admin Events, leaving that section empty; the canonical engagement and account remain.
 
-Leave automatic Daily Form cleanup disabled for review so the paired source notes stay readable. The plugin, source notes, and sample data are staged for owner review. No version bump, commit, tag, push, or public release has been performed.
+Imports leave the paired source notes unchanged. The plugin, source notes, and sample data are staged for owner review. No version bump, commit, tag, push, or public release has been performed.

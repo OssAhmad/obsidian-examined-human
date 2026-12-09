@@ -88,7 +88,7 @@ The guarded writer disables foreign keys before BEGIN for table rebuilds, checks
 
 ## Form processing
 
-Form discovery recognizes bounded Markdown blocks beginning with one of:
+Explicit import parses bounded Daily and Medical Markdown blocks from the active note only. Historical Weekly and Budget blocks are recognized by compatibility utilities:
 
 - `#### EH Daily Form`
 - `#### EH Weekly Form`
@@ -97,9 +97,9 @@ Form discovery recognizes bounded Markdown blocks beginning with one of:
 
 Each block ends at its matching `#### END`. A file may contain one form of each kind. Discovery normally scans opted-in notes whose YAML marker is `EH form: true` or `EH form: unimported`; the broader Journal-folder mode also considers unmarked notes.
 
-Keep discovery, parsing, validation, and persistence separate:
+Keep explicit note selection, parsing, validation, and persistence separate:
 
-1. discovery identifies form descriptors and dates;
+1. the command reads the explicit active note and identifies its form and date;
 2. pure parsers turn bounded text into typed data and validation findings;
 3. inspection runs against an in-memory database clone;
 4. the UI presents a dry-run confirmation;

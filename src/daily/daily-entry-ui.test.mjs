@@ -32,9 +32,9 @@ test('same-day manual confirmation toggles the exact Markdown row with draft-onl
     }},
     async refreshDraftViews(change){assert.deepEqual(change,{date,sourcePath:file.path,commitmentId:7});refreshes++;},
     async refreshViews(){assert.fail('Manual checkbox must not invoke the planning sync path');}};
-  await recordManualConfirmation(plugin,date,7,'Manual demo',undefined,undefined,parseCondition('manual'));
+  await recordManualConfirmation(plugin,date,7,'Manual demo',file.path,undefined,parseCondition('manual'));
   assert.deepEqual(stagedDailyRows(source,date,'Commitments').map(row=>row.text),['#7 | 00:00']);
-  await recordManualConfirmation(plugin,date,7,'Manual demo',undefined,undefined,parseCondition('manual'));
+  await recordManualConfirmation(plugin,date,7,'Manual demo',file.path,undefined,parseCondition('manual'));
   assert.deepEqual(stagedDailyRows(source,date,'Commitments'),[]);
   assert.equal(refreshes,2);
 });
@@ -48,24 +48,35 @@ test('manual time windows are half-open and mixed conditions do not change them'
   assert.equal(manualTimeAllowed(parseCondition('manual'),'12:00'),true);
 });
 
-test('ordinary row editor stages only the draft and does not refresh all dashboards', async () => {
-  const date='2026-08-22',file=new TFile('Journal/'+date+'.md');
-  let source=minimalDailyForm(date),change,done=0,globalRefreshes=0;
-  const plugin={app:{vault:{getAbstractFileByPath:()=>file,read:async()=>source}},
-    knownForms:()=>[{kind:'daily',date,filePath:file.path}],settings:{databasePath:'EH.db'},
-    database:{async commandCatalog(){return {engagements:[],accounts:[],exercises:[],health:{entries:{medication:[],symptom:[]}}};},async foodLibrary(){return [];}},
-    logger:{async stageDailyRow(request){assert.equal(request.sourceText,source);source=applyDailyRowEdit(source,date,request.edit);}},
-    async refreshDraftViews(value){change=value;},async refreshViews(){globalRefreshes++;}};
-  await openDailyEntryEditor(plugin,date,'Transactions',{expectedSource:source,onSaved:()=>{done++;}});
-  const modal=Modal.opened;assert.ok(modal);modal.onClose=()=>{};
-  modal.contentEl.all().find(el=>el.type==='checkbox').checked=true;
-  modal.contentEl.all().find(el=>el.tag==='textarea').value='-12 | Cash | Demo | Item';
-  modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Stage').trigger('click');
-  for(let attempt=0;!done&&attempt<20;attempt++)await new Promise(setImmediate);
-  assert.equal(done,1);
-  assert.deepEqual(change,{date,sourcePath:file.path,section:'Transactions',commitmentId:undefined});
-  assert.equal(globalRefreshes,0);
-  assert.deepEqual(stagedDailyRows(source,date,'Transactions').map(row=>row.text),['-12 | Cash | Demo | Item']);
+test('ordinary row editor writes a single database entry without opening or editing a Markdown note', async () => {
+  const date = '2026-08-22';
+  let edit, done = 0, globalRefreshes = 0;
+  const plugin = {
+    app: { vault: { read() { assert.fail('must not read or write a source note'); } } },
+    settings: { databasePath: 'EH.db' },
+    database: { async commandCatalog() { return { engagements: [], accounts: [], exercises: [], health: { entries: { medication: [], symptom: [] } } }; } },
+    logger: {
+      async readDailyEditor(path, selectedDate) {
+        assert.equal(path, 'EH.db'); assert.equal(selectedDate, date);
+        return { checksum: 'checked', sections: { Transactions: [] }, sessions: [] };
+      },
+      async saveDailyEntry(path, checksum, value) {
+        assert.equal(path, 'EH.db'); assert.equal(checksum, 'checked'); edit = value;
+      },
+    },
+    async refreshDraftViews() { assert.fail('no draft to refresh'); },
+    async refreshViews() { globalRefreshes++; },
+  };
+  await openDailyEntryEditor(plugin, date, 'Transactions', {
+    prefill: ['-12', 'Cash', 'Demo', 'Item'], onSaved: () => { done++; },
+  });
+  const modal = Modal.opened; assert.ok(modal); modal.onClose = () => {};
+  assert.equal(edit, undefined, 'opening a prefilled editor must not write');
+  modal.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Save').trigger('click');
+  for (let attempt = 0; !done && attempt < 20; attempt++) await new Promise(setImmediate);
+  assert.equal(done, 1); assert.equal(globalRefreshes, 1);
+  assert.equal(edit.date, date); assert.equal(edit.section, 'Transactions');
+  assert.equal(edit.line, '-12 | Cash | Demo | Item');
 });
 
 test('EH-0183 & EH-0173: suggestion list uses vertical rows with ArrowUp/ArrowDown and Daily Metrics modal stages draft metrics', async () => {
@@ -81,7 +92,7 @@ test('EH-0183 & EH-0173: suggestion list uses vertical rows with ArrowUp/ArrowDo
       async stageDailyMetrics(request){assert.equal(request.sourceText,source);source=applyDailyMetricsEdit(source,date,request.values);},
     },
     async refreshDraftViews(value){change=value;},async refreshViews(){assert.fail('must not globally refresh');}};
-  await openDailyEntryEditor(plugin,date,'Breakfast');
+  await openDailyEntryEditor(plugin,date,'Breakfast',{preferredPath:file.path});
   const modal=Modal.opened;
   const foodInput=modal.contentEl.all().find(el=>el.tag==='input'&&el.attributes['aria-label']==='Food');
   foodInput.value='Oatmeal';
@@ -118,10 +129,10 @@ test('EH-0183 & EH-0173: suggestion list uses vertical rows with ArrowUp/ArrowDo
       async foodLibrary(){foodLibraryCalls++;return [];},
     },
   };
-  await openDailyEntryEditor(nonFoodPlugin,date,'Transactions');
+  await openDailyEntryEditor(nonFoodPlugin,date,'Transactions',{preferredPath:file.path});
   assert.equal(foodLibraryCalls,0);
 
-  await openDailyMetricsEditor(plugin,date,{expectedSource:source,onSaved:()=>{saved++;}});
+  await openDailyMetricsEditor(plugin,date,{preferredPath:file.path,expectedSource:source,onSaved:()=>{saved++;}});
   const metricsModal=Modal.opened;
   metricsModal.onClose=()=>{};
   metricsModal.contentEl.all().find(el=>el.tag==='input'&&el.attributes['aria-label']==='Mood').value='9';
@@ -136,7 +147,7 @@ test('EH-0183 & EH-0173: suggestion list uses vertical rows with ArrowUp/ArrowDo
   assert.match(Notice.messages.at(-1),/draft.*not yet imported/i);
 });
 
-test('EH-0183: draft food, transaction, medication, and symptom rows expose explicit Edit buttons hidden on imported dates', () => {
+test('EH-0183: food, transaction, medication, and symptom rows expose Edit buttons only in editable reports', () => {
   const hostDraft = new TestElement();
   const opened = [];
   const report = {
@@ -173,7 +184,7 @@ test('EH-0183: draft food, transaction, medication, and symptom rows expose expl
     for (const button of editButtons) button.trigger('click', { stopPropagation() {} });
     assert.deepEqual(opened, [
       { section: 'Breakfast', opts: { name: 'Oats', amount: 80 } },
-      { section: 'Transactions', opts: { ordinal: 3 } },
+      { section: 'Transactions', opts: { recordId: 3 } },
       { section: 'Medication', opts: { name: 'Vitamin D' } },
       { section: 'Symptoms', opts: { name: 'Fatigue' } },
     ]);

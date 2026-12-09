@@ -71,11 +71,10 @@ test('calendar Daily Log keeps the requested old date and shared report, includi
     assert.match(view.contentEl.text(), /Medication: none; Symptoms: recorded/);
     assert.match(view.contentEl.text(), /Headache.*Daily symptom/);
     assert.match(view.contentEl.text(), pending ? /Pending daily note/ : /Canonical daily note/);
-    assert.match(view.contentEl.text(), /For imports, please visit the Daily Assessment dashboard/);
+    assert.match(view.contentEl.text(), /Import Daily Form from Current Note/);
     assert.doesNotMatch(view.contentEl.text(), /Import readiness|Native Meals|complete replacement/);
     const buttons = view.contentEl.all().filter(el => el.tag === 'button').map(el => el.textContent);
     assert.ok(!buttons.some(label => /import|replace|resolve|discover/i.test(label)));
-    await view.handleImport();
     const original = view.contentEl.children[0];
     view.markDataUpdated(); assert.equal(view.contentEl.children[0], original);
     await view.onClose();
@@ -90,7 +89,7 @@ test('blocked pending calendar logs show a partial review and every strict row e
   assert.match(view.contentEl.text(), /Unknown symptom: Example/);
   assert.match(view.contentEl.text(), /Invalid session time on line 42/);
   assert.equal(view.contentEl.all().filter(el => el.tag === 'ol' && el.className.includes('eh-daily-error-list')).length, 1);
-  assert.match(view.contentEl.text(), /For imports, please visit/);
+  assert.match(view.contentEl.text(), /Import Daily Form from Current Note/);
   assert.ok(!view.contentEl.all().some(el => el.tag === 'button' && /import|resolve/i.test(el.textContent)));
 });
 
@@ -135,7 +134,7 @@ test('Daily Log pop-ups use pending previews and guidance without import or corr
       assert.match(modal.contentEl.text(), /Unknown symptom: Example/);
       assert.match(modal.contentEl.text(), /Invalid session time on line 42/);
     } else assert.match(modal.contentEl.text(), /No validation errors/);
-    assert.match(modal.contentEl.text(), /For imports, please visit the Daily Assessment dashboard/);
+    assert.match(modal.contentEl.text(), /Import Daily Form from Current Note/);
     assert.ok(!modal.contentEl.all().some(el => el.tag === 'button' && /import|replace|resolve|discover/i.test(el.textContent)));
     assert.equal(listeners.size, 1);
     modal.close(); assert.equal(listeners.size, 0);
@@ -415,202 +414,84 @@ test('EH-0035, EH-0182 & EH-0175: Calendar keeps Today/Refresh reachable across 
   }
 });
 
-test('EH-0159: Calendar exposes Add session and Edit staged session via Daily editor with source checks, keeping imported/projection cards display-only', async () => {
+test('Calendar adds and edits canonical sessions without a note, keeping projections read-only', async () => {
   const { app, services } = fixture();
   const today = moment().format('YYYY-MM-DD');
-  const draftDate = today;
-  const importedDate = addIsoDays(today, -1);
-  const projectionDate = addIsoDays(today, 1);
-  const draftFile = new TFile(`Journal/${draftDate}.md`);
-  let draftSource = applyDailyRowEdit(minimalDailyForm(draftDate), draftDate, {
-    section: 'Sessions',
-    line: '07:00-09:00 | Focus | Initial note',
-  });
-  let globalRefreshes = 0;
-
-  app.vault.getAbstractFileByPath = (path) => path === draftFile.path ? draftFile : null;
-  app.vault.read = async () => draftSource;
-  app.vault.cachedRead = async () => draftSource;
-
-  services.settings = { ...services.settings, mobileDayColumnWidth: 140, initialScrollHour: 7 };
-  services.knownForms = () => [
-    { kind: 'daily', date: draftDate, filePath: draftFile.path, fileName: draftFile.name },
-    { kind: 'daily', date: importedDate, filePath: `Journal/${importedDate}.md`, fileName: `${importedDate}.md` },
-  ];
+  const actualDate = addIsoDays(today, -1), projectionDate = addIsoDays(today, 1);
+  let rows = [{ key: '17', text: '07:00-09:00 | Focus | Initial note' }];
+  let refreshes = 0;
+  app.vault.read = async () => assert.fail('Calendar edits must not read a source note');
+  services.knownForms = () => [];
   services.syncTodayPlanningFromDailyForm = async () => {};
-  services.refreshViews = async () => { globalRefreshes++; };
-  services.refreshDraftViews = async () => {};
+  services.refreshDraftViews = async () => assert.fail('Calendar uses direct saves');
   services.logger = {
-    async stageDailyRow(request) {
-      assert.equal(request.sourceText, draftSource);
-      draftSource = applyDailyRowEdit(request.sourceText, request.noteDate, request.edit);
+    async readDailyEditor(path, date) {
+      assert.equal(path, services.settings.databasePath);
+      assert.equal(date, actualDate);
+      return { checksum: 'checked before edit', sessions: [], sections: { Sessions: rows } };
+    },
+    async saveDailyEntry(path, checksum, { date, section, key, line }) {
+      assert.equal(path, services.settings.databasePath);
+      assert.equal(checksum, 'checked before edit'); assert.equal(date, actualDate);
+      assert.equal(section, 'Sessions');
+      if (key) rows = rows.map(row => row.key === key ? { key, text: line } : row);
+      else rows.push({ key: '18', text: line });
     },
   };
   services.database.commandCatalog = async () => ({
     engagements: [{ id: 1, name: 'Focus', aliases: [], type: 'work' }],
-    sessionTypes: ['deep'],
-    accounts: [],
-    exercises: [],
-    health: { entries: { medication: [], symptom: [] } },
+    sessionTypes: ['deep'], accounts: [], exercises: [], health: { entries: { medication: [], symptom: [] } },
   });
-  services.database.sessionsBetween = async (_path, _start, _end, _todayStr, _planning, readPending) => {
-    const pending = await readPending(draftDate, draftDate);
-    const hasSecond = (pending.get(draftDate) ?? '').includes('09:00-10:00');
-    const draftEvents = [
-      {
-        id: `pending:${draftDate}:1`,
-        date: draftDate,
-        startMinutes: 7 * 60,
-        endMinutes: 9 * 60,
-        durationMinutes: 120,
-        engagementId: 1,
-        engagementName: 'Focus',
-        engagementType: 'work',
-        title: 'Focus',
-        sessionType: '',
-        notes: draftSource.includes('Edited note') ? 'Edited note' : 'Initial note',
-        sourceKind: 'planned',
-        planningSource: 'daily-note',
-        pendingReview: true,
-        kind: 'timed',
-      },
-      ...(hasSecond ? [{
-        id: `pending:${draftDate}:2`,
-        date: draftDate,
-        startMinutes: 9 * 60,
-        endMinutes: 10 * 60,
-        durationMinutes: 60,
-        engagementId: 1,
-        engagementName: 'Focus',
-        engagementType: 'work',
-        title: 'Focus',
-        sessionType: '',
-        notes: 'Gap session',
-        sourceKind: 'planned',
-        planningSource: 'daily-note',
-        pendingReview: true,
-        kind: 'timed',
-      }] : []),
-    ];
-    return {
-      events: [
-        {
-          id: 'actual-1',
-          date: importedDate,
-          startMinutes: 8 * 60,
-          endMinutes: 9 * 60,
-          durationMinutes: 60,
-          engagementId: 1,
-          engagementName: 'Imported Work',
-          engagementType: 'work',
-          title: 'Imported Work',
-          sessionType: '',
-          notes: null,
-          sourceKind: 'actual',
-          kind: 'timed',
-        },
-        ...draftEvents,
-      ],
-      importedDates: [importedDate],
-      issues: [],
-      dayStates: { [draftDate]: { source: 'planned', lifecycleState: 'pending-review', overdue: false, pendingReview: true } },
-      projection: {
-        events: [{
-          id: `commitment:1:${projectionDate}:0`,
-          date: projectionDate,
-          startMinutes: 10 * 60,
-          endMinutes: 11 * 60,
-          durationMinutes: 60,
-          engagementName: 'Focus',
-          engagementType: 'work',
-          title: 'Projected Focus',
-          sessionType: '',
-          notes: null,
-          sourceKind: 'planned',
-          planningSource: 'commitment',
-          kind: 'timed',
-        }],
-        reminders: {},
-        overflowMinutes: 0,
-        warnings: [],
-        warningGroups: [],
-      },
-    };
-  };
-
-  // Real Obsidian plugin methods live on its prototype.
-  const navigationPrototype = { knownForms: services.knownForms, refreshDraftViews: services.refreshDraftViews };
-  delete services.knownForms;
-  delete services.refreshDraftViews;
-  Object.setPrototypeOf(services, navigationPrototype);
+  const calendarEvent = (id, date, startMinutes, endMinutes, notes, sourceKind) => ({
+    id, date, startMinutes, endMinutes, durationMinutes: endMinutes-startMinutes,
+    engagementName: 'Focus', engagementType: 'work', title: 'Focus', sessionType: '',
+    notes, sourceKind, kind: 'timed',
+  });
+  services.database.sessionsBetween = async () => ({
+    events: rows.map((row, i) => calendarEvent(row.key, actualDate, i ? 540 : 420, i ? 600 : 540, row.text.split(' | ').at(-1), 'actual')),
+    importedDates: [actualDate], issues: [], dayStates: {},
+    projection: { events: [{...calendarEvent('commitment:1', projectionDate, 600, 660, 'A projected session', 'planned'),
+      planningSource: 'commitment'}], reminders: {}, overflowMinutes: 0, warnings: [], warningGroups: [] },
+  });
   const view = new TimelineView({ app, containerEl: new TestElement() }, services);
-  view.app = app;
-  view.contentEl = new TestElement();
-  view.containerEl = new TestElement();
-  view.registerDomEvent = () => {};
+  view.app = app; view.contentEl = new TestElement(); view.containerEl = new TestElement(); view.registerDomEvent = () => {};
+  services.refreshViews = async () => { refreshes++; await view.refresh(true); };
   await view.onOpen();
+  const card = notes => view.contentEl.all().find(el => el.className.includes('examined-human-event') && ((el.attributes['aria-label'] ?? '').includes(notes) || el.text().includes(notes)));
+  const addButton = date => view.contentEl.all().find(el => el.tag === 'button' && el.attributes['aria-label'] === 'Add session for ' + date);
+  const modalButton = text => Modal.opened?.contentEl.all().find(el => el.tag === 'button' && el.textContent === text);
+  const field = label => Modal.opened?.contentEl.all().find(el => el.tag === 'input' && el.attributes['aria-label'] === label);
+  const waitUntil = async ready => { for (let i = 0; i < 30 && !ready(); i++) await new Promise(setImmediate); };
 
-  // Add session appears on eligible draft date, never on imported date.
-  assert.ok(view.contentEl.all().some(el => el.tag === 'button' && el.attributes['aria-label'] === `Add session for ${draftDate}`));
-  assert.ok(!view.contentEl.all().some(el => el.tag === 'button' && el.attributes['aria-label'] === `Add session for ${importedDate}`));
-
-  // Imported session and commitment projection stay display-only.
-  const importedCard = view.contentEl.all().find(el => el.className.includes('examined-human-event') && el.text().includes('Imported Work'));
-  importedCard.trigger('click');
-  assert.ok(!Modal.opened.contentEl.all().some(el => el.tag === 'button' && el.textContent === 'Edit staged session'));
+  assert.ok(addButton(actualDate), 'saved dates remain editable');
+  assert.equal(addButton(projectionDate), undefined, 'cannot turn a future projection into actual evidence');
+  card('A projected session').trigger('click');
+  assert.equal(modalButton('Edit session'), undefined);
   Modal.opened.close();
 
-  const projectionCard = view.contentEl.all().find(el => el.className.includes('examined-human-event') && el.text().includes('Projected Focus'));
-  projectionCard.trigger('click');
-  assert.ok(!Modal.opened.contentEl.all().some(el => el.tag === 'button' && el.textContent === 'Edit staged session'));
-  Modal.opened.close();
+  card('Initial note').trigger('click');
+  modalButton('Edit session').trigger('click');
+  await waitUntil(() => Boolean(field('Notes')));
+  assert.equal(field('Notes').value, 'Initial note');
+  field('Notes').value = 'Edited note';
+  modalButton('Save').trigger('click');
+  await waitUntil(() => Boolean(card('Edited note')));
+  assert.match(rows[0].text, /Edited note/);
+  assert.ok(card('Edited note'));
 
-  const waitUntil = async (ready) => {
-    for (let i = 0; i < 30 && !ready(); i++) await new Promise(setImmediate);
-  };
-
-  // Eligible draft card exposes Edit staged session and updates the draft cleanly.
-  const draftCard = view.contentEl.all().find(el => el.className.includes('examined-human-event') && el.text().includes('Initial note'));
-  draftCard.trigger('click');
-  const editStagedBtn = Modal.opened.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Edit staged session');
-  assert.ok(editStagedBtn);
-  editStagedBtn.trigger('click');
-  await waitUntil(() => Modal.opened?.contentEl?.text().includes(`Edit Sessions · ${draftDate}`));
-  const editModal = Modal.opened;
-  assert.match(editModal.contentEl.text(), new RegExp(`Edit Sessions · ${draftDate}`));
-  editModal.contentEl.all().find(el => el.tag === 'input' && el.attributes['aria-label'] === 'Notes').value = 'Edited note';
-  editModal.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Stage').trigger('click');
-  await waitUntil(() => view.contentEl.text().includes('Edited note'));
-  assert.match(draftSource, /Edited note/);
-  assert.match(view.contentEl.text(), /Edited note/);
-  assert.equal(globalRefreshes, 0, 'staging a Calendar session must not trigger global refreshViews');
-
-  // Add session prefills the date and next available slot, then stages a new row into Calendar.
-  const addBtn = view.contentEl.all().find(el => el.tag === 'button' && el.attributes['aria-label'] === `Add session for ${draftDate}`);
-  addBtn.trigger('click');
-  await waitUntil(() => Modal.opened?.contentEl?.text().includes(`Add Sessions · ${draftDate}`));
-  const addModal = Modal.opened;
-  assert.match(addModal.contentEl.text(), new RegExp(`Add Sessions · ${draftDate}`));
-  const startInput = addModal.contentEl.all().find(el => el.tag === 'input' && el.attributes['aria-label'] === 'Start (HH:mm)');
-  const endInput = addModal.contentEl.all().find(el => el.tag === 'input' && el.attributes['aria-label'] === 'End (HH:mm)');
-  assert.ok(startInput.value >= '09:00', `available start slot (${startInput.value}) clears occupied 07:00-09:00 session`);
-  assert.ok(endInput.value > startInput.value);
-  startInput.value = '09:00';
-  endInput.value = '10:00';
-  addModal.contentEl.all().find(el => el.tag === 'input' && el.attributes['aria-label'] === 'Engagement').value = 'Focus';
-  addModal.contentEl.all().find(el => el.tag === 'input' && el.attributes['aria-label'] === 'Notes').value = 'Gap session';
-  addModal.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Stage').trigger('click');
-  await waitUntil(() => draftSource.includes('09:00-10:00')
-    && view.contentEl.all().some(el => (el.attributes['aria-label'] ?? '').includes('Gap session') || el.text().includes('Gap session')));
-  assert.ok(view.contentEl.all().some(el => (el.attributes['aria-label'] ?? '').includes('Gap session') || el.text().includes('Gap session')));
-
-  // External note edits trigger the Daily editor's source-change check instead of overwriting.
-  draftSource += '\n# external change\n';
-  Notice.messages = [];
-  const staleAddBtn = view.contentEl.all().find(el => el.tag === 'button' && el.attributes['aria-label'] === `Add session for ${draftDate}`);
-  staleAddBtn.trigger('click');
-  await waitUntil(() => Notice.messages.length > 0);
-  assert.match(Notice.messages.at(-1), /source changed.*Refresh before editing/i);
+  Modal.opened = null;
+  addButton(actualDate).trigger('click');
+  await waitUntil(() => Boolean(field('Start (HH:mm)')));
+  assert.equal(field('Start (HH:mm)').value, '09:00');
+  assert.ok(field('End (HH:mm)').value > '09:00');
+  field('End (HH:mm)').value = '10:00';
+  field('Engagement').value = 'Focus';
+  field('Notes').value = 'Gap session';
+  modalButton('Save').trigger('click');
+  await waitUntil(() => Boolean(card('Gap session')));
+  assert.match(rows[1].text, /^09:00-10:00/);
+  assert.ok(card('Gap session'));
+  assert.equal(refreshes, 2);
 });
 
 test('Calendar compact sticky date header shows only clicked date at half height when scrolled down, and CSS fills reminder row gap', async () => {

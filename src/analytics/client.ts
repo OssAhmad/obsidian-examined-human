@@ -1,5 +1,6 @@
 import workerProgram from 'eh:analytics-worker';
 import wasmBinary from 'sql.js/dist/sql-wasm.wasm';
+import { isWorkerResponse } from './message-validation.ts';
 import { ANALYSIS_LIMITS, type AnalysisQuery, type AnalysisResult, type WorkerRequest, type WorkerResponse } from './types.ts';
 
 type RequestPayload = Omit<Extract<WorkerRequest, { kind: 'initialize' }>, 'id'> | Omit<Extract<WorkerRequest, { kind: 'query' }>, 'id'>;
@@ -89,9 +90,13 @@ export class AnalyticsClient {
       worker.onerror = () => {
         this.resetWorker(new Error('The isolated analytical worker stopped. Refresh or simplify the query.'));
       };
-      worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      worker.onmessage = (event: MessageEvent<unknown>) => {
         const reply = event.data;
-        if (!reply || reply.id !== id) return;
+        if (!isWorkerResponse(reply)) {
+          this.resetWorker(new Error('The analytical worker returned an invalid response. Refresh and retry.'));
+          return;
+        }
+        if (reply.id !== id) return;
         cleanup();
         if (reply.ok) resolve(reply);
         else reject(new Error(reply.error));

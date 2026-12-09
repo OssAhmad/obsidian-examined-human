@@ -1,56 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cachedEhForms } from './form-discovery.ts';
+import { readFileSync } from 'node:fs';
+import { formsInText } from './form-discovery.ts';
 
-test('cached discovery keeps a form visible after its source file is modified', () => {
-  const file = {
-    name: '2026-09-03.md',
-    path: 'Journal/2026-09-03.md',
-    stat: { mtime: 200, size: 2_000 },
-  };
-  const app = {
-    vault: {
-      getAbstractFileByPath: (path) => path === file.path ? file : null,
-    },
-  };
-  const cache = {
-    version: 1,
-    entries: {
-      [file.path]: {
-        mtime: 100,
-        size: 1_000,
-        forms: [{
-          kind: 'daily',
-          date: '2026-09-03',
-          startDate: null,
-          endDate: null,
-        }],
-      },
-    },
-  };
+const note = { name: 'Anything.md', path: 'Projects/Anything.md' };
 
-  assert.deepEqual(cachedEhForms(app, cache), [{
-    kind: 'daily',
-    date: '2026-09-03',
-    startDate: null,
-    endDate: null,
-    fileName: file.name,
-    filePath: file.path,
-  }]);
+test('form parsing only examines the caller-selected note and respects the explicit type', () => {
+  const contents = '#### EH Daily Form\ndate: 2026-09-03\n#### END\n'
+    + '#### EH Medical Form\nreported: 2026-09-04\n#### END';
+  assert.deepEqual(formsInText(note, contents, ['daily']).map(f => [f.kind, f.date]), [['daily', '2026-09-03']]);
+  assert.deepEqual(formsInText(note, contents, ['medical']).map(f => [f.kind, f.date]), [['medical', '2026-09-04']]);
 });
 
-test('cached discovery still drops a deleted or renamed source path', () => {
-  const app = { vault: { getAbstractFileByPath: () => null } };
-  const cache = {
-    version: 1,
-    entries: {
-      'Journal/deleted.md': {
-        mtime: 100,
-        size: 1_000,
-        forms: [{ kind: 'daily', date: '2026-09-03', startDate: null, endDate: null }],
-      },
-    },
-  };
-
-  assert.deepEqual(cachedEhForms(app, cache), []);
+test('the plugin entry points contain no form discovery enumeration or startup/refresh scan', () => {
+  const parser = readFileSync(new URL('./form-discovery.ts', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+  for (const source of [parser, main]) assert.doesNotMatch(source, /getMarkdownFiles|getFiles\(|discoverEhForms|cachedEhForms|this\.discoverForms\(/);
 });

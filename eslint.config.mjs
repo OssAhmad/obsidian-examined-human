@@ -1,4 +1,5 @@
-import tsparser from '@typescript-eslint/parser';
+import tseslint from 'typescript-eslint';
+import { SCORECARD_TYPE_RULES } from './scripts/scorecard-type-rules.mjs';
 import { defineConfig } from 'eslint/config';
 import obsidianmd from 'eslint-plugin-obsidianmd';
 
@@ -9,18 +10,14 @@ export default defineConfig([
     files: ['src/**/*.ts'],
     ignores: ['src/**/*.test.mjs'],
     languageOptions: {
-      parser: tsparser,
-      parserOptions: { project: './tsconfig.json' },
+      parser: tseslint.parser,
+      parserOptions: { project: './tsconfig.json', tsconfigRootDir: import.meta.dirname },
     },
     rules: {
       // Examined Human and SQLite are intentional technical acronyms in user-facing text.
       'obsidianmd/ui/sentence-case': 'off',
-      // Match the directory scorecard type-safety checks.
-      '@typescript-eslint/no-unsafe-member-access': 'error',
-      '@typescript-eslint/no-unsafe-call': 'error',
-      '@typescript-eslint/no-unsafe-assignment': 'error',
-      '@typescript-eslint/no-unsafe-argument': 'error',
-      '@typescript-eslint/no-unsafe-return': 'error',
+      // Check the five type families locally even when directory severity differs.
+      ...SCORECARD_TYPE_RULES,
     },
   },
 ]);

@@ -14,10 +14,12 @@
     "lint": "eslint src",
     "typecheck": "tsc -noEmit -skipLibCheck",
     "check": "npm run lint && npm run typecheck && npm test",
-    "release:check": "npm run check && npm run build && node scripts/check-release.mjs",
+    "release:check": "npm run preflight",
     "validate:database": "node scripts/validate-database.mjs",
     "validate:historical-import": "node scripts/validate-historical-import.mjs",
-    "validate:notes": "node scripts/validate-native-notes.mjs"
+    "validate:notes": "node scripts/validate-native-notes.mjs",
+    "scorecard:types": "node scripts/check-scorecard-types.mjs",
+    "preflight": "npm run check && npm run scorecard:types && npm run build && node scripts/check-release.mjs && node scripts/verify-analytics-worker.mjs && git diff --check"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",

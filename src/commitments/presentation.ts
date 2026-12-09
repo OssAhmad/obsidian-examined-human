@@ -86,7 +86,7 @@ function outcomePresentation(record:CommitmentRecord,value:CommitmentOutcome,man
   const checked=Boolean(manualDate&&value.progress?.manualDates?.includes(manualDate));
   const manualVerified=checked||Boolean(value.progress?.evidence.some(item=>item.predicate.kind==='manual'&&item.passed));
   if(passed)return {visualState:'passed',symbol:'✓',checked};
-  if(value.state==='unevaluated'||(record.condition.kind==='sql'&&!value.recorded&&value.state==='open'))return {visualState:'open',symbol:'○',checked};
+  if(value.state==='unevaluated'||(record.condition?.kind==='sql'&&!value.recorded&&value.state==='open'))return {visualState:'open',symbol:'○',checked};
   if(value.state==='upcoming')return {visualState:'upcoming',symbol:'◷',checked};
   if(value.state==='failed'||!checkable)return {visualState:'failed',symbol:'✕',checked};
   return {visualState:'open',symbol:manualVerified?'◉':'○',checked};

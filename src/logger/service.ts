@@ -5,6 +5,8 @@ import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
 import { applyDailyMetricsEdit, applyDailyRowEdit, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
+import { addIsoDays } from '../domain/date.ts';
+import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
 import { exportDirectDaily, readDirectDaily, writeDirectDaily, writeDirectDailyMetrics, type DirectDailyEdit } from './daily-direct.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
@@ -309,12 +311,27 @@ export class LoggerService {
     return this.inspectDatabase(databasePath, db => exportDirectDaily(db,date));
   }
 
-  saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit) {
-    return this.enqueue(() => this.mutateDatabase(databasePath, db => writeDirectDaily(db,edit), { expectedDatabaseChecksum:checksum }));
+  private saveDirectDaily(databasePath:string,checksum:string,date:string,today:string,reference:string,write:(db:Database)=>void) {
+    return this.enqueue(() => this.mutateDatabase(databasePath, db => {
+      write(db);
+      // Today remains live. The first later write settles the preceding day,
+      // while explicit edits to an older day re-evaluate that closing date.
+      const closed=date<today?date:addIsoDays(today,-1);
+      const saved=queryRows(db,'SELECT 1 FROM daily_metrics WHERE date=? LIMIT 1',[closed]).length>0;
+      if(saved)evaluateClosingCommitments(db,closed,reference);
+      return saved?closed:null;
+    }, {
+      expectedDatabaseChecksum:checksum,
+      afterTransaction: async (db,closed)=>{if(closed)await finalizeClosingSqlRules(db,closed,{},reference);},
+    }));
   }
 
-  saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues) {
-    return this.enqueue(() => this.mutateDatabase(databasePath, db => writeDirectDailyMetrics(db,date,today,values), { expectedDatabaseChecksum:checksum }));
+  saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit, reference='USD') {
+    return this.saveDirectDaily(databasePath,checksum,edit.date,edit.today,reference,db=>writeDirectDaily(db,edit));
+  }
+
+  saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues, reference='USD') {
+    return this.saveDirectDaily(databasePath,checksum,date,today,reference,db=>writeDirectDailyMetrics(db,date,today,values));
   }
 
   importHistoricalDaily(request: DailyRequest): Promise<DailyWriteResult> {

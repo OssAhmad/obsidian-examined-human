@@ -107,7 +107,7 @@ export class DailyLogModal extends Modal {
       body.createEl('p', { text: error instanceof Error ? error.message : String(error) });
     }
     if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
-    this.bodyEl?.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'For imports, please visit the Daily Assessment dashboard.' });
+    this.bodyEl?.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'Import is optional: use Import Daily Form from Current Note.' });
     if (!this.refreshAgain && version === this.updateVersion) this.pendingMessage = null;
     this.renderNotice();
     restoreScrollState(this.contentEl, scroll);

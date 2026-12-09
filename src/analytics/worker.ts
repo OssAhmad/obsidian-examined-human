@@ -1,15 +1,17 @@
 import initSqlJs, { type Database } from 'sql.js';
 import { runAnalysisQuery } from './query.ts';
-import type { WorkerRequest, WorkerResponse } from './types.ts';
+import { isWorkerRequest } from './message-validation.ts';
+import type { WorkerResponse } from './types.ts';
 
 const worker = self as unknown as {
-  onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<unknown>) => void) | null;
   postMessage(message: WorkerResponse): void;
 };
 let db: Database | null = null;
 
 worker.onmessage = event => {
   const request = event.data;
+  if (!isWorkerRequest(request)) return;
   void (async () => {
     try {
       if (request.kind === 'initialize') {

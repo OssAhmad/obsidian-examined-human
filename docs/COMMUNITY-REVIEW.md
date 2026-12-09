@@ -22,6 +22,21 @@ EH already has [a Community directory listing](https://community.obsidian.md/plu
 | Third-party attribution | MIT LICENSE preserves both upstream and EH copyright lines. Source dependencies have notices in THIRD_PARTY_NOTICES.md; the build embeds these notices. README identifies the original project. |
 | Release contents | Only main.js, manifest.json and styles.css are installation artifacts. Database, journals and user data.json must never be released. The existing repo tracks the compiled build for its test/release workflow; keeping generated files out of source control is a maintainability recommendation to consider separately, not a reason to silently remove artifacts now. |
 
+## Reproduce the TypeScript checks locally
+
+From a clean checkout with Node 22.18.0 or a newer supported version:
+
+```sh
+npm ci
+npm run preflight
+```
+
+The same `preflight` command runs in PR, push, and release-artifact CI. It runs the project's ESLint policy, strict TypeScript compilation, automated tests, an independent type-safety pass, and the production build and artifact checks. `npm run scorecard:types` reruns just the independent type checks and prints a count for member access, call, assignment, argument, and return. It uses the project TypeScript file set and lockfile, ignores project ESLint overrides and inline disable comments, and fails on diagnostics or missing coverage. The project keeps the build target unchanged; TypeScript's bundler resolution and explicit DOM/ES2022 API declarations match module and platform types used by the source.
+
+Historical report: the hosted 0.9.8 scan flagged hundreds of type-safety findings. The December 9 reproduction on current source and the npm lockfile found zero across the five families; the normal project lint had only two unrelated popup timer warnings. Strict compilation also passed while checking dependencies' declaration files. This is a local reproduction of the finding families, not proof that the hosted scanner runs the same version or source. When the local and hosted results differ, compare the scanned Git SHA, dependency lockfile, Node/TypeScript versions, and module resolution before adding a suppression. Worker responses and requests are now validated at their external type boundary instead of trusting message payloads.
+
+Use [Review branch](https://docs.obsidian.md/community-directory/manage-entry) to preview the exact candidate commit in the directory. Recheck the published version's live Scorecard after release. Public evidence of upstream permission or an applicable documented exception is a separate manual release check.
+
 ## Owner release checklist / remaining checks
 
 - Confirm that the existing fork has publicly verifiable original-author permission as required by the current developer policy, or that the documented unreachable-maintainer exception applies. Preserved MIT attribution is not proof of the separate Community-directory fork requirement; a prior listing does not establish that evidence was checked in this pass. No new author contact or public submission was made.

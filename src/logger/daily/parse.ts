@@ -249,7 +249,7 @@ export function parseExerciseRow(line: string, allowPartial = false): Pick<Parse
       if (!Array.isArray(value) || !value.every((note: unknown): note is string | null => note === null || typeof note === 'string')) {
         throw new Error('Set notes must be a JSON array of strings and nulls.');
       }
-      setNotes = value as (string | null)[];
+      setNotes = value;
     } else {
       throw new Error('Invalid exercise options; use session: #N and set-notes: [JSON] at most once each.');
     }

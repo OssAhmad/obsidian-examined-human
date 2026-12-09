@@ -17,7 +17,7 @@ export class SessionDetailsModal extends Modal {
     app: App,
     private event: CalendarEvent,
     private onOpenDailyLog?: () => Promise<void> | void,
-    private onEditStagedSession?: () => Promise<void> | void,
+    private onEditSession?: () => Promise<void> | void,
   ) {
     super(app);
   }
@@ -72,22 +72,19 @@ export class SessionDetailsModal extends Modal {
     contentEl.createDiv({ cls: 'examined-human-session-notes', text: this.event.notes?.trim() || 'No notes recorded.' });
 
     const showDayLogAction = this.event.sourceKind === 'planned' && this.event.planningSource === 'daily-note' && Boolean(this.onOpenDailyLog);
-    const showStagedEditAction = this.event.sourceKind === 'planned'
-      && this.event.planningSource === 'daily-note'
-      && Boolean(this.event.pendingReview)
-      && Boolean(this.onEditStagedSession);
-    if (showStagedEditAction || showDayLogAction) {
+    const showEditAction = this.event.sourceKind === 'actual' && Boolean(this.onEditSession);
+    if (showEditAction || showDayLogAction) {
       const actions = contentEl.createDiv({ cls: 'examined-human-daily-log-actions' });
-      if (showStagedEditAction) {
-        actions.createEl('button', { text: 'Edit staged session', cls: 'mod-cta', attr: { type: 'button' } }).addEventListener('click', () => {
+      if (showEditAction) {
+        actions.createEl('button', { text: 'Edit session', cls: 'mod-cta', attr: { type: 'button' } }).addEventListener('click', () => {
           this.close();
-          void Promise.resolve(this.onEditStagedSession?.());
+          void Promise.resolve(this.onEditSession?.());
         });
       }
       if (showDayLogAction) {
         actions.createEl('button', {
           text: 'Edit in day log',
-          cls: showStagedEditAction ? '' : 'mod-cta',
+          cls: showEditAction ? '' : 'mod-cta',
           attr: { type: 'button' },
         }).addEventListener('click', () => {
           this.close();

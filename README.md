@@ -10,7 +10,7 @@ The connecting idea is an **engagement**: anything you meaningfully engage with,
 
 Examined Human runs on desktop and mobile. Your notes and database remain in your vault. It does not require an account, server, Python installation, or cloud service.
 
-**Access and privacy.** EH discovers opted-in Markdown forms using Obsidian’s vault file index and reads eligible forms; the optional Journal-folder mode searches that folder. It writes only within the vault through the guarded workflows described below. Copy buttons write their displayed diagnostics or configuration to the system clipboard only when clicked. SQLite runs via bundled SQL.js WebAssembly (with in-memory linear memory); the binary is supplied locally, including to the isolated analytical worker. EH does not intentionally send vault data over the network or depend on a remote API.
+**Access and privacy.** EH reads the selected database and only reads a form when you explicitly import the open note. It does not enumerate the vault to find forms. Copy buttons write to the clipboard only when clicked; EH never reads the clipboard. SQLite runs locally via the bundled SQL.js WebAssembly, including the analytical worker. EH does not send vault data to an external API.
 
 > Current release: [**0.9.10**](https://github.com/OssAhmad/obsidian-examined-human/releases/tag/0.9.10)
 > Requires Obsidian **1.8.7 or newer**
@@ -89,39 +89,15 @@ Select **Test connection**. Continue only after Obsidian reports that the Examin
 
 If you are connecting an older pre-1.0 database and Settings offers an upgrade, make an independent copy first, preview the upgrade, read the confirmation carefully, and then decide whether to proceed.
 
-### 2. Set the Journal folder
+### 2. Open Daily Assessment
 
-In the same settings page, set **Journal folder** to the vault-relative folder that contains your Daily Notes. Examined Human searches its subfolders too, so a value such as `Journal` can cover folders like `Journal/2026/daily`.
+Open **Daily Assessment** from the Examined Human sidebar or the command palette. Select a date and use **+** or **Edit** beside a section. **Save** records entries directly in the database, without a note or import.
 
-Leave the field blank only if you intentionally want the vault root to be the Journal folder. New forms default to `YYYY-MM-DD.md`. Use **Daily note naming convention** to generate paths such as `YYYY/MM/YYYY-MM-DD` inside the Journal folder. This does not rename existing notes or change form discovery.
+### 3. Optional Markdown forms
 
-### 3. Choose how forms are discovered
+Use **Copy as Markdown** in Daily Assessment to copy the selected day. Paste it into a note if you want to keep a readable copy or prepare a bulk edit. The plugin does not search for forms or read clipboard contents. A form is read only when you open the note and run the matching **Import … Form from Current Note** command.
 
-The recommended **Form discovery** option is **Only unimported EH Form notes**. It lets you explicitly tell Examined Human which notes to inspect and avoids scanning unrelated Markdown.
-
-The alternative, **Every note in Journal folder**, also considers unmarked notes in the Journal folder. It can be useful during migration, but it is broader and may be slower in a large vault.
-
-### 4. Add `EH form` to note metadata
-
-For the recommended discovery mode, put this YAML frontmatter at the very top of every note that contains a form:
-
-```yaml
----
-EH form: unimported
----
-```
-
-`EH form: true` is also accepted. Matching is case-insensitive.
-
-The marker tells the plugin that the note is ready to be discovered:
-
-- `unimported` or `true`: inspect this note.
-- `imported`: its importable Daily and Medical Forms are complete.
-- `false`: deliberately ignore this note.
-
-After its past Daily and Medical Forms are imported, Examined Human normally changes the marker to `imported`. Weekly and Budget notes are historical compatibility material.
-
-### 5. Put the forms into your note workflow
+### 4. Use Markdown templates if needed
 
 Use the active Daily and Medical templates:
 
@@ -132,7 +108,7 @@ Use the active Daily and Medical templates:
 
 The Daily templates include manual commitment confirmations. Command Center creates commitments and hierarchical engagements. Neither commitments nor engagements require a separate form. The deprecated dietary-regime fields have been omitted; recorded food and nutrient observations are still supported.
 
-**Deprecated in 0.9.9 — historical reference only.** These files retain their old structure and have `EH form: false` to prevent active discovery. Do not use them for new imports.
+**Deprecated in 0.9.9 — historical reference only.** These files retain their old structure and have `EH form: false` as historical metadata. Do not use them for new imports.
 
 | Retired form | Historical explained template | Historical minimal template |
 | --- | --- | --- |
@@ -145,7 +121,7 @@ The Daily templates group Medication and Symptoms under Medical, and Transaction
 
 Start with the explained forms. Use the minimal forms after the entry formats feel familiar.
 
-Copy the forms into your Obsidian template system or paste them into notes manually. If you do not use the Templater community plugin, replace `EH form: <% "unimported" %>` with `EH form: unimported`, and replace date expressions such as `<% tp.file.title %>` with the real ISO date yourself.
+Paste a form into a note or use an Obsidian template. Replace template expressions with the actual ISO date before importing. Frontmatter does not control imports.
 
 Keep these structural elements unchanged:
 
@@ -158,7 +134,7 @@ A note may contain one form of each kind. The form's internal dates determine wh
 
 The current Daily templates intentionally omit `sleep_hours`, `calories`, `protein_g`, `studied`, `worked`, and `exercised`. Those values are calculated during assessment and import, displayed in the report, and stored in the database without requiring duplicate manual entries.
 
-### 6. Import the minimum personal vocabulary
+### 5. Create the minimum personal vocabulary
 
 An empty database knows the allowed general types, but it does not know the names from your life. Before logging sessions, create at least one engagement. Add the other kinds of records only when you intend to use their sections:
 
@@ -180,7 +156,7 @@ FOOD_CREATE | Oats | grain | 389 | 16.9 | 66.3 | 6.9 | 0.01 | 10.6 | 0 | plain o
 
 To begin tracking time, create an engagement. Use trusted nutritional values for real foods. After confirmation, the records are available to Daily and Medical imports.
 
-### 7. Optional: learn in a temporary database
+### 6. Optional: learn in a temporary database
 
 After you create your initial records, you may want to explore immediately without filling your real history with experiments.
 
@@ -194,11 +170,11 @@ After you create your initial records, you may want to explore immediately witho
 8. Create a fictional commitment in Command Center, confirm the write, and inspect its progress and Calendar projections.
 9. When finished, restore the original Database path and select **Test connection** before returning to real notes.
 
-For health practice, follow the [fictional health examples](<docs/examples/health/00 Start here.md>) or the [combined Medical/Daily review set](<docs/examples/medical-dashboard-review/00 Start here.md>). First create and confirm the required catalog definitions in Command Center with the temporary database selected; then import the example forms yourself. Do not import fictional health records into your real history. Your Journal folder and discovered notes do not become isolated just because you switch databases, so select only the intended demo notes.
+For health practice, follow the [fictional health examples](<docs/examples/health/00 Start here.md>) or the [combined Medical/Daily review set](<docs/examples/medical-dashboard-review/00 Start here.md>). First create and confirm the required catalog definitions in Command Center with the temporary database selected; then import the example forms yourself. Do not import fictional health records into your real history. Switching databases does not change the open note. Import only the intended demo notes.
 
 The demo database is independent. Nothing seeded in your real database is automatically copied into it. You may keep the demo for later practice or delete it after switching back to the real database and verifying the connection.
 
-### 8. Check the important preferences
+### 7. Check the important preferences
 
 Before regular use, review these settings:
 
@@ -207,53 +183,24 @@ Before regular use, review these settings:
 - **Default dashboard period:** controls the initial date range in analytical dashboards.
 - **Valuation:** choose the display label and reference asset class only if you want converted net-worth views.
 - **Calendar:** choose the initial hour, desktop day width, mobile day width, and session colors.
-- **Form cleanup after import:** the Daily switch is disabled by default. When enabled, only the exact form block that was validated is removed after its database import succeeds; surrounding note text and other forms remain.
 
 On Obsidian 1.13 and later, Examined Human preferences are organized into searchable General, Nutrition, Financial, Styling, and Exercise pages. Older supported Obsidian versions render the same preferences as a single categorized page.
 
 ## How information moves from a note into the plugin
 
-Examined Human deliberately separates preparation from import:
-
-1. **Discover:** the plugin finds a note through its `EH form` marker or the broader Journal-folder mode.
-2. **Stage:** you write entries directly, or a dashboard/Command Center adds proposed rows to an unimported Daily Form.
-3. **Review the note:** the Markdown remains the readable source you can inspect and correct.
-4. **Preview and validate:** the plugin checks dates, formats, names, aliases, and references and shows what it found.
-5. **Confirm:** only an explicit confirmation applies the validated change.
-6. **Review the result:** refresh and inspect the relevant dashboard.
-
-Dashboard buttons that say **Stage** do not finish an import. They add reviewable text to a chosen unimported Daily Form, which may be past, today, or future. A future form can receive staged changes, but cannot be finalized until its date has ended. The database changes only when the appropriate form import later succeeds.
+Most days do not need a form. Add, edit, or delete an entry in **Daily Assessment** and choose **Save**. Calendar, Finance, Nutrition, Exercise, and Medical use the same editors where they offer entry controls. **Add Snippet** opens a normal editor with fields prefilled from a named template in Settings. Pressing Enter selects the snippet; it does not save.
 
 ### Daily Forms
 
-A Daily Form can contain observed metrics, a general daily note, sessions, meals, medication, symptoms, transactions, valuation rates, exercise details, milestones, and Stoicism notes.
-
-Session rows use either `interval | engagement | notes` for a typeless session or `interval | type | engagement | notes` when an explicit session type is needed. The four-field form may also leave the type field blank. Typeless sessions inherit their engagement type for calendar color. If the form contains Exercise Details, exactly one session must use type `exercise`; all of that form's exercises and sets attach to that session.
-
-- For **today**, opening or refreshing the Calendar projects the eligible Daily Form's Sessions for display without finalizing the day. You may validate and stage today's complete form, but canonical import is disabled until the date has ended.
-- For a **future date**, the assessment can be reviewed, but canonical Daily import is refused until that date has ended. Future Calendar sessions may be reviewed from valid rows in the unimported Daily Form, without importing it.
-- For a **past date**, importing creates the canonical historical record after validation and confirmation.
-- Once a Daily Form is finalized, further edits require an explicit full-day reimport with a replacement warning and acknowledgement.
-
-Calories and protein are calculated from every structured food row, including snacks, and are displayed to two decimal places. The plugin also derives `studied`, `worked`, and `exercised` from session/engagement types: `study` or `course` counts as study, `work` counts as work, and `exercise` or `fitness` plus structured exercise rows count as exercise. Sleep is calculated from matching sleep sessions during a configurable 24-hour assessment window, defaulting to 21:00 on the previous date through 21:00 on the assessed date; a session type, engagement type, or canonical engagement name of `sleep` qualifies. Split an overnight sleep into one session ending at `23:59` and another beginning at `00:00` on the next date.
-
-Meals are part of the full Daily import. The separate **Import Meals** action has been retired; stage or edit food rows in the Daily Form and import the complete day after it ends. Same-form food definitions and aliases are resolved before the food rows. **Fasted** and **Dieted** are no longer Daily Metrics; use commitments for personal intentions. Older explicitly recorded values remain readable through SQLite, and new forms do not invent false flags.
-
-Use **Examined Human: Import Daily Form from Active File** while the note is open, or work from **Daily Assessment**.
+To bulk import a past day, open the Markdown note and run **Examined Human: Import Daily Form from Current Note**. The target date comes from the form, not the filename or selected dashboard date. Review the parsed rows before confirming. Today and future forms can be previewed but cannot be imported. For ordinary changes to today, save individual entries in Daily Assessment.
 
 ### Correcting an imported day
 
-Edit the **complete EH Daily Form** for the date, then run **Import Daily Form from Active File** again or select the imported date in **Daily Assessment** and choose **Reimport…**. Both routes show the same red warning, the counts of old rows to remove, and the new assessment. Check the acknowledgement and choose **Delete and reimport [date]** only when the complete form is ready.
+For a single correction, edit the existing entry in **Daily Assessment**. For a bulk replacement, start with **Copy as Markdown**, paste and edit the dated form, then run **Import Daily Form from Current Note** from the note.
 
-> **Reimport deletes all old daily records for the selected date and fills them anew from the new form. This is a complete replacement, not a merge. Anything missing from the form will be removed, including records added through another tool. A database backup is created first.**
+> **A confirmed bulk import into a populated day replaces that whole day, not just its changed rows. Anything missing from the new form is removed. Review the target date, old row counts, and proposed entries before acknowledging the replacement.**
 
-Replacement covers daily metrics, sessions and their exercise sets, transactions, meals and nutrition assessments, Stoicism entries, the day's milestones and measurements, valuation rates, Medication/Symptoms entries and recording states, and daily import/projection records. Separately imported Medical reports are retained. Old row IDs are discarded. Blank optional sections remove the corresponding old entries; the normal required form sections and validation rules still apply. Other dates are left alone.
-
-Shared foods, engagements, accounts, exercises, aliases, and Weekly/Budget plans are retained. **Any legacy Admin Events section must be empty during reimport.** Remove previously executed commands before trying again: deleting those commands from the note does not undo their earlier shared changes. Apply new catalog changes directly through Command Center. If a milestone belonging to this day has measurements from another or unknown date, or another cross-date link is inconsistent, replacement is blocked until those links are resolved. Changing or removing a dated valuation rate can change financial displays for later dates that carry that rate forward.
-
-The plugin validates the replacement in memory, creates a backup, and performs deletion and reinsertion together. Validation, stale-preview, WAL, or backup failures leave the old records intact. If the note or database changes after preview, review it again before confirming. Repeating a successful reimport replaces the day again rather than accumulating duplicate sessions, transactions, meals, or other entries.
-
-If automatic cleanup removed the source form, restore it from your note history or write a complete replacement form before reimporting. Imported days remain available in Daily Assessment even when the note is marked `EH form: imported`; the active-file command also works without changing that marker. If the note has moved, mark its replacement `unimported` and use **Discover forms**, or use the active-file command directly.
+Shared catalogs, separate Medical reports, and historical Weekly/Budget plans are retained. Apply shared catalog changes in Command Center; do not include legacy Admin Events in a new import. Changing or removing dated valuation rates can affect later reports that carry those rates forward. Ambiguous links to other dates block replacement. A changed note, stale database, unfinished WAL, or failed backup prevents the database write. The source note remains unchanged.
 
 ### Historical Weekly and Budget Forms
 
@@ -263,7 +210,7 @@ The native import commands and planning dashboards have been retired. Existing W
 
 Command Center previews catalog, alias, and commitment changes and saves them directly when you choose **Apply to database**. No Daily Form is needed for these definitions. Dated observations, including valuation rates, still stage in an unimported Daily Form.
 
-The Financial Dashboard uses the same pattern for opening balances and reconciliations: it stages a normal, clearly marked transaction in a Daily Form. The Daily Form import is the step that applies it.
+The Financial Dashboard uses the same direct editor for dated transactions, including opening balances and reconciliations.
 
 ## Health records
 
@@ -311,11 +258,11 @@ SYMPTOM_CREATE | Demo headache | [Demo head pain]
 PROCEDURE_CREATE | Demo ultrasound | []
 ```
 
-Existing Daily Forms can still import legacy Admin Events on their first import. Remove already-executed commands before reimporting a day. Use Command Center for new catalog changes.
+Use Command Center for catalog changes. Before importing a legacy Daily Form, run any required catalog changes explicitly and remove the legacy Admin Events from the form.
 
 ### Import and correct a Medical report
 
-Open a source note and run **Import or reimport Medical Form from Active File**. The preview shows its title, dates, section states, measurements, units, notes, and procedures. Confirmation saves the report and retains its source form. Reimport from the same source note replaces that report after an explicit acknowledgement. Omitted measurements and procedures are deleted; other reports and shared catalogs are retained. The preview counts the old rows being replaced. Changed source text, a stale database snapshot, or uncheckpointed WAL blocks persistence.
+Open a source note and run **Import Medical Form from Current Note**. The preview shows its title, dates, section states, measurements, units, notes, and procedures. Confirmation saves the report and retains its source form. Reimport from the same source note replaces that report after an explicit acknowledgement. Omitted measurements and procedures are deleted; other reports and shared catalogs are retained. The preview counts the old rows being replaced. Changed source text, a stale database snapshot, or uncheckpointed WAL blocks persistence.
 
 The source note path identifies an imported report. To move the note, obtain its ID from **Medical Dashboard** and add `report id: ID` to its header before reimporting from the new path. The ID must identify an existing native import. Reusing a source document already attached to another native report is refused; reports are never matched merely by title or date.
 
@@ -440,15 +387,7 @@ Choosing **Refresh** reloads the database and all open EH tabs while preserving 
 
 ## What to do with forms after importing
 
-After an import succeeds, you have three valid choices:
-
-- **Keep the note.** This is recommended when you want a permanent, human-readable record of what happened, what you planned, and what was submitted to the plugin.
-- **Remove only the imported form automatically.** Enable the Daily cleanup switch in Settings. After a confirmed database import, Examined Human removes the exact validated form block while preserving surrounding journal text and other forms.
-- **Delete or edit the source manually.** Imported information remains in the database, so the form is not required for ordinary dashboard display.
-
-Medical Forms have no automatic cleanup switch: import always retains them. You may remove a Medical source note manually, but its dashboard link will no longer reach the original note and you will need to reconstruct the complete form to reimport it. Keep the original attached report independently.
-
-Remove source material only after confirming that the import succeeded and the information appears correctly. Deleting an unimported form also discards staged changes that have not yet been applied. If automatic cleanup notices that the form changed after validation or cannot identify one exact block, it safely leaves the note untouched; the completed database import is not falsely reported as failed.
+Imports leave source notes untouched. Keep a Daily Form as an archive or edit it later for another explicit bulk import. The database, not that note, drives the dashboards. Medical source notes are also retained, and remain useful for tracing attached reports.
 
 ## Dashboard guide
 
@@ -464,13 +403,13 @@ Dashboard commands remain available in the Obsidian command palette, prefixed wi
 
 ### Calendar dashboard
 
-The calendar shows sessions on a horizontally scrollable sequence of days and a vertical 24-hour timeline. In Calendar and Daily Assessment, sessions fill the day column when alone and share the width during their overlap. Past, current, and future dates can show valid sessions from a discovered, unimported Daily Form as solid cards. Overdue unimported dates are marked in red; canonical data takes precedence. The optional **Show projections** control displays dashed virtual commitment blocks and untimed date-specific reminders. Click any part of a session for its exact time, duration, type, notes, and available details.
+The Calendar shows recorded sessions in a scrollable day grid. Concurrent sessions share horizontal space. **Show projections** displays dashed commitment blocks and untimed reminders for planning only. Open a session for its time, duration, type, notes, and available details.
 
-On an unimported date, use an empty Calendar slot to stage a session or open a draft session to edit or delete it. Staging changes the Daily Form only. Imported sessions and dashed projections cannot be edited this way. If there is a loading issue, invalid draft entry, or projection conflict, open **Errors** for details. Repeated projection conflicts are grouped by commitment and reason.
+Use the **+** in a Calendar date header to add an actual session for today or an earlier date. Open an existing session and choose **Edit session** to update it. Dashed commitment projections are read-only and do not become evidence.
 
 Use it to answer: **When did I spend time, and what did I spend it on?**
 
-Click a date heading such as **SAT Oct 24** to open its **Daily Log** in a pop-up over the Calendar. It uses the same Daily Assessment report, including medication and symptoms, with no import or reimport controls. Unimported forms can be edited through the shared staging controls. The bottom note directs imports to Daily Assessment. Imported days show stored records; pending Daily Forms show their validated preview. The requested date is retained even outside the recent-note list. Closing the pop-up returns to the unchanged Calendar and its scroll position.
+Click a date heading to open its **Daily Log** popup with the shared Daily Assessment report. It does not import notes. Closing it returns to the same Calendar position.
 
 ### Daily Assessment
 
@@ -478,11 +417,11 @@ On wider desktop panes, the day timeline uses the Calendar's configured desktop 
 
 The time chart can switch between **Time by engagement** and **Time by session type**, both here and in the active-file import preview. Session-type grouping uses the explicit session type, falling back to the engagement type when blank. Related types are combined: academic/course/certification/exam time becomes Study; career/startup time becomes Work; authorship/article/book/speech time becomes Writing; fitness becomes Exercise; relationship becomes Social; and Chore joins Maintenance. Reading, Research, Thinking, Practice, Meditation, and Leisure stay separate. An engagement named exactly Sleep always has its own Sleep category. This changes only the chart, not stored records or the inferred daily activity flags; totals use `hh:mm`.
 
-Daily Assessment lists discovered forms and imported days, newest first. It previews and validates Daily Forms, imports past dates only, and offers explicit full-day reimport for imported dates. A form that fails validation can still show a partial assessment of valid rows and metrics. The import error log lists blockers and offers any available resolution actions. Import and reimport confirmations still require the complete strict validation.
+Daily Assessment shows recorded days from the database. Use the calendar icon to jump to a date. **Copy as Markdown** exports the selected day, and **Import** opens the explicit note import flow.
 
 When a form refers to an unknown engagement, food, exercise, or account, Daily Assessment can help fix the missing canonical record or alias. Revalidate after confirming the change.
 
-For an unimported date, use **Create Daily Form** when none exists, or the **+** buttons to stage sessions, food, transactions, exercises, medication and symptoms. Click or drag an empty part of the timeline to prefill the session interval. Select existing rows to edit or delete their exact source lines. Catalog suggestions include canonical names and aliases; an unknown name remains a draft and blocks strict import until resolved. Manual commitment confirmations are staged under the Daily Form's Commitments section. If the note changes after the report or dialog opens, refresh instead of overwriting it. Imported dates are read-only here; a full confirmed reimport is required to correct canonical facts. Embedded reports remain read-only.
+Use **+** and **Edit** to manage entries directly. Catalog choices include canonical names and aliases. Use **Add Snippet** to prefill a normal editor without writing until you choose **Save**. Embedded reports remain read-only.
 
 Staging a row revalidates the matching Daily draft and updates its report while preserving date navigation and scroll position. It does not reload unrelated dashboards, synchronize Calendar planning, or import anything into the database.
 
@@ -626,7 +565,7 @@ Use it to answer: **What is the complete story of this project, relationship, pr
 
 The Financial Dashboard shows balances as of a selected date, account and net-worth history, period inflow and outflow, financial activity by engagement, recent transactions, and neutral cash-flow and balance trends. You can inspect one account or all accounts and use native units or your configured valuation view when rates are available.
 
-It can also stage an opening balance or reconciliation into a Daily Form. A period's net flow is activity during that period; it is not the same thing as an account balance.
+Opening balances and reconciliations use dated transactions. A period's net flow is activity during that period; it is not the same thing as an account balance.
 
 Use it to answer: **What do my accounts show, how did money move, over the selected period?**
 
@@ -658,13 +597,10 @@ Use it to answer: **What did this report or Daily medical log actually record, a
 
 ## A practical daily and weekly routine
 
-1. Create today's Daily Form with `EH form: unimported` in its frontmatter.
-2. Use commitments for planning. Add or edit actual or anticipated rows in unimported Daily Forms when useful; virtual Calendar projections never stage rows.
-3. During or after the day, fill in what actually happened.
-4. Validate the complete form and import it after its date has ended. Today and future-dated Daily Forms remain review-only.
-5. Keep the form as part of the readable journal, remove it manually, or enable the matching post-import cleanup switch.
-6. At the start of a week, review your commitments and their remaining projected workload.
-7. Review stored closing-date commitment outcomes and use inline analysis for personal reports.
+1. Record actual entries in Daily Assessment or add a session in Calendar. Save to the database.
+2. Use commitments to plan; dashed Calendar projections are not evidence.
+3. Review the stored facts. Use **Copy as Markdown** only if you want an archive or a draft for bulk import.
+4. Review the coming week and stored commitment outcomes in the relevant dashboards.
 
 Use **Examined Human: Reload EH.db and refresh all dashboards** whenever you want every open view to reread the selected database immediately.
 
@@ -678,16 +614,9 @@ For a manual installation, confirm that `.obsidian/plugins/examined-human/` cont
 
 Confirm that the Database path ends in `.db`, is relative to the vault root, and points to the database you intended. For a new installation, create the database before testing it. For an existing database, make sure the file is actually inside this vault.
 
-### A form is not discovered
+### The current note does not import
 
-Check all four boundaries:
-
-1. the note has `EH form: unimported` or `EH form: true` at the top;
-2. the selected discovery mode includes that note;
-3. the form begins with the exact EH Form heading and contains a valid date;
-4. the form ends with `#### END`.
-
-If you chose Journal-folder discovery, also verify the configured Journal folder. If you chose the recommended marker-based mode, the form can be anywhere in the vault.
+Open the note containing the form and use the matching **Import Daily Form from Current Note** or **Import Medical Form from Current Note** command. The form needs its exact bounded heading, valid date, and closing marker. There is no discovery scan or required frontmatter marker.
 
 ### Import reports an unknown name
 
@@ -713,11 +642,11 @@ The general connection test and the optional health feature have different requi
 
 ### A health record is missing or import says “Unknown”
 
-In **Command Center → Health**, verify the canonical name or alias, confirm **Apply to database** for any new definition, and revalidate the form. Make sure the catalog and the form use the same database. Staging an actual dose or symptom only edits a draft; it becomes a stored observation after a confirmed Daily import.
+In **Command Center → Health**, verify the canonical name or alias, confirm **Apply to database** for any new definition, and revalidate the form. Make sure the catalog and the form use the same database. Save doses and symptoms directly in Daily Assessment, or confirm an explicit Markdown import.
 
-### There is no Daily Form available for staging
+### How can I add an entry without a note?
 
-For dated valuation observations, create a Daily Form, set a valid date and `EH form: unimported`, and ensure the discovery mode includes its location. Catalog commands can be confirmed directly in Command Center.
+Open **Daily Assessment** and select the date. From the relevant section, use **+** to add an entry or **Edit** to correct one. **Save** applies the change directly to the database.
 
 ### What belongs in a report, and what belongs in the Daily Form?
 

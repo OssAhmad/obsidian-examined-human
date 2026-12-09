@@ -28,23 +28,5 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Run automated tests
-        run: npm test
-
-      - name: Build production bundle
-        run: npm run build
-
-      - name: Verify release metadata and bundle boundaries
-        run: node scripts/check-release.mjs
-
-      - name: Verify bundled analytical worker offline
-        run: node scripts/verify-analytics-worker.mjs
-
-      - name: Check whitespace and patch hygiene
-        run: git diff --check
+      - name: Run Examined Human preflight
+        run: npm run preflight

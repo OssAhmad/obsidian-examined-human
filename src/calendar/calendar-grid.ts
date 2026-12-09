@@ -12,7 +12,7 @@ const RECENT_CALENDAR_COLUMNS = 4;
 export interface CalendarStageActions {
   canAddSession?: (date: string) => boolean;
   onAddSession?: (date: string, dayEvents: CalendarEvent[]) => Promise<void> | void;
-  onEditStagedSession?: (event: CalendarEvent) => Promise<void> | void;
+  onEditSession?: (event: CalendarEvent) => Promise<void> | void;
 }
 
 export interface CalendarGrid {
@@ -33,10 +33,9 @@ interface DayCards {
   cards?: HTMLElement;
 }
 
-export function stagedDailySessionOrdinal(event: CalendarEvent): number | undefined {
-  if (event.sourceKind !== 'planned' || event.planningSource !== 'daily-note' || !event.pendingReview) return undefined;
-  const match = /^pending:\d{4}-\d{2}-\d{2}:(\d+)$/.exec(event.id);
-  return match ? Number(match[1]) : undefined;
+export function canonicalSessionId(event: CalendarEvent): number | undefined {
+  const id = Number(event.id);
+  return event.sourceKind === 'actual' && /^[1-9]\d*$/.test(event.id) && Number.isSafeInteger(id) ? id : undefined;
 }
 
 export function suggestAvailableSessionSlot(
@@ -196,10 +195,10 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
     const columns = new Map<Element, DayCards>();
     const recent = new Set<DayCards>();
     const openSession = (event: CalendarEvent) => {
-      const onEditStaged = stageActions?.onEditStagedSession && stagedDailySessionOrdinal(event) !== undefined
-        ? () => stageActions.onEditStagedSession?.(event)
+      const onEditSession = stageActions?.onEditSession && canonicalSessionId(event) !== undefined
+        ? () => stageActions.onEditSession?.(event)
         : undefined;
-      new SessionDetailsModal(app, event, () => openDailyLog(event.date), onEditStaged).open();
+      new SessionDetailsModal(app, event, () => openDailyLog(event.date), onEditSession).open();
     };
     const Observer = scroll.ownerDocument?.defaultView?.IntersectionObserver;
     const observer = Observer ? new Observer(entries => {

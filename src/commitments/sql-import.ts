@@ -12,7 +12,7 @@ export interface CommitmentSqlNote {
   message?: string;
 }
 
-export async function finalizeClosingSqlRules(db: Database, date: string, result: DailyImportResult, reference = 'USD'): Promise<void> {
+export async function finalizeClosingSqlRules(db: Database, date: string, result: Pick<DailyImportResult,'commitmentResults'|'commitmentSqlNotes'>, reference = 'USD'): Promise<void> {
   if (!hasCommitmentSchema(db)) return;
   const rules = definitions(db).flatMap(def => {
     if (def.condition.kind !== 'sql' || !closingPeriod(def.schedule, date, def.weekStart, def.start, def.end, def.discontinued)) return [];
