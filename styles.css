@@ -4849,3 +4849,227 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
   .eh-exercise-layout { grid-template-columns: minmax(0, 1fr); }
   .eh-exercise-navigation-workouts { max-height: 166px; }
 }
+
+/* EH-0171: shared native dashboard design. Keep tokens local so community
+   themes and note styling remain authoritative outside the plugin. */
+:is(
+  .examined-human-view,
+  .examined-human-domain-view,
+  .examined-human-daily-view,
+  .examined-human-daily-log-modal,
+  .examined-human-engagement-view,
+  .examined-human-command-center,
+  .examined-human-medical-view,
+  .examined-human-dashboard-sidebar,
+  .eh-inline-assessment
+) {
+  --eh-ui-heading: var(--font-ui-large, 20px);
+  --eh-ui-section-heading: var(--font-ui-medium, 16px);
+  --eh-ui-caption: var(--font-ui-small, 13px);
+  --eh-ui-reading-line: 1.5;
+  --eh-ui-tight-line: 1.25;
+  --eh-ui-space-sm: var(--size-4-2, 8px);
+  --eh-ui-space-md: var(--size-4-3, 12px);
+  --eh-ui-space-lg: var(--size-4-4, 16px);
+  --eh-ui-radius-card: var(--radius-l, 12px);
+  --eh-ui-radius-control: var(--radius-m, 8px);
+  --eh-ui-radius-badge: var(--radius-xl, 18px);
+  --eh-ui-control-size: max(2rem, 32px);
+  --eh-ui-border: var(--background-modifier-border);
+  --eh-ui-surface: var(--background-secondary, var(--background-primary));
+  --eh-ui-focus: var(--interactive-accent, currentColor);
+  --eh-ui-muted: var(--text-muted);
+  --eh-ui-positive: var(--text-success, var(--color-green));
+  --eh-ui-negative: var(--text-error, var(--color-red));
+  --eh-ui-warning: var(--text-warning, var(--color-orange));
+}
+
+:is(.examined-human-toolbar, .examined-human-medical-toolbar, .eh-navigation-header) h2 {
+  margin-block: 0;
+  color: var(--text-normal);
+  font-size: var(--eh-ui-heading, var(--font-ui-large, 20px));
+  font-weight: var(--font-semibold, 600);
+  line-height: var(--eh-ui-tight-line, 1.25);
+  overflow-wrap: anywhere;
+}
+
+:is(
+  .examined-human-domain-panel-header,
+  .examined-human-domain-currency-heading,
+  .examined-human-daily-section-heading,
+  .examined-human-daily-panel,
+  .examined-human-daily-validation,
+  .examined-human-engagement-section-heading,
+  .examined-human-engagement-panel,
+  .examined-human-command-food-title,
+  .examined-human-command-main,
+  .examined-human-medical-layout,
+  .eh-exercise-detail,
+  .eh-inline-assessment .eh-check-heading
+) h3 {
+  font-size: var(--eh-ui-section-heading, var(--font-ui-medium, 16px));
+  font-weight: var(--font-semibold, 600);
+  line-height: var(--eh-ui-tight-line, 1.25);
+  overflow-wrap: anywhere;
+}
+
+:is(
+  .examined-human-status,
+  .examined-human-toolbar-status,
+  .examined-human-domain-panel-subtitle,
+  .examined-human-daily-section-subtitle,
+  .examined-human-engagement-panel-subtitle,
+  .examined-human-medical-meta,
+  .examined-human-command-item-meta,
+  .eh-analysis-card-label
+) {
+  color: var(--eh-ui-muted, var(--text-muted));
+  font-size: var(--eh-ui-caption, var(--font-ui-small, 13px));
+  line-height: var(--eh-ui-reading-line, 1.5);
+}
+
+:is(.examined-human-toolbar, .examined-human-medical-toolbar, .eh-navigation-header) {
+  gap: var(--eh-ui-space-md, var(--size-4-3, 12px));
+}
+:is(
+  .examined-human-toolbar-actions,
+  .examined-human-domain-toolbar-controls,
+  .examined-human-daily-section-actions,
+  .examined-human-command-tabs,
+  .examined-human-engagement-toolbar-controls,
+  .examined-human-medical-paging,
+  .eh-dashboard-custom-range,
+  .eh-portfolio-filters,
+  .eh-analysis-table-controls
+) {
+  gap: var(--eh-ui-space-sm, var(--size-4-2, 8px));
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.examined-human-toolbar-actions { margin-left: 0; margin-inline-start: auto; }
+.examined-human-toolbar-identity { flex: 1 1 12rem; min-inline-size: 0; }
+
+:is(
+  .examined-human-domain-panel,
+  .examined-human-domain-metric,
+  .examined-human-domain-currency-card,
+  .examined-human-daily-panel,
+  .examined-human-daily-validation,
+  .examined-human-engagement-identity,
+  .examined-human-engagement-panel,
+  .examined-human-command-main .examined-human-daily-panel,
+  .eh-portfolio-card,
+  .eh-dashboard-fold,
+  .eh-exercise-muscle-figures,
+  .eh-inline-calendar,
+  .eh-analysis-card
+) {
+  border-radius: var(--eh-ui-radius-card, var(--radius-l, 12px));
+  border-inline-color: var(--eh-ui-border, var(--background-modifier-border));
+  border-block-end-color: var(--eh-ui-border, var(--background-modifier-border));
+  box-shadow: none;
+}
+
+:is(.examined-human-domain-panel, .examined-human-domain-currency-card, .examined-human-daily-panel, .examined-human-engagement-panel) {
+  background: var(--eh-ui-surface, var(--background-secondary, var(--background-primary)));
+  padding: var(--eh-ui-space-lg, var(--size-4-4, 16px));
+}
+
+:is(.examined-human-domain-metrics, .examined-human-domain-panel-grid, .examined-human-domain-currency-grid, .eh-portfolio-list) {
+  gap: var(--eh-ui-space-md, var(--size-4-3, 12px));
+}
+
+:is(.examined-human-domain-metric-value, .examined-human-daily-metric-value, .examined-human-domain-currency-values strong, .examined-human-daily-confirm-value) {
+  font-variant-numeric: tabular-nums;
+  line-height: var(--eh-ui-tight-line, 1.25);
+}
+
+:is(.examined-human-domain-view, .examined-human-daily-view) :is(.examined-human-domain-metric-value, .examined-human-daily-metric-value) {
+  font-size: calc(1.45 * var(--eh-ui-section-heading, var(--font-ui-medium, 16px)));
+  font-weight: var(--font-bold, 700);
+  overflow-wrap: anywhere;
+}
+.examined-human-domain-metric-label { font-size: var(--eh-ui-caption, var(--font-ui-small, 13px)); text-transform: none; letter-spacing: normal; }
+
+.examined-human-domain-view :is(.is-positive, .is-negative) {
+  color: var(--eh-ui-metric-status, var(--text-normal));
+}
+.examined-human-domain-view .is-positive { --eh-ui-metric-status: var(--eh-ui-positive, var(--text-success, var(--color-green))); }
+.examined-human-domain-view .is-negative { --eh-ui-metric-status: var(--eh-ui-negative, var(--text-error, var(--color-red))); }
+.examined-human-daily-status-badge { border-radius: var(--eh-ui-radius-badge, var(--radius-xl, 18px)); }
+.examined-human-daily-status-badge.is-ready { color: var(--eh-ui-positive, var(--text-success, var(--color-green))); }
+.examined-human-daily-status-badge.is-blocked { color: var(--eh-ui-negative, var(--text-error, var(--color-red))); }
+.examined-human-toolbar-warning { color: var(--eh-ui-warning, var(--text-warning)); }
+
+:is(
+  .examined-human-toolbar-actions,
+  .examined-human-domain-toolbar-controls,
+  .examined-human-engagement-toolbar-controls,
+  .examined-human-daily-section-actions,
+  .examined-human-command-tabs,
+  .examined-human-medical-paging,
+  .eh-portfolio-filters,
+  .eh-dashboard-custom-range,
+  .eh-analysis-table-controls,
+  .examined-human-medical-toolbar,
+  .eh-navigation-row,
+  .examined-human-daily-log-actions
+) :is(button, input:not([type="checkbox"]):not([type="radio"]), select) {
+  min-block-size: var(--eh-ui-control-size, 32px);
+  max-inline-size: 100%;
+  border-radius: var(--eh-ui-radius-control, var(--radius-m, 8px));
+}
+
+:is(.examined-human-toolbar, .examined-human-medical-toolbar, .examined-human-command-tabs, .eh-portfolio-filters, .eh-analysis-table-controls) button:not([aria-label]) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:is(
+  .examined-human-view,
+  .examined-human-domain-view,
+  .examined-human-daily-view,
+  .examined-human-daily-log-modal,
+  .examined-human-engagement-view,
+  .examined-human-command-center,
+  .examined-human-medical-view,
+  .examined-human-dashboard-sidebar,
+  .eh-inline-assessment
+) :is(button, summary, a[href], input, select, textarea):focus-visible {
+  outline: 2px solid var(--eh-ui-focus, var(--interactive-accent, currentColor));
+  outline-offset: 2px;
+}
+
+/* Keep the actual time grid, tightly packed events and analytical graph
+   geometry as authored; only the toolbars and common controls reflow. */
+@container eh-calendar (max-width: 430px) {
+  .examined-human-toolbar { flex-wrap: wrap; }
+  .examined-human-toolbar-identity { flex-basis: 100%; }
+  .examined-human-toolbar-actions { margin-inline-start: 0; }
+}
+@container eh-daily (max-width: 430px) {
+  .examined-human-toolbar { flex-wrap: wrap; }
+  .examined-human-toolbar-identity { flex-basis: 100%; }
+}
+@container eh-command (max-width: 430px) {
+  .examined-human-command-toolbar { flex-wrap: wrap; }
+  .examined-human-toolbar-identity { flex-basis: 100%; }
+}
+@container eh-domain (max-width: 520px) {
+  .examined-human-domain-toolbar { align-items: flex-start; flex-wrap: wrap; }
+  .examined-human-domain-toolbar-controls { flex: 1 1 auto; }
+}
+@media (pointer: coarse) {
+  :is(
+    .examined-human-view,
+    .examined-human-domain-view,
+    .examined-human-daily-view,
+    .examined-human-daily-log-modal,
+    .examined-human-engagement-view,
+    .examined-human-command-center,
+    .examined-human-medical-view,
+    .examined-human-dashboard-sidebar,
+    .eh-inline-assessment
+  ) { --eh-ui-control-size: 44px; }
+}
