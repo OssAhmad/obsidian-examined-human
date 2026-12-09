@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.10.1] - 2026-12-09
+
+- Save Daily Assessment entries as database drafts without a Markdown note, including incomplete entries. Valid rows appear in their usual sections; rows needing fixes appear above Daily Metrics.
+- Keep future drafts pinned above today in the date sidebar. Improve Daily Assessment layout in narrow panes and on mobile.
+- Use **Import Daily Form** to review additions and replacements before merging Markdown observations into a draft. Omitted rows are kept; legacy sections that cannot merge are flagged.
+- Use **Validate Day** to finalize entries and evaluate commitments that close on the selected date, including today.
+
 ## [0.9.12] - 2026-12-09
 
 - Add and edit daily entries directly in the database from Daily Assessment, Calendar, Finance, Nutrition, Exercise, and Medical. Use **Copy as Markdown** for a dated snapshot or explicitly import the current note with a preview before replacing existing data.
