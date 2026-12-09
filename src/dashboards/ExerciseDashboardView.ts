@@ -1,19 +1,19 @@
 import { moment, type WorkspaceLeaf } from 'obsidian';
 import { DashboardViewBase, formatDashboardDate, formatDashboardDuration, formatDashboardNumber } from './DashboardViewBase.ts';
 import { renderExerciseMuscles } from './exercise-muscle-map.ts';
+import { openDashboardEntry, renderDashboardCapture, type ContextualDashboardServices } from './contextual-capture.ts';
 import { ExerciseMuscleMappingModal } from './ExerciseMuscleMappingModal.ts';
-import type { DashboardServices } from '../plugin-services.ts';
 import type { ExerciseDashboardQueryResult, ExerciseWorkoutRecord } from '../read-models/exercise.ts';
 import type { LoggedExercise, LoggedSet } from '../read-models/exercise-workload.ts';
 
 export const EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE = 'examined-human-exercise-dashboard';
 const PAGE_SIZE = 30;
 
-export class ExerciseDashboardView extends DashboardViewBase<ExerciseDashboardQueryResult> {
+export class ExerciseDashboardView extends DashboardViewBase<ExerciseDashboardQueryResult, ContextualDashboardServices> {
   private selectedWorkout: number | null = null;
   private visibleCount = PAGE_SIZE;
 
-  constructor(leaf: WorkspaceLeaf, plugin: DashboardServices) { super(leaf, plugin); }
+  constructor(leaf: WorkspaceLeaf, plugin: ContextualDashboardServices) { super(leaf, plugin); }
   getViewType(): string { return EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE; }
   getDisplayText(): string { return 'Examined Human - Exercise'; }
   getIcon(): string { return 'dumbbell'; }
@@ -25,6 +25,9 @@ export class ExerciseDashboardView extends DashboardViewBase<ExerciseDashboardQu
 
   protected renderDashboard(result: ExerciseDashboardQueryResult): void {
     this.renderToolbar(this.periodLabel(), (controls) => {
+      renderDashboardCapture(controls, this.app, this.plugin, {
+        noun: 'workout', actions: [{ section: 'Sessions', label: 'Workout' }], prefill: ['', '', 'exercise'],
+      });
       const mapping = controls.createEl('button', { type: 'button', text: 'Edit muscle mappings' });
       mapping.addEventListener('click', () => new ExerciseMuscleMappingModal(this.app, this.plugin).open());
     });
@@ -90,12 +93,17 @@ export class ExerciseDashboardView extends DashboardViewBase<ExerciseDashboardQu
     const duration = workout.durationMinutes > 0 ? ' · ' + formatDashboardDuration(workout.durationMinutes) : '';
     container.createEl('p', { cls: 'eh-exercise-muted', text: formatDashboardDate(workout.date) + duration });
     if (workout.notes) container.createEl('p', { cls: 'eh-exercise-note', text: workout.notes });
+    const actions = container.createDiv({ cls: 'eh-command-inline-controls' });
+    actions.createEl('button', { type: 'button', text: 'Edit workout' }).addEventListener('click', () =>
+      openDashboardEntry(this.app, this.plugin, workout.date, 'Sessions', { recordId: workout.id }));
+    actions.createEl('button', { type: 'button', text: 'Add exercise' }).addEventListener('click', () =>
+      openDashboardEntry(this.app, this.plugin, workout.date, 'Exercise Details', { ownerSessionId: workout.id }));
     const exercises = result.details.get(workout.id) ?? [];
     if (!exercises.length) container.createEl('p', { cls: 'eh-exercise-muted', text: 'No exercise details linked to this workout.' });
     for (const exercise of exercises) {
       renderExerciseSets(container, exercise, () => {
         new ExerciseMuscleMappingModal(this.app, this.plugin, { id: exercise.exerciseId, name: exercise.name }).open();
-      });
+      }, () => openDashboardEntry(this.app, this.plugin, workout.date, 'Exercise Details', { recordId: exercise.sessionExerciseId }));
     }
     container.createEl('h4', { text: 'Muscles trained' });
     container.createEl('p', { cls: 'eh-exercise-muted', text: 'Estimated workload versus your recent workouts for the same exercises.' });
@@ -117,12 +125,13 @@ function describeSet(set: LoggedSet): string {
   return values.length ? values.join(' · ') : 'No measurements logged';
 }
 
-function renderExerciseSets(host: HTMLElement, exercise: LoggedExercise, editMapping: () => void): void {
+function renderExerciseSets(host: HTMLElement, exercise: LoggedExercise, editMapping: () => void, editEntry: () => void): void {
   const group = host.createEl('section', { cls: 'eh-exercise-set-group' });
   const headingRow = group.createDiv({ cls: 'eh-exercise-set-heading' });
   headingRow.createEl('h4', { text: exercise.name });
   const button = headingRow.createEl('button', { type: 'button', text: 'Edit muscle mappings' });
   button.addEventListener('click', editMapping);
+  headingRow.createEl('button', { type: 'button', text: 'Edit sets' }).addEventListener('click', editEntry);
   if (!exercise.sets.length) group.createEl('p', { cls: 'eh-exercise-muted', text: 'No sets logged.' });
   if (exercise.sets.length) {
     const list = group.createEl('ol', { cls: 'eh-exercise-sets' });

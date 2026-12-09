@@ -1,4 +1,4 @@
-import { App, Modal, Notice, moment, TFile, WorkspaceLeaf } from 'obsidian';
+import { App, Modal, Notice, moment, WorkspaceLeaf } from 'obsidian';
 import {
   createDashboardPanel,
   createDashboardMetric,
@@ -10,8 +10,7 @@ import {
   type DashboardLineRecord,
 } from './DashboardViewBase.ts';
 import type { FinancialDashboardServices } from '../plugin-services.ts';
-import { buildDailyNoteList, type DailyNoteListItem } from '../daily/daily-note-index.ts';
-import { confirmAction } from '../ui/ActionConfirmationModal.ts';
+import { openDashboardEntry, renderDashboardCapture } from './contextual-capture.ts';
 import type {
   FinancialAccountRecord,
   FinancialBalanceHistoryRecord,
@@ -36,12 +35,8 @@ function sampledBalanceHistory(records: FinancialBalanceHistoryRecord[]): Financ
 
 function formattedEntryAmount(value: number): string { return value > 0 ? `+${value}` : String(value); }
 
-function chooseBalanceEntry(app: App, account: FinancialAccountRecord, kind: BalanceEntryInput['kind']): Promise<BalanceEntryInput | null> {
-  return new Promise((resolve) => new BalanceEntryModal(app, account, kind, resolve).open());
-}
-
-function chooseDailyNote(app: App, targets: DailyNoteListItem[]): Promise<DailyNoteListItem | null> {
-  return new Promise((resolve) => new FinanceDailyNotePickerModal(app, targets, resolve).open());
+function chooseBalanceEntry(app: App, account: FinancialAccountRecord, kind: BalanceEntryInput['kind'], date: string): Promise<BalanceEntryInput | null> {
+  return new Promise((resolve) => new BalanceEntryModal(app, account, kind, date, resolve).open());
 }
 
 export class FinancialDashboardView extends DashboardViewBase<FinancialDashboardQueryResult, FinancialDashboardServices> {
@@ -75,6 +70,10 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
         this.selectedAccountId = accountSelect.value === 'all' ? null : Number(accountSelect.value);
         if (this.selectedAccountId == null) this.displayMode = 'valuation';
         void this.refresh();
+      });
+      renderDashboardCapture(controls, this.app, this.plugin, {
+        noun: 'transaction', actions: [{ section: 'Transactions', label: 'Transaction' }],
+        prefill: ['', accounts.find(account => account.accountId === this.selectedAccountId)?.accountName ?? ''],
       });
       const displaySelect = controls.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Financial amount display unit' } });
       const nativeOption = displaySelect.createEl('option', {
@@ -145,8 +144,8 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
     const selectedAccount = result.accounts.find((account) => account.accountId === explorer.accountId);
     if (selectedAccount) {
       const actions = panel.createDiv({ cls: 'examined-human-modal-actions examined-human-finance-account-actions' });
-      actions.createEl('button', { text: 'Set opening balance' }).addEventListener('click', () => { void this.stageBalanceEntry(selectedAccount, 'opening'); });
-      actions.createEl('button', { text: 'Reconcile balance' }).addEventListener('click', () => { void this.stageBalanceEntry(selectedAccount, 'reconciliation'); });
+      actions.createEl('button', { text: 'Set opening balance' }).addEventListener('click', () => { void this.editBalanceEntry(selectedAccount, 'opening'); });
+      actions.createEl('button', { text: 'Reconcile balance' }).addEventListener('click', () => { void this.editBalanceEntry(selectedAccount, 'reconciliation'); });
     }
 
     const historySection = panel.createDiv({ cls: 'examined-human-finance-section' });
@@ -214,7 +213,7 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
     const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
     const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
     const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Date', 'Account', 'Engagement', 'Description', 'Kind', 'Amount']) head.createEl('th', { text: label });
+    for (const label of ['Date', 'Account', 'Engagement', 'Description', 'Kind', 'Amount', 'Edit']) head.createEl('th', { text: label });
     const body = table.createEl('tbody');
     for (const record of records) {
       const row = body.createEl('tr');
@@ -222,68 +221,44 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
       row.createEl('td', { text: record.engagementName ?? 'Unresolved legacy row' }); row.createEl('td', { text: record.description ?? '—' });
       row.createEl('td', { text: humanizeDashboardCode(record.kind) });
       row.createEl('td', { cls: record.amount >= 0 ? 'is-positive' : 'is-negative', text: formatDashboardAmount(record.amount, record.currency) });
+      if (record.engagementName != null) {
+        row.createEl('td').createEl('button', {
+          type: 'button', text: 'Edit', attr: { 'aria-label': 'Edit transaction ' + String(record.id) },
+        }).addEventListener('click', () => openDashboardEntry(this.app, this.plugin, record.date, 'Transactions', { recordId: record.id }));
+      } else row.createEl('td', { text: 'Legacy' });
+
     }
   }
 
-  private async stageBalanceEntry(account: FinancialAccountRecord, kind: BalanceEntryInput['kind']): Promise<void> {
-    try {
-      const entry = await chooseBalanceEntry(this.app, account, kind); if (!entry) return;
-      const amount = kind === 'opening' ? entry.actualBalance : entry.actualBalance - account.balance;
-      if (!Number.isFinite(amount)) throw new Error('The balance adjustment is not a finite number.');
-      if (kind === 'reconciliation' && amount === 0) { new Notice('The recorded and observed balances already match; no reconciliation entry was staged.'); return; }
-      const today = moment().format('YYYY-MM-DD');
-      const index = await this.plugin.database.dailyNoteIndex(this.plugin.settings.databasePath);
-      const targets = (await buildDailyNoteList(this.app, index, today, this.plugin.knownForms())).filter((note) => note.status !== 'imported' && note.date >= today);
-      if (targets.length === 0) throw new Error('Create an unimported current or future Daily Note before staging this entry.');
-      const target = await chooseDailyNote(this.app, targets); if (!target) return;
-      const file = this.app.vault.getAbstractFileByPath(target.filePath);
-      if (!(file instanceof TFile)) throw new Error(`Daily Note was not found: ${target.filePath}`);
-      const sourceText = await this.app.vault.read(file);
-      const marker = kind === 'opening' ? '[EH opening balance]' : '[EH reconciliation]';
-      const description = entry.reason ? `${marker} ${entry.reason}` : marker;
-      const line = `${formattedEntryAmount(amount)} | ${account.accountName} | Finance | ${description}`;
-      const preview = await this.plugin.logger.previewFinanceEntryStage({ noteDate: target.date, fileName: target.fileName, filePath: target.filePath, sourceText, line });
-      const confirmed = await confirmAction(this.app, {
-        title: kind === 'opening' ? 'Stage opening balance' : 'Stage reconciliation',
-        explanation: `This writes one normal Transaction line into ${target.fileName}; the database changes only when that Daily Note is imported.`,
-        confirmLabel: 'Stage transaction line', dryRunOutput: preview.line,
-        warning: 'Nothing has been changed yet. The Daily Note importer will validate the account and Finance engagement later.',
-      });
-      if (!confirmed) return;
-      await this.plugin.logger.stageFinanceEntry(preview);
-      new Notice(`Staged ${kind === 'opening' ? 'opening balance' : 'reconciliation'} in ${target.fileName}. Import that Daily Note to update the ledger.`, 10_000);
-    } catch (error) { new Notice(`Financial entry was not staged: ${error instanceof Error ? error.message : String(error)}`, 12_000); }
+  private async editBalanceEntry(account: FinancialAccountRecord, kind: BalanceEntryInput['kind']): Promise<void> {
+    const asOf = this.result?.endDate ?? this.endDate;
+    const entry = await chooseBalanceEntry(this.app, account, kind, asOf); if (!entry) return;
+    const amount = kind === 'opening' ? entry.actualBalance : entry.actualBalance - account.balance;
+    if (!Number.isFinite(amount)) { new Notice('The balance adjustment is not a finite number.'); return; }
+    if (kind === 'reconciliation' && amount === 0) { new Notice('The recorded and observed balances already match.'); return; }
+    const marker = kind === 'opening' ? '[EH opening balance]' : '[EH reconciliation]';
+    const description = entry.reason ? marker + ' ' + entry.reason : marker;
+    openDashboardEntry(this.app, this.plugin, asOf, 'Transactions', {
+      prefill: [formattedEntryAmount(amount), account.accountName, 'Finance', description],
+    });
   }
 }
 
 class BalanceEntryModal extends Modal {
   private actualInput!: HTMLInputElement;
   private reasonInput!: HTMLInputElement;
-  constructor(app: App, private account: FinancialAccountRecord, private kind: BalanceEntryInput['kind'], private resolveChoice: (entry: BalanceEntryInput | null) => void) { super(app); }
+  constructor(app: App, private account: FinancialAccountRecord, private kind: BalanceEntryInput['kind'], private date: string, private resolveChoice: (entry: BalanceEntryInput | null) => void) { super(app); }
   onOpen(): void {
     const isOpening = this.kind === 'opening';
     this.contentEl.createEl('h2', { text: isOpening ? `Set opening balance — ${this.account.accountName}` : `Reconcile — ${this.account.accountName}` });
-    this.contentEl.createEl('p', { text: isOpening ? 'Use this once to establish the account balance before you began logging transactions. It stages a marked normal transaction.' : `Recorded ledger balance: ${formatDashboardAmount(this.account.balance, this.account.currency)}. Enter the balance you actually observe; the difference becomes a marked normal transaction.` });
+    this.contentEl.createEl('p', { text: isOpening ? 'Use this once to establish the account balance before you began logging transactions. Review a marked transaction before saving.' : `Recorded ledger balance: ${formatDashboardAmount(this.account.balance, this.account.currency)}. Enter the balance you actually observe; the difference becomes a marked normal transaction.` });
+    this.contentEl.createEl('p', { text: 'Entry date: ' + formatDashboardDate(this.date) });
     this.actualInput = this.contentEl.createEl('input', { type: 'number', attr: { step: 'any', inputmode: 'decimal', 'aria-label': 'Observed account balance' } });
     this.actualInput.placeholder = `Observed balance (${this.account.currency})`;
     this.reasonInput = this.contentEl.createEl('input', { type: 'text', attr: { 'aria-label': 'Optional reconciliation reason' } }); this.reasonInput.placeholder = isOpening ? 'Optional context' : 'Optional reason';
     const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => { this.resolveChoice(null); this.close(); });
-    actions.createEl('button', { cls: 'mod-cta', text: 'Choose Daily Note' }).addEventListener('click', () => { const actualBalance = Number(this.actualInput.value); if (!Number.isFinite(actualBalance)) { new Notice('Enter a valid observed balance.'); return; } this.resolveChoice({ kind: this.kind, actualBalance, reason: this.reasonInput.value.trim() }); this.close(); });
+    actions.createEl('button', { cls: 'mod-cta', text: 'Review transaction' }).addEventListener('click', () => { const actualBalance = Number(this.actualInput.value); if (!this.actualInput.value.trim() || !Number.isFinite(actualBalance)) { new Notice('Enter a valid observed balance.'); return; } this.resolveChoice({ kind: this.kind, actualBalance, reason: this.reasonInput.value.trim() }); this.close(); });
   }
-  onClose(): void { this.contentEl.empty(); }
-}
-
-class FinanceDailyNotePickerModal extends Modal {
-  constructor(app: App, private targets: DailyNoteListItem[], private resolveChoice: (target: DailyNoteListItem | null) => void) { super(app); }
-  onOpen(): void {
-    this.contentEl.createEl('h2', { text: 'Choose current or future Daily Note' });
-    this.contentEl.createEl('p', { text: 'The adjustment will become a normal Transaction line. It will affect the database only when this unimported note is validated and imported.' });
-    const select = this.contentEl.createEl('select');
-    for (const target of this.targets) select.createEl('option', { value: target.filePath, text: `${target.date} · ${target.fileName}` });
-    const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
-    actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => { this.resolveChoice(null); this.close(); });
-    actions.createEl('button', { cls: 'mod-cta', text: 'Continue' }).addEventListener('click', () => { this.resolveChoice(this.targets.find((target) => target.filePath === select.value) ?? null); this.close(); });
-  }
-  onClose(): void { this.contentEl.empty(); }
+  onClose(): void { this.resolveChoice(null); this.contentEl.empty(); }
 }

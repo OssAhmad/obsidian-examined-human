@@ -1,10 +1,10 @@
 import { moment, WorkspaceLeaf } from 'obsidian';
 import { ReadingView } from '../refresh/reading-view.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
-import type { DashboardServices } from '../plugin-services.ts';
 import type { MedicalDashboardItem } from '../read-models/medical.ts';
 import { recordsTable } from './MedicalForms.ts';
 import { renderPeriodControl } from '../dashboards/dashboard-range.ts';
+import { renderDashboardCapture, type ContextualDashboardServices } from '../dashboards/contextual-capture.ts';
 import { resolveDateRange } from '../analytics/spec.ts';
 
 // Keep the saved workspace type so an existing records tab upgrades in place.
@@ -17,7 +17,7 @@ export class MedicalDashboardView extends ReadingView {
   private generation = 0;
   private range='all-time';
 
-  constructor(leaf: WorkspaceLeaf, private plugin: DashboardServices) { super(leaf, plugin); }
+  constructor(leaf: WorkspaceLeaf, private plugin: ContextualDashboardServices) { super(leaf, plugin); }
   getViewType(): string { return MEDICAL_DASHBOARD_VIEW_TYPE; }
   getDisplayText(): string { return 'Medical Dashboard'; }
   getIcon(): string { return 'clipboard-list'; }
@@ -61,6 +61,10 @@ export class MedicalDashboardView extends ReadingView {
         this.contentEl.createEl('p', { text: 'Enable medical records in Settings → Examined Human → General → Tools and maintenance → Update to schema v1.' });
         return;
       }
+      renderDashboardCapture(toolbar, this.app, this.plugin, {
+        noun: 'daily observation', edit: true,
+        actions: [{ section: 'Medication', label: 'Medication intake' }, { section: 'Symptoms', label: 'Symptom' }],
+      });
       const observations=await this.plugin.database.healthObservations(this.plugin.settings.databasePath,from,through).catch(()=>null);
       if(generation!==this.generation)return;
       if(observations){

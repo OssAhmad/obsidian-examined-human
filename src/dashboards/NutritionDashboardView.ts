@@ -9,7 +9,7 @@ import {
   renderDashboardBars,
   renderDashboardTrend,
 } from './DashboardViewBase.ts';
-import type { DashboardServices } from '../plugin-services.ts';
+import { mealCaptureActions, renderDashboardCapture, type ContextualDashboardServices } from './contextual-capture.ts';
 import type { NutritionDashboardQueryResult, NutritionDailyRecord } from '../read-models/nutrition.ts';
 
 export const EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE = 'examined-human-nutrition-dashboard';
@@ -23,8 +23,8 @@ function latestDailyRecords(records: NutritionDailyRecord[]): NutritionDailyReco
   return records.slice(-24);
 }
 
-export class NutritionDashboardView extends DashboardViewBase<NutritionDashboardQueryResult> {
-  constructor(leaf: WorkspaceLeaf, plugin: DashboardServices) {
+export class NutritionDashboardView extends DashboardViewBase<NutritionDashboardQueryResult, ContextualDashboardServices> {
+  constructor(leaf: WorkspaceLeaf, plugin: ContextualDashboardServices) {
     super(leaf, plugin);
   }
 
@@ -49,7 +49,9 @@ export class NutritionDashboardView extends DashboardViewBase<NutritionDashboard
   }
 
   protected renderDashboard(result: NutritionDashboardQueryResult): void {
-    this.renderToolbar(`${this.periodLabel()} · Recorded nutrition observations`);
+    this.renderToolbar(`${this.periodLabel()} · Recorded nutrition observations`, controls => {
+      renderDashboardCapture(controls, this.app, this.plugin, { noun: 'food', actions: mealCaptureActions, edit: true });
+    });
     const avgCalories = average(result.daily.map((day) => day.calories));
     const avgProtein = average(result.daily.map((day) => day.proteinG));
     const metrics = this.contentEl.createDiv({ cls: 'examined-human-domain-metrics' });
@@ -116,13 +118,16 @@ export class NutritionDashboardView extends DashboardViewBase<NutritionDashboard
     const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
     const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
     const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Date', 'Calories', 'Protein']) head.createEl('th', { text: label });
+    for (const label of ['Date', 'Calories', 'Protein', 'Entries']) head.createEl('th', { text: label });
     const body = table.createEl('tbody');
     for (const day of records) {
       const row = body.createEl('tr');
       row.createEl('td', { text: formatDashboardDate(day.date) });
       row.createEl('td', { text: day.calories == null ? '—' : `${formatDashboardNumber(day.calories, 0)} kcal` });
       row.createEl('td', { text: day.proteinG == null ? '—' : `${formatDashboardNumber(day.proteinG, 1)} g` });
+      renderDashboardCapture(row.createEl('td'), this.app, this.plugin, {
+        noun: 'food', actions: mealCaptureActions, fixedDate: day.date, add: false, edit: true,
+      });
     }
   }
 }

@@ -19,6 +19,7 @@ interface MuscleMapping {
   role: string | null;
 }
 export interface LoggedExercise {
+  sessionExerciseId: number;
   exerciseId: number;
   workoutId: number;
   date: string;
@@ -161,7 +162,7 @@ export function queryLoggedExercises(db: Database, firstDate: string | null, end
     if (!exercise) {
       const exerciseId = Number(row.exercise_id);
       const name = String(row.name);
-      exercise = { exerciseId, workoutId: Number(row.workout_id), date: String(row.date), name,
+      exercise = { sessionExerciseId: linkId, exerciseId, workoutId: Number(row.workout_id), date: String(row.date), name,
         notes: nullableText(row.exercise_notes), sets: [],
         muscles: mappings.get(exerciseId) ?? (explicit.has(exerciseId) ? [] : findReferenceExerciseMuscles(name)) };
       details.set(linkId, exercise);
