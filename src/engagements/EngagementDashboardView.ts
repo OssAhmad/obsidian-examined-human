@@ -6,6 +6,7 @@ import { renderPeriodControl } from '../dashboards/dashboard-range.ts';
 import { loadCommitmentPortfolio,renderOutcome,renderCommitmentDetails } from '../commitments/presentation.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import { engagementMatchesSearch } from './engagement-search.ts';
+import { renderHierarchyTree } from '../ui/hierarchy-tree.ts';
 import { renderEngagementReport } from './engagement-panels.ts';
 import type { CommandServices } from '../plugin-services.ts';
 import type { EngagementDashboardQueryResult, EngagementDashboardSummaryRecord } from '../read-models/engagement.ts';
@@ -199,33 +200,17 @@ export class EngagementDashboardView extends ReadingView {
   private renderHierarchy(parent:HTMLElement,selected:EngagementDashboardSummaryRecord):void{
     const panel=parent.createEl('section',{cls:'examined-human-engagement-panel eh-local-tree'});
     panel.createEl('h3',{text:'Engagement hierarchy'});
-    const ancestors:EngagementDashboardSummaryRecord[]=[];
-    const visited=new Set<number>([selected.id]);
-    let current=selected;
-    while(current.parentId!=null){
-      const p=this.engagements.find(e=>e.id===current.parentId);if(!p||visited.has(p.id))break;
-      ancestors.unshift(p);visited.add(p.id);current=p;
-    }
-    const navigate=(el:HTMLElement,e:EngagementDashboardSummaryRecord)=>{
-      const button=el.createEl('button',{cls:'eh-text-control eh-hierarchy-link',text:[e.emoji,e.name].filter(Boolean).join(' ')});
-      if(e.color)button.style.setProperty('color',e.color);
-      button.addEventListener('click',()=>{this.selectedId=e.id;void this.refreshContent();});
-    };
-    const trail=panel.createDiv({cls:'eh-hierarchy-trail'});
-    for(const ancestor of ancestors){navigate(trail,ancestor);trail.createSpan({text:'›'});}
-    trail.createEl('strong',{text:[selected.emoji,selected.name].filter(Boolean).join(' ')});
-    if(selected.linkedNotePath)panel.createEl('button',{cls:'eh-text-control eh-hierarchy-link',text:'Open linked workspace note'}).addEventListener('click',()=>{
-      void this.app.workspace.openLinkText(selected.linkedNotePath!,'',false);
+    const byId = new Map(this.engagements.map(e => [e.id, e]));
+    renderHierarchyTree(panel, this.engagements.map(e => ({
+      id: e.id, parentId: e.parentId ?? null, label: [e.emoji, e.name].filter(Boolean).join(' '),
+    })), {
+      rootId: selected.id,
+      color: id => byId.get(id)?.color,
+      navigate: node => { this.selectedId = node.id; void this.refreshContent(); },
     });
-    const children=(node:EngagementDashboardSummaryRecord,host:HTMLElement,seen:Set<number>,depth:number)=>{
-      if(depth>30)return;
-      for(const child of this.engagements.filter(e=>e.parentId===node.id&&!seen.has(e.id))){
-        const branch=host.createEl('details',{cls:'eh-tree-branch'});
-        const summary=branch.createEl('summary');navigate(summary,child);
-        branch.addEventListener('toggle',()=>{if(branch.open&&!branch.dataset.loaded){branch.dataset.loaded='yes';children(child,branch,new Set([...seen,child.id]),depth+1);}});
-      }
-    };
-    children(selected,panel,new Set([selected.id]),0);
+    const linkedNote = selected.linkedNotePath;
+    if (linkedNote) panel.createEl('button', { cls: 'eh-text-control eh-hierarchy-link', text: 'Open linked workspace note' })
+      .addEventListener('click', () => { void this.app.workspace.openLinkText(linkedNote, '', false); });
   }
   private renderContextualCommitments(parent:HTMLElement,records:CommitmentRecord[],selected:EngagementDashboardSummaryRecord,today:string,from:string|null,through:string):void{
     const scope=new Set([selected.id]);

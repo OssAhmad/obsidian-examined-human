@@ -2,6 +2,7 @@ import Chart from 'chart.js/auto';
 import { MatrixController, MatrixElement } from 'chartjs-chart-matrix';
 import cytoscape from 'cytoscape';
 import { formatMinutesAsClock } from '../events.ts';
+import { renderHierarchyTree } from '../ui/hierarchy-tree.ts';
 import type { AnalysisResult, AnalysisValue } from './types.ts';
 import type { AnalysisSpec } from './spec.ts';
 import { categoricalData, columnIndex, hierarchyData, matrixData, metricColumns, numeric } from './data-model.ts';
@@ -187,6 +188,17 @@ export function renderAnalysis(parent: HTMLElement, result: AnalysisResult, spec
   if (spec.render === 'table') { table(parent, result, spec); return noop; }
   if (['metric', 'progress', 'commitments'].includes(spec.render)) { cards(parent, result, spec); return noop; }
   const dispose = spec.render === 'tree' || spec.render === 'graph' ? graph(parent, result, spec) : chart(parent, result, spec);
+  if (spec.render === 'tree') {
+    const { nodes, edges } = hierarchyData(result, spec);
+    const parents = new Map(edges.map(edge => [edge.target, edge.source]));
+    const tree = parent.createEl('details', { cls: 'eh-analysis-raw-results' });
+    tree.createEl('summary', { text: 'Browse expandable hierarchy' });
+    tree.addEventListener('toggle', () => {
+      if (!tree.open || tree.dataset.loaded) return;
+      renderHierarchyTree(tree, nodes.map(node => ({ ...node, parentId: parents.get(node.id) ?? null })));
+      tree.dataset.loaded = 'true';
+    });
+  }
   const details = parent.createEl('details', { cls: 'eh-analysis-raw-results' });
   details.createEl('summary', { text: 'View result table' });
   const listener = () => { if (details.open && !details.querySelector('table')) table(details, result, spec); };
