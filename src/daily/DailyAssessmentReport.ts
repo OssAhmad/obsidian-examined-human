@@ -197,7 +197,7 @@ export function reportFromAssessment(date: string, assessment: DailyAssessmentQu
   const exercises: DailyReportExercise[] = [];
   for (const event of assessment.sessionResult.events) {
     for (const exercise of event.exerciseDetails ?? []) {
-      exercises.push({ name: exercise.name, category: exercise.category, sets: exercise.sets, notes: null });
+      exercises.push({ name: exercise.name, category: exercise.category, sets: exercise.sets, notes: exercise.notes ?? null });
     }
   }
   return {

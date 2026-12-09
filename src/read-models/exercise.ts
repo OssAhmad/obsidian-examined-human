@@ -1,6 +1,8 @@
 import type { Database, SqlValue } from 'sql.js';
 import { queryRows, validateDashboardSchema } from './sql.ts';
 import { nullableNumber, nullableText } from './values.ts';
+import { createWorkloadIndex, queryLoggedExercises } from './exercise-workload.ts';
+import type { LoggedExercise, WorkloadSummary } from './exercise-workload.ts';
 
 const EXERCISE_DASHBOARD_COLUMNS: Record<string, string[]> = {
   sessions: ['id', 'engagement_id', 'date', 'duration_minutes', 'session_type_id', 'notes'],
@@ -72,6 +74,9 @@ export interface ExerciseDashboardQueryResult {
   exercises: ExercisePerformanceRecord[];
   muscles: ExerciseMuscleRecord[];
   recentWorkouts: ExerciseWorkoutRecord[];
+  details: ReadonlyMap<number, readonly LoggedExercise[]>;
+  workoutWorkload: (id: number) => WorkloadSummary;
+  recentWorkload: WorkloadSummary;
 }
 
 
@@ -79,6 +84,7 @@ export function queryExerciseDashboard(
   db: Database,
   startDate: string | null,
   endDate: string,
+  asOfDate = endDate,
 ): ExerciseDashboardQueryResult {
   validateDashboardSchema(db, 'Exercise Dashboard', EXERCISE_DASHBOARD_COLUMNS);
   const rangeParams: SqlValue[] = [startDate, startDate, endDate];
@@ -193,7 +199,6 @@ export function queryExerciseDashboard(
       AND session_row.date <= ?
     GROUP BY session_row.id, session_row.date, session_row.duration_minutes, session_row.notes, engagement.name
     ORDER BY session_row.date DESC, session_row.id DESC
-    LIMIT 20
   `, rangeParams).map((row): ExerciseWorkoutRecord => ({
     id: Number(row.id),
     date: String(row.date),
@@ -223,7 +228,30 @@ export function queryExerciseDashboard(
   `, rangeParams)[0];
   const workoutCount = daily.reduce((sum, day) => sum + day.workoutCount, 0);
 
+  const firstRecentDate = new Date(Date.parse(asOfDate) - 2 * 864e5).toISOString().slice(0, 10);
+  const historyStart = startDate && startDate > firstRecentDate ? firstRecentDate : startDate;
+  const exerciseHistory = queryLoggedExercises(db, historyStart, endDate > asOfDate ? endDate : asOfDate);
+  const recentById = new Map<number, number>();
+  const workoutIds = new Set(recentWorkouts.map((workout) => workout.id));
+  const recentWeights = [1, 0.6, 0.3];
+  const details = new Map<number, LoggedExercise[]>();
+  for (const exercise of exerciseHistory) {
+    if (workoutIds.has(exercise.workoutId)) {
+      const current = details.get(exercise.workoutId) ?? [];
+      current.push(exercise);
+      details.set(exercise.workoutId, current);
+    }
+    const ageDays = (Date.parse(asOfDate) - Date.parse(exercise.date)) / 864e5;
+    const weight = recentWeights[ageDays];
+    if (weight !== undefined) recentById.set(exercise.workoutId, weight);
+  }
+  const estimateWorkload = createWorkloadIndex(exerciseHistory);
+  const recentWorkload = estimateWorkload([...recentById].map(([id, weight]) => ({ id, weight })));
+
   return {
+    details,
+    recentWorkload,
+    workoutWorkload: (id) => estimateWorkload([{ id, weight: 1 }]),
     startDate,
     endDate,
     workoutCount,

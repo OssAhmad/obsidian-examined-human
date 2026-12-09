@@ -145,7 +145,28 @@ export function parseSessionInterval(raw: string): ParsedInterval | null {
   };
 }
 
-export function parseExerciseSets(rawSets: string): ParsedExerciseSet[] {
+function parseNoteJson(value: string): unknown {
+  try { return JSON.parse(value) as unknown; }
+  catch { throw new Error('Exercise note metadata must be valid JSON.'); }
+}
+
+function noteJson(value: string | (string | null)[]): string {
+  return JSON.stringify(value).replace(/[|;]/g, (delimiter) => delimiter === '|' ? '\\u007c' : '\\u003b');
+}
+
+/** Encode free text in one field without exposing delimiters or newlines to the Daily Form grammar. */
+export function serializeExerciseNotes(notes: string | null, setNotes: readonly (string | null)[]): {
+  notesCell: string;
+  setNotesCell: string;
+} {
+  const values = setNotes.map((value) => value === '' ? null : value);
+  return {
+    notesCell: notes ? 'note-json: ' + noteJson(notes) : '',
+    setNotesCell: values.some((value) => value !== null) ? 'set-notes: ' + noteJson(values) : '',
+  };
+}
+
+export function parseExerciseSets(rawSets: string, setNotes?: readonly (string | null)[]): ParsedExerciseSet[] {
   const text = rawSets.trim().replace(/^\[/, '').replace(/\]$/, '');
   const tokens = text.split(',').map((token) => token.trim()).filter(Boolean);
   const result: ParsedExerciseSet[] = [];
@@ -183,7 +204,11 @@ export function parseExerciseSets(rawSets: string): ParsedExerciseSet[] {
     result.push(set);
   }
   flush();
-  return result;
+  if (setNotes === undefined) return result;
+  if (setNotes.length !== result.length) {
+    throw new Error('Set notes must provide one JSON string or null per parsed set.');
+  }
+  return result.map((set, index) => ({ ...set, notes: setNotes[index] }));
 }
 
 function metricMap(section: string | undefined, errors: string[], locations?: Map<string, RowLocation>): Record<string, string | number | null> {
@@ -203,6 +228,44 @@ function metricMap(section: string | undefined, errors: string[], locations?: Ma
     checkRow(errors, locations?.get(field), () => { metrics[field] = optionalFlag(raw[field], field, errors); });
   }
   return metrics;
+}
+
+export function parseExerciseRow(line: string, allowPartial = false): Pick<ParsedExercise, 'exercise' | 'setsRaw' | 'notes' | 'ownerOrdinal' | 'setNotes'> {
+  const parts = splitFields(line, 3);
+  const [exercise = '', setsRaw = '', notesCell = '', ...options] = parts;
+  if ((!allowPartial && parts.length < 3) || options.length > 2) {
+    throw new Error('Expected exercise | [sets] | notes, optionally followed by session: #N and set-notes: [JSON].');
+  }
+  let ownerOrdinal: number | null = null;
+  let setNotes: (string | null)[] | undefined;
+  for (const option of options) {
+    if (allowPartial && !option) continue;
+    const owner = /^session\s*:\s*#([1-9]\d*)$/i.exec(option);
+    const set = /^set-notes\s*:\s*(.*)$/i.exec(option);
+    if (owner && ownerOrdinal === null && Number.isSafeInteger(Number(owner[1]))) {
+      ownerOrdinal = Number(owner[1]);
+    } else if (set && setNotes === undefined) {
+      const value = parseNoteJson(set[1]);
+      if (!Array.isArray(value) || !value.every((note: unknown): note is string | null => note === null || typeof note === 'string')) {
+        throw new Error('Set notes must be a JSON array of strings and nulls.');
+      }
+      setNotes = value as (string | null)[];
+    } else {
+      throw new Error('Invalid exercise options; use session: #N and set-notes: [JSON] at most once each.');
+    }
+  }
+  const note = /^note-json\s*:\s*(.*)$/i.exec(notesCell);
+  const notes = note ? parseNoteJson(note[1]) : notesCell;
+  if (typeof notes !== 'string') throw new Error('Exercise note metadata must be a JSON string.');
+  return { exercise, setsRaw, notes, ownerOrdinal, setNotes };
+}
+
+export function exerciseRowEditorValues(line: string, allowPartial = false): string[] {
+  const item = parseExerciseRow(line, allowPartial);
+  if (item.setNotes && item.setsRaw) parseExerciseSets(item.setsRaw, item.setNotes);
+  const values = [item.exercise, item.setsRaw, item.notes, item.ownerOrdinal?.toString() ?? ''];
+  if (item.setNotes) values.push(JSON.stringify(item.setNotes));
+  return values;
 }
 
 export function parseDaily(db: Database, sourceText: string, noteDate: string, thresholds: NutritionThresholds, errors: string[], review = false, collect = false): ParsedDailyNote {
@@ -257,16 +320,13 @@ export function parseDaily(db: Database, sourceText: string, noteDate: string, t
   });
   const valuationRates = parseValuationRateEntries(entries(sections.get('valuation rates')), errors, rowLocations('valuation rates'));
   const exercises: ParsedExercise[] = entries(sections.get('exercise details')).flatMap((line, index) => {
-    const parts = splitFields(line, 3);
     const location = exerciseLocations[index];
-    const [exercise = '', setsRaw = '', notes = '', owner] = parts;
-    const ownerMatch = owner === undefined ? null : /^session\s*:\s*#([1-9]\d*)$/i.exec(owner);
-    const ownerOrdinal = ownerMatch ? Number(ownerMatch[1]) : null;
-    if ((parts.length !== 3 && parts.length !== 4) || (owner !== undefined && !Number.isSafeInteger(ownerOrdinal))) {
-      errors.push(rowError(location, `Invalid exercise row '${line}'; expected exercise | [sets] | notes, optionally followed by | session: #N.`));
+    try {
+      return [{ ordinal: index + 1, location, ...parseExerciseRow(line), sets: [], resolvedExercise: null }];
+    } catch (error) {
+      errors.push(rowError(location, error instanceof Error ? error.message : String(error)));
       return [];
     }
-    return [{ ordinal: index + 1, location, exercise, setsRaw, notes, ownerOrdinal, sets: [], resolvedExercise: null }];
   });
   const milestones: ParsedMilestone[] = entries(sections.get('milestones')).flatMap((line, index) => {
     const location = milestoneLocations[index];

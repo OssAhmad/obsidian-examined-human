@@ -1,193 +1,138 @@
-import { moment, Notice, WorkspaceLeaf } from 'obsidian';
-import {
-  createDashboardMetric,
-  createDashboardPanel,
-  DashboardViewBase,
-  formatDashboardDate,
-  formatDashboardDuration,
-  formatDashboardNumber,
-  humanizeDashboardCode,
-  renderDashboardBars,
-  renderDashboardTrend,
-} from './DashboardViewBase.ts';
-import { renderDismissibleWarning } from './dismissible-warning.ts';
+import { moment, type WorkspaceLeaf } from 'obsidian';
+import { DashboardViewBase, formatDashboardDate, formatDashboardDuration, formatDashboardNumber } from './DashboardViewBase.ts';
+import { renderExerciseMuscles } from './exercise-muscle-map.ts';
+import { ExerciseMuscleMappingModal } from './ExerciseMuscleMappingModal.ts';
 import type { DashboardServices } from '../plugin-services.ts';
 import type { ExerciseDashboardQueryResult, ExerciseWorkoutRecord } from '../read-models/exercise.ts';
-import { SessionDetailsModal } from '../calendar/SessionDetailsModal.ts';
-import { DASHBOARD_WARNING_KEYS } from './warning-preferences.ts';
+import type { LoggedExercise, LoggedSet } from '../read-models/exercise-workload.ts';
 
 export const EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE = 'examined-human-exercise-dashboard';
+const PAGE_SIZE = 30;
 
 export class ExerciseDashboardView extends DashboardViewBase<ExerciseDashboardQueryResult> {
-  constructor(leaf: WorkspaceLeaf, plugin: DashboardServices) {
-    super(leaf, plugin);
-  }
+  private selectedWorkout: number | null = null;
+  private visibleCount = PAGE_SIZE;
 
-  getViewType(): string {
-    return EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE;
-  }
-
-  getDisplayText(): string {
-    return 'Examined Human — Exercise';
-  }
-
-  getIcon(): string {
-    return 'dumbbell';
-  }
-
-  protected dashboardTitle(): string {
-    return 'Exercise';
-  }
+  constructor(leaf: WorkspaceLeaf, plugin: DashboardServices) { super(leaf, plugin); }
+  getViewType(): string { return EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE; }
+  getDisplayText(): string { return 'Examined Human - Exercise'; }
+  getIcon(): string { return 'dumbbell'; }
+  protected dashboardTitle(): string { return 'Exercise'; }
 
   protected loadDashboard(startDate: string | null, endDate: string): Promise<ExerciseDashboardQueryResult> {
-    return this.plugin.database.exerciseDashboard(this.plugin.settings.databasePath, startDate, endDate);
+    return this.plugin.database.exerciseDashboard(this.plugin.settings.databasePath, startDate, endDate, moment().format('YYYY-MM-DD'));
   }
 
   protected renderDashboard(result: ExerciseDashboardQueryResult): void {
-    this.renderToolbar(`${this.periodLabel()} · Canonical workouts and optional set-level detail`);
-    const metrics = this.contentEl.createDiv({ cls: 'examined-human-domain-metrics' });
-    createDashboardMetric(metrics, 'Workouts', formatDashboardNumber(result.workoutCount, 0), `${result.trainingDays} training days`);
-    createDashboardMetric(metrics, 'Logged time', formatDashboardDuration(result.totalMinutes), 'Canonical workout session duration');
-    createDashboardMetric(metrics, 'Detailed workouts', formatDashboardNumber(result.detailedWorkoutCount, 0), `${result.workoutCount - result.detailedWorkoutCount} without exercise rows`);
-    createDashboardMetric(metrics, 'Sets', formatDashboardNumber(result.totalSets, 0), `${result.exercises.length} distinct exercises`);
-    createDashboardMetric(
-      metrics,
-      'Measured sets',
-      formatDashboardNumber(result.totalSets - result.setsWithoutMeasurements, 0),
-      `${result.setsWithoutMeasurements} sets without load, reps, distance, or duration`,
-      result.setsWithoutMeasurements > 0 ? 'warning' : 'positive',
-    );
-    createDashboardMetric(metrics, 'Pain observations', formatDashboardNumber(result.painRecordedSets, 0), 'Set-level pain values recorded');
-
-    if (result.detailedWorkoutCount < result.workoutCount) {
-      renderDismissibleWarning(
-        this.contentEl,
-        this.plugin,
-        DASHBOARD_WARNING_KEYS.exerciseIncompleteDetails,
-        `${result.workoutCount - result.detailedWorkoutCount} workout sessions have time evidence but no structured exercise details. They remain included in workout and duration totals.`,
-        'examined-human-domain-warning',
-      );
+    this.renderToolbar(this.periodLabel(), (controls) => {
+      const mapping = controls.createEl('button', { type: 'button', text: 'Edit muscle mappings' });
+      mapping.addEventListener('click', () => new ExerciseMuscleMappingModal(this.app, this.plugin).open());
+    });
+    const layout = this.contentEl.createDiv({ cls: 'eh-exercise-layout' });
+    const navigation = layout.createEl('nav', { cls: 'eh-exercise-nav', attr: { 'aria-label': 'Workouts' } });
+    const detail = layout.createEl('section', { cls: 'eh-exercise-detail', attr: { 'aria-label': 'Exercise details' } });
+    const matchingWorkout = result.recentWorkouts.find((workout) => workout.id === this.selectedWorkout);
+    this.selectedWorkout = matchingWorkout?.id ?? null;
+    const buttons = new Map<number | null, HTMLButtonElement>();
+    function addNavigationButton(date: string, label: string, workoutId: number | null) {
+      const button = navigation.createEl('button', { type: 'button', cls: 'eh-exercise-navigation-button' });
+      if (date) button.createEl('small', { text: date });
+      button.createSpan({ text: label });
+      buttons.set(workoutId, button);
+      return button;
     }
-
-    const panels = this.contentEl.createDiv({ cls: 'examined-human-domain-panel-grid' });
-    this.renderActivityTrend(panels, result);
-    this.renderExerciseMix(panels, result);
-    this.renderMuscleCoverage(panels, result);
-    this.renderPerformanceTable(panels, result);
-    this.renderRecentWorkouts(panels, result);
-  }
-
-  private renderActivityTrend(container: HTMLElement, result: ExerciseDashboardQueryResult): void {
-    const records = result.daily.slice(-20);
-    const panel = createDashboardPanel(container, 'Workout duration', 'Latest 20 training days in the selected period');
-    renderDashboardTrend(panel, records.map((day) => ({
-      label: moment(day.date, 'YYYY-MM-DD', true).format('MMM D'),
-      value: day.totalMinutes,
-      displayValue: formatDashboardDuration(day.totalMinutes),
-      ariaLabel: `${formatDashboardDate(day.date)}, ${day.workoutCount} workouts and ${day.setCount} sets`,
-    })));
-  }
-
-  private renderExerciseMix(container: HTMLElement, result: ExerciseDashboardQueryResult): void {
-    const panel = createDashboardPanel(container, 'Exercise volume', 'Set counts; load volume appears in the performance table');
-    renderDashboardBars(panel, result.exercises.slice(0, 14).map((exercise) => ({
-      label: exercise.exerciseName,
-      value: exercise.setCount,
-      displayValue: `${exercise.setCount} sets`,
-      detail: `${exercise.workoutCount} workouts · ${humanizeDashboardCode(exercise.category)}`,
-    })));
-  }
-
-  private renderMuscleCoverage(container: HTMLElement, result: ExerciseDashboardQueryResult): void {
-    const panel = createDashboardPanel(container, 'Muscle coverage', 'Exposure sets can count once for each mapped muscle');
-    renderDashboardBars(panel, result.muscles.slice(0, 14).map((muscle) => ({
-      label: muscle.muscleName,
-      value: muscle.exposureSets,
-      displayValue: `${muscle.exposureSets} exposures`,
-      detail: `${muscle.workoutCount} workouts · ${humanizeDashboardCode(muscle.bodyRegion)} · ${humanizeDashboardCode(muscle.role)}`,
-    })));
-  }
-
-  private renderPerformanceTable(container: HTMLElement, result: ExerciseDashboardQueryResult): void {
-    const panel = createDashboardPanel(container, 'Exercise performance', 'Recorded maxima and additive measurements; units follow the source database', true);
-    if (result.exercises.length === 0) {
-      panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No structured exercises were recorded in this period.' });
-      return;
-    }
-    const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
-    const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Exercise', 'Workouts', 'Sets', 'Max weight', 'Max reps', 'Load × reps', 'Distance', 'Timed', 'Last']) {
-      head.createEl('th', { text: label });
-    }
-    const body = table.createEl('tbody');
-    for (const exercise of result.exercises.slice(0, 24)) {
-      const row = body.createEl('tr');
-      row.createEl('td', { text: exercise.exerciseName });
-      row.createEl('td', { text: formatDashboardNumber(exercise.workoutCount, 0) });
-      row.createEl('td', { text: formatDashboardNumber(exercise.setCount, 0) });
-      row.createEl('td', { text: exercise.maxWeight == null ? '—' : formatDashboardNumber(exercise.maxWeight, 2) });
-      row.createEl('td', { text: exercise.maxReps == null ? '—' : formatDashboardNumber(exercise.maxReps, 0) });
-      row.createEl('td', { text: formatDashboardNumber(exercise.loadVolume, 1) });
-      row.createEl('td', { text: formatDashboardNumber(exercise.totalDistance, 2) });
-      row.createEl('td', { text: formatDashboardDuration(exercise.measuredDurationMinutes) });
-      row.createEl('td', { text: formatDashboardDate(exercise.lastDate) });
-    }
-  }
-
-  private renderRecentWorkouts(container: HTMLElement, result: ExerciseDashboardQueryResult): void {
-    const panel = createDashboardPanel(container, 'Recent workouts', 'Select a workout to open its full session and exercise details', true);
-    if (result.recentWorkouts.length === 0) {
-      panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No workouts were recorded in this period.' });
-      return;
-    }
-    const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
-    const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Date', 'Engagement', 'Time', 'Exercises', 'Sets', 'Load × reps', 'Distance', 'Notes']) {
-      head.createEl('th', { text: label });
-    }
-    const body = table.createEl('tbody');
-    for (const workout of result.recentWorkouts) {
-      const row = body.createEl('tr');
-      row.createEl('td', { text: formatDashboardDate(workout.date) });
-      const engagement = row.createEl('td');
-      const detailsButton = engagement.createEl('button', {
-        cls: 'examined-human-domain-table-link',
-        text: workout.engagementName,
-        attr: {
-          'aria-label': `Open exercise details for ${workout.engagementName} on ${formatDashboardDate(workout.date)}`,
-        },
+    const select = (workout: ExerciseWorkoutRecord | null) => {
+      this.selectedWorkout = workout?.id ?? null;
+      detail.empty();
+      for (const [id, button] of buttons) {
+        button.setAttribute('aria-pressed', String(id === this.selectedWorkout));
+      }
+      if (workout) this.renderWorkout(detail, workout, result);
+      else this.renderRecentMuscles(detail, result);
+    };
+    addNavigationButton('', 'My Muscles Today', null).addEventListener('click', () => select(null));
+    const workoutList = navigation.createDiv({ cls: 'eh-exercise-navigation-workouts' });
+    let count = 0;
+    const showWorkouts = () => {
+      for (const workout of result.recentWorkouts.slice(count, this.visibleCount)) {
+        const button = addNavigationButton(formatDashboardDate(workout.date), workout.engagementName, workout.id);
+        workoutList.appendChild(button);
+        button.addEventListener('click', () => select(workout));
+        button.setAttribute('aria-pressed', String(workout.id === this.selectedWorkout));
+        count++;
+      }
+    };
+    showWorkouts();
+    if (result.recentWorkouts.length === 0) navigation.createEl('p', { cls: 'eh-exercise-muted', text: 'No workouts logged in this period.' });
+    if (count < result.recentWorkouts.length) {
+      const more = navigation.createEl('button', { type: 'button', text: 'Show older workouts' });
+      more.addEventListener('click', () => {
+        this.visibleCount += PAGE_SIZE;
+        showWorkouts();
+        if (count >= result.recentWorkouts.length) more.remove();
       });
-      detailsButton.addEventListener('click', () => {
-        void this.openWorkoutDetails(workout, detailsButton);
-      });
-      row.createEl('td', { text: formatDashboardDuration(workout.durationMinutes) });
-      row.createEl('td', { text: formatDashboardNumber(workout.exerciseCount, 0) });
-      row.createEl('td', { text: formatDashboardNumber(workout.setCount, 0) });
-      row.createEl('td', { text: formatDashboardNumber(workout.loadVolume, 1) });
-      row.createEl('td', { text: formatDashboardNumber(workout.totalDistance, 2) });
-      row.createEl('td', { text: workout.notes ?? '—' });
     }
+    select(matchingWorkout ?? null);
   }
 
-  private async openWorkoutDetails(workout: ExerciseWorkoutRecord, button: HTMLButtonElement): Promise<void> {
-    button.disabled = true;
-    try {
-      const result = await this.plugin.database.sessionsBetween(
-        this.plugin.settings.databasePath,
-        workout.date,
-        workout.date,
-        moment().format('YYYY-MM-DD'),
-        false,
-      );
-      const event = result.events.find((candidate) => candidate.id === String(workout.id));
-      if (!event) throw new Error('The selected workout is no longer available. Refresh the dashboard and try again.');
-      new SessionDetailsModal(this.app, event).open();
-    } catch (error) {
-      new Notice(`Could not open workout details: ${error instanceof Error ? error.message : String(error)}`, 9000);
-    } finally {
-      button.disabled = false;
+  private renderRecentMuscles(container: HTMLElement, result: ExerciseDashboardQueryResult): void {
+    container.createEl('h3', { text: 'My Muscles Today' });
+    container.createEl('p', { cls: 'eh-exercise-muted', text: 'Today and the previous two days. More recent workouts count more.' });
+    container.createEl('p', { cls: 'eh-exercise-muted', text: 'This is an estimate based on your workout log, not a measure of fatigue, soreness, or readiness; listen to your body.' });
+    if (result.recentWorkload.muscles.length === 0 && result.recentWorkload.unmappedExercises.length === 0) {
+      container.createEl('p', { cls: 'eh-exercise-muted', text: 'No structured exercise details were logged in those days.' });
     }
+    renderExerciseMuscles(container, result.recentWorkload);
   }
+
+  private renderWorkout(container: HTMLElement, workout: ExerciseWorkoutRecord, result: ExerciseDashboardQueryResult): void {
+    container.createEl('h3', { text: workout.engagementName });
+    const duration = workout.durationMinutes > 0 ? ' · ' + formatDashboardDuration(workout.durationMinutes) : '';
+    container.createEl('p', { cls: 'eh-exercise-muted', text: formatDashboardDate(workout.date) + duration });
+    if (workout.notes) container.createEl('p', { cls: 'eh-exercise-note', text: workout.notes });
+    const exercises = result.details.get(workout.id) ?? [];
+    if (!exercises.length) container.createEl('p', { cls: 'eh-exercise-muted', text: 'No exercise details linked to this workout.' });
+    for (const exercise of exercises) {
+      renderExerciseSets(container, exercise, () => {
+        new ExerciseMuscleMappingModal(this.app, this.plugin, { id: exercise.exerciseId, name: exercise.name }).open();
+      });
+    }
+    container.createEl('h4', { text: 'Muscles trained' });
+    container.createEl('p', { cls: 'eh-exercise-muted', text: 'Estimated workload versus your recent workouts for the same exercises.' });
+    renderExerciseMuscles(container, result.workoutWorkload(workout.id));
+  }
+}
+
+function describeSet(set: LoggedSet): string {
+  const values: string[] = [];
+  if (set.reps != null) values.push(`${formatDashboardNumber(set.reps)} reps`);
+  if (set.weight != null) values.push(`${formatDashboardNumber(set.weight, 2)} kg`);
+  if (set.distance != null) values.push(`${formatDashboardNumber(set.distance, 2)} km`);
+  if (set.durationSeconds != null) {
+    const min = Math.floor(set.durationSeconds / 60);
+    const sec = set.durationSeconds % 60;
+    if (min) values.push(min + ' min' + (sec ? ' ' + formatDashboardNumber(sec, 1) + ' sec' : ''));
+    else values.push(formatDashboardNumber(sec, 1) + ' sec');
+  }
+  return values.length ? values.join(' · ') : 'No measurements logged';
+}
+
+function renderExerciseSets(host: HTMLElement, exercise: LoggedExercise, editMapping: () => void): void {
+  const group = host.createEl('section', { cls: 'eh-exercise-set-group' });
+  const headingRow = group.createDiv({ cls: 'eh-exercise-set-heading' });
+  headingRow.createEl('h4', { text: exercise.name });
+  const button = headingRow.createEl('button', { type: 'button', text: 'Edit muscle mappings' });
+  button.addEventListener('click', editMapping);
+  if (!exercise.sets.length) group.createEl('p', { cls: 'eh-exercise-muted', text: 'No sets logged.' });
+  if (exercise.sets.length) {
+    const list = group.createEl('ol', { cls: 'eh-exercise-sets' });
+    exercise.sets.forEach((set, index) => {
+      const row = list.createEl('li');
+      const heading = row.createDiv({ cls: 'eh-exercise-set-heading' });
+      heading.createEl('strong', { text: 'Set ' + (set.setNumber ?? (index + 1)) });
+      heading.createSpan({ text: describeSet(set) });
+      if (set.notes) row.createEl('p', { cls: 'eh-exercise-note', text: set.notes });
+    });
+  }
+  if (exercise.notes) group.createEl('p', { cls: 'eh-exercise-note', text: 'Exercise note: ' + exercise.notes });
 }

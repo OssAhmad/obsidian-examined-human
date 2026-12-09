@@ -73,7 +73,7 @@ export function validateFacts(db: Database, parsed: ParsedDailyNote, errors: str
       exercise.resolvedExercise = resolveDailyEntity(db, exercise.exercise, 'exercises', review);
       if (!exercise.resolvedExercise) errors.push(`Unknown exercise: '${exercise.exercise}'.`);
       try {
-        exercise.sets = parseExerciseSets(exercise.setsRaw);
+        exercise.sets = parseExerciseSets(exercise.setsRaw, exercise.setNotes);
       } catch (error) {
         errors.push(`Exercise '${exercise.exercise}': ${error instanceof Error ? error.message : String(error)}`);
       }

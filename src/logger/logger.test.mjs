@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSchemaV1Database, SQL } from '../../test-support/database.mjs';
 import { querySessions } from '../examined-human-query.ts';
-import { inspectDailyNote, writeHistoricalDailyNote } from './daily-note.ts';
+import { inspectDailyNote, serializeExerciseNotes, writeHistoricalDailyNote } from './daily-note.ts';
 import { queryMealComponentState, writeMealInspection } from './meal-import.ts';
 import { inspectMeals } from './meals.ts';
 import { inspectPlannedNote, syncPlanningDate, syncPlanningNotes } from './planning.ts';
@@ -407,6 +407,35 @@ test('Exercise Details require a selection for ambiguous owners and accept expli
     JOIN session_exercises se ON se.id=es.session_exercise_id JOIN sessions s ON s.id=se.session_id
     ORDER BY s.start_time`)[0].values, [['07:00',5],['09:00',2]]);
   db.close();
+});
+
+test('exercise and set notes preserve punctuation and lines through inspection, import, and calendar reads', () => {
+  const db = database();
+  try {
+    const whole = 'easy; form | keep this\nSecond line';
+    const setNote = 'Run | easy; "a quote"\nNo pain';
+    const encoded = serializeExerciseNotes(whole, [setNote, null]);
+    const src = dailyNote().replace('Run | [30min, 5km] | easy',
+      ['Run', '[30min, 5km, BWx5]', encoded.notesCell, 'session: #1', encoded.setNotesCell].join(' | '));
+    const input = {
+      noteDate: '2026-08-20', todayDate: '2026-08-21', fileName: '2026-08-20.md',
+      filePath: 'Journal/2026-08-20.md', sourceText: src, sourceChecksum: 'exercise-notes',
+      pluginVersion: '1.0.0', nutritionThresholds: thresholds,
+    };
+    const invalid = inspectDailyNote(db, {...input, sourceText: src.replace(encoded.setNotesCell, 'set-notes: ["only one"]')});
+    assert.equal(invalid.ready, false);
+    assert.match(invalid.errors.join('\n'), /one JSON string or null/);
+    const inspection = inspectDailyNote(db, input);
+    assert.deepEqual(inspection.errors, []);
+    assert.equal(inspection.preview.exercises[0].notes, whole);
+    assert.equal(inspection.preview.exercises[0].sets[0].notes, setNote);
+    writeHistoricalDailyNote(db, input);
+    assert.deepEqual(db.exec('SELECT notes FROM session_exercises')[0].values, [[whole]]);
+    assert.deepEqual(db.exec('SELECT notes FROM exercise_sets ORDER BY set_number')[0].values, [[setNote], [null]]);
+    const workout = querySessions(db, '2026-08-20', '2026-08-20').events.find((e) => e.exerciseDetails?.length);
+    assert.equal(workout.exerciseDetails[0].notes, whole);
+    assert.equal(workout.exerciseDetails[0].sets[0].notes, setNote);
+  } finally { db.close(); }
 });
 
 test('full historical import adopts an identical earlier Meals component despite a changed whole-note checksum', () => {

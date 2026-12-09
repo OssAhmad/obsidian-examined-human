@@ -18,7 +18,7 @@ import { formatMinutesAsClock, SESSION_TYPES } from '../events.ts';
 import { parseSessionRowFields } from '../forms/session-row.ts';
 import type { CommandCatalog } from '../read-models/command-catalog.ts';
 import { splitQuotedFields } from '../forms/command-fields.ts';
-import { splitDelimitedFields } from '../forms/fields.ts';
+import { exerciseRowEditorValues, serializeExerciseNotes } from '../logger/daily/parse.ts';
 import { parseExerciseSets } from '../logger/daily-note.ts';
 import type { Condition } from '../commitments/conditions.ts';
 import { manualTimeAllowed, matchingConfirmationRows } from '../commitments/manual-interaction.ts';
@@ -97,31 +97,43 @@ export function encodeExerciseSets(rows:string[][]):string{
     throw new Error('These endurance sets cannot be expressed separately with the current EH row grammar. Use raw editing or separate exercise rows.');
   return raw;
 }
-function exerciseSetField(host:HTMLElement,initial:string):{read:()=>string;valid:boolean}{
+function exerciseSetField(host:HTMLElement,initial:string,initialNotes:string):{read:()=>{sets:string;setNotes:(string|null)[]};valid:boolean}{
   const wrap=host.createDiv({cls:'eh-entry-field eh-entry-set-field'});
   wrap.createEl('label',{text:'Recorded sets'});
   wrap.createDiv({cls:'eh-commitment-muted',text:'Enter weight and repetitions, just repetitions for bodyweight, or duration and distance. Leave unused values blank.'});
   const list=wrap.createDiv({cls:'eh-entry-set-list'});
   let valid=true;
-  const rows:Array<{node:HTMLElement;inputs:HTMLInputElement[]}>=[];
-  const add=(values:string[]=[])=>{
+  const rows:Array<{node:HTMLElement;inputs:HTMLInputElement[];note:HTMLTextAreaElement}>=[];
+  const add=(values:string[]=[],initialNote:string|null=null)=>{
     const node=list.createDiv({cls:'eh-entry-set-row'});
     const inputs=['Weight','Reps','Minutes','Distance (km)'].map((label,i)=>{
       const field=node.createDiv({cls:'eh-entry-field'});
       field.createEl('label',{text:label});
       return field.createEl('input',{type:'number',value:values[i]??'',attr:{min:'0',step:i===1?'1':'any','aria-label':label}});
     });
-    const row={node,inputs};rows.push(row);
+    const noteField=node.createDiv({cls:'eh-entry-field eh-entry-set-note'});
+    noteField.createEl('label',{text:'Set note'});
+    const note=noteField.createEl('textarea',{value:initialNote??'',placeholder:'Optional',attr:{'aria-label':'Set note',rows:'2'}});
+    const row={node,inputs,note};rows.push(row);
     node.createEl('button',{text:'Remove',attr:{'aria-label':'Remove recorded set'}}).addEventListener('click',()=>{
       rows.splice(rows.indexOf(row),1);node.remove();
     });
   };
   try{
-    for(const set of parseExerciseSets(initial))add([set.weight,set.reps,set.duration_minutes,set.distance].map(value=>value==null?'':String(value)));
+    const noteValues: unknown = initialNotes ? JSON.parse(initialNotes) as unknown : undefined;
+    if(noteValues!==undefined&&(!Array.isArray(noteValues)||!noteValues.every((value:unknown)=>value===null||typeof value==='string')))throw new Error('Invalid set notes.');
+    for(const set of parseExerciseSets(initial,noteValues as (string|null)[]|undefined)){
+      add([set.weight,set.reps,set.duration_minutes,set.distance].map(value=>value==null?'':String(value)),set.notes??null);
+    }
   }catch{valid=false;}
   if(!rows.length)add();
   wrap.createEl('button',{text:'＋ Set'}).addEventListener('click',()=>add());
-  const read=()=>encodeExerciseSets(rows.map(({inputs})=>inputs.map(input=>input.value)));
+  const read=()=>{
+    const active=rows.map(({inputs,note})=>({values:inputs.map(input=>input.value),note:note.value.trim()||null}))
+      .filter(row=>row.note!==null||row.values.some(value=>value.trim()));
+    if(active.some(row=>!row.values.some(value=>value.trim())))throw new Error('Enter measurements for the set that has a note.');
+    return {sets:encodeExerciseSets(active.map(row=>row.values)),setNotes:active.map(row=>row.note)};
+  };
   return {read,valid};
 }
 function rawValues(section:DailyEditSection,text:string):string[]|null{
@@ -131,16 +143,13 @@ function rawValues(section:DailyEditSection,text:string):string[]|null{
     const split=s.interval.split('-');return split.length===2?[split[0],split[1],s.type,s.engagement,s.notes]:null;
   }
   if(section==='Exercise Details'){
-    const values=splitDelimitedFields(text.trim(),3);
-    if(values.length===3)return [...values,''];
-    if(values.length===4&&/^session\s*:\s*#[1-9]\d*$/i.test(values[3]))return [...values.slice(0,3),values[3].slice(values[3].indexOf('#')+1)];
-    return null;
+    try { return exerciseRowEditorValues(text.trim()); } catch { return null; }
   }
   if(section==='Commitments')return splitQuotedFields(text.trim(),'|').map(v=>v.trim());
   return text.trim().split('|').map(v=>v.trim());
 }
-function serialize(section:DailyEditSection,values:string[]):string{
-  if(values.some(v=>/[\r\n|]/.test(v)))throw new Error('Use one-line values without pipe delimiters. Use the raw row editor for advanced syntax.');
+function serialize(section:DailyEditSection,values:string[],setNotes:readonly (string|null)[]=[]):string{
+  if(values.some((v,i)=>!(section==='Exercise Details'&&i===2)&&/[\r\n|]/.test(v)))throw new Error('Use one-line values without pipe delimiters. Use the raw row editor for advanced syntax.');
   if(section==='Sessions'){
     const [start,end,type,engagement,notes]=values;
     if(!start||!end||!engagement)throw new Error('Enter start, end and engagement (unknown catalog names are allowed).');
@@ -149,7 +158,10 @@ function serialize(section:DailyEditSection,values:string[]):string{
   if(section==='Exercise Details'){
     const [exercise,sets,notes,owner]=values;
     if(!/^[1-9]\d*$/.test(owner??''))throw new Error('Choose which workout session owns these sets.');
-    return [exercise,sets,notes,`session: #${owner}`].join(' | ');
+    const encoded=serializeExerciseNotes(notes||null,setNotes);
+    const cells=[exercise,sets,encoded.notesCell,`session: #${owner}`];
+    if(encoded.setNotesCell)cells.push(encoded.setNotesCell);
+    return cells.join(' | ');
   }
   return values.join(' | ');
 }
@@ -269,7 +281,8 @@ class DailyRowModal extends Modal {
       });return;
     }
     const raw=this.row?rawValues(this.section,this.row.text):null;
-    const initial=raw?.length===this.fields.length?raw:this.fields.map((field,index)=>(this.row?undefined:this.options.prefill?.[index])??field.value??'');
+    const hasRawFields=raw?.length===this.fields.length||(this.section==='Exercise Details'&&raw?.length===this.fields.length+1);
+    const initial=hasRawFields&&raw?raw:this.fields.map((field,index)=>(this.row?undefined:this.options.prefill?.[index])??field.value??'');
     if(!this.row&&this.section==='Sessions'){
       if(this.options.start!==undefined)initial[0]=clock(this.options.start);
       if(this.options.end!==undefined)initial[1]=clock(this.options.end);
@@ -278,7 +291,15 @@ class DailyRowModal extends Modal {
     const exercise=this.section==='Exercise Details';
     let sets:ReturnType<typeof exerciseSetField>|undefined;
     const inputs=this.fields.map((field,i)=>{
-      if(exercise&&i===1){sets=exerciseSetField(box,initial[i]??'');return undefined;}
+      if(exercise&&i===1){
+        sets=exerciseSetField(box,initial[i]??'',initial[4]??this.options.prefill?.[4]??'');
+        return undefined;
+      }
+      if(exercise&&i===2){
+        const fieldBox=box.createDiv({cls:'eh-entry-field'});
+        fieldBox.createEl('label',{text:'Exercise note'});
+        return fieldBox.createEl('textarea',{value:initial[i]??'',placeholder:'Optional',attr:{'aria-label':'Exercise note',rows:'3'}});
+      }
       if(exercise&&i===3){
         const sessions=stagedDailyRows(this.target.text,this.date,'Sessions');
         const candidates=sessions.filter(session=>parseSessionRowFields(session.text.trim())?.type.toLowerCase()==='exercise');
@@ -297,11 +318,15 @@ class DailyRowModal extends Modal {
     const rawToggle=rawLabel.createEl('input',{type:'checkbox'});
     rawLabel.createSpan({text:'Edit raw Markdown row instead'});
     const rawInput=this.contentEl.createEl('textarea',{cls:'eh-entry-raw-editor',value:this.row?.text.trim()??'',attr:{'aria-label':'Raw row'}});
-    rawToggle.checked=!!this.row&&(raw?.length!==this.fields.length||sets?.valid===false);
+    rawToggle.checked=!!this.row&&(!hasRawFields||sets?.valid===false);
+    const serializeFields=()=>{
+      const record=sets?.read();
+      return serialize(this.section,inputs.map((input,index)=>input?.value.trim()??(index===1?record?.sets??'':'')),record?.setNotes);
+    };
     rawInput.hidden=!rawToggle.checked;box.hidden=rawToggle.checked;
     rawToggle.addEventListener('change',()=>{
       if(rawToggle.checked&&!rawInput.value.trim()){
-        try{rawInput.value=serialize(this.section,inputs.map((input,index)=>input?.value.trim()??(index===1?sets?.read()??'':'')));}catch{/* Incomplete draft can be typed in raw mode. */}
+        try{rawInput.value=serializeFields();}catch{/* Incomplete draft can be typed in raw mode. */}
       }
       rawInput.hidden=!rawToggle.checked;box.hidden=rawToggle.checked;
     });
@@ -319,7 +344,7 @@ class DailyRowModal extends Modal {
         await this.options.onSaved?.();
       }catch(e){error.setText(String(e));save.disabled=false;}
     };
-    save.addEventListener('click',()=>{try{void run(rawToggle.checked?rawInput.value:serialize(this.section,inputs.map((input,index)=>input?.value.trim()??(index===1?sets?.read()??'':''))));}catch(e){error.setText(String(e));}});
+    save.addEventListener('click',()=>{try{void run(rawToggle.checked?rawInput.value:serializeFields());}catch(e){error.setText(String(e));}});
     if(this.row)actions.createEl('button',{text:'Delete row',cls:'mod-warning'}).addEventListener('click',()=>{void run(null);});
     actions.createEl('button',{text:'Cancel'}).addEventListener('click',()=>this.close());
   }

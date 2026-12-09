@@ -37,6 +37,7 @@ export interface ParsedTransaction {
 }
 
 export interface ParsedExerciseSet {
+  notes?: string | null;
   weight: number | null;
   reps: number | null;
   distance: number | null;
@@ -51,6 +52,7 @@ export interface ParsedExercise {
   exercise: string;
   setsRaw: string;
   ownerOrdinal?: number | null;
+  setNotes?: (string | null)[];
   sessionIndex?: number;
   notes: string;
   sets: ParsedExerciseSet[];

@@ -91,6 +91,7 @@ export interface ExerciseSetDetails {
 }
 
 export interface SessionExerciseDetails {
+  notes?: string | null;
   name: string;
   category: string | null;
   sets: ExerciseSetDetails[];

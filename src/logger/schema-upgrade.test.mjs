@@ -16,6 +16,7 @@ const medicalSql = await readFile(new URL('../../migrations/006_add_medical_form
 const singleOwnerSql = await readFile(new URL('../../migrations/007_remove_people.sql', import.meta.url), 'utf8');
 const commitmentsSql = await readFile(new URL('../../migrations/010_engagement_commitments.sql', import.meta.url), 'utf8');
 const streakPreferenceSql = await readFile(new URL('../../migrations/011_commitment_streak_preference.sql', import.meta.url), 'utf8');
+const exerciseNotesSql = await readFile(new URL('../../migrations/012_exercise_notes.sql', import.meta.url), 'utf8');
 
 function legacyV5Database() {
   const db = new SQL.Database();
@@ -93,11 +94,11 @@ test('one-time v5 upgrade preserves legacy meal rows and resets official schema 
     assert.deepEqual(preview, {
       currentSchemaVersion: 5, targetSchemaVersion: 1, migrationEntryCount: 5,
       needsFoodDictionary: true, needsFinanceFoundation: true, needsValuationHistory: true, needsMutableBudgets: true,
-      needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needsCommitments: true, needsStreakPreference: true, needed: true,
+      needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needsCommitments: true, needsStreakPreference: true, needsExerciseNotes: true, needed: true,
     });
     db.run('PRAGMA foreign_keys = OFF');
     db.run('BEGIN IMMEDIATE');
-    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql, commitmentsSql, streakPreferenceSql);
+    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql, commitmentsSql, streakPreferenceSql, exerciseNotesSql);
     assert.equal(db.exec('PRAGMA foreign_key_check').length, 0);
     db.run('COMMIT');
     db.run('PRAGMA foreign_keys = ON');
@@ -106,7 +107,7 @@ test('one-time v5 upgrade preserves legacy meal rows and resets official schema 
     assertValuationHistorySchema(db);
     assertOptionalSessionTypeSchema(db);
     assert.equal(db.exec('PRAGMA user_version')[0].values[0][0], 1);
-    assert.deepEqual(db.exec('SELECT version, name FROM schema_migrations')[0].values, [[1, 'official schema v1: food, finance, valuation, mutable budgets, and optional session types'], [6, 'medical forms with typed observations and report-scoped replacement'], [7, 'single-owner medical records'], [10, 'engagement hierarchy and discrete commitments'], [11, 'commitment streak presentation preference']]);
+    assert.deepEqual(db.exec('SELECT version, name FROM schema_migrations')[0].values, [[1, 'official schema v1: food, finance, valuation, mutable budgets, and optional session types'], [6, 'medical forms with typed observations and report-scoped replacement'], [7, 'single-owner medical records'], [10, 'engagement hierarchy and discrete commitments'], [11, 'commitment streak presentation preference'], [12, 'exercise-level notes']]);
     assert.deepEqual(db.exec('SELECT food, food_id, amount_g FROM daily_meals')[0].values, [['Legacy eggs', null, null]]);
     assert.deepEqual(db.exec('SELECT id, session_type_id FROM sessions')[0].values, [[7, 1]]);
     assert.deepEqual(db.exec('SELECT session_id FROM session_exercises')[0].values, [[7]]);
@@ -127,11 +128,11 @@ test('current Schema v1 can upgrade only the optional session-type foundation', 
     assert.deepEqual(previewSchemaV1Upgrade(db), {
       currentSchemaVersion: 1, targetSchemaVersion: 1, migrationEntryCount: 1,
       needsFoodDictionary: false, needsFinanceFoundation: false, needsValuationHistory: false,
-      needsMutableBudgets: false, needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needsCommitments: true, needsStreakPreference: true, needed: true,
+      needsMutableBudgets: false, needsOptionalSessionTypes: true, needsMedicalFoundation: true, needsSingleOwnerMedical: true, needsCommitments: true, needsStreakPreference: true, needsExerciseNotes: true, needed: true,
     });
     db.run('PRAGMA foreign_keys = OFF');
     db.run('BEGIN IMMEDIATE');
-    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql, commitmentsSql, streakPreferenceSql);
+    applyV5ToOfficialSchemaV1(db, upgradeSql, financeSql, valuationSql, mutableBudgetSql, optionalSessionTypeSql, medicalSql, singleOwnerSql, commitmentsSql, streakPreferenceSql, exerciseNotesSql);
     assert.equal(db.exec('PRAGMA foreign_key_check').length, 0);
     db.run('COMMIT');
     db.run('PRAGMA foreign_keys = ON');

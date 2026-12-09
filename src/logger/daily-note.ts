@@ -1,7 +1,7 @@
 import { dailyFormBlock, dailyFormBody, METRIC_FIELDS, parseDaily, parseSessionInterval, reviewDailyBody } from './daily/parse.ts';
 import { validateFacts } from './daily/resolve.ts';
 import type { ParsedDailyNote } from './daily/parsed.ts';
-export { parseSessionInterval, parseExerciseSets } from './daily/parse.ts';
+export { parseSessionInterval, parseExerciseSets, serializeExerciseNotes } from './daily/parse.ts';
 export type { ParsedExerciseSet } from './daily/parsed.ts';
 export { reviewDailySessions } from './daily/resolve.ts';
 import { inspectDailyHealth, writeDailyHealth, type DailyHealth } from './daily-health.ts';
@@ -26,6 +26,7 @@ import {
   resolveEntity,
 } from './database-utils.ts';
 import { writeHistoricalValuationRates } from './valuation-rates.ts';
+import { hasTableColumns } from '../read-models/sql.ts';
 
 export interface DailyNoteInput {
   noteDate: string;
@@ -407,6 +408,9 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
     warnings.push(...parsed.mealInspection.warnings);
   }
   if (!reviewBody && errors.length === 0) validateFacts(db, parsed, errors, warnings);
+  if (parsed.exercises.some((exercise) => exercise.notes) && !hasTableColumns(db, 'session_exercises', ['notes'])) {
+    errors.push('Upgrade the database layout in Examined Human settings before saving exercise notes.');
+  }
   if (errors.length === 0) {
     const existingMeals = queryMealComponentState(db, input.noteDate);
     if (existingMeals?.lifecycleState === 'finalized'
@@ -601,18 +605,22 @@ function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult 
   const valuationRateCount = writeHistoricalValuationRates(db, input, parsed.valuationRates);
 
   let exerciseSetCount = 0;
+  const supportsExerciseNotes = parsed.exercises.length > 0 && hasTableColumns(db, 'session_exercises', ['notes']);
   for (const exercise of parsed.exercises) {
-    db.run('INSERT INTO session_exercises (session_id, exercise_id, order_index) VALUES (?, ?, ?)', [
-      sessionIds[exercise.sessionIndex!], exercise.resolvedExercise!.id, exercise.ordinal,
-    ]);
+    const values: SqlValue[] = [sessionIds[exercise.sessionIndex!], exercise.resolvedExercise!.id, exercise.ordinal];
+    if (supportsExerciseNotes) {
+      db.run('INSERT INTO session_exercises (session_id, exercise_id, order_index, notes) VALUES (?, ?, ?, ?)', [...values, exercise.notes || null]);
+    } else {
+      db.run('INSERT INTO session_exercises (session_id, exercise_id, order_index) VALUES (?, ?, ?)', values);
+    }
     const sessionExerciseId = lastInsertId(db);
     exercise.sets.forEach((set, index) => {
       db.run(`INSERT INTO exercise_sets (
         session_exercise_id, set_number, weight, reps, distance,
-        duration_minutes, pain_level, duration_seconds
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
+        duration_minutes, pain_level, duration_seconds, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
         sessionExerciseId, index + 1, set.weight, set.reps, set.distance,
-        set.duration_minutes, set.pain_level, set.duration_seconds,
+        set.duration_minutes, set.pain_level, set.duration_seconds, set.notes || null,
       ]);
       exerciseSetCount += 1;
     });

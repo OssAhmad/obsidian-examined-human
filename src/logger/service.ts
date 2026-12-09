@@ -10,6 +10,7 @@ import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-so
 import { getSqlJs } from '../sql-runtime.ts';
 import createSchemaV1Sql from '../../migrations/000_create_schema_v1.sql';
 import { seedNewDatabaseStarterCatalog } from './starter-catalog-seed.ts';
+import { readExerciseForMuscleEditor, writeExerciseMuscleMappings, type ExerciseMuscleMappingEdit } from './exercise-muscle-mappings.ts';
 import { arrayBufferFrom, sha256Bytes, sha256Text } from './checksum.ts';
 import {
   inspectDailyNote,
@@ -228,6 +229,25 @@ export class LoggerService {
         throw new Error(`Database creation could not be verified. Inspect ${databasePath} before retrying. ${String(error)}`);
       }
       return { databasePath, byteLength: bytes.byteLength, schemaVersion: 1 };
+    });
+  }
+
+  listExercisesForMuscleEditor(databasePath: string) {
+    return this.inspectDatabase(databasePath, db => queryRows(db, 'SELECT id, name FROM exercises ORDER BY name COLLATE NOCASE, id')
+      .map(row => ({ id: Number(row.id), name: String(row.name) })));
+  }
+
+  inspectExerciseMuscleMappings(databasePath: string, exerciseId: number) {
+    return this.inspectDatabase(databasePath, (db, databaseChecksum) => ({
+      ...readExerciseForMuscleEditor(db, exerciseId), databaseChecksum,
+    }));
+  }
+
+  saveExerciseMuscleMappings(databasePath: string, edit: ExerciseMuscleMappingEdit, databaseChecksum: string) {
+    return this.enqueue(async () => {
+      if (!databaseChecksum) throw new Error('Review the current muscle mappings before saving.');
+      return this.mutateDatabase(databasePath, db => writeExerciseMuscleMappings(db, edit),
+        { expectedDatabaseChecksum: databaseChecksum });
     });
   }
 

@@ -1,5 +1,6 @@
 import { splitQuotedFields } from '../forms/command-fields.ts';
 import { splitDelimitedFields } from '../forms/fields.ts';
+import { exerciseRowEditorValues } from '../logger/daily/parse.ts';
 import { DAILY_EDIT_SECTIONS, type DailyEditSection } from '../logger/daily-row-edit.ts';
 
 export interface DailySnippet {
@@ -15,7 +16,7 @@ export const SNIPPET_FORMATS: Record<DailyEditSection, string> = {
   Lunch: 'food | amount (g)',
   Dinner: 'food | amount (g)',
   Snacks: 'food | amount (g)',
-  'Exercise Details': 'exercise | sets | notes | session: #N',
+  'Exercise Details': 'exercise | sets | notes | session: #N | set-notes: [optional JSON]',
   Medication: 'actual time | medication | recorded amount | notes',
   Symptoms: 'actual time | symptom | notes',
   Commitments: 'commitment | confirmation time',
@@ -28,6 +29,7 @@ const fieldCount: Record<Exclude<DailyEditSection, 'Sessions'>, number> = {
 
 export function snippetPrefill(section: DailyEditSection, template: string): string[] {
   if (/[\r\n]/.test(template)) throw new Error('Enter one Markdown row, not multiple lines.');
+  if (section === 'Exercise Details') return exerciseRowEditorValues(template, true);
   const fields = section === 'Commitments'
     ? splitQuotedFields(template, '|').map(value => value.trim())
     : splitDelimitedFields(template);
@@ -45,11 +47,7 @@ export function snippetPrefill(section: DailyEditSection, template: string): str
   const count = fieldCount[section];
   if (fields.length > count) throw new Error('Use ' + SNIPPET_FORMATS[section] + '.');
   while (fields.length < count) fields.push('');
-  if (section === 'Exercise Details' && fields[3]) {
-    const owner = /^session\s*:\s*#([1-9]\d*)$/i.exec(fields[3]);
-    if (!owner) throw new Error('Use session: #N for a workout row, or leave it blank.');
-    fields[3] = owner[1];
-  }
+
   return fields;
 }
 

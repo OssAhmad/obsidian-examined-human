@@ -28,6 +28,7 @@ export interface SchemaV1UpgradePreview {
   needsSingleOwnerMedical: boolean;
   needsCommitments: boolean;
   needsStreakPreference: boolean;
+  needsExerciseNotes: boolean;
   needed: boolean;
 }
 
@@ -40,6 +41,7 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
   };
   const needsCommitments = !hasEngagementHierarchy(db) || !hasTableColumns(db, 'commitment_results', ['period_end', 'evidence']);
   const needsStreakPreference = needsCommitments || !hasTableColumns(db, 'commitments', ['streak_enabled']);
+  const needsExerciseNotes = !hasTableColumns(db, 'session_exercises', ['notes']);
   if (currentSchemaVersion === 5) {
     return {
       currentSchemaVersion,
@@ -53,6 +55,7 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       ...medical,
       needsCommitments,
       needsStreakPreference,
+      needsExerciseNotes,
       needed: true,
     };
   }
@@ -69,8 +72,9 @@ export function previewSchemaV1Upgrade(db: Database): SchemaV1UpgradePreview {
       ...medical,
       needsCommitments,
       needsStreakPreference,
+      needsExerciseNotes,
       needed: !hasFinanceFoundationSchema(db) || !hasValuationHistorySchema(db)
-        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db) || needsCommitments || needsStreakPreference,
+        || !hasOptionalSessionTypeSchema(db) || !hasMedicalSchema(db) || needsCommitments || needsStreakPreference || needsExerciseNotes,
     };
   }
   {
@@ -91,6 +95,7 @@ export function applyV5ToOfficialSchemaV1(
   singleOwnerSql: string,
   commitmentsSql: string,
   streakPreferenceSql: string,
+  exerciseNotesSql: string,
 ): SchemaV1UpgradePreview {
   const preview = previewSchemaV1Upgrade(db);
   if (preview.needsFoodDictionary) db.run(foodUpgradeSql);
@@ -124,6 +129,8 @@ export function applyV5ToOfficialSchemaV1(
     db.run(commitmentsSql);
   }
   if (preview.needsStreakPreference) db.run(streakPreferenceSql);
+  if (preview.needsExerciseNotes) db.run(exerciseNotesSql);
+  if (!hasTableColumns(db, 'session_exercises', ['notes'])) throw new Error('Exercise note schema verification failed.');
   assertSchemaV1(db);
   assertMealImportSchema(db);
   assertFinanceFoundationSchema(db);

@@ -258,8 +258,9 @@ export class ExaminedHumanDatabase {
     databasePath: string,
     startDate: string | null,
     endDate: string,
+    asOfDate = endDate,
   ): Promise<ExerciseDashboardQueryResult> {
-    return this.withDatabase(databasePath, (db) => queryExerciseDashboard(db, startDate, endDate));
+    return this.withDatabase(databasePath, (db) => queryExerciseDashboard(db, startDate, endDate, asOfDate));
   }
 
   async fingerprint(databasePath: string): Promise<string> {

@@ -36,11 +36,13 @@ export function attachExerciseDetails(
     return [event.id, event] as const;
   }));
   const exercisesByAssociationId = new Map<string, SessionExerciseDetails>();
+  const exerciseNotes = hasColumns(db, 'session_exercises', ['notes']) ? 'se.notes' : 'NULL';
   const exerciseRows = rows(db, `
     SELECT se.id AS session_exercise_id,
            se.session_id,
            e.name AS exercise_name,
            e.category AS exercise_category,
+           ${exerciseNotes} AS exercise_notes,
            es.id AS set_id,
            es.set_number,
            es.weight,
@@ -74,6 +76,8 @@ export function attachExerciseDetails(
         category: nullableText(row.exercise_category),
         sets: [],
       };
+      const note = nullableText(row.exercise_notes);
+      if (note != null) exercise.notes = note;
       exercisesByAssociationId.set(associationId, exercise);
       event.exerciseDetails.push(exercise);
     }

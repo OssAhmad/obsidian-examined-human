@@ -795,5 +795,9 @@ INSERT INTO schema_migrations(version,name) VALUES(10,'engagement hierarchy and 
 ALTER TABLE commitments ADD COLUMN streak_enabled INTEGER CHECK (streak_enabled IN (0,1) OR streak_enabled IS NULL);
 INSERT INTO schema_migrations(version,name) VALUES(11,'commitment streak presentation preference');
 
+-- Separate exercise notes from each set's existing notes field.
+ALTER TABLE session_exercises ADD COLUMN notes TEXT;
+INSERT INTO schema_migrations(version,name) VALUES(12,'exercise-level notes');
+
 COMMIT;
 PRAGMA foreign_keys = ON;
