@@ -61,14 +61,15 @@ export function validateFacts(db: Database, parsed: ParsedDailyNote, errors: str
     parsed.sessions = parsed.sessions.filter(validReviewSession);
     parsed.transactions = parsed.transactions.filter(row => row.amount != null && row.resolvedAccount && row.resolvedEngagement);
   }
-  const exerciseSessions = parsed.sessions.filter((session) => session.sessionType?.code === 'exercise');
-  if (parsed.exercises.length > 0 && exerciseSessions.length === 0) {
-    errors.push("Exercise Details require one owning session. Add 'exercise' to the optional type field of that session.");
-  } else if (parsed.exercises.length > 0 && exerciseSessions.length > 1) {
-    errors.push(`Exercise Details require exactly one owning session, but ${exerciseSessions.length} sessions use type 'exercise'. Leave 'exercise' on only one session.`);
-  }
+  const exerciseSessions = parsed.sessions.flatMap((session, index) => session.sessionType?.code === 'exercise' && validReviewSession(session) ? [index] : []);
   for (const exercise of parsed.exercises) {
     checkRow(errors, exercise.location, () => {
+      const owner = exercise.ownerOrdinal == null ? (exerciseSessions.length === 1 ? exerciseSessions[0] : -1)
+        : parsed.sessions.findIndex(session => session.ordinal === exercise.ownerOrdinal && validReviewSession(session));
+      if (owner < 0) errors.push(exercise.ownerOrdinal == null
+        ? 'Exercise Details need an owning session. Choose it with | session: #N, where N is the session row number.'
+        : `Exercise Details reference unavailable same-day session #${exercise.ownerOrdinal}.`);
+      else exercise.sessionIndex = owner;
       exercise.resolvedExercise = resolveDailyEntity(db, exercise.exercise, 'exercises', review);
       if (!exercise.resolvedExercise) errors.push(`Unknown exercise: '${exercise.exercise}'.`);
       try {
@@ -79,9 +80,7 @@ export function validateFacts(db: Database, parsed: ParsedDailyNote, errors: str
     });
   }
   if (review) {
-    parsed.exercises = exerciseSessions.length === 1
-      ? parsed.exercises.filter(row => row.resolvedExercise && row.sets.length > 0)
-      : [];
+    parsed.exercises = parsed.exercises.filter(row => row.sessionIndex !== undefined && row.resolvedExercise && row.sets.length > 0);
   }
   for (const milestone of review ? [] : parsed.milestones) {
     checkRow(errors, milestone.location, () => {

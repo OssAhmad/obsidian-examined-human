@@ -18,6 +18,7 @@ import { formatMinutesAsClock, SESSION_TYPES } from '../events.ts';
 import { parseSessionRowFields } from '../forms/session-row.ts';
 import type { CommandCatalog } from '../read-models/command-catalog.ts';
 import { splitQuotedFields } from '../forms/command-fields.ts';
+import { splitDelimitedFields } from '../forms/fields.ts';
 import { parseExerciseSets } from '../logger/daily-note.ts';
 import type { Condition } from '../commitments/conditions.ts';
 import { manualTimeAllowed, matchingConfirmationRows } from '../commitments/manual-interaction.ts';
@@ -69,7 +70,7 @@ function optionsFor(catalog:CommandCatalog,foods:Choice[],section:DailyEditSecti
     case 'Sessions':return [{label:'Start (HH:mm)'},{label:'End (HH:mm)'},{label:'Session type (optional)',choices:sessionTypes.map(name=>({name}))},{label:'Engagement',choices:catalog.engagements},{label:'Notes'}];
     case 'Transactions':return [{label:'Signed amount'},{label:'Account',choices:catalog.accounts},{label:'Engagement',choices:catalog.engagements},{label:'Description'}];
     case 'Breakfast':case 'Lunch':case 'Dinner':case 'Snacks':return [{label:'Food',choices:foods},{label:'Amount (g)'}];
-    case 'Exercise Details':return [{label:'Exercise',choices:catalog.exercises},{label:'Sets'},{label:'Notes'}];
+    case 'Exercise Details':return [{label:'Exercise',choices:catalog.exercises},{label:'Sets'},{label:'Notes'},{label:'Workout session'}];
     case 'Medication':return [{label:'Actual time (HH:mm)'},{label:'Medication',choices:catalog.health.entries.medication},{label:'Recorded amount'},{label:'Notes'}];
     case 'Symptoms':return [{label:'Actual time (HH:mm)'},{label:'Symptom',choices:catalog.health.entries.symptom},{label:'Notes'}];
     case 'Commitments':return [{label:'Commitment'},{label:'Confirmation time (HH:mm)'}];
@@ -129,6 +130,12 @@ function rawValues(section:DailyEditSection,text:string):string[]|null{
     if(!s)return null;
     const split=s.interval.split('-');return split.length===2?[split[0],split[1],s.type,s.engagement,s.notes]:null;
   }
+  if(section==='Exercise Details'){
+    const values=splitDelimitedFields(text.trim(),3);
+    if(values.length===3)return [...values,''];
+    if(values.length===4&&/^session\s*:\s*#[1-9]\d*$/i.test(values[3]))return [...values.slice(0,3),values[3].slice(values[3].indexOf('#')+1)];
+    return null;
+  }
   if(section==='Commitments')return splitQuotedFields(text.trim(),'|').map(v=>v.trim());
   return text.trim().split('|').map(v=>v.trim());
 }
@@ -138,6 +145,11 @@ function serialize(section:DailyEditSection,values:string[]):string{
     const [start,end,type,engagement,notes]=values;
     if(!start||!end||!engagement)throw new Error('Enter start, end and engagement (unknown catalog names are allowed).');
     return type?[start+'-'+end,type,engagement,notes].join(' | '):[start+'-'+end,engagement,notes].join(' | ');
+  }
+  if(section==='Exercise Details'){
+    const [exercise,sets,notes,owner]=values;
+    if(!/^[1-9]\d*$/.test(owner??''))throw new Error('Choose which workout session owns these sets.');
+    return [exercise,sets,notes,`session: #${owner}`].join(' | ');
   }
   return values.join(' | ');
 }
@@ -264,6 +276,18 @@ class DailyRowModal extends Modal {
     let sets:ReturnType<typeof exerciseSetField>|undefined;
     const inputs=this.fields.map((field,i)=>{
       if(exercise&&i===1){sets=exerciseSetField(box,initial[i]??'');return undefined;}
+      if(exercise&&i===3){
+        const sessions=stagedDailyRows(this.target.text,this.date,'Sessions');
+        const candidates=sessions.filter(session=>parseSessionRowFields(session.text.trim())?.type.toLowerCase()==='exercise');
+        const obvious=candidates.length===1?candidates[0]:sessions.length===1?sessions[0]:undefined;
+        const holder=box.createDiv({cls:'eh-entry-field'});
+        holder.createEl('label',{text:field.label});
+        const select=holder.createEl('select',{attr:{'aria-label':field.label}});
+        select.createEl('option',{text:sessions.length?'Select a session':'Add a session for this day first',value:''});
+        for(const session of sessions)select.createEl('option',{value:String(session.ordinal),text:session.text.trim()});
+        select.value=initial[i]||(obvious?String(obvious.ordinal):'');
+        return select;
+      }
       return suggestionField(box,field,initial[i]??'');
     });
     const rawLabel=this.contentEl.createEl('label',{cls:'eh-entry-raw-toggle'});

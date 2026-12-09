@@ -50,6 +50,8 @@ export interface ParsedExercise {
   ordinal: number;
   exercise: string;
   setsRaw: string;
+  ownerOrdinal?: number | null;
+  sessionIndex?: number;
   notes: string;
   sets: ParsedExerciseSet[];
   resolvedExercise: ResolvedEntity | null;

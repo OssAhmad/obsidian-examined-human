@@ -177,7 +177,7 @@ function canonicalPreviousSleepSignals(db: Database, assessmentDate: string): Da
 }
 
 function applyInferredMetrics(db: Database, parsed: ParsedDailyNote, input: DailyNoteInput, warnings: string[]): void {
-  const currentSignals: DailySessionSignal[] = parsed.sessions.flatMap((session) => {
+  const currentSignals: DailySessionSignal[] = parsed.sessions.flatMap((session, sessionIndex) => {
     if (!session.parsedInterval) return [];
     return [{
       date: input.noteDate,
@@ -186,7 +186,7 @@ function applyInferredMetrics(db: Database, parsed: ParsedDailyNote, input: Dail
       sessionType: session.sessionType?.code ?? session.type,
       engagementType: session.engagementType,
       engagementName: session.resolvedEngagement?.name ?? session.engagement,
-      hasExerciseDetails: parsed.exercises.length > 0 && session.sessionType?.code === 'exercise',
+      hasExerciseDetails: parsed.exercises.some(exercise => exercise.sessionIndex === sessionIndex),
     }];
   });
   const activity = inferDailyActivity(currentSignals);
@@ -599,11 +599,10 @@ function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult 
   }
   const valuationRateCount = writeHistoricalValuationRates(db, input, parsed.valuationRates);
 
-  const exerciseSessionIndex = parsed.sessions.findIndex((session) => session.sessionType?.code === 'exercise');
   let exerciseSetCount = 0;
   for (const exercise of parsed.exercises) {
     db.run('INSERT INTO session_exercises (session_id, exercise_id, order_index) VALUES (?, ?, ?)', [
-      sessionIds[exerciseSessionIndex], exercise.resolvedExercise!.id, exercise.ordinal,
+      sessionIds[exercise.sessionIndex!], exercise.resolvedExercise!.id, exercise.ordinal,
     ]);
     const sessionExerciseId = lastInsertId(db);
     exercise.sets.forEach((set, index) => {

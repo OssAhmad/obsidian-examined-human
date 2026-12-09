@@ -378,7 +378,7 @@ test('typeless three-field sessions import and render with their engagement type
   db.close();
 });
 
-test('Exercise Details require exactly one session typed exercise', () => {
+test('Exercise Details require a selection for ambiguous owners and accept explicit typeless owners', () => {
   const db = database();
   const input = {
     noteDate: '2026-08-20', todayDate: '2026-08-21', fileName: '2026-08-20.md',
@@ -388,15 +388,24 @@ test('Exercise Details require exactly one session typed exercise', () => {
   };
   const inspection = inspectDailyNote(db, input);
   assert.equal(inspection.ready, false);
-  assert.match(inspection.errors.join('\n'), /Add 'exercise' to the optional type field/);
+  assert.match(inspection.errors.join('\n'), /Choose it with/);
   const duplicate = inspectDailyNote(db, {
     ...input,
     sourceText: dailyNote().replace('09:00-10:30 |  |', '09:00-10:30 | exercise |'),
     sourceChecksum: 'duplicate-exercise-owner',
   });
   assert.equal(duplicate.ready, false);
-  assert.match(duplicate.errors.join('\n'), /Leave 'exercise' on only one session/);
+  assert.match(duplicate.errors.join('\n'), /Choose it with/);
   assert.equal(db.exec('SELECT COUNT(*) FROM sessions')[0].values[0][0], 0);
+  const explicit = dailyNote().replace('Run | [30min, 5km] | easy',
+    'Run | [30min, 5km] | easy | session: #1\nRun | [20min, 2km] | second | session: #2');
+  const invalid = inspectDailyNote(db,{...input,sourceText:explicit.replace('session: #2','session: #99')});
+  assert.equal(invalid.ready,false);
+  assert.match(invalid.errors.join('\n'),/unavailable same-day session #99/);
+  writeHistoricalDailyNote(db,{...input,sourceText:explicit});
+  assert.deepEqual(db.exec(`SELECT s.start_time, es.distance FROM exercise_sets es
+    JOIN session_exercises se ON se.id=es.session_exercise_id JOIN sessions s ON s.id=se.session_id
+    ORDER BY s.start_time`)[0].values, [['07:00',5],['09:00',2]]);
   db.close();
 });
 

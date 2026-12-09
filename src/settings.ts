@@ -364,7 +364,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
         definition(
           'exercise-session-recognition',
           'Exercise session recognition',
-          'A Daily Form with Exercise Details must have exactly one session whose optional session type is exercise. All sets attach to that session.',
+          'Exercise Details attach to the chosen same-day session. If the choice is ambiguous, add | session: #N to the exercise row.',
         ),
         definition(
           'open-exercise-dashboard',
@@ -523,7 +523,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
         button.setDisabled(true);
         try {
           const result = await this.plugin.logger.createDatabase(this.plugin.settings.databasePath);
-          new Notice(`Created an empty Examined Human Data Schema v${result.schemaVersion} database at ${result.databasePath}.`, 9000);
+          new Notice(`Created an Examined Human Data Schema v${result.schemaVersion} database with starter foods and exercises at ${result.databasePath}.`, 9000);
           await this.plugin.refreshViews();
         } catch (error) {
           new Notice(`Examined Human database creation failed: ${error instanceof Error ? error.message : String(error)}`, 10000);

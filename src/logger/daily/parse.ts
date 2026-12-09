@@ -259,10 +259,14 @@ export function parseDaily(db: Database, sourceText: string, noteDate: string, t
   const exercises: ParsedExercise[] = entries(sections.get('exercise details')).flatMap((line, index) => {
     const parts = splitFields(line, 3);
     const location = exerciseLocations[index];
-    if (parts.length !== 3) errors.push(rowError(location, `Invalid exercise row '${line}'; expected exercise | [sets] | notes.`));
-    const [exercise = '', setsRaw = '', notes = ''] = parts;
-    if ((review || collect) && parts.length !== 3) return [];
-    return [{ ordinal: index + 1, location, exercise, setsRaw, notes, sets: [], resolvedExercise: null }];
+    const [exercise = '', setsRaw = '', notes = '', owner] = parts;
+    const ownerMatch = owner === undefined ? null : /^session\s*:\s*#([1-9]\d*)$/i.exec(owner);
+    const ownerOrdinal = ownerMatch ? Number(ownerMatch[1]) : null;
+    if ((parts.length !== 3 && parts.length !== 4) || (owner !== undefined && !Number.isSafeInteger(ownerOrdinal))) {
+      errors.push(rowError(location, `Invalid exercise row '${line}'; expected exercise | [sets] | notes, optionally followed by | session: #N.`));
+      return [];
+    }
+    return [{ ordinal: index + 1, location, exercise, setsRaw, notes, ownerOrdinal, sets: [], resolvedExercise: null }];
   });
   const milestones: ParsedMilestone[] = entries(sections.get('milestones')).flatMap((line, index) => {
     const location = milestoneLocations[index];
