@@ -1,7 +1,6 @@
 import type { Condition, Window } from './conditions.ts';
 import { inputTimeMinutes } from '../domain/time.ts';
 import { decodeSelector, splitQuotedFields } from '../forms/command-fields.ts';
-import type { StagedDailyRow } from '../logger/daily-row-edit.ts';
 
 export function manualWindows(condition:Condition):Array<Window|undefined>{
   if('left' in condition)return [...manualWindows(condition.left),...manualWindows(condition.right)];
@@ -11,7 +10,7 @@ export function manualTimeAllowed(condition:Condition,time:string):boolean{
   const minute=inputTimeMinutes(time);
   return minute!=null&&manualWindows(condition).some(window=>!window||minute>=window.start&&minute<window.end);
 }
-export function matchingConfirmationRows(rows:StagedDailyRow[],id:number,name:string):StagedDailyRow[]{
+export function matchingConfirmationRows<T extends {text:string}>(rows:readonly T[],id:number,name:string):T[]{
   return rows.filter(row=>{
     try{
       const parts=splitQuotedFields(row.text,'|');

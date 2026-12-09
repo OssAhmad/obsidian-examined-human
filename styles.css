@@ -4394,6 +4394,9 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 
 /* The manual glyph stays in the same DOM node during a confirmation. */
 .eh-check-meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.workspace-leaf-content .view-content button.eh-check-toggle[aria-pressed='true'],
+.modal-container .modal .modal-content button.eh-check-toggle[aria-pressed='true'],
+.markdown-rendered button.eh-check-toggle[aria-pressed='true'] { color:var(--text-success); }
 .eh-check-toggle.is-staging { opacity:.55; }
 .eh-check-toggle.eh-check-animated { animation:eh-confirmation-pop 220ms ease-out; }
 @keyframes eh-confirmation-pop {

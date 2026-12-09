@@ -17,9 +17,12 @@ import { dailyRequest } from './request.ts';
 import { renderSnippetDateControls } from './snippet-ui.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
+import { matchingConfirmationRows } from '../commitments/manual-interaction.ts';
+import { patchRenderedCommitments } from '../commitments/presentation.ts';
 import {
   effectiveDayColumnWidth,
   renderDailyAssessmentReport,
+  renderDraftConfirmations,
   reportFromAssessment,
   reportFromInspection,
   reportWithDailyDiagnostics,
@@ -255,6 +258,76 @@ export class DailyAssessmentView extends ReadingView {
     return true;
   }
 
+  /** Re-read the selected draft without replacing its timeline or checkbox. */
+  async refreshManualDraft(date:string,records:CommitmentRecord[]):Promise<void>{
+    const main=this.reportMain;
+    if(this.readOnly||!main?.isConnected||!this.editor||this.selectedDate!==date)return;
+    const generation=this.renderGeneration;
+    const today=moment().format('YYYY-MM-DD');
+    const settings=this.plugin.settings;
+    const editor=await this.plugin.logger.readDailyEditor(settings.databasePath,date,dailyRequest(settings,{
+      noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
+    }));
+    if(generation!==this.renderGeneration||this.selectedDate!==date||!main.isConnected)return;
+    this.editor=editor;
+    this.draftDisplayFailure=null;
+    const byId=new Map(records.map(record=>[record.id,record]));
+    this.commitments=this.commitments.map(record=>byId.get(record.id)??record);
+    const edit=makeDailyEntryActions(this.plugin,date);
+    const pending=main.querySelector<HTMLElement>('.eh-daily-draft-issues');
+    const issues=pending??main.createDiv({cls:'eh-daily-draft-issues'});
+    this.renderDraftIssues(issues,date,edit);
+    if(!pending&&issues.isConnected)main.prepend(issues);
+    const confirmations=main.querySelector<HTMLElement>('.eh-daily-draft-confirmations');
+    if(confirmations)renderDraftConfirmations(confirmations,editor.display?.confirmations,this.commitments,edit);
+    patchRenderedCommitments(main,records.length?records:this.commitments);
+
+    if(date>today){
+      this.futureDraftDates=this.futureDraftDates.filter(value=>value!==date);
+      if(editor.hasDrafts)this.futureDraftDates.push(date);
+      this.futureDraftDates.sort();
+    }else{
+      this.validatedDates??=new Set(this.items.filter(item=>item.status==='imported').map(item=>item.date));
+      if(editor.validated)this.validatedDates.add(date);
+      else this.validatedDates.delete(date);
+    }
+    const validate=this.contentEl.querySelector<HTMLButtonElement>('.eh-daily-validate-button');
+    if(validate)validate.disabled=editor.validated||date>today;
+    if(this.selectedItem)this.contentEl.querySelector<HTMLElement>('.examined-human-toolbar-status')
+      ?.setText(`${moment(date,'YYYY-MM-DD').format('ddd, MMM D, YYYY')} · ${this.statusLabel(this.selectedItem)}`);
+    for(const button of Array.from(this.contentEl.querySelectorAll<HTMLButtonElement>('.examined-human-daily-date-button'))){
+      if(button.getAttribute('aria-current')==='date')this.styleDateButton(button,date,today,editor.validated,date>today&&editor.hasDrafts);
+    }
+  }
+
+  private renderDraftIssues(host:HTMLElement,date:string,edit?:ReturnType<typeof makeDailyEntryActions>):void{
+    host.empty();
+    const draft=this.editor?.display;
+    if (this.dayErrors?.date === date && this.dayErrors.checksum===this.editor?.checksum) {
+      const errors = host.createDiv({cls:'examined-human-daily-validation-callout is-warning', attr:{role:'alert'}});
+      errors.createEl('strong',{text:'Day not validated'});
+      const list=errors.createEl('ul');
+      for(const error of this.dayErrors.messages)list.createEl('li',{text:error});
+    }
+    if(this.editor?.hasDrafts && edit) {
+      const issues=draft?.issues??DAILY_EDIT_SECTIONS.flatMap(section=>
+        this.editor?.sections[section].filter(row=>row.draft).map(row=>({...row,section,message:'Preview unavailable.'}))??[]);
+      if(this.draftDisplayFailure)host.createDiv({text:this.draftDisplayFailure,cls:'examined-human-daily-validation-callout is-warning'});
+      if(issues.length){
+        const pending=host.createEl('section',{cls:'examined-human-daily-validation'});
+        pending.createEl('h3',{text:'Needs attention'});
+        for(const issue of issues){
+          const row=pending.createDiv();
+          row.createEl('button',{text:issue.section+(issue.text?' · '+issue.text:''),cls:'eh-entry-row-choice',attr:{type:'button'}})
+            .addEventListener('click',()=>issue.section==='Daily Metrics'?edit.openMetrics():edit.open(issue.section,{rowKey:issue.key,choose:!issue.key}));
+          row.createDiv({text:issue.message,cls:'examined-human-daily-validation-note'});
+        }
+      }
+    }
+
+    if(!host.children.length)host.remove();
+  }
+
   private renderReport(main:HTMLElement):void {
     if (!this.selectedItem || !this.assessment) return;
     if (!this.readOnly && (this.inspection || this.validationFailure)) this.renderValidation(main);
@@ -278,27 +351,7 @@ export class DailyAssessmentView extends ReadingView {
     const edit=!this.readOnly
       ? makeDailyEntryActions(this.plugin,this.selectedItem.date,preview?this.selectedItem.filePath||undefined:undefined,undefined,preview?this.displayedSource:undefined)
       : undefined;
-    if (this.dayErrors?.date === this.selectedItem.date && this.dayErrors.checksum===this.editor?.checksum) {
-      const errors = main.createDiv({cls:'examined-human-daily-validation-callout is-warning', attr:{role:'alert'}});
-      errors.createEl('strong',{text:'Day not validated'});
-      const list=errors.createEl('ul');
-      for(const error of this.dayErrors.messages)list.createEl('li',{text:error});
-    }
-    if(this.editor?.hasDrafts && edit) {
-      const issues=draft?.issues??DAILY_EDIT_SECTIONS.flatMap(section=>
-        this.editor?.sections[section].filter(row=>row.draft).map(row=>({...row,section,message:'Preview unavailable.'}))??[]);
-      if(this.draftDisplayFailure)main.createDiv({text:this.draftDisplayFailure,cls:'examined-human-daily-validation-callout is-warning'});
-      if(issues.length){
-        const pending=main.createEl('section',{cls:'examined-human-daily-validation'});
-        pending.createEl('h3',{text:'Needs attention'});
-        for(const issue of issues){
-          const row=pending.createDiv();
-          row.createEl('button',{text:issue.section+(issue.text?' · '+issue.text:''),cls:'eh-entry-row-choice',attr:{type:'button'}})
-            .addEventListener('click',()=>issue.section==='Daily Metrics'?edit.openMetrics():edit.open(issue.section,{rowKey:issue.key,choose:!issue.key}));
-          row.createDiv({text:issue.message,cls:'examined-human-daily-validation-note'});
-        }
-      }
-    }
+    this.renderDraftIssues(main.createDiv({cls:'eh-daily-draft-issues'}),this.selectedItem.date,edit);
     if (preview) {
       if (preview === this.pendingReview) {
         for (const event of report.events) event.pendingReview = true;
@@ -315,6 +368,13 @@ export class DailyAssessmentView extends ReadingView {
       initialScrollHour: this.plugin.settings.initialScrollHour,
       valuationLabel: this.plugin.settings.valuationUnitLabel,
       entryActions:edit,
+      manualStatus:!preview&&edit?(record=>{
+        const editor=this.editor;
+        if(!editor)return undefined;
+        const matching=matchingConfirmationRows(editor.sections.Commitments,record.id,record.name);
+        const draft=matching.some(row=>row.draft&&editor.display?.confirmations.some(saved=>saved.key===row.key));
+        return {checked:draft||matching.some(row=>!row.draft),draft};
+      }):undefined,
       draftKeys:draft?.keys,
       inspectionOrdinals: Boolean(draft?.inspection),
     });
@@ -344,7 +404,7 @@ export class DailyAssessmentView extends ReadingView {
       bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
       return;
     }
-    const validate = actions.createEl('button', { text: 'Validate Day', cls: 'examined-human-toolbar-button' });
+    const validate = actions.createEl('button', { text: 'Validate Day', cls: 'examined-human-toolbar-button eh-daily-validate-button' });
     validate.disabled=(!this.editor || this.editor.validated || date>moment().format('YYYY-MM-DD'));
     const validateNow=()=>{
       const editor=this.editor;
@@ -393,10 +453,21 @@ export class DailyAssessmentView extends ReadingView {
   }
 
   private isDayValidated(date: string): boolean {
+    if(date===this.selectedDate&&this.editor)return this.editor.validated;
     return this.validatedDates?.has(date) ?? (
       this.items.some(item => item.date === date && item.status === 'imported') ||
       (this.selectedItem?.date === date && this.selectedItem.status === 'imported')
     );
+  }
+
+  private styleDateButton(button:HTMLButtonElement,date:string,today:string,validated:boolean,savedFuture:boolean):void{
+    const state=dailySidebarState(date,today,validated);
+    const label=state==='imported'?'Validated':state==='current'?'Today, not validated':state==='overdue'?'Not validated':savedFuture?'Future date, saved draft':'Future date, draft only';
+    for(const status of ['imported','overdue','current','future','future-draft'])button.removeClass('is-'+status);
+    button.addClass('is-'+state);
+    if(state==='future'&&savedFuture)button.addClass('is-future-draft');
+    button.setAttribute('aria-label',date+', '+label);
+    (button.children[1] as HTMLElement).setText(state==='future'?(savedFuture?'Saved draft':'Future date'):moment(date,'YYYY-MM-DD').format('dddd'));
   }
 
   private renderSidebar(container: HTMLElement): void {
@@ -410,15 +481,13 @@ export class DailyAssessmentView extends ReadingView {
     const validated = this.validatedDates ?? new Set(this.items.filter(item => item.status === 'imported').map(item => item.date));
     const futureDrafts=new Set(this.futureDraftDates);
     const dateButton = (host: HTMLElement, date: string): HTMLButtonElement => {
-      const state = dailySidebarState(date, today, validated.has(date) || (date === selected && this.isDayValidated(date)));
-      const savedFuture=state==='future'&&futureDrafts.has(date);
-      const label = state === 'imported' ? 'Validated' : state === 'current' ? 'Today, not validated' : state === 'overdue' ? 'Not validated' : savedFuture ? 'Future date, saved draft' : 'Future date, draft only';
       const button = host.createEl('button', {
-        cls: ['examined-human-daily-date-button', 'is-' + state, savedFuture ? 'is-future-draft' : '', date === selected ? 'is-selected' : ''].join(' '),
-        attr: { type: 'button', 'aria-label': date + ', ' + label, 'aria-current': date === selected ? 'date' : 'false' },
+        cls:'examined-human-daily-date-button'+(date===selected?' is-selected':''),
+        attr: { type: 'button', 'aria-current': date === selected ? 'date' : 'false' },
       });
       button.createSpan({ cls: 'examined-human-daily-date-primary', text: moment(date, 'YYYY-MM-DD').format('MMM D, YYYY') });
-      button.createSpan({ cls: 'examined-human-daily-date-secondary', text: state === 'future' ? (savedFuture?'Saved draft':'Future date') : moment(date, 'YYYY-MM-DD').format('dddd') });
+      button.createSpan({ cls: 'examined-human-daily-date-secondary' });
+      this.styleDateButton(button,date,today,validated.has(date)||(date===selected&&this.isDayValidated(date)),futureDrafts.has(date));
       button.addEventListener('click', () => {
         if (date === this.selectedDate) return;
         this.selectedDate = date;

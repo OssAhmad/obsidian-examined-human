@@ -547,9 +547,13 @@ export default class ExaminedHumanPlugin extends Plugin {
     }
   }
 
-  /** Draft rows are Markdown-only; never invoke global refresh, Calendar's
-   * planning synchronization, or the persistent writer after staging. */
+  /** Refresh the affected draft controls without rebuilding open views or
+   * triggering Calendar's planning synchronization. */
   async refreshDraftViews(change:DraftCommitmentChange):Promise<void>{
+    if(change.sourcePath===undefined){
+      await this.refreshManualDraftViews(change.date,change.commitmentId);
+      return;
+    }
     // Vault modify events can be suppressed while LoggerService writes. Mark
     // other affected readers stale without forcing their view to redraw.
     if(change.section) this.notifySourceUpdates('Source note updated', change.sourcePath);
@@ -581,6 +585,26 @@ export default class ExaminedHumanPlugin extends Plugin {
       }
     }catch(error){
       new Notice('The row was staged, but its display could not be updated. Refresh the report. '+String(error),6000);
+    }
+  }
+
+  private async refreshManualDraftViews(date:string,commitmentId?:number):Promise<void>{
+    try{
+      // Do not join an already-open reader snapshot taken before this write.
+      const database=new ExaminedHumanDatabase(this.app);
+      const today=moment().format('YYYY-MM-DD');
+      const records=await loadCommitmentPortfolio(this.app,{database,settings:this.settings,knownForms:()=>this.knownForms()},
+        date,date,today,false,commitmentId).catch(()=>[]);
+      const types=[DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
+      for(const leaf of types.flatMap(type=>this.app.workspace.getLeavesOfType(type))){
+        const view=leaf.view;
+        if(view instanceof DailyAssessmentView)await view.refreshManualDraft(date,records);
+        else if(view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof EngagementDashboardView)
+          patchRenderedCommitments(view.contentEl,records);
+      }
+      if(this.dailyLogModal)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
+    }catch(error){
+      new Notice('The draft was saved, but its display could not be updated. Refresh the report. '+String(error),6000);
     }
   }
 

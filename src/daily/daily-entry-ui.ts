@@ -349,7 +349,9 @@ class DailyRowModal extends Modal {
         const {file,direct}=this.target;
         if(direct){
           await this.plugin.logger.saveDailyEntry(this.plugin.settings.databasePath,direct.checksum,{date:this.date,today:moment().format('YYYY-MM-DD'),section:this.section,key:this.row?.key,line,thresholds:dailyNutritionThresholds(this.plugin.settings)}, this.plugin.settings.valuationReferenceUnit);
-          this.close(); await this.plugin.refreshViews();
+          this.close();
+          if(this.section==='Commitments')await this.plugin.refreshDraftViews({date:this.date,section:'Commitments',commitmentId:this.options.commitmentId});
+          else await this.plugin.refreshViews();
         }else{
           await this.plugin.logger.stageDailyRow({databasePath:this.plugin.settings.databasePath,filePath:file.path,noteDate:this.date,
             sourceText:this.target.text,edit:{section:this.section,row:this.row,line}});
@@ -502,7 +504,7 @@ async function performManualConfirmation(plugin:ManualServices|DashboardNavigati
     const today=moment().format('YYYY-MM-DD'),time=moment().format('HH:mm');
     if(target.direct&&date===today&&(matching.length===1||matching.length===0&&(!condition||manualTimeAllowed(condition,time)))){
       await plugin.logger.saveDailyEntry(plugin.settings.databasePath,target.direct.checksum,{date,today,section:'Commitments',key:matching[0]?.key,line:matching.length?null:'#'+id+' | '+time,thresholds:dailyNutritionThresholds(plugin.settings)},plugin.settings.valuationReferenceUnit);
-      await plugin.refreshViews();await onSaved?.();return;
+      await plugin.refreshDraftViews({date,section:'Commitments',commitmentId:id});await onSaved?.();return;
     }
     if(target.file&&date===today&&matching.length===1){
       await plugin.logger.stageDailyRow({databasePath:plugin.settings.databasePath,filePath:target.file.path,noteDate:date,sourceText:target.text,

@@ -8,7 +8,9 @@ import type { ReadingServices } from './refresh/reading-view.ts';
 import type { DashboardViewType } from './sidebar/dashboard-navigation.ts';
 import type { AnalysisQuery, AnalysisResult } from './analytics/types.ts';
 import type { DailyEditSection } from './logger/daily-row-edit.ts';
-export interface DraftCommitmentChange { date:string; sourcePath:string; commitmentId?:number; section?:DailyEditSection | 'Daily Metrics' }
+export type DraftCommitmentChange =
+  | { date:string; sourcePath:string; commitmentId?:number; section?:DailyEditSection | 'Daily Metrics' }
+  | { date:string; sourcePath?:undefined; commitmentId?:number; section:'Commitments' };
 
 /**
  * Stable service boundary supplied to views and staging workflows.

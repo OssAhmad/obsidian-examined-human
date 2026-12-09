@@ -92,7 +92,7 @@ function outcomePresentation(record:CommitmentRecord,value:CommitmentOutcome,man
   return {visualState:'open',symbol:manualVerified?'◉':'○',checked};
 }
 export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome:CommitmentOutcome,
-  options:{compact?:boolean;onManual?:()=>Promise<void>|void;manualDate?:string}={}):void{
+  options:{compact?:boolean;onManual?:()=>Promise<void>|void;manualDate?:string;manualStatus?:(record:CommitmentRecord)=>{checked:boolean;draft:boolean}|undefined}={}):void{
   const row=parent.createDiv({cls:'eh-commitment-row'});
   const head=row.createDiv({cls:'eh-check-heading'});
   const identity=head.createDiv({cls:'eh-check-identity'});
@@ -101,28 +101,43 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
   const title=identity.createSpan();
   const metadata=head.createDiv({cls:'eh-check-meta'});
   const evidenceHost=row.createDiv({cls:'eh-check-evidence'});
-  let previousState='',previousSymbol='',animationTimer:number|undefined;
+  let previousState='',previousSymbol='',previousChecked:boolean|undefined,animationTimer:number|undefined;
   if(options.onManual){
     const button=glyph as HTMLButtonElement;
+    let staging=false;
     button.addEventListener('click',()=>{
-      if(button.disabled)return;button.disabled=true;button.addClass('is-staging');
-      void Promise.resolve(options.onManual?.()).finally(()=>{button.disabled=false;button.removeClass('is-staging');});
+      if(staging)return;
+      staging=true;
+      button.setAttribute('aria-disabled','true');
+      button.addClass('is-staging');
+      void Promise.resolve(options.onManual?.()).finally(()=>{
+        staging=false;
+        button.removeAttribute('aria-disabled');
+        button.removeClass('is-staging');
+      });
     });
   }
   const update=(current:CommitmentRecord,value:CommitmentOutcome)=>{
-    const {visualState,symbol,checked}=outcomePresentation(current,value,options.manualDate,Boolean(options.onManual));
+    const base=outcomePresentation(current,value,options.manualDate,Boolean(options.onManual));
+    const local=options.onManual?options.manualStatus?.(current):undefined;
+    const checked=local?.checked??base.checked;
+    const {visualState}=base;
+    // The checkbox shows the selected day's saved confirmation independently
+    // of the occurrence's official result (including past and future dates).
+    const symbol=local ? (checked?'✓':'○') : base.symbol;
     if(current.color)row.style.setProperty('--eh-commitment-color',current.color);
     if(previousState!==visualState){if(previousState)row.removeClass('is-'+previousState);row.addClass('is-'+visualState);previousState=visualState;}
-    if(symbol!==previousSymbol){
-      glyph.setText(symbol);
-      if(previousSymbol){
-        glyph.removeClass('eh-check-animated');
-        if(animationTimer!==undefined)window.clearTimeout(animationTimer);
-        glyph.addClass('eh-check-animated');
-        animationTimer=window.setTimeout(()=>glyph.removeClass('eh-check-animated'),240);
-      }
-      previousSymbol=symbol;
+    if(symbol!==previousSymbol)glyph.setText(symbol);
+    if(previousSymbol&&(symbol!==previousSymbol||checked!==previousChecked)){
+      glyph.removeClass('eh-check-animated');
+      if(animationTimer!==undefined)window.clearTimeout(animationTimer);
+      // Re-arm the same animation if the toggle changes again during its pop.
+      void glyph.offsetWidth;
+      glyph.addClass('eh-check-animated');
+      animationTimer=window.setTimeout(()=>glyph.removeClass('eh-check-animated'),240);
     }
+    previousSymbol=symbol;
+    previousChecked=checked;
     if(options.onManual){
       glyph.setAttribute('aria-label',checked?'Remove manual confirmation':'Record manual confirmation');
       glyph.setAttribute('aria-pressed',String(checked));
@@ -130,7 +145,7 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     title.setText(`${current.emoji?current.emoji+' ':''}${current.name}`);
     title.setAttribute('aria-label',current.name+' · '+current.scopeNames.join(', '));
     metadata.empty();
-    if(value.progress?.draft)metadata.createSpan({cls:'eh-commitment-muted',text:'Draft'});
+    if(local?.draft||value.progress?.draft)metadata.createSpan({cls:'eh-commitment-muted',text:'Draft'});
     if(value.state==='upcoming'||value.end!==value.start)metadata.createSpan({cls:'eh-commitment-muted',text:value.end});
     evidenceHost.empty();
     for(const item of outcomeEvidence(value)){

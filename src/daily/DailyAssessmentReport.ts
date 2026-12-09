@@ -71,6 +71,7 @@ export interface DailyAssessmentReportRenderOptions {
   entryActions?: DailyEntryActions;
   draftKeys?: DraftPreviewKeys;
   inspectionOrdinals?: boolean;
+  manualStatus?: (record:CommitmentRecord)=>{checked:boolean;draft:boolean}|undefined;
 }
 
 function numberFromRecord(record: Record<string, string | number | null>, key: string): number | null {
@@ -578,6 +579,18 @@ function renderNotes(container: HTMLElement, report: DailyAssessmentReport): voi
   }
 }
 
+export function renderDraftConfirmations(host:HTMLElement,confirmations:DailyAssessmentReport['draftConfirmations'],
+  records:CommitmentRecord[]|undefined,edit?:DailyEntryActions):void{
+  host.empty();
+  for(const confirmation of confirmations??[]){
+    const name=records?.find(record=>record.id===confirmation.id)?.name??'Commitment #'+confirmation.id;
+    const text=name+' · '+confirmation.time+' (draft)';
+    if(edit)host.createEl('button',{text,cls:'eh-entry-row-choice',attr:{type:'button'}})
+      .addEventListener('click',()=>edit.open('Commitments',{rowKey:confirmation.key}));
+    else host.createDiv({text});
+  }
+}
+
 /** Returns false when hard blockers intentionally suppress the report body. */
 export function renderDailyAssessmentReport(
   app: App,
@@ -654,13 +667,7 @@ export function renderDailyAssessmentReport(
   if(report.commitmentResults?.length||report.commitmentRecords?.length||report.draftConfirmations?.length){
     const panel=fullWidth.createEl('section',{cls:'examined-human-daily-panel'});
     panel.createEl('h3',{text:report.commitmentResults?'Commitment import evaluations':'Commitments'});
-    for(const confirmation of report.draftConfirmations??[]){
-      const name=report.commitmentRecords?.find(record=>record.id===confirmation.id)?.name??'Commitment #'+confirmation.id;
-      const text=name+' · '+confirmation.time+' (draft)';
-      if(edit)panel.createEl('button',{text,cls:'eh-entry-row-choice',attr:{type:'button'}})
-        .addEventListener('click',()=>edit.open('Commitments',{rowKey:confirmation.key}));
-      else panel.createDiv({text});
-    }
+    renderDraftConfirmations(panel.createDiv({cls:'eh-daily-draft-confirmations'}),report.draftConfirmations,report.commitmentRecords,edit);
     const results=report.commitmentResults??[];
     const groups=[{label:'Daily and date-specific closing results',items:results.filter(r=>r.period.start===r.period.end)},
       {label:'Longer-period closing results',items:results.filter(r=>r.period.start!==r.period.end)}];
@@ -684,7 +691,7 @@ export function renderDailyAssessmentReport(
     for(const record of report.commitmentRecords??[])for(const outcome of record.outcomes){
       if(report.imported&&outcome.end!==report.date)continue;
       if(results.some(r=>r.commitmentId===record.id&&r.period.end===outcome.end))continue;
-      renderOutcome(panel,record,outcome,{manualDate:report.date,onManual:edit&&report.date>=record.start&&hasManualCondition(record.condition)?()=>edit.manual(record.id,record.name,record.condition):undefined});
+      renderOutcome(panel,record,outcome,{manualDate:report.date,manualStatus:options.manualStatus,onManual:edit&&report.date>=record.start&&hasManualCondition(record.condition)?()=>edit.manual(record.id,record.name,record.condition):undefined});
     }
   }
   if(edit){

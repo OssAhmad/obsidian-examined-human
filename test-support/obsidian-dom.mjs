@@ -34,9 +34,15 @@ export class TestElement {
   getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
   appendChild(child) { child.parent = this; this.children.push(child); }
+  prepend(child) { if (child.parent) child.parent.children = child.parent.children.filter(el => el !== child); child.parent = this; this.children.unshift(child); }
   empty() { for (const element of this.children.flatMap((child) => child.all())) element.isConnected = false; this.children = []; this.scrollTop = 0; this.scrollLeft = 0; }
   remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this); }
-  querySelectorAll() { return this.children.flatMap((child) => child.all()); }
+  querySelectorAll(selector) {
+    const descendants = this.children.flatMap((child) => child.all());
+    if (/^\.[\w-]+$/.test(selector)) return descendants.filter(el => el.className.split(/\s+/).includes(selector.slice(1)));
+    return descendants;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   contains(target) { return this.all().includes(target); }
   addEventListener(name, listener) { (this.listeners[name] ??= []).push(listener); }
   trigger(name, event = {}) {
