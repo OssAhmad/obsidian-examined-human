@@ -23,9 +23,11 @@ npm ci
 - `src/logger/` contains the isolated guarded writer and component import logic. `logger/daily/parse.ts`, `parsed.ts`, and `resolve.ts` implement the shared Daily parser and fact resolution; `logger/daily-note.ts` orchestrates preview and persistence.
 - `src/logger/persistence/` owns reusable transaction and integrity verification infrastructure.
 - `src/plugin-services.ts` is the stable capability interface supplied to views and note-staging workflows.
-- `src/forms/form-discovery.ts` discovers bounded active Daily and Medical Forms in Markdown notes.
+- Despite its historical name, `src/forms/form-discovery.ts` parses bounded forms from text already supplied by an explicit caller; it never lists vault files.
+- `src/logger/daily-direct.ts` validates canonical Daily edits and serializes the optional Markdown export. `src/daily/daily-entry-ui.ts` and `src/dashboards/contextual-capture.ts` share the entry controls.
+- `src/daily/snippet-ui.ts` renders the searchable catalogue; `src/daily/snippets.ts` owns matching, validation, and editor prefill.
 - `src/sidebar/dashboard-navigation.ts` and `src/sidebar/DashboardSidebarView.ts` own the dashboard registry, Stoic icon, shared-tab navigation, and compact activity summary.
-- `src/commands/HealthCommandForms.ts` and `src/commands/CommitmentCommandForms.ts` produce commands. `src/commands/command-staging.ts` previews and applies confirmed admin batches and provides the unimported Daily Form picker for dated observations.
+- `src/commands/HealthCommandForms.ts` and `src/commands/CommitmentCommandForms.ts` produce commands. `src/commands/command-staging.ts` previews and applies confirmed admin batches through the guarded Command Center service.
 - `src/logger/medical.ts`, `src/logger/daily-health.ts`, and `src/logger/admin/health-commands.ts` own report imports, Daily health rows, and health catalog Admin Events.
 - `src/read-models/medical.ts` owns medical catalog/report queries; `src/medical/MedicalDashboardView.ts` renders them without SQL in the view.
 - `src/events.ts` owns the session domain model plus shared formatting and color policy.
@@ -49,19 +51,19 @@ The read boundary and write boundary are intentionally separate:
 - `ExaminedHumanDatabase` and dashboard queries are permanently read-only.
 - Approved mutations belong only in `LoggerService`.
 - Confirmed writes use a preview, transaction, stale-file and WAL checks, integrity checks, and verified replacement. Only Daily imports and reimports automatically create verified pre-write backups. Make an independent copy before schema upgrades or high-impact maintenance.
-- Calendar open/refresh performs one narrow, idempotent, backup-free reconciliation for today's Daily Form. Standalone Meals imports and broad Weekly/Budget planning writes are retired; legacy component records remain compatible with full Daily import.
+- Calendar and dashboard refresh do not discover notes or reconcile Markdown forms. Standalone Meals imports and Weekly/Budget planning writes are retired; legacy component records remain compatible with explicit full Daily import.
 
 Do not add direct SQLite writes to a view or to the reader. Do not place raw SQL or row mapping in DOM-rendering code.
 
 Database paths must remain vault-relative. Never read or replace main-database bytes while a nonempty SQLite WAL contains uncheckpointed frames. The database source boundary is rebuilt by visible Refresh actions, database/WAL fingerprint changes, and the unconditional periodic reload described in the architecture document.
 
-Canonical sessions win on imported dates. Otherwise the Calendar can render valid rows from a discovered Daily Form on past, current and future dates; today-only persisted projections are a fallback. Commitment projections are display-only, never evidence or staged rows. Imported Daily Forms are stable receipts until a separately confirmed full-day reimport. Weekly and Budget tables remain historical data, not active import workflows.
+Calendar renders saved sessions and display-only commitment projections. Actual entries can be corrected directly. Bulk replacement is a separate, explicitly confirmed current-note action; it leaves the source note unchanged. Weekly and Budget tables remain historical data.
 
 Keep session titles engagement-first, duration formatted as `hh:mm`, `chor` distinct from `chore`, and optional exercise/milestone tables backward-compatible.
 
 ## Data Schema v1
 
-`migrations/000_create_schema_v1.sql` is the complete empty-database definition. It includes structural tables and public taxonomy values but no user data. The creation SQL is embedded into the production bundle.
+`migrations/000_create_schema_v1.sql` defines the current Data Schema v1. Database creation installs public taxonomy and an editable starter catalogue, not user records. Legacy upgrade previews, including exercise-note migration 012, do not reseed existing databases.
 
 The primary domains are:
 
@@ -95,7 +97,7 @@ Explicit import parses bounded Daily and Medical Markdown blocks from the active
 - `#### EH Budget Form`
 - `#### EH Medical Form`
 
-Each block ends at its matching `#### END`. A file may contain one form of each kind. Discovery normally scans opted-in notes whose YAML marker is `EH form: true` or `EH form: unimported`; the broader Journal-folder mode also considers unmarked notes.
+Each block ends at its matching `#### END`. A file may contain one form of each kind. Do not inspect frontmatter as a discovery marker or enumerate the vault; read only the note explicitly chosen for import.
 
 Keep explicit note selection, parsing, validation, and persistence separate:
 
@@ -113,7 +115,7 @@ Daily session rows use one shared parser in `src/forms/session-row.ts` and accep
 - typeless: `interval | engagement | notes`;
 - explicitly typed: `interval | type | engagement | notes`.
 
-The legacy four-field row with an empty type remains valid. Ordinary rows store a null `session_type_id`, retain the engagement's required type, and use that engagement type for calendar color. Current-day planning projection uses the same row parser, preventing preview/import/calendar grammar drift. A form with Exercise Details must resolve exactly one `exercise`-typed owner session. Session and engagement type removal commands set `is_active = 0` so existing foreign-key references remain valid, and their add counterparts create or reactivate codes.
+The legacy four-field row with an empty type remains valid. Ordinary rows store a null `session_type_id`, retain the engagement's required type, and use that engagement type for calendar color. Exercise Details can explicitly reference a same-day owner via `| session: #N`. A legacy row without the field still requires one unambiguous `exercise`-typed owner. Keep exercise and per-set notes separate; verify round trips with `note-json:` and `set-notes:` instead of losing quotes, pipes, or newlines. Session and engagement type removal commands set `is_active = 0` so existing foreign-key references remain valid, and their add counterparts create or reactivate codes.
 
 Historical Weekly/Budget parsing and tables are retained for compatibility tests and explicit maintenance validation. The Weekly grid, Sync week, standalone Meals import, and native Weekly/Budget write commands are retired.
 
@@ -137,19 +139,19 @@ Medication rows are `time | medication | amount | notes` (strict 24-hour `HH:mm`
 
 `HealthCommandForms.ts` builds `MEASUREMENT_CREATE/UPDATE`, `MEDICATION_CREATE/UPDATE`, `SYMPTOM_CREATE/UPDATE`, and `PROCEDURE_CREATE/UPDATE`. `command-registry.ts` defines exact arities. Measurement CREATE takes name/type/unit and optional aliases; UPDATE adds the existing name and requires the alias field. Medication CREATE takes name/unit and optional aliases; UPDATE adds the existing name and requires aliases. Symptom/procedure CREATE takes name and optional aliases; UPDATE takes existing name/new name/aliases. UPDATE resolves one canonical record by name or alias and replaces its complete alias list, including clearing it when empty. The writer checks case-insensitive canonical/alias collisions within the selected catalog.
 
-The editor validates delimiters, required fields, and aliases before calling `applyAdminCommands`. The same path serves catalog and commitment forms and Batch. `LoggerService.previewAdminCommands` uses a disposable SQLite snapshot; confirmation shows commands and field changes and binds the database path, checksum, effective date, and weekday setting. `applyConfirmedAdminCommands` rechecks that context, runs the batch atomically, and verifies the saved database. Dated valuation observations and Daily fact/metric edits still update only a bounded, unimported form. The legacy `manage-health-catalogs` command opens Command Center → Health.
+The editor validates delimiters, required fields, and aliases before calling `applyAdminCommands`. The same path serves catalog and commitment forms and Batch. `LoggerService.previewAdminCommands` uses a disposable SQLite snapshot; confirmation shows commands and field changes and binds the database path, checksum, effective date, and weekday setting. `applyConfirmedAdminCommands` rechecks that context, runs the batch atomically, and verifies the saved database. Ordinary Daily facts and metrics save through the separate direct-entry service. Use explicit Daily Form import for dated valuation observations. The legacy `manage-health-catalogs` command opens Command Center → Health.
 
 ### Medical source imports and dashboard
 
 Keep exactly one Medical Form per source note, representing one source report with many compact observations/procedures. Header fields are `report`, `performed`, `reported`, `source`, and optional `report id`; no person field is parsed. `report` is required. Unknown dates/source paths may remain blank; known paths are vault-relative. Numeric comparisons are preserved, repeated measurements remain separate rows, and source order is retained. Compact report fields support `\\|`, `\\n`, and `\\\\` escapes. Context such as observation dates and specimen belongs in notes rather than new inferred fields.
 
-`medical_report_imports` links a native receipt to its report and source note path. The optional explicit report ID supports a moved source note, but must refer to an existing native import. A source document cannot be silently attached to another native report. Preview reports old row counts; confirmed reimport replaces only that report's measurements/procedures, not unrelated reports, Daily logs, or catalogs. Verify both source and reviewed database before persistence. Medical source forms are always retained, and native receipts participate in mixed-file completion; Daily and Medical forms in one note still require separate imports.
+`medical_report_imports` links a native receipt to its report and source note path. The optional explicit report ID supports a moved source note, but must refer to an existing native import. A source document cannot be silently attached to another native report. Preview reports old row counts; confirmed reimport replaces only that report's measurements/procedures, not unrelated reports, Daily logs, or catalogs. Verify both source and reviewed database before persistence. Medical source forms are retained without rewriting the note. Daily and Medical forms in one note still require separate explicit imports.
 
 The saved view type remains `examined-human-records` for existing workspaces; its implementation is directly `medical/MedicalDashboardView.ts`. Medical Dashboard lists only native EH Medical Form report receipts. Daily health collections are excluded from both its page count and list, while their stored records remain available to Daily Assessment and Calendar Daily Logs. Paging is deterministic and bounded to 50 items, newest first. Details retain source ordinal order, expose source links, preserve selection/scroll on shared refresh, and use a left navigator with wrapping titles and vertical-only scrolling (above details on narrow screens). No charts, laboratory grouping, or interpretation are implemented.
 
 ### Calendar Daily Logs
 
-Calendar date headings are native buttons with an ISO-date accessible label. They call `openDailyLog`, which opens `DailyLogModal` over the unchanged Calendar without creating, selecting, or replacing workspace tabs. The modal uses the shared report renderer: imported dates use canonical data, and pending Daily Forms use disposable inspection. It loads the exact requested date without relying on the recent-note index. Import and reimport controls are absent; shared draft editing is available only on unimported forms, and a bottom note directs imports to Daily Assessment. The plugin tracks the active modal for global refresh and closes it on unload; closing it releases source watchers and invalidates pending rendering. Background updates show a notice without replacing the report, and explicit refresh preserves outer/nested scroll. The old `examined-human-daily-log` read-only view registration remains only to restore previously saved tabs; new calendar clicks always open a modal.
+Calendar date headings open the requested day in `DailyLogModal` over the unchanged Calendar. This report does not select or import a source note. Actual add/edit controls are in the Calendar grid and Daily Assessment. Preserve scroll on explicit refresh and release view resources on close. The old Daily Log view registration remains for restoring existing saved tabs.
 
 ## Dashboard navigation and presentation
 
@@ -157,13 +159,13 @@ The shared registry has nine dashboards: Calendar, Daily Assessment, Commitments
 
 Normal selection reuses the most recent unpinned EH dashboard leaf. Preserve notes, other plugins, and pinned dashboards by opening a fresh main leaf instead. Selecting the current dashboard preserves it. Ctrl/Cmd-click, middle-click, the visible ↗ action, and dashboard commands request a fresh tab. Navigation is serialized; the mobile right drawer collapses after navigation. Do not replace the sidebar leaf itself with a dashboard.
 
-The default sidebar has foldable This day so far, This week so far, and Dashboards sections, with optional YAML configuration and lifetime totals at the bottom. Manual draft checkoffs patch existing cards. The compact sidebar read model counts canonical time, sessions, participating engagements, and session dates across all history through today, excluding projections. Format duration as `hh:mm`. All visible Refresh buttons call the shared refresh boundary; background changes show a per-view notice without redrawing the reader. Preserve nested and outer scroll and selection. The ten-minute authoritative source check remains necessary even when metadata is unchanged.
+The default sidebar has foldable This day so far, This week so far, and Dashboards sections, with optional YAML configuration and lifetime totals at the bottom. Manual checkoffs record canonical confirmations through the shared writer. The compact sidebar read model counts canonical time, sessions, participating engagements, and session dates across all history through today, excluding projections. Format duration as `hh:mm`. All visible Refresh buttons call the shared refresh boundary; background changes show a per-view notice without redrawing the reader. Preserve nested and outer scroll and selection. The ten-minute authoritative source check remains necessary even when metadata is unchanged.
 
 Daily Assessment and active-file previews share the same time-chart selector: engagement or presentation-only session-type grouping. Use the explicit type, falling back to engagement type; keep exact canonical Sleep separate. Do not rewrite persisted taxonomy to implement grouped chart labels. The release-notes modal and Health editor use scoped responsive widths and scrollable content with visible actions; other plugins' modal styling must remain untouched.
 
-### Calendar staging, diagnostics, and navigation
+### Calendar capture, diagnostics, and navigation
 
-The Calendar only opens the shared Daily session editor for eligible draft rows and empty slots on unimported dates. Reuse the exact-source staging checks, date boundaries, and naming convention in `src/forms/daily-note-name.ts`; do not edit imported or virtual sessions. Keep load failures and grouped projection diagnostics in the Errors dialog with focus restored on close. Exercise long date-window shifts, overlap boundaries, and narrow layouts in regression tests. For daily and weekly heatmaps, retain one keyboard tab stop, keep focused cells available, and release offscreen references.
+Calendar uses the shared Daily editor to save actual sessions for today or earlier; projected and future entries are read-only. Explicit fixed slots keep their times and reduce the relevant planning budget, but never count as logged evidence. Preserve grouped diagnostics, focus restoration, overlap handling, and responsive navigation.
 
 ### Engagement Dashboard queries
 
@@ -180,25 +182,7 @@ npm test
 npm run build
 ```
 
-The aggregate source check is:
-
-```bash
-npm run check
-```
-
-Full release validation is:
-
-```bash
-npm run release:check
-```
-
-The scripts currently mean:
-
-- `npm run lint` checks source conventions with Obsidian-aware ESLint rules.
-- `npm run typecheck` runs TypeScript without emitting files.
-- `npm test` runs the Node test suite, including in-memory SQLite fixtures.
-- `npm run build` typechecks and creates the production bundle.
-- `npm run release:check` runs checks, builds, and validates release artifacts and metadata.
+The aggregate source check is `npm run check`. The release workflow and local `npm run release:check` use the same `npm run preflight`: lint, typecheck, unit/integration tests, the five scorecard-style TypeScript checks, a production build, release and worker validation, and a whitespace check. See [the release checklist](docs/RELEASING.md) for versioned artifact attestation and publication.
 
 On restricted Windows hosts, an esbuild `Access is denied` result may be environmental. Rerun the identical build in a permitted environment before treating it as a source defect.
 
@@ -250,22 +234,22 @@ Preserve the destination vault's settings and database. Do not commit, tag, push
 
 Use synthetic notes and in-memory databases. Tests should cover both accepted input and intentional rejection, including:
 
-- form bounds, YAML discovery status, date handling, and Journal-folder safety;
+- explicit current-note selection without vault discovery, form bounds, and date handling;
 - canonical-name and alias resolution;
 - same-form Admin Event resolution in full Daily preview without persistent inspection writes;
 - both accepted Daily session row shapes and engagement-type fallback in canonical and planned calendar events;
 - inferred nutrition, activity, and configured-boundary sleep metrics;
 - unknown or ambiguous references;
-- stable imported receipts, confirmed full-day/report replacement, and current/future projections;
-- legacy first-import Admin Events, confirmed Command Center transactions, and draft-only valuation and Calendar edits;
+- direct writes, stable saved IDs, Markdown export and confirmed replacement, and projection isolation;
+- legacy first-import Admin Events, confirmed Command Center transactions, dated valuation imports, and direct Calendar edits;
 - same-form medication/symptom creation and use, catalog alias replacement/collisions, unit/type snapshots, empty/unrecorded/none distinctions, and rejected People commands;
 - Medical source identity, moved-note IDs, report-scoped replacement, retained source forms, and bounded imported-order dashboard paging;
 - fresh single-owner schema, migration 006/007 readiness, and checksum-confirmed upgrade without automatic writes;
 - dashboard sidebar reuse/new-tab/mobile actions, canonical-only summaries, and responsive notice/editor layouts;
 - Meals thresholds, snack contribution, nutrition snapshots, and unresolved foods;
-- weekly commitments, grids, overlap rules, and Daily Note materialization;
+- weekly commitments, fixed-slot caps, overlap rules, and read-only SQL rule timeouts;
 - budgets, transactions, transfers, balances, reconciliation, and valuation coverage;
-- optional exercise and milestone extensions;
+- multiple workouts per day, per-set notes, muscle maps, and optional milestone extensions;
 - WAL refusal, backups, retention, conflicts, and integrity verification;
 - query mapping, dashboard semantics, and bounded calendar layout.
 

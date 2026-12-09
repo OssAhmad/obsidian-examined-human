@@ -4,7 +4,7 @@
 
 Examined Human is a local-first Obsidian plugin for planning, recording, and reviewing a life through one connected body of information.
 
-You write ordinary Markdown forms. Examined Human validates them, asks for confirmation before importing them, and turns the resulting history into a calendar and a set of dashboards for time, commitments, money, food, exercise, milestones, and health records.
+Log and edit entries directly in the plugin. Examined Human connects those records to a calendar and dashboards for time, commitments, money, food, exercise, milestones, and health. Markdown is optional for exports, bulk imports, and source medical reports.
 
 The connecting idea is an **engagement**: anything you meaningfully engage with, such as a person, relationship, course, project, practice, responsibility, hobby, or long-term goal. Sessions, transactions, milestones, and plans can all point to the same engagement.
 
@@ -12,7 +12,7 @@ Examined Human runs on desktop and mobile. Your notes and database remain in you
 
 **Access and privacy.** EH reads the selected database and only reads a form when you explicitly import the open note. It does not enumerate the vault to find forms. Copy buttons write to the clipboard only when clicked; EH never reads the clipboard. SQLite runs locally via the bundled SQL.js WebAssembly, including the analytical worker. EH does not send vault data to an external API.
 
-> Current release: [**0.9.10**](https://github.com/OssAhmad/obsidian-examined-human/releases/tag/0.9.10)
+> Current release: [**0.9.12**](https://github.com/OssAhmad/obsidian-examined-human/releases/tag/0.9.12)
 > Requires Obsidian **1.8.7 or newer**
 
 This README is the user manual and feature reference. See [CHANGELOG.md](CHANGELOG.md) for the release history and upgrade notes.
@@ -20,7 +20,7 @@ This README is the user manual and feature reference. See [CHANGELOG.md](CHANGEL
 ## Find your way
 
 - [Install](#installation) and [complete first-time setup](#first-time-setup-from-installation-to-a-working-plugin)
-- [Understand staging, importing, and correcting a day](#how-information-moves-from-a-note-into-the-plugin)
+- [Log, import, and correct a day](#how-information-moves-from-a-note-into-the-plugin)
 - [Set up health catalogs and import Medical Forms](#health-records)
 - [Look up health catalog command formats](#health-admin-event-reference)
 - [Switch dashboards and understand what they show](#dashboard-guide)
@@ -31,18 +31,12 @@ This README is the user manual and feature reference. See [CHANGELOG.md](CHANGEL
 
 ## What you can do with it
 
-The usual rhythm is:
+1. Create an engagement in Command Center, such as a project, course, or habit. Add a commitment there when you want to plan ahead.
+2. Open **Daily Assessment** and save what happened. Use **Add Snippet** for entries you repeat.
+3. Review the Calendar and dashboards. Use **Copy as Markdown** if you want a readable snapshot of that day.
+4. Open a Markdown note and import it explicitly only when you want to add or replace a past day in bulk.
 
-1. Define commitments through Command Center and review the calendar projections.
-2. Record what actually happened in a Daily Form.
-3. Preview and validate the form.
-4. Confirm the import.
-5. Review the result in the calendar and dashboards.
-6. Improve your canonical lists of engagements, foods, exercises, accounts, health records, and aliases as your life changes.
-
-Daily history acts like a receipt: changing a note does not silently change its imported data. You can explicitly reimport a complete Daily Form for a past date after reviewing a red replacement warning and confirming deletion of the old day. Today and future Daily Forms can be reviewed but cannot be imported. The former Weekly and Budget workflows are retired; their historical records remain available for read-only analysis.
-
-If you are new, the shortest useful path is: create and test an empty database, copy the explained Daily Form into your journal workflow, create one engagement in Command Center, and import that form. You can add foods, accounts, exercises, and commitments only when you need them.
+A changed note never silently changes the database. A confirmed replacement rewrites the selected day after a preview. Today’s actual entries are recorded directly; future commitment projections are planning only. Historical Weekly and Budget records remain available for read-only analysis.
 
 ## Installation
 
@@ -67,7 +61,7 @@ Do not copy `data.json` from another vault. It contains settings that belong to 
 
 ## First-time setup: from installation to a working plugin
 
-Complete these steps in order. The first six establish a real, usable installation. Step 7 is an optional disposable practice run; step 8 covers regular-use preferences.
+To log your first session, create or connect a database, add an engagement in Command Center, then open Daily Assessment. The Markdown and practice steps below are optional.
 
 ### 1. Choose or create your database
 
@@ -85,7 +79,7 @@ Then choose one route:
 - **New user:** enter the path you want and select **Create Schema v1 database**.
 - **Existing user:** enter the vault-relative path of your existing compatible `.db` file.
 
-Select **Test connection**. Continue only after Obsidian reports that the Examined Human database is OK.
+Select **Test connection**. New databases include a small starter catalog of foods and exercises with default muscle mappings. Existing databases are not reseeded. You still create your own engagements and accounts.
 
 If you are connecting an older pre-1.0 database and Settings offers an upgrade, make an independent copy first, preview the upgrade, read the confirmation carefully, and then decide whether to proceed.
 
@@ -188,7 +182,7 @@ On Obsidian 1.13 and later, Examined Human preferences are organized into search
 
 ## How information moves from a note into the plugin
 
-Most days do not need a form. Add, edit, or delete an entry in **Daily Assessment** and choose **Save**. Calendar, Finance, Nutrition, Exercise, and Medical use the same editors where they offer entry controls. **Add Snippet** opens a normal editor with fields prefilled from a named template in Settings. Pressing Enter selects the snippet; it does not save.
+Most days do not need a form. Add, edit, or delete an entry in **Daily Assessment** and choose **Save**. Calendar, Finance, Nutrition, Exercise, and Medical use the same editors where they offer entry controls. **Add Snippet** opens a list of templates you’ve saved in Settings. Type a partial name or initials to narrow the results, then click or use the arrow keys and Enter. This opens a prefilled editor; only **Save** records the entry.
 
 ### Daily Forms
 
@@ -208,13 +202,13 @@ The native import commands and planning dashboards have been retired. Existing W
 
 ### Command Center and other staging actions
 
-Command Center previews catalog, alias, and commitment changes and saves them directly when you choose **Apply to database**. No Daily Form is needed for these definitions. Dated observations, including valuation rates, still stage in an unimported Daily Form.
+Command Center previews catalog, alias, and commitment changes and saves them directly when you choose **Apply to database**. No Daily Form is needed for these definitions. For dated valuation rates, use the **Valuation Rates** section of an explicitly imported Daily Form.
 
 The Financial Dashboard uses the same direct editor for dated transactions, including opening balances and reconciliations.
 
 ## Health records
 
-Medical Forms and Daily Medication/Symptoms use the plugin's normal review-and-confirm import workflow. New databases are ready for them. For an older database or an earlier medical review build, open **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**, review the upgrade, and confirm. The update enables the current health features, including removal of the old People setup. Loading an updated plugin does not upgrade your database automatically. Technical migration details are in [DEVELOPMENT.md](DEVELOPMENT.md#medical-schema-and-single-owner-upgrade).
+Record daily medication and symptoms directly in **Daily Assessment** or through the Medical dashboard’s entry controls. For source reports, use **Import Medical Form from Current Note** and review the preview. If an older database needs the health schema, go to **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**. The plugin never migrates a database automatically.
 
 Each vault represents one owner; use separate vaults for different people's records. There is no People catalog or person field to set up.
 
@@ -419,15 +413,9 @@ The time chart can switch between **Time by engagement** and **Time by session t
 
 Daily Assessment shows recorded days from the database. Use the calendar icon to jump to a date. **Copy as Markdown** exports the selected day, and **Import** opens the explicit note import flow.
 
-When a form refers to an unknown engagement, food, exercise, or account, Daily Assessment can help fix the missing canonical record or alias. Revalidate after confirming the change.
+Use **+** and **Edit** to manage saved entries. Catalog choices accept canonical names and aliases; create missing references in Command Center. For bulk imports, the current-note preview shows validation problems before allowing a save. Embedded reports remain read-only.
 
-Use **+** and **Edit** to manage entries directly. Catalog choices include canonical names and aliases. Use **Add Snippet** to prefill a normal editor without writing until you choose **Save**. Embedded reports remain read-only.
-
-Staging a row revalidates the matching Daily draft and updates its report while preserving date navigation and scroll position. It does not reload unrelated dashboards, synchronize Calendar planning, or import anything into the database.
-
-The shared **Validation errors** card lists every strict parser/import diagnostic in numbered order, with a copy button. It appears in the Daily Assessment dashboard, the Calendar Daily Log, active-file assessment confirmation and inline Daily reports. Valid draft rows can still be reviewed; a partial preview never authorizes import.
-
-Use it to answer: **Is this day ready to import, and what exactly happened that day?**
+Use it to answer: **What happened on this day, and what do I need to record or correct?**
 
 ### Historical Weekly Assessment
 
@@ -462,7 +450,7 @@ To reserve repeating class or meeting times and still project the rest of a week
 COMMITMENT_CREATE | Linear algebra weekly | 2026-12-09.. | Linear Algebra | weekly | sessions.duration >= 12h | fixed_slots=Mon 09:00-10:00, Wed 09:00-10:00, Fri 09:00-10:00
 ```
 
-For a full week with those three one-hour slots available, the planner can reserve three hours at the specified times and look for the other nine. Recorded and staged sessions take precedence. Reserved slots and flexible projections are plans, not proof that you did the work. Log the actual sessions and import the closing day to finalize the result. Fixed slots in this first pass serve weekly minimum-duration targets, not caps. To change the slots on an active commitment, use **Set succession**. The graphical editor carries them into the successor unless you clear them; in Batch include `fixed_slots=` again to carry them over.
+For a 12-hour weekly minimum, three valid one-hour reservations leave nine hours to place automatically. Fixed reservations also reduce the planner’s remaining weekly cap budget; the actual cap counts logged work once, not reserved time. Explicit slots keep their times outside automatic planning hours. When a fixed slot crosses midnight, Calendar shows both parts as one reservation. To change the slots on an active commitment, use **Set succession**.
 
 #### Editing and reviewing commitments
 
@@ -482,10 +470,10 @@ Only past dates can be canonically imported or reimported. At confirmed import, 
 
 Active semantic definitions cannot change in place. In Command Center → Batch, preview and apply `COMMITMENT_DISCONTINUE | name | YYYY-MM-DD` or `COMMITMENT_SUPERSEDE | [old name] | inherit=true | new name | YYYY-MM-DD.. | scope | schedule | condition` when intentions change; purely presentational attributes may be changed with `COMMITMENT_UPDATE`. Set `streak_enabled=false` (or `true` / `auto`) on creation or update to control native streak presentation; bounded runs, anniversaries and one-offs do not display automatic streaks. Historical counters remain available in SQL. Past outcomes remain stored, and streak inheritance uses completed calendar durations.
 
-The sidebar and Commitments dashboard share the same stored outcomes and provisional evidence. Use the portfolio search, lifecycle/cadence/domain filters, expandable occurrence history, progress and eligible streaks. The same annual and lifetime weekly heatmaps show the date and stored result of each occurrence. In weekly view, a daily or selected-weekday commitment passes only when every applicable day passed; incomplete periods stay neutral. A green tick with Draft identifies provisional success based on unimported facts; it is not a finalized result. Click the circle beside a manual commitment to stage or remove its confirmation in today's Markdown; if the current time is outside the rule window, enter the actual confirmation time. Mixed conditions become green only when all required conditions pass. No result is written to SQLite until confirmed import. Closing-date import previews show proposed evaluations before any write.
+The sidebar and Commitments dashboard share the same stored outcomes and provisional evidence. The heatmap shows the occurrence history. Expand **Evidence** to see how sessions by engagement or nutrition by food contributed, and open a group to review its underlying rows. Click a manual commitment’s check control to add or remove a saved confirmation; if the time is outside the rule window, enter the actual time. Current progress is not a finalized result. Advanced commitment rules can run a read-only SQL query; use **Preview SQL rule** before saving. A query error, timeout, or missing result does not count as a failed commitment.
 #### Calendar projections
 
-Automatic projections use remaining session duration, count, or distinct-day targets (unambiguous lower bounds, including AND conditions). They avoid recorded and valid staged sessions, use each applicable condition's time window and the configured available hours, and share allocations across overlapping scopes. Count estimates sample prior session lengths or a stable pseudo-random 10–120 minute estimate when no history exists. A fixed timed commitment has a dashed block unless it conflicts with a session. Untimed one-off and annual date reminders appear above the day. When concurrent forecasts or insufficient capacity prevent a sequential schedule, EH displays a warning. The planner is a bounded heuristic, not a guarantee that the workload is feasible; it never writes projected events to the database or a form.
+Automatic projections use remaining session duration, count, or distinct-day targets (unambiguous lower bounds, including AND conditions). They avoid recorded sessions, use each applicable condition's time window and the configured available hours, and share allocations across overlapping scopes. Count estimates sample prior session lengths or a stable pseudo-random 10–120 minute estimate when no history exists. A fixed timed commitment has a dashed block unless it conflicts with a session. Untimed one-off and annual date reminders appear above the day. When concurrent forecasts or insufficient capacity prevent a sequential schedule, EH displays a warning. The planner is a bounded heuristic, not a guarantee that the workload is feasible; it never writes projected events to the database or a form.
 
 #### Programmable sidebar
 
@@ -577,13 +565,15 @@ Use it to answer: **What did I eat, how complete is the evidence, over the selec
 
 ### Exercise Dashboard
 
-The Exercise Dashboard shows training days, workout time, detail coverage, exercise volume, performance maxima, distance, measured duration, muscle exposure, and recent workouts. Ordinary exercise sessions still appear even when you did not record structured sets.
+Select a workout by date and engagement to review its exercises, sets, and optional notes at both levels. Add exercise details to the intended session if there are several workouts on one day. When importing Markdown, use `| session: #N` to identify the numbered Sessions row.
 
-Use it to answer: **How consistently am I training, and what does the recorded performance show?**
+The front/back muscle maps show which muscles were trained and estimate workload relative to comparable recent workouts. Hover, tap, or focus a group to see its name and highlight it. **My Muscles Today** combines today and the previous two days, with more weight on recent training. It is not a measure of fatigue, soreness, or readiness. Missing history or muscle mappings are called out rather than guessed.
+
+Use it to answer: **What did I train, and how does that workload compare with my recent training?**
 
 ### Command Center
 
-The Command Center applies confirmed catalog and commitment changes directly. Use **Batch** to maintain type vocabularies with `SESSION_TYPE_ADD`, `SESSION_TYPE_REMOVE`, `ENGAGEMENT_TYPE_ADD`, and `ENGAGEMENT_TYPE_REMOVE`. Removing a type deactivates it for new input and preserves historical references. Valuation observations are still staged in a dated Daily Form.
+The Command Center applies confirmed catalog and commitment changes directly. Use **Batch** to maintain type vocabularies with `SESSION_TYPE_ADD`, `SESSION_TYPE_REMOVE`, `ENGAGEMENT_TYPE_ADD`, and `ENGAGEMENT_TYPE_REMOVE`. Removing a type deactivates it for new input and preserves historical references. Import dated valuation rates through the Financial section of a Daily Form.
 
 Use it to answer: **What canonical names does my system know, and what correction should I stage next?**
 
@@ -658,7 +648,7 @@ No automatic conversion or rewriting occurs. Imported measurements keep their un
 
 ### Why is a day or report missing from Medical Dashboard?
 
-Refresh and check the selected database. A Daily medical log appears only after the full Daily Form is imported and at least one health section contains rows or explicit `none`; a day with both sections unrecorded has no entry in this list. A Medical Form requires its own separate import even when its source note also contains an imported Daily Form. Use **Older** and **Newer** when more than 50 records are available. Catalog definitions and unimported notes are not imported medical records.
+Refresh and check the selected database. Daily medication and symptoms are separate from imported source reports. Open the appropriate date in Daily Assessment to see its saved entries; a source report appears only after importing the Medical Form itself. Use **Older** and **Newer** to page through reports.
 
 ### Where are Manage health catalogs and the People selector?
 
@@ -672,7 +662,7 @@ Use the **↗ button** beside a dashboard in the EH sidebar to open a new tab on
 
 - Your notes and database remain in your vault.
 - Examined Human does not upload your data or fetch market prices.
-- Imports and staged changes require review and confirmation.
+- Bulk imports and Command Center changes require review and confirmation; ordinary entry edits save when you choose **Save**.
 - Daily imports and reimports create backups. Retention runs after a verified Daily import and applies only to Daily import backups.
 - The plugin refuses unsafe paths and avoids overwriting another program's unfinished database changes.
 - Vault synchronization is your choice and is not provided by the plugin.
