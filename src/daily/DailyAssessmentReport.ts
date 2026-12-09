@@ -317,7 +317,7 @@ function renderTimeline(
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Day timeline' });
   const edit=options.entryActions;
-  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Stage session'}}).addEventListener('click',()=>edit.open('Sessions'));
+  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Add session'}}).addEventListener('click',()=>edit.open('Sessions'));
   heading.createSpan({ text: `${events.length} session${events.length === 1 ? '' : 's'}`, cls: 'examined-human-daily-section-meta' });
   if (events.length === 0 && !edit) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No sessions are available for this date.' });
@@ -354,7 +354,8 @@ function renderTimeline(
   renderDaySessions(column, app, events, pxPerMinute, options.sessionColors, edit ? (event) => {
     const ordinal = Number(/^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event.id)?.[1]);
     if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open('Sessions', { ordinal });
-    else edit.open('Sessions', { choose: true });
+    else if (/^\d+$/.test(event.id)) edit.open('Sessions', { recordId: Number(event.id) });
+    else if (event.sourceKind!=='planned') edit.open('Sessions', { choose: true });
   } : undefined);
   window.requestAnimationFrame(() => {
     scroll.scrollTop = options.initialScrollHour * 60 * pxPerMinute;
@@ -459,11 +460,12 @@ function renderFinance(
   transactions: DailyAssessmentReport['transactions'],
   valuationLabel: string,
   edit?:DailyEntryActions,
+  preview=false,
 ): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Finance' });
-  if(edit)heading.createEl('button',{text:'+',attr:{type:'button','aria-label':'Stage transaction'}}).addEventListener('click',()=>edit.open('Transactions'));
+  if(edit)heading.createEl('button',{text:'+',attr:{type:'button','aria-label':'Add transaction'}}).addEventListener('click',()=>edit.open('Transactions'));
   heading.createSpan({ text: `${transactions.length} transaction${transactions.length === 1 ? '' : 's'}`, cls: 'examined-human-daily-section-meta' });
   if (transactions.length === 0) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No transactions recorded.' });
@@ -476,7 +478,7 @@ function renderFinance(
   const body = table.createEl('tbody');
   for (const transaction of transactions) {
     const row = body.createEl('tr');
-    if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Transactions',{ordinal:transaction.id}));}
+    if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Transactions',{...(preview ? {ordinal:transaction.id} : {recordId:transaction.id})}));}
     row.createEl('td', { text: transaction.accountName });
     row.createEl('td', { text: decimal(transaction.amount) });
     row.createEl('td', { text: transaction.currency });
@@ -491,7 +493,7 @@ function renderFinance(
         attr: { type: 'button', 'aria-label': `Edit transaction ${transaction.description || transaction.accountName}` },
       }).addEventListener('click', (event) => {
         event.stopPropagation();
-        edit.open('Transactions', { ordinal: transaction.id });
+        edit.open('Transactions', {...(preview ? { ordinal: transaction.id } : {recordId:transaction.id})});
       });
     }
   }
@@ -517,7 +519,7 @@ function renderExercises(container: HTMLElement, exercises: DailyReportExercise[
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Exercise details' });
-  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Stage exercise'}}).addEventListener('click',()=>edit.open('Exercise Details'));
+  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Add exercise'}}).addEventListener('click',()=>edit.open('Exercise Details'));
   heading.createSpan({ text: String(exercises.length), cls: 'examined-human-daily-section-meta' });
   if (exercises.length === 0) {
     section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No exercise details recorded.' });
@@ -592,7 +594,7 @@ export function renderDailyAssessmentReport(
   const fullWidth = reportLayout.createDiv({ cls: 'examined-human-daily-report-full-width' });
   const edit=options.entryActions;
   renderFoods(fullWidth, report.foods,edit);
-  renderFinance(fullWidth, report.transactions, options.valuationLabel,edit);
+  renderFinance(fullWidth, report.transactions, options.valuationLabel,edit,report.validationChecked===true);
   renderExercises(fullWidth, report.exercises,edit);
   if (report.health||edit) {
     const panel = fullWidth.createEl('section', { cls: 'examined-human-daily-panel' });
@@ -666,7 +668,7 @@ export function renderDailyAssessmentReport(
     for(const record of report.commitmentRecords??[])for(const outcome of record.outcomes){
       if(report.imported&&outcome.end!==report.date)continue;
       if(results.some(r=>r.commitmentId===record.id&&r.period.end===outcome.end))continue;
-      renderOutcome(panel,record,outcome,{manualDate:report.date,onManual:edit&&report.date>=record.start&&hasManualCondition(record.condition)&&!report.imported?()=>edit.manual(record.id,record.name,record.condition):undefined});
+      renderOutcome(panel,record,outcome,{manualDate:report.date,onManual:edit&&report.date>=record.start&&hasManualCondition(record.condition)?()=>edit.manual(record.id,record.name,record.condition):undefined});
     }
   }
   if(edit){

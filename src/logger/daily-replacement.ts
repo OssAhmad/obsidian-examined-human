@@ -4,6 +4,7 @@ import { hasTableColumns, queryRows } from '../read-models/sql.ts';
 
 export interface DailyReplacementPreview {
   date: string;
+  fromCurrentNote?: boolean;
   /** Includes every dated row, regardless of which application created it. */
   records: Record<string, number>;
 }

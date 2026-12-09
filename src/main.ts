@@ -11,20 +11,7 @@ import { ExerciseDashboardView, EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE } fr
 import { FinancialDashboardView, EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE } from './dashboards/FinancialDashboardView.ts';
 import { DEFAULT_DAILY_NOTE_NAME_FORMAT, normalizeDailyNoteNameFormat } from './forms/daily-note-name.ts';
 import { normalizeJournalFolder } from './forms/journal-folder.ts';
-import {
-  cachedEhForms,
-  discoverEhForms,
-  formsInText,
-  sanitizeFormDiscoveryCache,
-  type EhFormKind,
-  type FormDiscoveryResult,
-} from './forms/form-discovery.ts';
-import { requireEhForm } from './forms/form-document.ts';
-import {
-  ehFormFrontmatterEntry,
-  ehFormFrontmatterStatus,
-  fileHasCompletedImportableForms,
-} from './forms/form-status.ts';
+import { formsInText, type EhFormKind, type FormDiscoveryResult } from './forms/form-discovery.ts';
 import { LoggerService } from './logger/service.ts';
 import { NutritionDashboardView, EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE } from './dashboards/NutritionDashboardView.ts';
 import { TimelineView, EXAMINED_HUMAN_CALENDAR_VIEW_TYPE } from './calendar/TimelineView.ts';
@@ -32,12 +19,10 @@ import { DEFAULT_SETTINGS, ExaminedHumanSettingTab, type ExaminedHumanSettings }
 import { sanitizeDismissedWarningKeys } from './dashboards/warning-preferences.ts';
 import { confirmDailyImport } from './daily/DailyImportConfirmationModal.ts';
 import { dailyAssessmentTitle, effectiveDayColumnWidth } from './daily/DailyAssessmentReport.ts';
-import { openReferenceRepair } from './commands/CommandForms.ts';
 import { SourceMonitor } from './refresh/source-monitor.ts';
 import { DashboardSidebarView } from './sidebar/DashboardSidebarView.ts';
 import { CommitmentsView } from './commitments/CommitmentsView.ts';
 import { InlineAssessment } from './reports/inline-assessment.ts';
-import { makeDailyEntryActions } from './daily/daily-entry-ui.ts';
 import { dailyRequest } from './daily/request.ts';
 import { loadCommitmentPortfolio, patchRenderedCommitments } from './commitments/presentation.ts';
 import { loadDailyCommitments, loadDailyPreview } from './reports/assessment-loaders.ts';
@@ -89,8 +74,6 @@ export default class ExaminedHumanPlugin extends Plugin {
   /** @deprecated Use logger. Retained temporarily for integration compatibility. */
   get nativeLogger(): LoggerService { return this.logger; }
   private refreshPromise: Promise<void> | null = null;
-  private todayPlanningSyncPromise: Promise<void> | null = null;
-  private lastTodayPlanningSyncError: string | null = null;
   private sourceMonitor: SourceMonitor | null = null;
   private sourceCheckTimer: number | null = null;
   private pendingDatabaseCheck = false;
@@ -127,7 +110,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     this.registerView(MEDICAL_DASHBOARD_VIEW_TYPE, leaf => new MedicalDashboardView(leaf, this));
     this.registerView(DASHBOARD_SIDEBAR_VIEW_TYPE, leaf => new DashboardSidebarView(leaf, this));
     this.registerView(COMMITMENTS_VIEW_TYPE, leaf => new CommitmentsView(leaf, this));
-    this.addCommand({ id: 'import-medical-form-from-active-file', name: 'Import or reimport Medical Form from Active File', callback: () => { void importMedicalActiveFile(this); } });
+    this.addCommand({ id: 'import-medical-form-from-active-file', name: 'Import Medical Form from Current Note', callback: () => { void importMedicalActiveFile(this); } });
     this.addCommand({ id: 'manage-health-catalogs', name: 'Health catalogs', callback: () => { void this.activateHealthCatalogs(); } });
     this.addCommand({ id: 'open-medical-dashboard', name: 'Medical Dashboard', callback: () => { void this.activateMedicalDashboardView(); } });
     this.addRibbonIcon(STOA_ICON, 'Open Examined Human dashboards', () => { void this.activateDashboardSidebar(); });
@@ -142,8 +125,8 @@ export default class ExaminedHumanPlugin extends Plugin {
     });
     this.addCommand({
       id: 'import-daily-form-from-active-file',
-      name: 'Import Daily Form from Active File',
-      callback: () => { void this.importActiveForm('daily'); },
+      name: 'Import Daily Form from Current Note',
+      callback: () => { void this.importDailyFromActiveNote(); },
     });
     this.addCommand({
       id: COMMAND_DASHBOARD_COMMAND_ID,
@@ -188,8 +171,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
     this.app.workspace.onLayoutReady?.(() => {
       for(const leaf of this.app.workspace.getLeavesOfType('examined-human-weekly-assessment'))void leaf.setViewState({type:COMMITMENTS_VIEW_TYPE,active:false});
-      void this.discoverForms().catch(error=>new Notice('EH Form discovery: '+String(error)))
-        .then(()=>this.ensureDashboardSidebar()).catch(error => new Notice(`Could not create EH sidebar: ${String(error)}`));
+      void this.ensureDashboardSidebar().catch(error => new Notice(`Could not create EH sidebar: ${String(error)}`));
     });
     this.app.workspace.onLayoutReady?.(() => {
       if (this.settings.lastSeenReleaseNotes === RELEASE_NOTES_ID) return;
@@ -277,10 +259,11 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    const raw = await this.loadData() as (Partial<ExaminedHumanSettings> & { pythonInterpreterPath?: unknown }) | null;
+    const raw = await this.loadData() as (Partial<ExaminedHumanSettings> & Record<string, unknown>) | null;
     const stored = raw ? { ...raw } : null;
-    const hadLegacyPythonSetting = stored !== null && 'pythonInterpreterPath' in stored;
-    if (stored) delete stored.pythonInterpreterPath;
+    const retiredSettings = ['pythonInterpreterPath', 'formDiscoveryCache', 'formDiscoveryMode', 'removeFormAfterDailyImport'];
+    const hadRetiredSettings = stored !== null && retiredSettings.some(key => key in stored);
+    if (stored) for (const key of retiredSettings) delete stored[key];
     this.settings = {
       ...DEFAULT_SETTINGS,
       ...(stored ?? {}),
@@ -295,8 +278,6 @@ export default class ExaminedHumanPlugin extends Plugin {
         : DEFAULT_SETTINGS.backupRetentionLimit,
       journalFolder: storedJournalFolder(stored?.journalFolder),
       dailyNoteNameFormat: storedDailyNoteNameFormat(stored?.dailyNoteNameFormat),
-      formDiscoveryMode: stored?.formDiscoveryMode === 'journal-folder' ? 'journal-folder' : 'tagged-vault',
-      formDiscoveryCache: sanitizeFormDiscoveryCache(stored?.formDiscoveryCache),
       dayColumnWidth: boundedInteger(stored?.dayColumnWidth, DEFAULT_SETTINGS.dayColumnWidth, 120, 280),
       mobileDayColumnWidth: boundedInteger(
         stored?.mobileDayColumnWidth,
@@ -327,10 +308,9 @@ export default class ExaminedHumanPlugin extends Plugin {
       valuationUnitLabel: storedText(stored?.valuationUnitLabel, DEFAULT_SETTINGS.valuationUnitLabel),
       valuationReferenceUnit: storedText(stored?.valuationReferenceUnit, DEFAULT_SETTINGS.valuationReferenceUnit),
       dismissedWarningKeys: sanitizeDismissedWarningKeys(stored?.dismissedWarningKeys),
-      removeFormAfterDailyImport: stored?.removeFormAfterDailyImport === true,
       lastSeenReleaseNotes: typeof stored?.lastSeenReleaseNotes === 'string' ? stored.lastSeenReleaseNotes : '',
     };
-    if (hadLegacyPythonSetting) await this.saveData(this.settings);
+    if (hadRetiredSettings) await this.saveData(this.settings);
   }
 
   async activateMedicalDashboardView(): Promise<void> {
@@ -341,158 +321,33 @@ export default class ExaminedHumanPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
-  knownForms(): FormDiscoveryResult['forms'] {
-    return cachedEhForms(this.app, this.settings.formDiscoveryCache).filter(form=>form.kind==='daily'||form.kind==='medical');
-  }
-
-  async discoverForms(): Promise<FormDiscoveryResult> {
-    const result = await discoverEhForms(
-      this.app,
-      this.settings.formDiscoveryMode,
-      this.settings.journalFolder,
-      this.settings.formDiscoveryCache,
-      ['daily','medical'],
-    );
-    this.settings.formDiscoveryCache = result.cache;
-    await this.saveSettings();
-    return result;
-  }
+  /** Legacy read-model seam: vault discovery is retired; canonical data is authoritative. */
+  knownForms(): FormDiscoveryResult['forms'] { return []; }
 
   async discoverFormsWithNotice(): Promise<void> {
-    try {
-      const result = await this.discoverForms();
-      new Notice(`Found ${result.forms.length} EH Form${result.forms.length === 1 ? '' : 's'}; scanned ${result.scannedFileCount} changed file${result.scannedFileCount === 1 ? '' : 's'} and reused ${result.reusedFileCount} cached file${result.reusedFileCount === 1 ? '' : 's'}.`, 8_000);
-      await this.refreshViews();
-    } catch (error) {
-      new Notice(`EH Form discovery stopped: ${error instanceof Error ? error.message : String(error)}`, 12_000);
-    }
+    new Notice('Open a Markdown note and use the explicit Import Form command. Examined Human does not scan the vault.');
   }
 
-  async syncTodayPlanningFromDailyForm(): Promise<void> {
-    if (this.todayPlanningSyncPromise) return this.todayPlanningSyncPromise;
-    if (this.logger.isRunning) return;
-    this.todayPlanningSyncPromise = this.performTodayPlanningSync();
-    try {
-      await this.todayPlanningSyncPromise;
-      this.lastTodayPlanningSyncError = null;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (message !== this.lastTodayPlanningSyncError) {
-        new Notice(`Today's Daily Form could not be projected: ${message}`, 12_000);
-        this.lastTodayPlanningSyncError = message;
-      }
-    } finally {
-      this.todayPlanningSyncPromise = null;
-    }
-  }
+  /** Legacy Calendar seam; never scan or automatically write drafts. */
+  async syncTodayPlanningFromDailyForm(): Promise<void> { /* no-op */ }
 
-  private async performTodayPlanningSync(): Promise<void> {
-    const today = moment().format('YYYY-MM-DD');
-    const discovery = await this.discoverForms();
-    const matches = discovery.forms.filter((form) => form.kind === 'daily' && form.date === today);
-    if (matches.length > 1) {
-      throw new Error(`Multiple eligible Daily Forms declare ${today}. Keep exactly one current form.`);
-    }
-
-    let note: {
-      noteDate: string;
-      fileName: string;
-      filePath: string;
-      sourceText: string;
-    } | null = null;
-    if (matches.length === 1) {
-      const discovered = matches[0];
-      const file = this.app.vault.getAbstractFileByPath(discovered.filePath);
-      if (!(file instanceof TFile)) throw new Error(`Daily Form was not found: ${discovered.filePath}`);
-      const sourceText = await this.app.vault.read(file);
-      const dailyForms = formsInText(file, sourceText,['daily']);
-      if (dailyForms.length !== 1 || dailyForms[0].date !== today) {
-        throw new Error(`${file.path} must contain exactly one Daily Form dated ${today}.`);
-      }
-      note = { noteDate: today, fileName: file.name, filePath: file.path, sourceText };
-    }
-
-    const result = await this.logger.syncPlanningDate({
-      databasePath: this.settings.databasePath,
-      noteDate: today,
-      note,
-    });
-    if (result.changed && !this.refreshPromise) this.database = new ExaminedHumanDatabase(this.app);
-  }
-
-  async markImportedEhFormFileIfComplete(file: TFile): Promise<boolean> {
-    try {
-      const sourceText = await this.app.vault.read(file);
-      const forms = formsInText(file, sourceText,['daily','medical']);
-      const [dailyIndex, medicalPaths] = await Promise.all([
-        this.database.dailyNoteIndex(this.settings.databasePath),
-        this.database.medicalImportPaths(this.settings.databasePath, file.path),
-      ]);
-      const complete = fileHasCompletedImportableForms(
-        forms.filter(form=>form.kind==='daily'||form.kind==='medical'),
-        file.path,
-        dailyIndex.importedNotes,
-        [],
-        medicalPaths,
-      );
-      if (!complete) return false;
-
-      let markerAccepted = false;
-      await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
-        if (ehFormFrontmatterStatus(frontmatter) === 'excluded') return;
-        const entry = ehFormFrontmatterEntry(frontmatter);
-        frontmatter[entry?.[0] ?? 'EH form'] = 'imported';
-        markerAccepted = true;
-      });
-      if (!markerAccepted) return false;
-      delete this.settings.formDiscoveryCache.entries[file.path];
-      await this.saveSettings();
-      return true;
-    } catch (error) {
-      new Notice(
-        `The form import succeeded, but its EH form status could not be updated: ${error instanceof Error ? error.message : String(error)}`,
-        12_000,
-      );
-      return false;
-    }
-  }
+  async markImportedEhFormFileIfComplete(_file: TFile): Promise<boolean> { return false; }
 
   async removeImportedFormAfterImport(
-    file: TFile,
-    kind: EhFormKind,
-    importedSourceText: string,
-  ): Promise<'disabled' | 'removed' | 'retained'> {
-    if (kind !== 'daily' || !this.settings.removeFormAfterDailyImport) return 'disabled';
-
-    try {
-      const expectedFormText = requireEhForm(importedSourceText, kind).text;
-      await this.logger.removeImportedForm({
-        fileName: file.name,
-        filePath: file.path,
-        kind,
-        expectedFormText,
-      });
-      delete this.settings.formDiscoveryCache.entries[file.path];
-      await this.saveSettings();
-      return 'removed';
-    } catch (error) {
-      new Notice(
-        `The form was imported successfully, but its source block was retained: ${error instanceof Error ? error.message : String(error)}`,
-        12_000,
-      );
-      return 'retained';
-    }
-  }
+    _file: TFile, _kind: EhFormKind, _sourceText: string,
+  ): Promise<'disabled' | 'removed' | 'retained'> { return 'disabled'; }
 
   private async activeForm(kind: EhFormKind): Promise<{ file: TFile; sourceText: string; form: FormDiscoveryResult['forms'][number] }> {
     const file = this.app.workspace.getActiveFile();
-    if (!(file instanceof TFile)) throw new Error('Open a Markdown note that contains the form you want to import.');
+    if (!(file instanceof TFile) || file.extension !== 'md') throw new Error('Open a Markdown note that contains the form you want to import.');
     const sourceText = await this.app.vault.read(file);
     const matches = formsInText(file, sourceText,[kind]);
     if (matches.length === 0) throw new Error(`The active note contains no EH ${kind === 'daily' ? 'Daily' : kind === 'weekly' ? 'Weekly' : 'Budget'} Form.`);
     if (matches.length > 1) throw new Error(`The active note contains ${matches.length} EH ${kind} forms. Keep one form of each kind per note before importing.`);
     return { file, sourceText, form: matches[0] };
   }
+
+  importDailyFromActiveNote(): Promise<void> { return this.importActiveForm('daily'); }
 
   private async importActiveForm(kind: 'daily'): Promise<void> {
     try {
@@ -502,7 +357,7 @@ export default class ExaminedHumanPlugin extends Plugin {
         const noteDate = form.date!;
         const request = dailyRequest(this.settings, {
           noteDate, todayDate: today, fileName: file.name, filePath: file.path, sourceText,
-          replaceExisting: true,
+          replaceExisting: true, activeMarkdownOnly: true,
         });
         const { inspection, partial, failure } = await loadDailyPreview(this, request);
         if (!inspection) throw new Error(failure ?? 'Daily validation could not complete.');
@@ -512,12 +367,11 @@ export default class ExaminedHumanPlugin extends Plugin {
           title: inspection.replacement ? `Reimport daily assessment — ${noteDate}` : `${dailyAssessmentTitle(noteDate, today)} — ${noteDate}`,
           explanation: future
             ? 'Review the form below. It cannot become a canonical Daily receipt until its date has ended.'
-            : `Review the complete assessment below. Confirmation writes a durable canonical Daily receipt with a backup.${this.settings.removeFormAfterDailyImport ? ' The exact imported Daily Form will then be removed from this note.' : ''}`,
+            : 'Review the proposed rows below. Confirmation writes the day to the database with a backup. The Markdown note is not changed.',
           confirmLabel: 'Import daily assessment',
           inspection,
           partialInspection: partial,
           commitmentRecords,
-          entryActions:inspection.imported?undefined:makeDailyEntryActions(this,noteDate,file.path,()=>this.importActiveForm('daily'),sourceText),
           dayColumnWidth: effectiveDayColumnWidth(this.settings),
           sessionColors: this.settings.sessionColors,
           initialScrollHour: this.settings.initialScrollHour,
@@ -526,22 +380,10 @@ export default class ExaminedHumanPlugin extends Plugin {
           blockedReason: future
             ? 'Today and future Daily Forms are assessment-only. Wait until the date has ended.'
             : undefined,
-          onResolveReference: (reference) => {
-            void this.database.commandCatalog(this.settings.databasePath).then((catalog) => {
-              openReferenceRepair(this.app, {
-                plugin: this,
-                reference,
-                catalog,
-                onStaged: async () => this.importActiveForm('daily'),
-              });
-            }).catch((error) => new Notice(error instanceof Error ? error.message : String(error), 10_000));
-          },
         });
         if (!confirmed) return;
         const result = await this.logger.importHistoricalDaily({ ...request, expectedDatabaseChecksum: inspection.databaseChecksum });
-        await this.markImportedEhFormFileIfComplete(file);
-        const cleanup = await this.removeImportedFormAfterImport(file, 'daily', sourceText);
-        new Notice(`${result.replaced ? 'Day replaced successfully.' : 'Imported successfully.'}${cleanup === 'removed' ? ' Source form removed.' : ''}`, 8_000);
+        new Notice(result.replaced ? 'Day replaced successfully.' : 'Imported successfully.', 8_000);
       await this.refreshViews();
     } catch (error) {
       new Notice(`EH Form import did not complete: ${error instanceof Error ? error.message : String(error)}`, 12_000);
@@ -686,10 +528,6 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   private async performAuthoritativeRefresh(): Promise<void> {
-    // Reconcile today before opening the shared read-only refresh snapshot.
-    if (this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE).length > 0) {
-      await this.syncTodayPlanningFromDailyForm();
-    } else await this.discoverForms().catch(error=>new Notice('EH Form discovery: '+String(error)));
     this.database = new ExaminedHumanDatabase(this.app);
     this.analytics.invalidate();
     const database = this.database;

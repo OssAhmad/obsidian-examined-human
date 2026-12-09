@@ -1,6 +1,5 @@
 import { App, moment, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { DEFAULT_SESSION_COLORS, ENGAGEMENT_TYPES, SESSION_TYPES } from './events.ts';
-import type { FormDiscoveryCache, FormDiscoveryMode } from './forms/form-discovery.ts';
 import { DEFAULT_DAILY_NOTE_NAME_FORMAT, formatDailyNoteRelativePath, normalizeDailyNoteNameFormat } from './forms/daily-note-name.ts';
 import { DEFAULT_JOURNAL_FOLDER, normalizeJournalFolder } from './forms/journal-folder.ts';
 import { confirmAction } from './ui/ActionConfirmationModal.ts';
@@ -15,8 +14,6 @@ export interface ExaminedHumanSettings {
   databasePath: string;
   journalFolder: string;
   dailyNoteNameFormat: string;
-  formDiscoveryMode: FormDiscoveryMode;
-  formDiscoveryCache: FormDiscoveryCache;
   mealCalorieLimitKcal: number;
   dailyCalorieLimitKcal: number;
   minimumProteinG: number;
@@ -37,7 +34,6 @@ export interface ExaminedHumanSettings {
   valuationReferenceUnit: string;
   sessionColors: Record<string, string>;
   milestoneLineColor: string;
-  removeFormAfterDailyImport: boolean;
   lastSeenReleaseNotes: string;
 }
 
@@ -45,8 +41,6 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   databasePath: 'EH.db',
   journalFolder: DEFAULT_JOURNAL_FOLDER,
   dailyNoteNameFormat: DEFAULT_DAILY_NOTE_NAME_FORMAT,
-  formDiscoveryMode: 'tagged-vault',
-  formDiscoveryCache: { version: 1, entries: {} },
   mealCalorieLimitKcal: 0,
   dailyCalorieLimitKcal: 0,
   minimumProteinG: 0,
@@ -67,7 +61,6 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   valuationReferenceUnit: 'USD',
   sessionColors: { ...DEFAULT_SESSION_COLORS },
   milestoneLineColor: '',
-  removeFormAfterDailyImport: false,
   lastSeenReleaseNotes: '',
 };
 
@@ -162,7 +155,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
 
     return [
       page('general', 'General', 'Database, Journal, assessment, import, and maintenance preferences.', [
-        group('general-storage', 'Storage and discovery', 'Connect the plugin to its database and EH Form notes.', [
+        group('general-storage', 'Storage', 'Connect the plugin to its database.', [
           definition(
             'database-path',
             'Database path',
@@ -172,7 +165,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           definition(
             'journal-folder',
             'Journal folder',
-            'Vault-relative base folder containing Daily Notes and their subfolders. Leave blank to scan the vault root.',
+            'Vault-relative destination for the legacy Create Daily Form action. Leave blank to use the vault root.',
             {
               control: {
                 type: 'text',
@@ -199,22 +192,6 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
                   try { normalizeDailyNoteNameFormat(value); } catch (error) {
                     return error instanceof Error ? error.message : String(error);
                   }
-                },
-              },
-            },
-          ),
-          definition(
-            'form-discovery',
-            'Form discovery',
-            'Choose a fast vault-wide scan of explicitly marked forms or a broader scan inside the Journal folder.',
-            {
-              control: {
-                type: 'dropdown',
-                key: 'formDiscoveryMode',
-                defaultValue: 'tagged-vault',
-                options: {
-                  'tagged-vault': 'Only unimported EH Form notes',
-                  'journal-folder': 'Every note in Journal folder',
                 },
               },
             },
@@ -266,14 +243,6 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
             'Hidden dashboard warnings',
             'Restore non-blocking warning types hidden with “Don’t show again.” Import blockers and confirmations are never hidden.',
             { render: (setting: Setting) => this.renderHiddenWarnings(setting) },
-          ),
-        ]),
-        group('general-form-cleanup', 'Form cleanup after import', 'Optional source-note cleanup after a successful confirmed import.', [
-          definition(
-            'remove-daily-form-after-import',
-            'Remove Daily Form after import',
-            'After a successful Daily import, remove the exact validated Daily Form block from its source note. Note cleanup has no separate backup.',
-            { control: { type: 'toggle', key: 'removeFormAfterDailyImport' } },
           ),
         ]),
         group('daily-snippet-tools', 'Daily snippets', 'Reusable entry templates for Daily Assessment.', [
@@ -400,9 +369,6 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       case 'databasePath': this.plugin.settings.databasePath = String(value).trim(); break;
       case 'journalFolder': this.plugin.settings.journalFolder = normalizeJournalFolder(String(value)); break;
       case 'dailyNoteNameFormat': this.plugin.settings.dailyNoteNameFormat = normalizeDailyNoteNameFormat(String(value)); break;
-      case 'formDiscoveryMode':
-        this.plugin.settings.formDiscoveryMode = value === 'journal-folder' ? 'journal-folder' : 'tagged-vault';
-        break;
       case 'backupRetentionLimit': this.plugin.settings.backupRetentionLimit = Number(value); break;
       case 'sleepDayBoundaryHour': this.plugin.settings.sleepDayBoundaryHour = Number(value); break;
       case 'firstDayOfWeek': this.plugin.settings.firstDayOfWeek = Number(value); break;
@@ -430,7 +396,6 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       case 'initialScrollHour': this.plugin.settings.initialScrollHour = Number(value); break;
       case 'dayColumnWidth': this.plugin.settings.dayColumnWidth = Number(value); break;
       case 'mobileDayColumnWidth': this.plugin.settings.mobileDayColumnWidth = Number(value); break;
-      case 'removeFormAfterDailyImport': this.plugin.settings.removeFormAfterDailyImport = value === true; break;
       default: throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();

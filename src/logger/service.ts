@@ -5,6 +5,7 @@ import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
 import { applyDailyMetricsEdit, applyDailyRowEdit, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
+import { exportDirectDaily, readDirectDaily, writeDirectDaily, writeDirectDailyMetrics, type DirectDailyEdit } from './daily-direct.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
 import { getSqlJs } from '../sql-runtime.ts';
@@ -298,6 +299,22 @@ export class LoggerService {
           newPath+String(row.linked_note_path).slice(oldPath.length),row.id]);
       }, { expectedDatabaseChecksum: preview.checksum });
     });
+  }
+
+  readDailyEditor(databasePath: string, date: string) {
+    return this.inspectDatabase(databasePath, (db, checksum) => ({...readDirectDaily(db,date),checksum}));
+  }
+
+  exportDailyMarkdown(databasePath: string, date: string): Promise<string> {
+    return this.inspectDatabase(databasePath, db => exportDirectDaily(db,date));
+  }
+
+  saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit) {
+    return this.enqueue(() => this.mutateDatabase(databasePath, db => writeDirectDaily(db,edit), { expectedDatabaseChecksum:checksum }));
+  }
+
+  saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues) {
+    return this.enqueue(() => this.mutateDatabase(databasePath, db => writeDirectDailyMetrics(db,date,today,values), { expectedDatabaseChecksum:checksum }));
   }
 
   importHistoricalDaily(request: DailyRequest): Promise<DailyWriteResult> {

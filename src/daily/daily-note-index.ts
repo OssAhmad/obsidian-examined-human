@@ -63,6 +63,8 @@ export async function buildDailyNoteList(
       sourceState: sourceByDate.get(note.date) ?? null,
     };
   });
-  return [...byDate.values(), ...imported]
-    .sort((left, right) => right.date.localeCompare(left.date));
+  const saved: DailyNoteListItem[]=(index.savedDates??[]).filter(date=>!importedByDate.has(date)&&!byDate.has(date)).map(date=>({
+    date,fileName:'',filePath:'',status:'imported',temporalState:'imported',importedAt:null,sourceState:null,
+  }));
+  return [...byDate.values(), ...imported, ...saved].sort((left, right) => right.date.localeCompare(left.date)).slice(0,50);
 }

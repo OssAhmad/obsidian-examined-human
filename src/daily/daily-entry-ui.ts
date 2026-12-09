@@ -20,6 +20,7 @@ import type { CommandCatalog } from '../read-models/command-catalog.ts';
 import { splitQuotedFields } from '../forms/command-fields.ts';
 import { exerciseRowEditorValues, serializeExerciseNotes } from '../logger/daily/parse.ts';
 import { parseExerciseSets } from '../logger/daily-note.ts';
+import type { DirectDailyContext } from '../logger/daily-direct.ts';
 import type { Condition } from '../commitments/conditions.ts';
 import { manualTimeAllowed, matchingConfirmationRows } from '../commitments/manual-interaction.ts';
 
@@ -27,8 +28,15 @@ type EntryServices=Pick<FormWorkflowServices,'app'|'logger'|'database'|'settings
 type ManualServices=Pick<EntryServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'refreshDraftViews'>;
 type Choice={name:string;aliases?:string[];unit?:string|null};
 interface Field {label:string;choices?:Choice[];placeholder?:string;value?:string}
-interface EditorOptions {prefill?:readonly string[];ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
-interface Target{file:TFile;text:string}
+interface EditorOptions {recordId?:number;ownerSessionId?:number;prefill?:readonly string[];ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
+type Target={file:TFile;text:string;direct?:undefined}|{file?:undefined;text:string;direct:DirectDailyContext & {checksum:string}};
+type EditorRow=StagedDailyRow & {key?:string};
+function editorRows(target:Target,date:string,section:DailyEditSection):EditorRow[]{
+  return target.direct ? target.direct.sections[section].map((row,ordinal)=>({...row,section,ordinal:ordinal+1,start:0,end:0})) : stagedDailyRows(target.text,date,section);
+}
+async function editorTarget(plugin:ManualServices,date:string,preferredPath?:string):Promise<Target>{
+  return preferredPath ? targetFor(plugin,date,preferredPath) : {text:'',direct:await plugin.logger.readDailyEditor(plugin.settings.databasePath,date)};
+}
 const clock=(n:number)=>formatMinutesAsClock(Math.min(1439,Math.max(0,Math.round(n))));
 async function targetFor(plugin:Pick<ManualServices,'app'|'knownForms'>,date:string,preferredPath?:string):Promise<Target>{
   const candidates=plugin.knownForms().filter(form=>form.kind==='daily'&&form.date===date);
@@ -122,7 +130,7 @@ function exerciseSetField(host:HTMLElement,initial:string,initialNotes:string):{
   try{
     const noteValues: unknown = initialNotes ? JSON.parse(initialNotes) as unknown : undefined;
     if(noteValues!==undefined&&(!Array.isArray(noteValues)||!noteValues.every((value:unknown)=>value===null||typeof value==='string')))throw new Error('Invalid set notes.');
-    for(const set of parseExerciseSets(initial,noteValues as (string|null)[]|undefined)){
+    for(const set of parseExerciseSets(initial,noteValues)){
       add([set.weight,set.reps,set.duration_minutes,set.distance].map(value=>value==null?'':String(value)),set.notes??null);
     }
   }catch{valid=false;}
@@ -271,11 +279,11 @@ function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputE
 }
 class DailyRowModal extends Modal {
   constructor(app:App,private plugin:ManualServices,private date:string,private target:Target,private section:DailyEditSection,
-    private fields:Field[],private options:EditorOptions,private row?:StagedDailyRow,private chooseRows?:StagedDailyRow[]){super(app);}
+    private fields:Field[],private options:EditorOptions,private row?:EditorRow,private chooseRows?:EditorRow[]){super(app);}
   onOpen():void {
     this.contentEl.createEl('h2',{text:(this.row?'Edit ':'Add ')+this.section+' · '+this.date});
     if(this.chooseRows){
-      this.contentEl.createEl('p',{text:'Select the exact staged Markdown row to edit or delete.'});
+      this.contentEl.createEl('p',{text:'Select the exact entry to edit or delete.'});
       for(const row of this.chooseRows)this.contentEl.createEl('button',{cls:'eh-entry-row-choice',text:row.text}).addEventListener('click',()=>{
         this.close();new DailyRowModal(this.app,this.plugin,this.date,this.target,this.section,this.fields,this.options,row).open();
       });return;
@@ -301,15 +309,16 @@ class DailyRowModal extends Modal {
         return fieldBox.createEl('textarea',{value:initial[i]??'',placeholder:'Optional',attr:{'aria-label':'Exercise note',rows:'3'}});
       }
       if(exercise&&i===3){
-        const sessions=stagedDailyRows(this.target.text,this.date,'Sessions');
-        const candidates=sessions.filter(session=>parseSessionRowFields(session.text.trim())?.type.toLowerCase()==='exercise');
+        const sessions=editorRows(this.target,this.date,'Sessions');
+        const candidates=sessions.filter((session,index)=>this.target.direct?.sessions[index]?.isExercise??(parseSessionRowFields(session.text.trim())?.type.toLowerCase()==='exercise'));
         const obvious=candidates.length===1?candidates[0]:sessions.length===1?sessions[0]:undefined;
         const holder=box.createDiv({cls:'eh-entry-field'});
         holder.createEl('label',{text:field.label});
         const select=holder.createEl('select',{attr:{'aria-label':field.label}});
         select.createEl('option',{text:sessions.length?'Select a session':'Add a session for this day first',value:''});
         for(const session of sessions)select.createEl('option',{value:String(session.ordinal),text:session.text.trim()});
-        select.value=initial[i]||(!this.options.prefill&&obvious?String(obvious.ordinal):'');
+        const ownerOrdinal=this.target.direct?.sessions.findIndex(s=>s.id===this.options.ownerSessionId)??-1;
+        select.value=initial[i]||(ownerOrdinal>=0?String(ownerOrdinal+1):(!this.options.prefill&&obvious?String(obvious.ordinal):''));
         return select;
       }
       return suggestionField(box,field,initial[i]??'');
@@ -332,15 +341,21 @@ class DailyRowModal extends Modal {
     });
     const error=this.contentEl.createDiv({cls:'eh-inline-status'});
     const actions=this.contentEl.createDiv({cls:'modal-button-container'});
-    const save=actions.createEl('button',{text:'Stage',cls:'mod-cta'});
+    const save=actions.createEl('button',{text:this.target.direct?'Save':'Stage',cls:'mod-cta'});
     const run=async(line:string|null)=>{
       save.disabled=true;
       try{
-        await this.plugin.logger.stageDailyRow({databasePath:this.plugin.settings.databasePath,filePath:this.target.file.path,noteDate:this.date,
-          sourceText:this.target.text,edit:{section:this.section,row:this.row,line}});
-        this.close();
-        announceStagingFeedback(stagedDraftMessage(this.section, this.target.file.name, line === null));
-        await this.plugin.refreshDraftViews({date:this.date,sourcePath:this.target.file.path,section:this.section,commitmentId:this.options.commitmentId});
+        const {file,direct}=this.target;
+        if(direct){
+          await this.plugin.logger.saveDailyEntry(this.plugin.settings.databasePath,direct.checksum,{date:this.date,today:moment().format('YYYY-MM-DD'),section:this.section,key:this.row?.key,line,thresholds:this.plugin.settings});
+          this.close(); await this.plugin.refreshViews();
+        }else{
+          await this.plugin.logger.stageDailyRow({databasePath:this.plugin.settings.databasePath,filePath:file.path,noteDate:this.date,
+            sourceText:this.target.text,edit:{section:this.section,row:this.row,line}});
+          this.close();
+          announceStagingFeedback(stagedDraftMessage(this.section, file.name, line === null));
+          await this.plugin.refreshDraftViews({date:this.date,sourcePath:file.path,section:this.section,commitmentId:this.options.commitmentId});
+        }
         await this.options.onSaved?.();
       }catch(e){error.setText(String(e));save.disabled=false;}
     };
@@ -361,7 +376,7 @@ class DailyMetricsModal extends Modal {
   constructor(app: App, private plugin: ManualServices, private date: string, private target: Target, private options: EditorOptions) { super(app); }
   onOpen(): void {
     this.contentEl.createEl('h2', { text: `Daily Metrics · ${this.date}` });
-    const current = readStagedDailyMetrics(this.target.text, this.date);
+    const current = this.target.direct?.metrics ?? readStagedDailyMetrics(this.target.text, this.date);
     const box = this.contentEl.createDiv({ cls: 'eh-entry-fields' });
     const inputs = {} as Record<DailyMetricKey, HTMLInputElement>;
     for (const key of DAILY_METRIC_KEYS) {
@@ -380,10 +395,18 @@ class DailyMetricsModal extends Modal {
     }
     const error = this.contentEl.createDiv({ cls: 'eh-inline-status' });
     const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
-    const save = actions.createEl('button', { text: 'Stage', cls: 'mod-cta', attr: { type: 'button' } });
+    const save = actions.createEl('button', { text: this.target.direct?'Save':'Stage', cls: 'mod-cta', attr: { type: 'button' } });
     save.addEventListener('click', () => {
       const values = {} as DailyMetricValues;
       for (const key of DAILY_METRIC_KEYS) values[key] = inputs[key].value;
+      const {file,direct}=this.target;
+      if(direct){
+        save.disabled=true;
+        void this.plugin.logger.saveDailyMetrics(this.plugin.settings.databasePath,direct.checksum,this.date,moment().format('YYYY-MM-DD'),values)
+          .then(async()=>{this.close();await this.plugin.refreshViews();await this.options.onSaved?.();})
+          .catch((caught:unknown)=>{error.setText(String(caught));save.disabled=false;});
+        return;
+      }
       try {
         applyDailyMetricsEdit(this.target.text, this.date, values);
       } catch (caught) {
@@ -393,14 +416,14 @@ class DailyMetricsModal extends Modal {
       save.disabled = true;
       void this.plugin.logger.stageDailyMetrics({
         databasePath: this.plugin.settings.databasePath,
-        filePath: this.target.file.path,
+        filePath: file.path,
         noteDate: this.date,
         sourceText: this.target.text,
         values,
       }).then(async () => {
         this.close();
-        announceStagingFeedback(stagedDraftMessage('Daily Metrics', this.target.file.name));
-        await this.plugin.refreshDraftViews({ date: this.date, sourcePath: this.target.file.path, section: 'Daily Metrics' });
+        announceStagingFeedback(stagedDraftMessage('Daily Metrics', file.name));
+        await this.plugin.refreshDraftViews({ date: this.date, sourcePath: file.path, section: 'Daily Metrics' });
         await this.options.onSaved?.();
       }).catch((caught) => {
         error.setText(caught instanceof Error ? caught.message : String(caught));
@@ -413,7 +436,7 @@ class DailyMetricsModal extends Modal {
 
 export async function openDailyMetricsEditor(plugin: EntryServices, date: string, options: EditorOptions = {}): Promise<void> {
   try {
-    const target = await targetFor(plugin, date, options.preferredPath);
+    const target = await editorTarget(plugin, date, options.preferredPath);
     if (options.expectedSource !== undefined && target.text !== options.expectedSource) {
       throw new Error('The source changed since this report was displayed. Refresh before editing.');
     }
@@ -425,7 +448,7 @@ export async function openDailyMetricsEditor(plugin: EntryServices, date: string
 
 export async function openDailyEntryEditor(plugin:ManualServices,date:string,section:DailyEditSection,options:EditorOptions={}):Promise<void>{
   try{
-    const target=await targetFor(plugin,date,options.preferredPath);
+    const target=await editorTarget(plugin,date,options.preferredPath);
     if(options.expectedSource!==undefined&&target.text!==options.expectedSource)throw new Error('The source changed since this report was displayed. Refresh before editing.');
     const needsFoods=section==='Breakfast'||section==='Lunch'||section==='Dinner'||section==='Snacks';
     const [catalog,foods]=await Promise.all([
@@ -433,9 +456,9 @@ export async function openDailyEntryEditor(plugin:ManualServices,date:string,sec
       needsFoods?plugin.database.foodLibrary(plugin.settings.databasePath):Promise.resolve([]),
     ]);
     const fields=optionsFor(catalog,foods,section);
-    const rows=stagedDailyRows(target.text,date,section);
-    let row=options.ordinal!==undefined?rows.find(r=>r.ordinal===options.ordinal):undefined;
-    let chooseRows:StagedDailyRow[]|undefined=options.choose?rows:undefined;
+    const rows=editorRows(target,date,section);
+    let row=options.recordId!==undefined?rows.find(r=>r.key===String(options.recordId)):options.ordinal!==undefined?rows.find(r=>r.ordinal===options.ordinal):undefined;
+    let chooseRows:EditorRow[]|undefined=options.choose&&!row?rows:undefined;
     if(options.name!==undefined){
       const matches=rows.filter(r=>{
         const values=rawValues(section,r.text);
@@ -449,8 +472,8 @@ export async function openDailyEntryEditor(plugin:ManualServices,date:string,sec
       });
       if(matches.length===1)row=matches[0];else chooseRows=matches.length?matches:rows;
     }
-    if(options.ordinal!==undefined&&!row)throw new Error('The selected staged row is unavailable. Refresh and retry.');
-    if(chooseRows&&!chooseRows.length)throw new Error('No staged rows in this section.');
+    if((options.recordId!==undefined||options.ordinal!==undefined)&&!row)throw new Error('The selected entry is unavailable. Refresh and retry.');
+    if(chooseRows&&!chooseRows.length)throw new Error('No entries in this section.');
     new DailyRowModal(plugin.app,plugin,date,target,section,fields,options,row,chooseRows).open();
   }catch(error){new Notice(String(error),8000);}
 }
@@ -472,11 +495,15 @@ export async function recordManualConfirmation(plugin:ManualServices|DashboardNa
 }
 async function performManualConfirmation(plugin:ManualServices|DashboardNavigationServices,date:string,id:number,name:string,preferredPath?:string,onSaved?:()=>Promise<void>|void,condition?:Condition):Promise<void>{
   try{
-    const target=await targetFor(plugin,date,preferredPath);
-    const rows=stagedDailyRows(target.text,date,'Commitments');
-    const matching=matchingConfirmationRows(rows,id,name);
+    const target=await editorTarget(plugin,date,preferredPath);
+    const rows=editorRows(target,date,'Commitments');
+    const matching=rows.filter(row=>matchingConfirmationRows([row],id,name).length>0);
     const today=moment().format('YYYY-MM-DD'),time=moment().format('HH:mm');
-    if(date===today&&matching.length===1){
+    if(target.direct&&date===today&&(matching.length===1||matching.length===0&&(!condition||manualTimeAllowed(condition,time)))){
+      await plugin.logger.saveDailyEntry(plugin.settings.databasePath,target.direct.checksum,{date,today,section:'Commitments',key:matching[0]?.key,line:matching.length?null:'#'+id+' | '+time,thresholds:plugin.settings});
+      await plugin.refreshViews();await onSaved?.();return;
+    }
+    if(target.file&&date===today&&matching.length===1){
       await plugin.logger.stageDailyRow({databasePath:plugin.settings.databasePath,filePath:target.file.path,noteDate:date,sourceText:target.text,
         edit:{section:'Commitments',row:matching[0],line:null}});
       announceStagingFeedback(stagedCommitmentMessage(name, target.file.name, true));
@@ -487,6 +514,7 @@ async function performManualConfirmation(plugin:ManualServices|DashboardNavigati
       if(date===today&&!matching.length)new Notice('Enter the actual confirmation time. The rule will determine whether it passes.');
       new DailyRowModal(plugin.app,plugin,date,target,'Commitments',fields,{onSaved,commitmentId:id},matching.length===1?matching[0]:undefined,matching.length>1?matching:undefined).open();return;
     }
+    if(!target.file)return;
     await plugin.logger.stageDailyRow({databasePath:plugin.settings.databasePath,filePath:target.file.path,noteDate:date,sourceText:target.text,
       edit:{section:'Commitments',line:'#'+id+' | '+time}});
     announceStagingFeedback(stagedCommitmentMessage(name, target.file.name, false));

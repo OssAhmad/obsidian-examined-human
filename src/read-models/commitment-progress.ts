@@ -1,7 +1,7 @@
 import type { Database } from 'sql.js';
 import { queryRows } from './sql.ts';
 import { queryCommitmentOccurrences } from './commitment-occurrences.ts';
-import { evaluate, rate, type Evidence } from '../commitments/evaluation.ts';
+import { canonicalDayDates, evaluate, rate, type Evidence } from '../commitments/evaluation.ts';
 import { compareValue } from '../commitments/conditions.ts';
 import { importedSessionObservations, measureSessionEvidence, type SessionObservation } from '../commitments/session-evidence.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
@@ -54,7 +54,7 @@ export function planCommitmentPortfolioDraftDates(
     return { records, earliest: today, imported: new Set(), neededDates: new Set(), hasOpen: false };
   }
   const earliest = open.map(o => o.start).sort()[0] ?? today;
-  const imported = new Set(queryRows(db, 'SELECT DISTINCT note_date FROM imported_notes WHERE note_date BETWEEN ? AND ?', [earliest, today]).map(row => String(row.note_date)));
+  const imported = canonicalDayDates(db,earliest,today);
   const neededDates = new Set<string>();
   for (const outcome of open) {
     const cap = outcome.end < today ? outcome.end : today;

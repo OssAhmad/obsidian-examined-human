@@ -38,6 +38,7 @@ export interface MealImportComponentRecord {
 export interface DailyNoteIndexQueryResult {
   importedNotes: ImportedDailyNoteRecord[];
   noteSources: DailyNoteSourceRecord[];
+  savedDates?: string[];
 }
 
 export interface DailyMetricsRecord {
@@ -116,7 +117,8 @@ export function queryDailyNoteIndex(db: Database): DailyNoteIndexQueryResult {
         lastError: nullableText(row.last_error),
       }))
     : [];
-  return { importedNotes, noteSources };
+  const savedDates=hasColumns(db,'daily_metrics',['date']) ? rows(db,'SELECT date FROM daily_metrics ORDER BY date DESC LIMIT 50').map(row=>String(row.date)) : [];
+  return { importedNotes, noteSources, savedDates };
 }
 
 export function queryDailyAssessment(

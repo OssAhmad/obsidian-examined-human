@@ -4,11 +4,9 @@ import { moment, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import type { DraftCommitmentChange, FormWorkflowServices } from '../plugin-services.ts';
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
 import { buildDailyNoteList, type DailyNoteListItem } from './daily-note-index.ts';
-import { confirmDailyImport } from './DailyImportConfirmationModal.ts';
 import type { DailyAssessmentQueryResult } from '../read-models/daily.ts';
 import type { DailyInspection } from '../logger/daily-note.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
-import { backupMutationOutput } from '../logger/service.ts';
 import { openReferenceRepair } from '../commands/CommandForms.ts';
 import { unresolvedReferencesFromErrors } from '../commands/unresolved-references.ts';
 import { isIsoDate } from '../domain/date.ts';
@@ -40,7 +38,6 @@ export class DailyAssessmentView extends ReadingView {
   private validationFailure: string | undefined;
   private loggerOutput: string | null = null;
   private renderGeneration = 0;
-  private actionButton: HTMLButtonElement | null = null;
   private commitments:CommitmentRecord[]=[];
   private displayedSource: string | undefined;
   private reportMain: HTMLElement | null = null;
@@ -216,15 +213,16 @@ export class DailyAssessmentView extends ReadingView {
 
   private renderReport(main:HTMLElement):void {
     if (!this.selectedItem || !this.assessment) return;
-    if (!this.readOnly) this.renderValidation(main);
+    if (!this.readOnly && (this.inspection || this.validationFailure)) this.renderValidation(main);
     const preview = this.inspection?.ready ? this.inspection : this.pendingReview;
     let report = preview
       ? reportFromInspection(preview)
       : reportFromAssessment(this.selectedItem.date, this.assessment);
     if (this.inspection || this.validationFailure || this.pendingReview) report = reportWithDailyDiagnostics(report, this.inspection, Boolean(this.pendingReview), this.validationFailure);
     report.commitmentRecords=this.commitments;
-    const edit=report.imported?undefined:makeDailyEntryActions(this.plugin,this.selectedItem.date,this.selectedItem.filePath||undefined,undefined,this.displayedSource);
-    if(edit&&!this.selectedItem.filePath)main.createEl('button',{text:'Create Daily Form'}).addEventListener('click',edit.create);
+    const edit=!this.readOnly&&this.selectedItem.date<=moment().format('YYYY-MM-DD')
+      ? makeDailyEntryActions(this.plugin,this.selectedItem.date,preview?this.selectedItem.filePath||undefined:undefined,undefined,preview?this.displayedSource:undefined)
+      : undefined;
     if (preview) {
       if (preview === this.pendingReview) {
         for (const event of report.events) event.pendingReview = true;
@@ -240,14 +238,14 @@ export class DailyAssessmentView extends ReadingView {
       sessionColors: this.plugin.settings.sessionColors,
       initialScrollHour: this.plugin.settings.initialScrollHour,
       valuationLabel: this.plugin.settings.valuationUnitLabel,
-      entryActions:this.selectedItem.filePath&&preview?edit:undefined,
+      entryActions:edit,
     });
     if(edit&&this.selectedItem.filePath&&!preview) {
       main.createDiv({text:'No trustworthy parsed preview is available. Repair the original Markdown rows before importing.'});
       const actions=main.createDiv({cls:'examined-human-daily-section-actions'});
       for(const section of DAILY_EDIT_SECTIONS)actions.createEl('button',{text:'Edit '+section,attr:{type:'button'}}).addEventListener('click',()=>edit.open(section,{choose:true}));
     }
-    if (this.readOnly) main.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'For imports, please visit the Daily Assessment dashboard.' });
+    if (this.readOnly) main.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'Import is optional: use Import Daily Form from Current Note.' });
   }
 
   private renderHeader(): void {
@@ -268,39 +266,24 @@ export class DailyAssessmentView extends ReadingView {
       bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
       return;
     }
-    this.actionButton = actions.createEl('button', { cls: 'examined-human-toolbar-button mod-cta' });
-    if (!this.selectedItem || !this.selectedItem.filePath) {
-      this.actionButton.setText('Import');
-      this.actionButton.disabled = true;
-    } else if (this.selectedItem.status === 'imported') {
-      this.actionButton.setText('Reimport…');
-      this.actionButton.removeClass('mod-cta');
-      this.actionButton.addClass('mod-warning');
-      this.actionButton.addEventListener('click', () => { void this.handleImport(); });
-    } else {
-      if (this.selectedItem.temporalState === 'future' || this.selectedItem.temporalState === 'current') {
-        this.actionButton.setText('Assessment only');
-        this.actionButton.disabled = true;
-      } else {
-        this.actionButton.setText('Import');
-        this.actionButton.addEventListener('click', () => { void this.handleImport(); });
-      }
-    }
-    renderSnippetDateControls(actions, {
+    const importButton = actions.createEl('button', { text: 'Import', cls: 'examined-human-toolbar-button' });
+    importButton.addEventListener('click', () => { void this.plugin.importDailyFromActiveNote(); });
+     renderSnippetDateControls(actions, {
       app: this.app, date, onDate,
       snippets: () => this.plugin.settings.dailySnippets,
       onOpen: (section, prefill) => {
-        const path = this.selectedItem?.filePath || undefined;
-        makeDailyEntryActions(this.plugin, date, path, undefined, this.displayedSource).open(section, { prefill });
+        if (date > moment().format('YYYY-MM-DD')) { new Notice('Select today or an earlier date.'); return; }
+        makeDailyEntryActions(this.plugin, date).open(section, { prefill });
       },
     });
-    const discoverButton = actions.createEl('button', { text: 'Discover forms', cls: 'examined-human-toolbar-button' });
-    discoverButton.addEventListener('click', () => {
-      discoverButton.disabled = true;
-      discoverButton.setText('Discovering…');
-      void this.plugin.discoverFormsWithNotice().finally(() => {
-        if (discoverButton.isConnected) { discoverButton.disabled = false; discoverButton.setText('Discover forms'); }
-      });
+    const copyButton = actions.createEl('button', { text: 'Copy as Markdown', cls: 'examined-human-toolbar-button' });
+    copyButton.addEventListener('click', () => {
+      copyButton.disabled = true;
+      void this.plugin.logger.exportDailyMarkdown(this.plugin.settings.databasePath, date)
+        .then(text => navigator.clipboard.writeText(text))
+        .then(() => new Notice('Copied the selected day as Markdown.'))
+        .catch((error: unknown) => new Notice(String(error), 8000))
+        .finally(() => { copyButton.disabled = false; });
     });
     bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
   }
@@ -443,86 +426,9 @@ export class DailyAssessmentView extends ReadingView {
     textarea.value = output;
   }
 
-  private async handleImport(): Promise<void> {
-    if (this.readOnly) return;
-    const item = this.selectedItem;
-    if (!item) return;
-    if (item.date >= moment().format('YYYY-MM-DD')) {
-      new Notice('Today and future Daily Forms cannot be imported. Wait until the date has ended.', 10_000);
-      return;
-    }
-    this.actionButton?.setText('Validating…');
-    const activeButton = this.actionButton;
-    if (activeButton) activeButton.disabled = true;
-    try {
-      const noteFile = this.app.vault.getAbstractFileByPath(item.filePath);
-      if (!(noteFile instanceof TFile)) throw new Error(`Daily Note not found: ${item.filePath}`);
-      const sourceText = await this.app.vault.read(noteFile);
-      const request = dailyRequest(this.plugin.settings, {
-        replaceExisting: true,
-        noteDate: item.date,
-        todayDate: moment().format('YYYY-MM-DD'),
-        fileName: item.fileName,
-        filePath: item.filePath,
-        sourceText,
-      });
-      const { inspection, partial, failure } = await loadDailyPreview(this.plugin, request);
-      if (!inspection) throw new Error(failure ?? 'Daily validation could not complete.');
-      this.inspection = inspection;
-      this.displayedSource = sourceText;
-      this.validationFailure = undefined;
-      this.pendingReview = null;
-      if (!inspection.ready) {
-        if (!inspection.imported) this.pendingReview = partial;
-        this.loggerOutput = null;
-        this.renderDashboard();
-        new Notice('Failed. Look at the errors in the assessment.', 10000);
-        return;
-      }
-      const confirmed = await confirmDailyImport(this.app, {
-        title: `${inspection.replacement ? 'Reimport' : 'Import'} daily assessment — ${item.date}`,
-        explanation: `Review the complete assessment. Confirmation writes the day with a database backup.${this.plugin.settings.removeFormAfterDailyImport ? ' The exact imported Daily Form will then be removed from the note.' : ''}`,
-        confirmLabel: 'Import daily assessment',
-        inspection,
-        dayColumnWidth: effectiveDayColumnWidth(this.plugin.settings),
-        sessionColors: this.plugin.settings.sessionColors,
-        initialScrollHour: this.plugin.settings.initialScrollHour,
-        valuationLabel: this.plugin.settings.valuationUnitLabel,
-      });
-      if (!confirmed) return;
-      this.actionButton?.setText('Importing…');
-      const result = await this.plugin.logger.importHistoricalDaily({ ...request, expectedDatabaseChecksum: inspection.databaseChecksum });
-      await this.plugin.markImportedEhFormFileIfComplete(noteFile);
-      const cleanup = await this.plugin.removeImportedFormAfterImport(noteFile, 'daily', sourceText);
-      this.loggerOutput = [
-        `${result.replaced ? 'Replaced the day with' : 'Imported'} ${result.sessionCount} sessions, ${result.transactionCount} transactions, ${result.exerciseCount} exercises, and ${result.foodRowCount} food rows.`,
-        `Milestones: ${result.milestoneCount}. Admin events: ${result.adminEventCount}.`,
-        cleanup === 'removed' ? 'Source Daily Form removed from the note.' : '',
-        ...(result.commitmentSqlNotes ?? []).map(note => {
-          const label = { 'no-data': 'no data', invalid: 'invalid result', error: 'query error', timeout: 'timed out' }[note.status];
-          return `SQL rule "${note.name}" was not evaluated: ${label}${note.message ? ' (' + note.message + ')' : ''}.`;
-        }),
-        ...backupMutationOutput(result),
-      ].filter(Boolean).join('\n');
-      await this.plugin.refreshViews();
-      const imported = this.selectedItem?.status === 'imported';
-      if (imported) new Notice(result.replaced ? 'Day replaced successfully.' : 'Imported successfully.', 8000);
-      else new Notice('Failed. Look at the errors in the assessment.', 10000);
-    } catch (error) {
-      this.loggerOutput = error instanceof Error ? error.message : String(error);
-      this.renderDashboard();
-      new Notice('EH Logger could not complete the requested action.', 10000);
-    } finally {
-      if (activeButton?.isConnected) {
-        activeButton.disabled = false;
-        activeButton.setText(item.status === 'imported' ? 'Reimport…' : 'Import');
-      }
-    }
-  }
-
   private statusLabel(item: DailyNoteListItem): string {
-    if (item.status === 'imported') return 'Imported';
-    if (item.temporalState === 'overdue') return 'Awaiting historical import';
+    if (item.status === 'imported') return 'Saved';
+    if (item.temporalState === 'overdue') return 'Past day';
     if (item.temporalState === 'current') return item.sourceState ? 'Today · projected' : 'Today';
     return item.sourceState ? 'Future · projected' : 'Future';
   }

@@ -1,7 +1,7 @@
 import type { DailyRequest } from '../logger/service.ts';
 import type { ExaminedHumanSettings } from '../settings.ts';
 
-type DailySource = Pick<DailyRequest, 'noteDate' | 'todayDate' | 'fileName' | 'filePath' | 'sourceText' | 'replaceExisting'>;
+type DailySource = Pick<DailyRequest, 'noteDate' | 'todayDate' | 'fileName' | 'filePath' | 'sourceText' | 'replaceExisting' | 'activeMarkdownOnly'>;
 
 /** One settings snapshot for all Daily preview, review and import surfaces.
  * Capturing the weekday policy here also keeps a confirmed request stable if

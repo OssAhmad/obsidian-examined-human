@@ -20,8 +20,10 @@ export function renderDailyReplacementWarning(container: HTMLElement, replacemen
     cls: 'examined-human-daily-replacement-warning',
     attr: { role: 'alert' },
   });
-  warning.createEl('strong', { text: 'Replace the entire imported day' });
-  warning.createEl('p', { text: dailyReplacementWarning(replacement.date) });
+  warning.createEl('strong', { text: replacement.fromCurrentNote ? 'Replace the entire stored day' : 'Replace the entire imported day' });
+  warning.createEl('p', { text: replacement.fromCurrentNote
+    ? `${replacement.date} already has stored records. This is a complete replacement, not a merge: the old entries below will be deleted and the proposed rows will be inserted. Anything missing from the form will be removed. The note will not be edited. A database backup will be created first.`
+    : dailyReplacementWarning(replacement.date) });
   warning.createEl('p', {
     text: 'Shared foods, accounts, engagements, exercises, aliases, and weekly/budget plans are retained. Any legacy Admin Events must be empty. Earlier shared changes are not undone or replayed. Replacing valuation rates can change later financial displays. Cross-date milestone conflicts block replacement.',
   });

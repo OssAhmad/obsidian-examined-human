@@ -131,8 +131,12 @@ function inWindow(raw: string, window: {
   const minute = inputTimeMinutes(raw);
   return minute !== null && minute >= window.start && minute < window.end;
 }
+export function canonicalDayDates(db:Database,start:string,end:string):Set<string>{
+  const saved = queryRows(db, 'SELECT note_date AS day FROM imported_notes WHERE note_date BETWEEN ? AND ? UNION SELECT date AS day FROM daily_metrics WHERE date BETWEEN ? AND ?', [start,end,start,end]);
+  return new Set(saved.map(row=>String(row.day)));
+}
 export function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string, sqlPassed?: boolean): CommitmentEvaluation {
-  const imported = new Set(queryRows(db, 'SELECT DISTINCT note_date FROM imported_notes WHERE note_date BETWEEN ? AND ?', [period.start, period.end]).map(r => String(r.note_date)));
+  const imported = canonicalDayDates(db,period.start,period.end);
   const ids = new Set(engagementScopeIds(db, def.scopes)), evidence: Evidence[] = [];
   function walk(node: Condition): boolean {
     if ('left' in node) {

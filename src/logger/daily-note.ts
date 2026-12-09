@@ -43,6 +43,8 @@ export interface DailyNoteInput {
   firstDayOfWeek?: number;
   /** Explicitly authorize replacing all dated records when a receipt exists. */
   replaceExisting?: boolean;
+  /** Explicit current-note import: detect directly saved days and retain no Markdown source link. */
+  activeMarkdownOnly?: boolean;
 }
 
 export interface DashboardCompleteness {
@@ -340,14 +342,18 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
   const errors: string[] = [];
   const warnings: string[] = [];
   const adminFieldChanges:AdminFieldChange[]=[];
-  const imported = queryRows(db, 'SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1', [input.noteDate]).length > 0;
-  const replacement = imported && input.replaceExisting
-    ? previewDailyReplacement(db, input.noteDate)
-    : null;
+  const receipt = queryRows(db, 'SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1', [input.noteDate]).length > 0;
+  const datedRecords = input.activeMarkdownOnly || (receipt && input.replaceExisting)
+    ? previewDailyReplacement(db, input.noteDate) : null;
+  const populated = receipt || (input.activeMarkdownOnly && datedRecords != null
+    && Object.values(datedRecords.records).some(count => count > 0));
+  const imported = Boolean(populated);
+  const replacement = imported && input.replaceExisting && datedRecords
+    ? { ...datedRecords, fromCurrentNote: input.activeMarkdownOnly } : null;
   let parsed: ParsedDailyNote;
   let reviewBody: ReturnType<typeof dailyFormBlock> | undefined;
   try {
-    if (replacement) {
+    if (replacement || input.activeMarkdownOnly) {
       try {
         validateReplacementForm(input.sourceText, input.noteDate);
       } catch (error) {
@@ -371,7 +377,7 @@ function prepareDaily(db: Database, input: DailyNoteInput, collect = false): Pre
     errors.push(error instanceof Error ? error.message : String(error));
   }
   if (imported && !input.replaceExisting) errors.push(`${input.noteDate} is already represented by a canonical imported note.`);
-  if (replacement && parsed.adminEvents.length > 0) {
+  if ((replacement || input.activeMarkdownOnly) && parsed.adminEvents.length > 0) {
     errors.push('Reimport requires an empty Admin Events section when the legacy section exists. Those commands change shared catalogs and cannot be undone or replayed as daily records. Remove the previously executed commands; shared foods, accounts, exercises, engagements, and aliases remain available.');
   }
   if (replacement && errors.length === 0) {
@@ -522,7 +528,9 @@ function insertComponent(
 export function writeHistoricalDailyNote(db: Database, input: DailyNoteInput): DailyImportResult {
   db.run('SAVEPOINT daily_import');
   try {
-    const result = writeDailyNote(db, input);
+    const result = writeDailyNote(db, input.activeMarkdownOnly
+      ? { ...input, fileName: input.noteDate, filePath: '@eh/days/' + input.noteDate }
+      : input);
     db.run('RELEASE daily_import');
     return result;
   } catch (error) {
@@ -654,19 +662,21 @@ function writeDailyNote(db: Database, input: DailyNoteInput): DailyImportResult 
   db.run(`INSERT INTO imported_notes (
     note_date, file_name, file_path, checksum
   ) VALUES (?, ?, ?, ?)`, [input.noteDate, input.fileName, input.filePath, input.sourceChecksum]);
-  db.run(`
-    INSERT INTO note_sources (
-      note_date, file_name, file_path, content_checksum, lifecycle_state,
-      parse_status, last_error, last_scanned_at, last_import_attempt_at, finalized_at
-    ) VALUES (?, ?, ?, ?, 'finalized', 'ok', NULL, datetime('now'), datetime('now'), datetime('now'))
-    ON CONFLICT(note_date) DO UPDATE SET
-      file_name = excluded.file_name, file_path = excluded.file_path,
-      content_checksum = excluded.content_checksum, lifecycle_state = 'finalized',
-      parse_status = 'ok', last_error = NULL, last_scanned_at = datetime('now'),
-      last_import_attempt_at = datetime('now'), finalized_at = datetime('now')
-  `, [input.noteDate, input.fileName, input.filePath, input.sourceChecksum]);
-  const source = queryRows(db, 'SELECT id FROM note_sources WHERE note_date = ?', [input.noteDate])[0];
-  if (source) db.run('DELETE FROM planned_sessions WHERE source_note_id = ?', [Number(source.id)]);
+  if (!input.activeMarkdownOnly) {
+    db.run(`
+      INSERT INTO note_sources (
+        note_date, file_name, file_path, content_checksum, lifecycle_state,
+        parse_status, last_error, last_scanned_at, last_import_attempt_at, finalized_at
+      ) VALUES (?, ?, ?, ?, 'finalized', 'ok', NULL, datetime('now'), datetime('now'), datetime('now'))
+      ON CONFLICT(note_date) DO UPDATE SET
+        file_name = excluded.file_name, file_path = excluded.file_path,
+        content_checksum = excluded.content_checksum, lifecycle_state = 'finalized',
+        parse_status = 'ok', last_error = NULL, last_scanned_at = datetime('now'),
+        last_import_attempt_at = datetime('now'), finalized_at = datetime('now')
+    `, [input.noteDate, input.fileName, input.filePath, input.sourceChecksum]);
+    const source = queryRows(db, 'SELECT id FROM note_sources WHERE note_date = ?', [input.noteDate])[0];
+    if (source) db.run('DELETE FROM planned_sessions WHERE source_note_id = ?', [Number(source.id)]);
+  }
 
   const rowCount = 1 + parsed.sessions.length + parsed.transactions.length + parsed.exercises.length
     + exerciseSetCount + parsed.milestones.length * 2 + parsed.mealInspection.foodRowCount + valuationRateCount;

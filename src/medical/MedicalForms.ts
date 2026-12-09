@@ -42,12 +42,11 @@ class MedicalConfirmation extends Modal {
 export async function importMedicalActiveFile(plugin: ExaminedHumanPlugin): Promise<void> {
   try {
     const file = plugin.app.workspace.getActiveFile();
-    if (!(file instanceof TFile)) throw new Error('Open the Markdown note containing one Medical Form.');
+    if (!(file instanceof TFile) || file.extension !== 'md') throw new Error('Open the Markdown note containing one Medical Form.');
     const request = { databasePath: plugin.settings.databasePath, filePath: file.path, sourceText: await plugin.app.vault.read(file), replaceExisting: true };
     const preview = await plugin.logger.inspectMedical(request);
     if (!await confirmMedical(plugin.app, preview)) return;
     const result = await plugin.logger.importMedical({ ...request, expectedDatabaseChecksum: preview.databaseChecksum });
-    await plugin.markImportedEhFormFileIfComplete(file);
     new Notice(`Medical report ${result.value.reportId} ${result.value.replaced ? 'replaced' : 'imported'}. Source note retained.`, 8_000);
     try { await plugin.refreshViews(); }
     catch (error) { new Notice(`Medical import succeeded, but refreshing views failed: ${error instanceof Error ? error.message : String(error)}`, 12_000); }
