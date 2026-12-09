@@ -3,6 +3,7 @@ export type AnalysisParameters = Record<string, AnalysisValue>;
 export interface AnalysisQuery {
   sql: string;
   params: AnalysisParameters;
+  rowLimit?: number;
 }
 export interface AnalysisResult {
   columns: string[];

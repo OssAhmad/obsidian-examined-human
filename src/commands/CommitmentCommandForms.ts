@@ -12,6 +12,7 @@ import {
   type Predicate,
   type Window,
 } from '../commitments/conditions.ts';
+import type { SqlRuleResult } from '../commitments/sql-rules.ts';
 import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { formatTimeOfDay } from '../events.ts';
 import { parseLifetime, parseSchedule, WEEKDAYS, type Schedule } from '../commitments/schedule.ts';
@@ -153,7 +154,7 @@ function windowTimes(window?: Window): { windowStart: string; windowEnd: string 
   };
 }
 
-export function predicateToClauseDraft(predicate: Predicate): ConditionClauseDraft {
+export function predicateToClauseDraft(predicate: Exclude<Predicate, { kind: 'sql' }>): ConditionClauseDraft {
   switch (predicate.kind) {
     case 'manual': {
       const { windowStart, windowEnd } = windowTimes(predicate.window);
@@ -233,10 +234,12 @@ export function predicateToClauseDraft(predicate: Predicate): ConditionClauseDra
 export function extractConditionClauses(
   condition: Condition,
 ): { operator: 'and' | 'or'; clauses: ConditionClauseDraft[] } | null {
+  if (condition.kind === 'sql') return null;
   if (!('left' in condition)) return { operator: 'and', clauses: [predicateToClauseDraft(condition)] };
   const targetOp = condition.kind;
   const flat: ConditionClauseDraft[] = [];
   const walk = (node: Condition): boolean => {
+    if (node.kind === 'sql') return false;
     if (!('left' in node)) {
       flat.push(predicateToClauseDraft(node));
       return true;
@@ -393,6 +396,10 @@ export class CommitmentCommandModal extends Modal {
   private emojiValue = '';
   private notesValue = '';
   private streakValue = '';
+  private advancedSql = false;
+  private sqlText = 'SELECT sleep_hours >= 7 FROM daily_metrics WHERE date = :evaluation_date';
+  private sqlDate = moment().format('YYYY-MM-DD');
+  private sqlPreview: { sql: string; date: string; result: SqlRuleResult } | null = null;
   private conditionOperator: 'and' | 'or' = 'and';
   private conditionClauses: ConditionClauseDraft[] = [];
   private rawConditionText = '';
@@ -438,7 +445,11 @@ export class CommitmentCommandModal extends Modal {
       if (definition.condition) {
         this.rawConditionText = formatConditionSyntax(definition.condition);
         const extracted = extractConditionClauses(definition.condition);
-        if (extracted) {
+        if (definition.condition.kind === 'sql') {
+          this.advancedSql = true;
+          this.sqlText = definition.condition.sql;
+          this.conditionClauses = [predicateToClauseDraft({ kind: 'manual' })];
+        } else if (extracted) {
           this.conditionOperator = extracted.operator;
           this.conditionClauses = extracted.clauses;
         } else {
@@ -779,6 +790,12 @@ export class CommitmentCommandModal extends Modal {
     const section = parent.createDiv({ cls: 'eh-command-form-section' });
     section.createEl('h3', { text: 'Success condition (Rule builder)' });
 
+    const modeLabel = section.createEl('label', { text: ' Rule mode ' });
+    const mode = modeLabel.createEl('select', { attr: { 'aria-label': 'Rule mode' } });
+    mode.createEl('option', { value: 'builder', text: 'Normal rule builder' });
+    mode.createEl('option', { value: 'sql', text: 'Advanced SQL' });
+    mode.value = this.advancedSql ? 'sql' : 'builder';
+
     const presets = section.createDiv({ cls: 'eh-command-presets' });
     presets.createSpan({ cls: 'eh-commitment-muted', text: 'Quick templates: ' });
     for (const [label, dsl] of [
@@ -806,6 +823,11 @@ export class CommitmentCommandModal extends Modal {
     const host = section.createDiv();
     const draw = () => {
       host.empty();
+      presets.hidden = this.advancedSql;
+      if (this.advancedSql) {
+        this.renderAdvancedSqlRule(host);
+        return;
+      }
       const rawToggleLabel = host.createEl('label', { cls: 'eh-entry-raw-toggle' });
       const rawCheck = rawToggleLabel.createEl('input', { type: 'checkbox' });
       rawCheck.checked = this.useRawCondition;
@@ -1034,7 +1056,55 @@ export class CommitmentCommandModal extends Modal {
       host.appendChild(previewBox);
       updatePreview();
     };
+    mode.addEventListener('change', () => {
+      this.advancedSql = mode.value === 'sql';
+      this.sqlPreview = null;
+      draw();
+    });
     draw();
+  }
+
+  private renderAdvancedSqlRule(host: HTMLElement): void {
+    host.createEl('p', { text: 'Read one column and at most one row from the local database. Use 1 for pass, 0 for fail, or NULL for no data. Bind your date filters to :evaluation_date. The engagement above files the commitment; it does not filter this query.' });
+    host.createEl('a', {
+      text: 'Examined Human SQLite schema',
+      href: 'https://github.com/OssAhmad/obsidian-examined-human/blob/main/migrations/000_create_schema_v1.sql',
+      attr: { target: '_blank', rel: 'noopener noreferrer' },
+    });
+    const area = host.createEl('textarea', { cls: 'eh-entry-raw-editor', value: this.sqlText, attr: { 'aria-label': 'Read-only SQL rule' } });
+    const label = host.createEl('label', { text: ' Evaluation date ' });
+    const date = label.createEl('input', { type: 'date', value: this.sqlDate, attr: { 'aria-label': 'SQL evaluation date' } });
+    const button = host.createEl('button', { text: 'Preview SQL rule', attr: { type: 'button' } });
+    const status = host.createDiv({ cls: 'eh-inline-status', attr: { role: 'status' } });
+    const invalidate = () => {
+      this.sqlText = area.value;
+      this.sqlDate = date.value;
+      this.sqlPreview = null;
+      status.setText('Preview the current query and date before saving.');
+    };
+    area.addEventListener('input', invalidate);
+    date.addEventListener('change', invalidate);
+    button.addEventListener('click', () => {
+      const sql = this.sqlText, evaluationDate = this.sqlDate;
+      this.sqlPreview = null;
+      status.setText('Evaluating a local, read-only snapshot…');
+      button.disabled = true;
+      void (async () => {
+        try {
+          const { executeSqlRules } = await import('../commitments/sql-runner.ts');
+          const [result] = await executeSqlRules(
+            () => this.plugin.database.analysisSnapshot(this.plugin.settings.databasePath), [{ sql, date: evaluationDate }]);
+          if (this.sqlText !== sql || this.sqlDate !== evaluationDate || !this.advancedSql || !host.contains(status)) return;
+          this.sqlPreview = { sql, date: evaluationDate, result };
+          const labels = { pass: 'Pass', fail: 'Fail', 'no-data': 'No data', invalid: 'Invalid result', error: 'Query error', timeout: 'Timed out' };
+          status.setText(labels[result.status] + ('message' in result ? ': ' + result.message : ''));
+        } catch (error) {
+          status.setText(error instanceof Error ? error.message : String(error));
+        } finally {
+          button.disabled = false;
+        }
+      })();
+    });
   }
 
   private renderAppearanceFields(parent: HTMLElement, includePlannedAndWeekStart = false): void {
@@ -1165,6 +1235,7 @@ export class CommitmentCommandModal extends Modal {
   }
 
   private conditionText(): string {
+    if (this.advancedSql) return formatConditionSyntax({ kind: 'sql', sql: this.sqlText });
     if (this.useRawCondition) return this.rawConditionText.trim();
     const joiner = this.conditionOperator === 'or' ? ' OR ' : ' AND ';
     return this.conditionClauses.map(serializeClauseDraft).join(joiner);
@@ -1232,7 +1303,15 @@ export class CommitmentCommandModal extends Modal {
       if (this.operation !== 'discontinue' && this.operation !== 'update' && !this.scopeEntries.length) {
         throw new Error('Select at least one engagement.');
       }
-      const command = buildCommitmentCommand(this.operation, this.collectValues(), this.definition?.id);
+      const values = this.collectValues();
+      if (values.condition && parseCondition(values.condition).kind === 'sql') {
+        if (!this.advancedSql) throw new Error('Use Advanced SQL mode to preview this rule.');
+        const preview = this.sqlPreview;
+        if (!preview || preview.sql !== this.sqlText || preview.date !== this.sqlDate || 'message' in preview.result) {
+          throw new Error('Preview the current SQL and evaluation date successfully before saving.');
+        }
+      }
+      const command = buildCommitmentCommand(this.operation, values, this.definition?.id);
       if (await applyAdminCommands({ plugin: this.plugin, commands: [command] })) {
         this.close();
         await this.onStaged();

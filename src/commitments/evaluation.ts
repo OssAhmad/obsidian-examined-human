@@ -7,6 +7,7 @@ import { normalizeValuationUnit } from '../domain/valuation.ts';
 import { closingPeriod, daysInPeriod, type Period } from './schedule.ts';
 import { compareValue, type Condition, type Predicate } from './conditions.ts';
 import { definitions, hasCommitmentSchema, type CommitmentDefinition } from './definitions.ts';
+import type { SqlRuleResult } from './sql-rules.ts';
 import { captureInitialInheritance, updateStreak } from './streaks.ts';
 import { importedSessionObservations, measureSessionEvidence } from './session-evidence.ts';
 import { importedServingEvidence, type ServingEvidenceRow, type SessionEvidenceRow } from './evidence-details.ts';
@@ -68,6 +69,7 @@ function factValue(db: Database, p: Extract<Predicate, {
   return { value, observedDates: coveredDays, complete: [...imported].every(day => coveredDays.has(day)) && !rows.some(r => imported.has(String(r.day)) && r.value == null) };
 }
 function evaluatePredicate(db: Database, p: Predicate, def: CommitmentDefinition, period: Period, ids: Set<number>, imported: Set<string>, reference: string): Evidence {
+  if (p.kind === 'sql') throw new Error('Advanced SQL must be evaluated by the isolated worker.');
   const complete = imported.size === daysInPeriod(period);
   let value = 0, covered = complete;
   let contributions: Record<number, number> = {};
@@ -129,13 +131,17 @@ function inWindow(raw: string, window: {
   const minute = inputTimeMinutes(raw);
   return minute !== null && minute >= window.start && minute < window.end;
 }
-export function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string): CommitmentEvaluation {
+export function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string, sqlPassed?: boolean): CommitmentEvaluation {
   const imported = new Set(queryRows(db, 'SELECT DISTINCT note_date FROM imported_notes WHERE note_date BETWEEN ? AND ?', [period.start, period.end]).map(r => String(r.note_date)));
   const ids = new Set(engagementScopeIds(db, def.scopes)), evidence: Evidence[] = [];
   function walk(node: Condition): boolean {
     if ('left' in node) {
       const left = walk(node.left), right = walk(node.right);
       return node.kind === 'and' ? left && right : left || right;
+    }
+    if (node.kind === 'sql' && sqlPassed !== undefined) {
+      evidence.push({ predicate: node, value: Number(sqlPassed), passed: sqlPassed });
+      return sqlPassed;
     }
     const result = evaluatePredicate(db, node, def, period, ids, imported, reference);
     evidence.push(result);
@@ -144,7 +150,7 @@ export function evaluate(db: Database, def: CommitmentDefinition, period: Period
   return { commitmentId: def.id, name: def.name, period, passed: walk(def.condition), evidence, scopeIds: [...ids],
     importedDays: imported.size, expectedDays: daysInPeriod(period) };
 }
-export function evaluateClosingCommitments(db: Database, date: string, reference = 'USD'): CommitmentEvaluation[] {
+export function evaluateClosingCommitments(db: Database, date: string, reference = 'USD', sqlResults?: ReadonlyMap<number, SqlRuleResult>): CommitmentEvaluation[] {
   if (!hasCommitmentSchema(db))
     return [];
   const outcomes: CommitmentEvaluation[] = [];
@@ -152,8 +158,18 @@ export function evaluateClosingCommitments(db: Database, date: string, reference
     const period = closingPeriod(def.schedule, date, def.weekStart, def.start, def.end, def.discontinued);
     if (!period)
       continue;
+    if (def.condition.kind !== 'sql' && sqlResults) continue;
+    const sql = sqlResults?.get(def.id);
+    if (def.condition.kind === 'sql') {
+      if (!sql) continue;
+      if (sql.status !== 'pass' && sql.status !== 'fail') {
+        db.run('DELETE FROM commitment_results WHERE commitment_id=? AND period_start=? AND period_end=?', [def.id, period.start, period.end]);
+        updateStreak(db, def, date);
+        continue;
+      }
+    }
     captureInitialInheritance(db, def);
-    const result = evaluate(db, def, period, normalizeValuationUnit(reference));
+    const result = evaluate(db, def, period, normalizeValuationUnit(reference), sql && sql.status === 'pass');
     const previous = queryRows(db, 'SELECT passed FROM commitment_results WHERE commitment_id=? AND period_start=? AND period_end=?',
       [def.id, period.start, period.end])[0];
     if (previous) result.previousPassed = Number(previous.passed) === 1;

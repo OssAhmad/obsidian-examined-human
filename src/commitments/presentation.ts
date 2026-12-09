@@ -53,6 +53,7 @@ export function outcomeEvidence(outcome:CommitmentOutcome):Evidence[]{
 function displayEvidence(item:Evidence):string{
   const p=item.predicate;
   if(p.kind==='manual')return item.passed?'Manual confirmed':'Manual not confirmed';
+  if(p.kind==='sql')return item.passed?'SQL: Pass':'SQL: Fail';
   const display=(n:number)=>p.kind==='duration'?formatMinutesAsClock(n):new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n);
   if (p.kind === 'fact' && CONDITION_FACT_META[p.field]?.unit)
     return display(item.value) + ' / ' + display(p.target) + ' ' + CONDITION_FACT_META[p.field].unit;
@@ -85,6 +86,7 @@ function outcomePresentation(record:CommitmentRecord,value:CommitmentOutcome,man
   const checked=Boolean(manualDate&&value.progress?.manualDates?.includes(manualDate));
   const manualVerified=checked||Boolean(value.progress?.evidence.some(item=>item.predicate.kind==='manual'&&item.passed));
   if(passed)return {visualState:'passed',symbol:'✓',checked};
+  if(value.state==='unevaluated'||(record.condition.kind==='sql'&&!value.recorded&&value.state==='open'))return {visualState:'open',symbol:'○',checked};
   if(value.state==='upcoming')return {visualState:'upcoming',symbol:'◷',checked};
   if(value.state==='failed'||!checkable)return {visualState:'failed',symbol:'✕',checked};
   return {visualState:'open',symbol:manualVerified?'◉':'○',checked};
@@ -177,7 +179,7 @@ export function renderCommitmentDetails(parent:HTMLElement,record:CommitmentReco
       row.createSpan({text:evidence.map(item => {
         if (item.predicate.kind !== 'fact') return displayEvidence(item);
         return (CONDITION_FACT_META[item.predicate.field]?.label ?? item.predicate.field) + ': ' + displayEvidence(item);
-      }).join(' · ') || (!outcome.recorded && outcome.state === 'failed' ? 'Closing date not imported' : outcome.state), cls:'eh-commitment-muted'});
+      }).join(' · ') || (!outcome.recorded && outcome.state === 'failed' ? 'Closing date not imported' : outcome.state === 'unevaluated' ? 'Not evaluated' : outcome.state), cls:'eh-commitment-muted'});
       if (evidence.length) {
         const drilldown = row.createEl('details', { cls: 'eh-evidence-breakdown' });
         drilldown.createEl('summary', { text: 'Contributing records' });

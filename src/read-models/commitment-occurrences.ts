@@ -6,7 +6,7 @@ import { engagementScopeIds } from '../domain/engagement-hierarchy.ts';
 import { addIsoDays, requireIsoDate } from '../domain/date.ts';
 import { queryRows } from './sql.ts';
 import { evidenceDomains } from '../commitments/conditions.ts';
-/** Elapsed missing results are failures without an autonomous database write. */
+/** Elapsed missing typed results are failures; SQL rules without a valid decision stay unevaluated. */
 export function queryCommitmentOccurrences(db: Database, from: string, through: string, today: string, engagementId?: number, commitmentId?:number) {
   requireIsoDate(from, 'First date');
   requireIsoDate(through, 'Last date');
@@ -27,7 +27,7 @@ export function queryCommitmentOccurrences(db: Database, from: string, through: 
     }
     const outcomes = [...periods.values()].map(period => {
       const stored = resultByKey.get(`${def.id}:${period.start}:${period.end}`);
-      const state = stored ? (Number(stored.passed) === 1 ? 'passed' : 'failed') : period.end < today ? 'failed' : period.start > today ? 'upcoming' : 'open';
+      const state = stored ? (Number(stored.passed) === 1 ? 'passed' : 'failed') : period.end < today ? (def.condition.kind === 'sql' ? 'unevaluated' : 'failed') : period.start > today ? 'upcoming' : 'open';
       return { ...period, state, recorded: !!stored, evidence: stored ? JSON.parse(String(stored.evidence)) as unknown : null };
     });
     const streak = queryRows(db, 'SELECT local_streak,longest_streak,inherited_streak,continuous_streak FROM commitments WHERE id=?', [def.id])[0];

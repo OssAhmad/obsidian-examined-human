@@ -1,4 +1,5 @@
 import { inputTimeMinutes } from '../domain/time.ts';
+import { readExpression } from '../analytics/query.ts';
 import { parseNamedFields, splitQuotedFields } from '../forms/command-fields.ts';
 export type Compare = '>=' | '<=' | '>' | '<' | '=' | '!=';
 export interface Window {
@@ -6,6 +7,9 @@ export interface Window {
   end: number;
 }
 export type Predicate = {
+  kind: 'sql';
+  sql: string;
+} | {
   kind: 'manual';
   window?: Window;
 } | {
@@ -68,13 +72,14 @@ function sessionSelectorPlain(predicate: SessionPredicate): string {
   return `${predicate.sessionType ? ` of type ${JSON.stringify(predicate.sessionType)}` : ''}${predicate.scope === 'all' ? ' across all engagements' : ''}`;
 }
 
-export type EvidenceDomain = 'sessions' | 'finance' | 'nutrition' | 'daily' | 'health' | 'manual' | 'milestones';
+export type EvidenceDomain = 'sessions' | 'finance' | 'nutrition' | 'daily' | 'health' | 'manual' | 'milestones' | 'sql';
 /** A compound condition may belong to several domains, without creating
  * separate commitments or results. */
 export function evidenceDomains(condition: Condition): EvidenceDomain[] {
   if ('left' in condition) return [...new Set([...evidenceDomains(condition.left), ...evidenceDomains(condition.right)])];
   switch (condition.kind) {
     case 'manual': return ['manual'];
+    case 'sql': return ['sql'];
     case 'money': return ['finance'];
     case 'fact': return [condition.field.startsWith('nutrition.') ? 'nutrition' : 'daily'];
     case 'medication': return ['health'];
@@ -153,6 +158,8 @@ export function formatConditionSyntax(condition: Condition): string {
     return `${child(condition.left)}${joiner}${child(condition.right)}`;
   }
   switch (condition.kind) {
+    case 'sql':
+      return `sql(${JSON.stringify(condition.sql).replace(/\|/g, '\\u007c')})`;
     case 'manual':
       return `manual${windowSyntax(condition.window)}`;
     case 'duration':
@@ -187,6 +194,8 @@ export function describeConditionPlain(condition: Condition): string {
     return `${child(condition.left)}${joiner}${child(condition.right)}`;
   }
   switch (condition.kind) {
+    case 'sql':
+      return 'Advanced SQL (local database)';
     case 'manual':
       return `Manual confirmation${windowPlain(condition.window)}`;
     case 'duration':
@@ -273,12 +282,21 @@ function topLevel(raw: string, operator: string): number {
 }
 export function parseCondition(text: string): Condition {
   const raw = text.trim();
+  const advanced = /^sql\(("(?:[^"\\]|\\.)*")\)$/i.exec(raw);
+  if (advanced) {
+    const sql = JSON.parse(advanced[1]) as string;
+    readExpression(sql);
+    return { kind: 'sql', sql };
+  }
   if (!raw || raw.length > 4096)
     throw new Error('Enter a condition, at most 4096 characters.');
   for (const operator of ['OR', 'AND']) {
     const i = topLevel(raw, operator);
-    if (i >= 0)
-      return { kind: operator === 'OR' ? 'or' : 'and', left: parseCondition(raw.slice(0, i)), right: parseCondition(raw.slice(i + operator.length)) };
+    if (i >= 0) {
+      const left = parseCondition(raw.slice(0, i)), right = parseCondition(raw.slice(i + operator.length));
+      if (left.kind === 'sql' || right.kind === 'sql') throw new Error('Advanced SQL must be the whole condition. Combine criteria inside the query.');
+      return { kind: operator === 'OR' ? 'or' : 'and', left, right };
+    }
   }
   if (raw.startsWith('(') && raw.endsWith(')'))
     return parseCondition(raw.slice(1, -1));

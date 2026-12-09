@@ -106,12 +106,13 @@ export function queryCommitmentPortfolio(
     }
   }
   return records.map(record=>({...record,scopeNames:record.scopeIds.map(id=>names.get(id)??'#'+id),outcomes:record.outcomes.map(outcome=>{
-    if(outcome.state!=='open')return outcome;
+    if(outcome.state!=='open'||record.condition.kind==='sql')return outcome;
     try {
       const canonical=evaluate(db,record,outcome,reference);
       let hasDraft=false;
       const evidence=canonical.evidence.map(item=>{
         const p=item.predicate;
+        if(p.kind==='sql')return item;
         let value=item.value;
         const servings = item.servings ? [...item.servings] : undefined;
         const inWindow=(time:string)=>{const n=inputTimeMinutes(time);return n!=null&&(!('window' in p)||!p.window||n>=p.window.start&&n<p.window.end);};
@@ -171,7 +172,7 @@ export function queryCommitmentPortfolio(
         return {...item,value,...(servings ? { servings } : {}),passed:p.kind==='manual'?value>0:compareValue(value,p.compare,p.target)};
       });
       let i=0;
-      const walk=(node:typeof record.condition):boolean=>{
+      const walk=(node:import('../commitments/conditions.ts').Condition):boolean=>{
         if('left' in node){const l=walk(node.left),r=walk(node.right);return node.kind==='and'?l&&r:l||r;}
         return evidence[i++]?.passed??false;
       };

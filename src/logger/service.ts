@@ -51,6 +51,7 @@ import {
   type ValuationRateStageInput,
   type ValuationRateStagePreview,
 } from './valuation-rate-stage.ts';
+import { finalizeClosingSqlRules } from '../commitments/sql-import.ts';
 import { runDatabaseTransaction, verifyDatabaseIntegrity } from './persistence/sqlite-transaction.ts';
 import { removeImportedFormBlock } from './form-removal.ts';
 import type { EhFormKind } from '../forms/form-document.ts';
@@ -294,6 +295,7 @@ export class LoggerService {
         (db) => writeHistoricalDailyNote(db, input),
         {
           createDailyBackup: true,
+          afterTransaction: (db, value) => finalizeClosingSqlRules(db, input.noteDate, value, input.valuationReferenceUnit),
           expectedDatabaseChecksum: request.expectedDatabaseChecksum,
           beforePersist: async () => {
             if (await this.app.vault.read(source) !== request.sourceText) {
@@ -493,11 +495,12 @@ export class LoggerService {
   private async mutateDatabase<T>(
     databasePathSetting: string,
     operation: (db: Database) => T,
-    { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist }: {
+    { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction }: {
       createDailyBackup?: boolean;
       enforceForeignKeys?: boolean;
       expectedDatabaseChecksum?: string;
       beforePersist?: () => Promise<void>;
+      afterTransaction?: (db: Database, value: T) => Promise<void>;
     } = {},
   ): Promise<{ value: T; backupPath: string | null; databasePath: string; backupsPruned: number; backupRetentionWarning: string | null }> {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
@@ -511,6 +514,7 @@ export class LoggerService {
     const db = new SQL.Database(originalBytes);
     try {
       const value = runDatabaseTransaction(db, operation, enforceForeignKeys);
+      await afterTransaction?.(db, value);
       const stagedBytes = db.export();
       const stagedChecksum = await sha256Bytes(stagedBytes);
       const currentBytes = await this.readDatabaseBytes(databasePath, databaseFile);

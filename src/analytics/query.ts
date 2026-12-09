@@ -56,8 +56,10 @@ export function readExpression(source: string): string {
 /** Only drains a bounded number of rows from a prepared statement. */
 export function runAnalysisQuery(db: Database, input: AnalysisQuery): AnalysisResult {
   const expression = readExpression(input.sql);
+  const rowLimit = Math.min(ANALYSIS_LIMITS.rows, Math.max(1, Math.floor(input.rowLimit ?? ANALYSIS_LIMITS.rows)));
+  if (!Number.isFinite(rowLimit)) throw new Error('Invalid analytical row limit.');
   db.run('PRAGMA query_only = ON');
-  const statement = db.prepare(`SELECT * FROM (\n${expression}\n) LIMIT ${ANALYSIS_LIMITS.rows + 1}`);
+  const statement = db.prepare(`SELECT * FROM (\n${expression}\n) LIMIT ${rowLimit + 1}`);
   try {
     statement.bind(input.params);
     const columns = statement.getColumnNames();
@@ -65,7 +67,7 @@ export function runAnalysisQuery(db: Database, input: AnalysisQuery): AnalysisRe
     const rows: AnalysisValue[][] = [];
     let size = 0, truncated = false;
     while (statement.step()) {
-      if (rows.length === ANALYSIS_LIMITS.rows) {
+      if (rows.length === rowLimit) {
         truncated = true;
         break;
       }

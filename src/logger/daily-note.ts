@@ -132,6 +132,7 @@ export interface DailyInspection {
 
 export interface DailyImportResult {
   commitmentResults?: CommitmentEvaluation[];
+  commitmentSqlNotes?: import('../commitments/sql-import.ts').CommitmentSqlNote[];
   noteDate: string;
   replaced: boolean;
   sessionCount: number;

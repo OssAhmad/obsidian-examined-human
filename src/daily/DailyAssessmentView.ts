@@ -488,6 +488,10 @@ export class DailyAssessmentView extends ReadingView {
         `${result.replaced ? 'Replaced the day with' : 'Imported'} ${result.sessionCount} sessions, ${result.transactionCount} transactions, ${result.exerciseCount} exercises, and ${result.foodRowCount} food rows.`,
         `Milestones: ${result.milestoneCount}. Admin events: ${result.adminEventCount}.`,
         cleanup === 'removed' ? 'Source Daily Form removed from the note.' : '',
+        ...(result.commitmentSqlNotes ?? []).map(note => {
+          const label = { 'no-data': 'no data', invalid: 'invalid result', error: 'query error', timeout: 'timed out' }[note.status];
+          return `SQL rule "${note.name}" was not evaluated: ${label}${note.message ? ' (' + note.message + ')' : ''}.`;
+        }),
         ...backupMutationOutput(result),
       ].filter(Boolean).join('\n');
       await this.plugin.refreshViews();
