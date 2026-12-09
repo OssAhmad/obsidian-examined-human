@@ -19,10 +19,16 @@ function fixture(type = 'examined-human') {
   const events = new Map();
   let recent;
   const leaves = [];
-  const makeLeaf = (type) => {
+  const rightSplit = { collapse() { this.collapsed = true; } };
+  const makeLeaf = (type, root = null) => {
     const leaf = {
       state: { type }, changes: 0,
       getViewState() { return this.state; },
+      getRoot() { return root; },
+      detach() {
+        leaves.splice(leaves.indexOf(this), 1);
+        events.get('layout-change')?.();
+      },
       async setViewState(state) { this.changes++; this.state = state; },
     };
     leaves.push(leaf);
@@ -33,17 +39,18 @@ function fixture(type = 'examined-human') {
     on(name, callback) { events.set(name, callback); return {}; },
     getMostRecentLeaf: () => recent,
     getLeaf(mode) { assert.equal(mode, 'tab'); return makeLeaf('empty'); },
-    getLeavesOfType: type => leaves.filter(leaf => leaf.state.type === type),
-    getRightLeaf(split) { assert.equal(split, false); return makeLeaf('empty'); },
+    getLeavesOfType: type => leaves.filter(leaf => leaf.state.type === type && !leaf.isDeferred),
+    iterateAllLeaves: callback => leaves.forEach(callback),
+    getRightLeaf(split) { assert.equal(split, false); return makeLeaf('empty', rightSplit); },
     async revealLeaf(leaf) { recent = leaf; events.get('active-leaf-change')?.(); },
-    rightSplit: { collapse() { this.collapsed = true; } },
+    rightSplit,
   };
   const app = {
     workspace,
     vault: { getMarkdownFiles: () => [] },
     metadataCache: { on: () => ({}), getFileCache: () => null },
   };
-  return { app, workspace, leaves, events, current: () => recent };
+  return { app, workspace, leaves, events, makeLeaf, current: () => recent };
 }
 
 test('sidebar dashboard IDs match every registered dashboard, including Medical', () => {
@@ -147,6 +154,54 @@ test('overlapping sidebar creation and rapid dashboard selections do not create 
   assert.equal(current(), original);
   assert.equal(current().state.type, 'examined-human-daily-assessment');
   assert.equal(leaves.length, 2);
+});
+
+test('layout changes remove restored navigator duplicates but preserve other sidebar tabs', async () => {
+  const { workspace, events, leaves, makeLeaf } = fixture();
+  const plugin = new ExaminedHumanPlugin({ workspace });
+  let stop;
+  plugin.register = fn => { stop = fn; };
+  plugin.registerEvent = () => {};
+  plugin.watchDashboardSidebarLayout();
+  const original = await plugin.ensureDashboardSidebar();
+  const calendar = makeLeaf('calendar', workspace.rightSplit);
+  const markdown = makeLeaf('markdown', workspace.rightSplit);
+  const deferred = makeLeaf(DASHBOARD_SIDEBAR_VIEW_TYPE, workspace.rightSplit);
+  deferred.isDeferred = true;
+  const duplicate = makeLeaf(DASHBOARD_SIDEBAR_VIEW_TYPE, workspace.rightSplit);
+  await workspace.revealLeaf(original);
+  for (let i = 0; i < 3; i++) events.get('layout-change')();
+  await Promise.resolve();
+  assert.ok(leaves.includes(original));
+  assert.ok(leaves.includes(calendar));
+  assert.ok(leaves.includes(markdown));
+  assert.ok(!leaves.includes(deferred));
+  assert.ok(!leaves.includes(duplicate));
+  original.detach();
+  await Promise.resolve();
+  assert.equal(leaves.filter(leaf => leaf.state.type === DASHBOARD_SIDEBAR_VIEW_TYPE).length, 0,
+    'closing the navigator does not automatically reopen it');
+  stop();
+});
+
+test('a late layout restore during tab creation is reconciled before revealing the navigator', async () => {
+  const { workspace, leaves, makeLeaf } = fixture();
+  const plugin = new ExaminedHumanPlugin({ workspace });
+  let release;
+  workspace.getRightLeaf = () => {
+    const leaf = makeLeaf('empty', workspace.rightSplit);
+    leaf.setViewState = async state => {
+      await new Promise(resolve => { release = resolve; });
+      leaf.state = state;
+    };
+    return leaf;
+  };
+  const pending = plugin.ensureDashboardSidebar();
+  const restored = makeLeaf(DASHBOARD_SIDEBAR_VIEW_TYPE, workspace.rightSplit);
+  await workspace.revealLeaf(restored);
+  release();
+  assert.equal(await pending, restored);
+  assert.deepEqual(leaves.filter(leaf => leaf.state.type === DASHBOARD_SIDEBAR_VIEW_TYPE), [restored]);
 });
 
 test('sidebar keeps navigation usable on a missing database and offers a separate-tab action on every row', async () => {

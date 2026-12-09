@@ -5,7 +5,8 @@ import { Modal, TFile, Notice } from '../../test-support/obsidian-stub.mjs';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
 import { replacementDatabase, replacementInput } from '../../test-support/daily-reimport.mjs';
 import { inspectDailyNote, writeHistoricalDailyNote } from '../logger/daily-note.ts';
-import { saveDailyDraft } from '../logger/daily-direct.ts';
+import { saveDailyDraft, saveDailyMarkdownDraft } from '../logger/daily-direct.ts';
+import { applyDailyRowEdit, minimalDailyForm } from '../logger/daily-row-edit.ts';
 
 globalThis.createEl = (tag, options) => new TestElement(tag, options);
 globalThis.createSpan = (options) => new TestElement('span', options);
@@ -173,10 +174,21 @@ test('Bulk Edit applies pasted Markdown in place and shows an inline overwrite w
   await view.setState({date:input.noteDate});
   const button=(root,label)=>root.all().find(el=>el.tag==='button'&&el.textContent===label);
   const notices=Notice.messages.length;
-  const {pending,modal}=await openModal(()=>button(view.contentEl,'Bulk Edit').trigger('click'));
-  await pending;
+  // Match Obsidian: createEl does not take a live value for this textarea.
+  const createEl=TestElement.prototype.createEl;
+  TestElement.prototype.createEl=function(tag,options){
+    return createEl.call(this,tag,options?.cls==='eh-bulk-edit-source'?{...options,value:undefined}:options);
+  };
+  let modal;
+  try {
+    const opened=await openModal(()=>button(view.contentEl,'Bulk Edit').trigger('click'));
+    await opened.pending;
+    modal=opened.modal;
+  } finally { TestElement.prototype.createEl=createEl; }
   const editor=modal.contentEl.all().find(el=>el.tag==='textarea');
   assert.match(editor.value,/original study/);
+  assert.match(editor.value,/For the LLM/);
+  assert.ok(editor.value.indexOf('For the LLM')<editor.value.indexOf('\n#### EH Daily Form\n'));
   const apply=button(modal.contentEl,'Apply');
   const status=modal.contentEl.all().find(el=>el.className.includes('eh-bulk-edit-status'));
   editor.value=editor.value.replace('original study','corrected study');
@@ -208,6 +220,45 @@ test('Bulk Edit applies pasted Markdown in place and shows an inline overwrite w
   assert.match(status.textContent,/Nothing was saved/);
   assert.match(editor.value,/stale edit/);
   modal.close();
+});
+
+test('Bulk Edit prefills row-based drafts and imported Markdown drafts without validating either day', async () => {
+  const db=replacementDatabase();
+  const input=replacementInput();
+  const rowDay='2026-08-21', formDay='2026-08-22';
+  saveDailyDraft(db,{date:rowDay,today:input.todayDate,section:'Sessions',
+    line:'09:00-10:00 | Practice | stored row draft',thresholds:input.nutritionThresholds});
+  saveDailyDraft(db,{date:rowDay,today:input.todayDate,section:'Sessions',
+    line:' | Unknown | incomplete saved draft',thresholds:input.nutritionThresholds});
+  const form=applyDailyRowEdit(minimalDailyForm(formDay),formDay,{section:'Sessions',
+    line:'10:00-11:00 | Practice | stored form draft'});
+  saveDailyMarkdownDraft(db,formDay,form);
+  const bytes=db.export();
+  db.close();
+  const databaseFile=new TFile('EH.db');
+  const app={vault:{
+    getAbstractFileByPath:path=>path==='EH.db'?databaseFile:null,
+    readBinary:async()=>bytes.slice().buffer,
+    modifyBinary:async()=>assert.fail('Opening or closing Bulk Edit cannot write to the database'),
+    adapter:{stat:async()=>null,readBinary:async()=>bytes.slice().buffer},
+  }};
+  const plugin=new ExaminedHumanPlugin(app);
+  plugin.settings={...plugin.settings,databasePath:'EH.db'};
+  plugin.database=new ExaminedHumanDatabase(app);
+  plugin.logger=new LoggerService(app,'test');
+  plugin.knownForms=()=>[];
+  const view=new DailyAssessmentView({app},plugin);
+  for(const [date,expected] of [[rowDay,/stored row draft/],[formDay,/stored form draft/]]){
+    await view.setState({date});
+    const bulk=view.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Bulk Edit');
+    const {pending,modal}=await openModal(()=>bulk.trigger('click'));
+    await pending;
+    const value=modal.contentEl.all().find(el=>el.tag==='textarea').value;
+    assert.ok(value.includes('date: '+date));
+    assert.match(value,expected);
+    if(date===rowDay)assert.match(value,/incomplete saved draft/);
+    modal.close();
+  }
 });
 
 test('invalid or future assessments cannot expose a destructive confirmation button', async () => {

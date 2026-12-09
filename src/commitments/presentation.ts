@@ -8,7 +8,7 @@ import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
 import type { ExaminedHumanPluginServices } from '../plugin-services.ts';
 import { renderSharedHeatmap } from '../heatmap/render.ts';
 import { formatDashboardDate } from '../dashboards/DashboardViewBase.ts';
-import { CONDITION_FACT_META } from './conditions.ts';
+import { CONDITION_FACT_META, EXERCISE_METRICS, type Condition, type Predicate } from './conditions.ts';
 import { renderOccurrenceBreakdown } from './evidence-presentation.ts';
 import { dailyNutritionThresholds } from '../daily/request.ts';
 
@@ -57,9 +57,21 @@ function displayEvidence(item:Evidence):string{
   if(p.kind==='manual')return item.passed?'Manual confirmed':'Manual not confirmed';
   if(p.kind==='sql')return item.passed?'SQL: Pass':'SQL: Fail';
   const display=(n:number)=>p.kind==='duration'?formatMinutesAsClock(n):new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n);
+  if (p.kind === 'exercise') return display(item.value) + ' / ' + display(p.target) + ' ' + EXERCISE_METRICS[p.metric].unit;
   if (p.kind === 'fact' && CONDITION_FACT_META[p.field]?.unit)
     return display(item.value) + ' / ' + display(p.target) + ' ' + CONDITION_FACT_META[p.field].unit;
   return display(item.value) + ' / ' + display(p.target);
+}
+type NumericPredicate = Exclude<Predicate, { kind:'manual' } | { kind:'sql' }>;
+function numericConditions(node:Condition|null|undefined):NumericPredicate[]{
+  if(!node)return [];
+  if('left' in node)return [...numericConditions(node.left),...numericConditions(node.right)];
+  return 'target' in node?[node]:[];
+}
+function numericWidth(p:NumericPredicate,item:Evidence|undefined):string{
+  if(!item)return '0%';
+  const ratio=p.target===0?(item.passed||item.value!==0?1:0):item.value/p.target;
+  return `${Math.max(0,Math.min(100,ratio*100))}%`;
 }
 interface OutcomeVisual { signature:string; widths:string[] }
 interface OutcomeHandle {
@@ -188,20 +200,23 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     const before=visual;
     const evidence=outcomeEvidence(value);
     bars=[];
-    for(const item of evidence){
-      if(item.predicate.kind==='manual')continue;
-      const p=item.predicate;
+    const displayed: Array<{predicate:Predicate; item?:Evidence}> = evidence.length
+      ? evidence.map(item=>({predicate:item.predicate,item}))
+      : numericConditions(current.condition).map(predicate=>({predicate}));
+    for(const {predicate:p,item} of displayed){
+      if(p.kind==='manual')continue;
       const line=evidenceHost.createDiv({cls:'eh-check-heading'});
-      if(!options.compact||p.kind==='money'||p.kind==='fact'||p.kind==='medication'||p.kind==='milestone')line.createSpan({
-        text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='fact'?(CONDITION_FACT_META[p.field]?.label ?? p.field):p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
+      if(!options.compact||p.kind==='money'||p.kind==='exercise'||p.kind==='fact'||p.kind==='medication'||p.kind==='milestone')line.createSpan({
+        text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='exercise'?EXERCISE_METRICS[p.metric].label+(p.exercise?': '+p.exercise:''):p.kind==='fact'?(CONDITION_FACT_META[p.field]?.label ?? p.field):p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
       });
-      line.createSpan({text:displayEvidence(item)});
+      line.createSpan({text:item?displayEvidence(item):'Not evaluated'});
       const calorieLimit = p.kind === 'fact' && p.field === 'nutrition.calories' && (p.compare === '<' || p.compare === '<=');
-      if ((p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days'||p.kind==='money'||p.kind==='medication'||p.kind==='milestone'||p.kind==='fact') && p.target>0) {
-        const track=evidenceHost.createDiv({cls:calorieLimit ? 'eh-commitment-progress eh-calorie-limit-progress' : 'eh-commitment-progress',
-          attr: { 'aria-hidden': 'true' } });
+      if ('target' in p) {
+        const status = !item ? 'pending' : item.passed ? 'met' : 'unmet';
+        const track=evidenceHost.createDiv({cls:'eh-commitment-progress is-'+status+(calorieLimit ? ' eh-calorie-limit-progress' : ''),
+          attr: { role:'img', 'aria-label':!item?'Not evaluated':item.passed?'Target satisfied':'Target not satisfied' } });
         const fill=track.createDiv({cls:'eh-commitment-progress-fill'});
-        fill.style.width=`${Math.max(0,Math.min(100,item.value/p.target*100))}%`;
+        fill.style.width=numericWidth(p,item);
         bars.push(fill);
       }
     }

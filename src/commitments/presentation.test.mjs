@@ -87,6 +87,29 @@ test('EH-0103 labels Diet metrics and draws distinct Calories limit and Protein 
   assert.ok(root.all().some(e => e.className.includes('eh-calorie-limit-progress')));
 });
 
+test('finance and exercise bars show the result of each numeric rule including zero and negative targets', () => {
+  const date = '2026-11-29';
+  const evidence = [
+    {predicate:{kind:'exercise',metric:'reps',exercise:'Squat',compare:'>=',target:20},value:12,passed:false},
+    {predicate:{kind:'exercise',metric:'sets',compare:'>=',target:4},value:4,passed:true},
+    {predicate:{kind:'money',direction:'outflow',currency:'USD',compare:'<=',target:100},value:100,passed:true},
+    {predicate:{kind:'money',direction:'outflow',currency:'USD',compare:'<=',target:100},value:120,passed:false},
+    {predicate:{kind:'money',direction:'outflow',currency:'USD',compare:'<=',target:0},value:0,passed:true},
+    {predicate:{kind:'money',direction:'net',currency:'USD',compare:'>=',target:-50},value:-80,passed:false},
+  ];
+  for (const compact of [false,true]) {
+    const root = new TestElement();
+    const outcome = { start:date, end:date,state:'open',recorded:false,evidence:null,progress:{evidence,passed:false,draft:true} };
+    renderOutcome(root, {id:1,name:'Draft goals',scopeNames:[],outcomes:[outcome]}, outcome, {compact});
+    assert.match(root.text(), /Squat/);
+    const tracks = root.all().filter(e => e.className.split(' ').includes('eh-commitment-progress'));
+    assert.equal(tracks.length, 6);
+    assert.deepEqual(tracks.map(e => e.children[0].style.width), ['60%','100%','100%','100%','100%','100%']);
+    assert.deepEqual(tracks.map(e => e.className.endsWith('is-met')), [false,true,true,false,true,false]);
+    assert.match(root.text(), /Draft/);
+  }
+});
+
 test('EH-0103 occurrence breakdown does not add overlapping time or double count shared servings', async () => {
   const { renderOccurrenceBreakdown } = await import('./evidence-presentation.ts');
   const root = new TestElement(), date = '2026-11-29';

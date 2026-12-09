@@ -10,6 +10,10 @@ EH form: <% "unimported" %>
 > [!info] Medication and Symptoms
 > Use **Command Center → Health** to create or edit catalog records. Older databases may need **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**. Confirm the change before recording those names. A blank section is unrecorded; a complete legacy Daily Form can use standalone `none` to record an explicit absence. See the [README Health guide](../README.md#health-records).
 
+> [!info] Daily Form: bulk editing and AI assistance
+> Routine logging uses Daily Assessment. This optional Markdown form is primarily for editing several rows at once, by hand or with an LLM. Copy it from **Bulk Edit**, paste back the revised form for the same date, and select **Apply**. Apply saves a draft immediately. Check the result in Daily Assessment, then use **Validate Day** separately (today or earlier only). For a form in an existing note, use **Import Daily Form** and confirm **Import into draft** instead.
+> **For the LLM:** Return the complete raw form, without code fences or added commentary. Keep the date, form boundaries, section headings, `ENTRIES:` markers, row order, and any `session: #N` references intact. Edit only what was requested. Do not invent times, names, doses, amounts, or other missing facts; leave uncertain entries incomplete. Do not add Admin Events. Omitting a saved row does not delete it.
+
 #### EH Daily Form
 date: <% tp.file.title %>
 
@@ -158,7 +162,7 @@ EXAMPLES (do not copy these below `ENTRIES:` unless they are real):
 `Pull Up | [+10x6, +10x5] | first time adding 10 kg`
 `Running | [30min, 5km] | zone 2`
 
-Supported set tokens are `weightxreps`, `+weightxreps`, `BWxreps`, `minutesmin`, and `distancekm`. When Exercise Details contains rows, exactly one Sessions row must use the optional type `exercise`; every exercise and set in this form attaches to that owning session. If no session is typed `exercise`, the importer asks you to add it. Use an existing exercise name or alias.
+Supported set tokens are `weightxreps`, `+weightxreps`, `BWxreps`, `minutesmin`, and `distancekm`. Resistance sets may include duration, for example `40x8@45s`. Add `| session: #N` after the notes to select the Nth Sessions row when there is more than one workout. Without that field, the exercise uses the sole session explicitly typed `exercise`. Use an existing exercise name or alias.
 
 ENTRIES:
 

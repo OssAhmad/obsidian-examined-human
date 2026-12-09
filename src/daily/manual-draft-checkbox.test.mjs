@@ -101,7 +101,7 @@ test('Daily Assessment animates check and uncheck in place for past, current and
         assert.ok(modal,date+': '+Notice.messages.join(' '));
         Modal.opened=null;
         if(checked)modal.contentEl.all().find(el=>el.getAttribute('aria-label')==='Confirmation time (HH:mm)').value='07:15';
-        modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent===(checked?'Save':'Delete row')).click();
+        modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent===(checked?'Save':'Delete entry')).click();
       }
       for(let i=0;i<100&&button.getAttribute('aria-pressed')!==String(checked);i++)await new Promise(resolve=>setTimeout(resolve,5));
       assert.equal(button.getAttribute('aria-pressed'),String(checked),date+': '+[...Notice.messages,modal?.contentEl.querySelector('.eh-inline-status')?.textContent,state.writes].join(' '));

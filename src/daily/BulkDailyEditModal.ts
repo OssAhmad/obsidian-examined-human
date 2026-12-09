@@ -15,8 +15,10 @@ export class BulkDailyEditModal extends Modal {
     this.modalEl.addClass('eh-bulk-edit-modal');
     this.contentEl.createEl('h2',{text:'Bulk Edit: '+this.date});
     this.contentEl.createEl('p',{text:'Edit here or copy and paste normally. Apply saves to the draft; Validate Day stays separate. Omitted rows are kept.'});
-    const editor=this.contentEl.createEl('textarea',{cls:'eh-bulk-edit-source',value:this.snapshot.text,
+    const editor=this.contentEl.createEl('textarea',{cls:'eh-bulk-edit-source',
       attr:{'aria-label':'Daily Form Markdown',spellcheck:'false'}});
+    // Obsidian's createEl options do not set a textarea's live value.
+    editor.value=this.snapshot.text;
     const status=this.contentEl.createDiv({cls:'eh-bulk-edit-status',attr:{role:'status'}});
     const show=(message:string,warning=false)=>{if(warning)status.addClass('is-warning');else status.removeClass('is-warning');status.setText(message);};
     const actions=this.contentEl.createDiv({cls:'modal-button-container'});

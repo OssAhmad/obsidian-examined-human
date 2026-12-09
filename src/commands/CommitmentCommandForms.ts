@@ -3,6 +3,7 @@ import type { CommandCatalog } from '../read-models/command-catalog.ts';
 import type { CommitmentDefinition } from '../commitments/definitions.ts';
 import {
   CONDITION_FACT_META,
+  EXERCISE_METRICS,
   describeConditionPlain,
   formatConditionSyntax,
   parseCondition,
@@ -203,6 +204,9 @@ export function predicateToClauseDraft(predicate: Exclude<Predicate, { kind: 'sq
         windowStart: '',
         windowEnd: '',
       };
+    case 'exercise':
+      return { type: `exercise.${predicate.metric}`, compare: predicate.compare, target: String(predicate.target),
+        durationUnit: 'm', currency: 'USD', itemName: predicate.exercise ?? '', windowStart: '', windowEnd: '' };
     case 'fact':
       return {
         type: predicate.field in CONDITION_FACT_META ? predicate.field : 'nutrition.calories',
@@ -262,6 +266,10 @@ export function serializeClauseDraft(clause: ConditionClauseDraft): string {
   if (clause.type.startsWith('transactions.')) {
     const currency = (clause.currency.trim() || 'USD').toUpperCase();
     return `${clause.type}.${currency} ${clause.compare} ${target}`;
+  }
+  if (clause.type.startsWith('exercise.')) {
+    const name = clause.itemName.trim();
+    return `${clause.type}${name ? `(${JSON.stringify(name).replace(/\|/g, '\\u007c')})` : ''} ${clause.compare} ${target}`;
   }
   if (clause.type === 'medication') {
     const name = clause.itemName.trim() || 'Medication';
@@ -909,6 +917,7 @@ export class CommitmentCommandModal extends Modal {
           ['transactions.outflow', 'Finance: Spending (Outflow)'],
           ['transactions.inflow', 'Finance: Income (Inflow)'],
           ['transactions.net', 'Finance: Net flow'],
+          ...Object.entries(EXERCISE_METRICS).map(([metric, meta]) => [`exercise.${metric}`, `Exercise: ${meta.label}`] as const),
           ['medication', 'Health: Medication taken'],
           ['milestone', 'Milestones: Achieved / Count'],
         ] as const) {
@@ -916,6 +925,7 @@ export class CommitmentCommandModal extends Modal {
         }
         typeSelect.value = clause.type;
         typeSelect.addEventListener('change', () => {
+          if (!clause.type.startsWith('exercise.') && typeSelect.value.startsWith('exercise.')) clause.itemName = '';
           clause.type = typeSelect.value;
           if (clause.type === 'medication' && !clause.itemName) {
             clause.itemName = this.catalog.health.entries.medication[0]?.name ?? '';
@@ -948,6 +958,8 @@ export class CommitmentCommandModal extends Modal {
             unitSelect.createEl('option', { value: 'h', text: 'hours' });
             unitSelect.value = clause.durationUnit;
             unitSelect.addEventListener('change', () => { clause.durationUnit = unitSelect.value === 'h' ? 'h' : 'm'; updatePreview(); });
+          } else if (clause.type.startsWith('exercise.')) {
+            typeRow.createSpan({ cls: 'eh-commitment-muted', text: EXERCISE_METRICS[clause.type.slice(9) as keyof typeof EXERCISE_METRICS].unit });
           } else if (clause.type in CONDITION_FACT_META && CONDITION_FACT_META[clause.type]?.unit) {
             typeRow.createSpan({ cls: 'eh-commitment-muted', text: CONDITION_FACT_META[clause.type].unit });
           }
@@ -991,6 +1003,16 @@ export class CommitmentCommandModal extends Modal {
           }
         }
 
+        if (clause.type.startsWith('exercise.')) {
+          const itemRow = card.createDiv({ cls: 'eh-command-inline-controls' });
+          const select = itemRow.createEl('select', { attr: { 'aria-label': 'Choose exercise' } });
+          select.createEl('option', { value: '', text: 'All exercises in linked engagements' });
+          for (const entry of this.catalog.exercises) select.createEl('option', { value: entry.name, text: entry.name });
+          if (clause.itemName && !this.catalog.exercises.some(entry => entry.name === clause.itemName))
+            select.createEl('option', { value: clause.itemName, text: clause.itemName });
+          select.value = clause.itemName;
+          select.addEventListener('change', () => { clause.itemName = select.value; updatePreview(); });
+        }
         if (clause.type === 'medication' || clause.type === 'milestone') {
           const itemRow = card.createDiv({ cls: 'eh-command-inline-controls' });
           itemRow.createSpan({ text: clause.type === 'medication' ? 'Medication:' : 'Milestone name:' });

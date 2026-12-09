@@ -5,6 +5,7 @@ import { resolveHealth } from '../logger/medical.ts';
 import { inputTimeMinutes } from '../domain/time.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
 import { closingPeriod, daysInPeriod, type Period } from './schedule.ts';
+import { exerciseSetValue } from './exercise-evidence.ts';
 import { compareValue, type Condition, type Predicate } from './conditions.ts';
 import { definitions, hasCommitmentSchema, type CommitmentDefinition } from './definitions.ts';
 import type { SqlRuleResult } from './sql-rules.ts';
@@ -101,6 +102,25 @@ function evaluatePredicate(db: Database, p: Predicate, def: CommitmentDefinition
       value += measured;
       const id = Number(row.category);
       contributions[id] = (contributions[id] ?? 0) + measured;
+    }
+  }
+  else if (p.kind === 'exercise') {
+    if (hasTableColumns(db, 'exercise_sets', ['session_exercise_id', 'weight', 'reps', 'distance'])) {
+      const hasMinutes = hasTableColumns(db, 'exercise_sets', ['duration_minutes']);
+      const hasSeconds = hasTableColumns(db, 'exercise_sets', ['duration_seconds']);
+      for (const row of queryRows(db, `SELECT s.date,s.engagement_id,e.id AS exercise_id,e.name,x.weight,x.reps,x.distance,
+        ${hasMinutes ? 'x.duration_minutes' : 'NULL'} AS minutes, ${hasSeconds ? 'x.duration_seconds' : 'NULL'} AS seconds
+        FROM sessions s JOIN session_exercises se ON se.session_id=s.id
+        JOIN exercises e ON e.id=se.exercise_id JOIN exercise_sets x ON x.session_exercise_id=se.id
+        WHERE s.date BETWEEN ? AND ?`, [period.start, period.end])) {
+        const engagement = Number(row.engagement_id);
+        if (!imported.has(String(row.date)) || !ids.has(engagement) || (p.exerciseId != null
+          ? Number(row.exercise_id) !== p.exerciseId : p.exercise != null && String(row.name).toLowerCase() !== p.exercise.toLowerCase())) continue;
+        const amount = exerciseSetValue(p.metric, { weight: Number(row.weight), reps: Number(row.reps), distance: Number(row.distance),
+          duration_minutes: row.minutes == null ? null : Number(row.minutes), duration_seconds: Number(row.seconds) });
+        value += amount;
+        if (amount) contributions[engagement] = (contributions[engagement] ?? 0) + amount;
+      }
     }
   }
   else if (p.kind === 'fact') {

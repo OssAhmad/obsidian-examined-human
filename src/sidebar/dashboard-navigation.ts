@@ -27,6 +27,22 @@ export function opensDashboardInNewTab(event: Pick<MouseEvent, 'ctrlKey' | 'meta
   return event.ctrlKey || event.metaKey || event.button === 1;
 }
 
+type SidebarWorkspace = Pick<Workspace, 'iterateAllLeaves' | 'getMostRecentLeaf' | 'rightSplit'>;
+
+/** Saved view state is available even while Obsidian is restoring a deferred leaf. */
+export function pruneDashboardSidebarDuplicates(workspace: SidebarWorkspace): WorkspaceLeaf | null {
+  const leaves: WorkspaceLeaf[] = [];
+  workspace.iterateAllLeaves(leaf => {
+    if (leaf.getViewState().type === DASHBOARD_SIDEBAR_VIEW_TYPE) leaves.push(leaf);
+  });
+  if (leaves.length < 2) return leaves[0] ?? null;
+  const right = leaves.filter(leaf => leaf.getRoot() === workspace.rightSplit);
+  const recent = workspace.getMostRecentLeaf(workspace.rightSplit);
+  const keep = recent && right.includes(recent) ? recent : right[0] ?? leaves[0];
+  for (const leaf of leaves) if (leaf !== keep) leaf.detach();
+  return keep;
+}
+
 type DashboardWorkspace = Pick<Workspace, 'getMostRecentLeaf' | 'getLeaf' | 'revealLeaf'>;
 
 /** Use the recent main leaf even while the sidebar has keyboard focus. */

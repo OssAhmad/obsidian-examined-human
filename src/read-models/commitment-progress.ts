@@ -1,4 +1,5 @@
 import type { Database } from 'sql.js';
+import { exerciseSetValue } from '../commitments/exercise-evidence.ts';
 import { hasTableColumns, queryRows } from './sql.ts';
 import { queryCommitmentOccurrences } from './commitment-occurrences.ts';
 import { canonicalDayDates, evaluate, rate, type Evidence } from '../commitments/evaluation.ts';
@@ -134,7 +135,7 @@ export function queryCommitmentPortfolio(
     changedSessions.push(...overlay.touched);
   }
   const hasOpenSql=records.some(record=>record.condition.kind==='sql'&&record.outcomes.some(outcome=>outcome.state==='open'));
-  const needsProjection=hasOpenSql||records.some(record=>record.domains.some(domain=>['daily','nutrition','finance','health','milestones'].includes(domain)));
+  const needsProjection=hasOpenSql||records.some(record=>record.domains.some(domain=>['daily','nutrition','finance','exercise','health','milestones'].includes(domain)));
   const {markdown,directDates,projection}=hasOpen?projectCommitmentEvidence(db,earliest,today,needsProjection?projectionOptions:undefined):
     {markdown:new Map<string,string>(),directDates:new Set<string>(),projection:null};
   try{
@@ -220,6 +221,16 @@ export function queryCommitmentPortfolio(
           }else if(p.kind==='medication'&&review?.health){
             const count=review.health.intakes.filter(i=>(p.catalogId!=null?i.medicationId===p.catalogId:i.name.toLowerCase()===p.name.toLowerCase())&&inWindow(i.time)).length;
             value+=count;hasDraft||=count>0;
+          }else if(p.kind==='exercise'&&review){
+            for(const row of review.exercises){
+              if(row.engagementId==null||!record.scopeIds.includes(row.engagementId)||(p.exerciseId!=null
+                ? row.exerciseId!==p.exerciseId : p.exercise!=null&&row.exercise.toLowerCase()!==p.exercise.toLowerCase()))continue;
+              const amount=row.sets.reduce((sum,set)=>sum+exerciseSetValue(p.metric,set),0);
+              if(!amount)continue;
+              value+=amount;
+              contributions[row.engagementId]=(contributions[row.engagementId]??0)+amount;
+              hasDraft=true;
+            }
           }else if(p.kind==='money'&&review){
             for(const row of review.transactions){
               if(row.engagement_id==null||!record.scopeIds.includes(row.engagement_id)||typeof row.amount!=='number'||!row.currency||row.currency==='Unspecified')continue;

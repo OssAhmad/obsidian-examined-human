@@ -74,7 +74,7 @@ export class CommitmentsView extends ReadingView {
       };
       select(['active','scheduled','archived','all'],this.status,value=>{this.status=value;draw();});
       select(['all','once','daily','weekdays','weekly','monthly','seasonal','yearly','anniversary'],this.cadence,v=>{this.cadence=v;draw();});
-      select(['all','sessions','finance','nutrition','daily','health','manual','milestones'],this.domain,v=>{this.domain=v;draw();});
+      select(['all','sessions','finance','exercise','nutrition','daily','health','manual','milestones'],this.domain,v=>{this.domain=v;draw();});
       search.addEventListener('input',()=>{this.search=search.value;draw();});draw();
     }catch(error){if(generation===this.generation){list.empty();list.createDiv({text:String(error)});}}
   }

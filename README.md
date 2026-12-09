@@ -192,7 +192,16 @@ On Obsidian 1.13 and later, Examined Human preferences are organized into search
 
 Most days do not need a form. Add or edit entries in **Daily Assessment** and choose **Save**, or use the editor's delete action. These changes remain drafts until you select **Validate Day**. Calendar, Finance, Nutrition, Exercise, and Medical use the same editors where they offer entry controls. **Add Snippet** lets you search your saved templates by partial name or initials and open a prefilled editor.
 
-### Daily Forms
+### Bulk Edit and AI-assisted logging
+
+Use the ordinary entry editors for routine logging. The optional Daily Form is mainly a portable Markdown format for editing several entries at once, especially with an LLM.
+
+1. Select the date in **Daily Assessment → Bulk Edit**. The editor opens with that day's working form.
+2. Edit it directly, or copy it with your device's normal controls and share only the data the LLM needs. Ask for the complete raw form back, with the same date, headings, row order, and references. Incomplete rows are fine; don't let the LLM invent missing facts.
+3. Paste back and select **Apply**. Unambiguous matches replace existing rows (with a red line above Apply); new or ambiguous rows are added separately. Omission does not delete a row. Changing a session's start time can create a separate row instead of editing the original, so use the row editor for that correction.
+4. Check the result in Daily Assessment. **Validate Day** separately when ready. Future dates stay as drafts.
+
+### Import a Daily Form from a note
 
 Open the Markdown note and run **Examined Human: Import Daily Form**. The form's date, not the filename or selected dashboard date, determines the target. Review the entries and confirm **Import into draft**. New rows are added, unchanged rows are skipped, and proposed replacements show the current row and the incoming row. Rows absent from the form are kept. Resolve ambiguous matches in the review.
 
@@ -439,6 +448,10 @@ COMMITMENT_CREATE | Math weekly | 2026-11-28.. | recursive(Mathematics) | weekly
 COMMITMENT_CREATE | Read | 2026-11-28.. | Reading | daily | manual @ 1900-2200
 COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | manual
 ```
+
+#### Finance and exercise rules
+
+Finance rules track spending, income, or net flow in the selected currency, such as `transactions.outflow.USD <= 100`. Exercise rules can count linked workout sets or reps, sum logged set duration (minutes) or distance (km), or total weight × reps. Use `exercise.reps("Squat") >= 30` for one exercise or omit the name to include all exercises in linked engagements. Valid saved draft transactions and sets update these targets before Validate Day. A spending cap goes red when breached, while a minimum goes green when reached.
 
 #### Session-type rules
 

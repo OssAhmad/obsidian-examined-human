@@ -113,9 +113,12 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
   return {sections,metrics,sessions,validated,hasDrafts,hasMarkdownDraft};
 }
 
+// Keep instructions outside the bounded form so they are never parsed as data.
+const DAILY_EDIT_GUIDE = "> [!info] Daily Form: bulk editing and AI assistance\n> Routine logging uses Daily Assessment. This optional Markdown form is primarily for editing several rows at once, by hand or with an LLM. Copy it from **Bulk Edit**, paste back the revised form for the same date, and select **Apply**. Apply saves a draft immediately. Check the result in Daily Assessment, then use **Validate Day** separately (today or earlier only). For a form in an existing note, use **Import Daily Form** and confirm **Import into draft** instead.\n> **For the LLM:** Return the complete raw form, without code fences or added commentary. Keep the date, form boundaries, section headings, `ENTRIES:` markers, row order, and any `session: #N` references intact. Edit only what was requested. Do not invent times, names, doses, amounts, or other missing facts; leave uncertain entries incomplete. Do not add Admin Events. Omitting a saved row does not delete it.\n> **Row formats:** Sessions: `HH:mm-HH:mm | engagement | notes` or `HH:mm-HH:mm | type | engagement | notes`. Meals: `food | grams`. Transactions: `signed amount | account | engagement | description` (negative for spending). Exercise Details: `exercise | [sets] | notes | session: #N`; set examples: `40x8@45s`, `BWx8`, `30min, 5km`. Medication: `HH:mm | medication | amount in its catalog dose unit | notes`. Symptoms: `HH:mm | symptom | notes`. Manual Commitments: `name or #ID | HH:mm`.\n\n";
+
 export function exportDirectDaily(db:Database,date:string):string {
   const markdown=readDailyMarkdownDraft(db,date);
-  if(markdown!==null)return markdown;
+  if(markdown!==null)return DAILY_EDIT_GUIDE+markdown;
   const snapshot=readDirectDaily(db,date);
   for(const [table,column] of [['sessions','notes'],['transactions','description'],['medication_intakes','notes'],['symptom_entries','notes']] as const){
     if(hasTableColumns(db,table,[column,'date'])&&queryRows(db, `SELECT 1 FROM ${table} WHERE date=? AND (instr(${column},'|')>0 OR instr(${column},char(10))>0 OR instr(${column},char(13))>0) LIMIT 1`,[date]).length)
@@ -156,7 +159,7 @@ export function exportDirectDaily(db:Database,date:string):string {
     JOIN engagements e ON e.id=m.engagement_id WHERE n.measurement_date=? AND s.date=? ORDER BY n.id`,[date,date])){
     result=result.replace('##### Milestones\nENTRIES:\n','##### Milestones\nENTRIES:\n'+rowText(row.name,row.milestone,row.metric_name,row.metric_value,str(row.start_time)+'-'+str(row.end_time))+'\n');
   }
-  return result.replace(/^---\nEH form: unimported\n---\n\n/,'');
+  return DAILY_EDIT_GUIDE+result.replace(/^---\nEH form: unimported\n---\n\n/,'');
 }
 
 

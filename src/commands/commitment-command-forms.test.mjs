@@ -128,6 +128,16 @@ test('EH-0155: graphical condition model round-trips typed and global evidence',
   assert.deepEqual(parseCondition(formatConditionSyntax(parseCondition(compound))), parseCondition(compound));
 });
 
+test('exercise metrics and a quoted exercise name round-trip in the rule builder', () => {
+  for (const text of ['exercise.reps("Squat AND Press") >= 30', 'exercise.sets <= 5', 'exercise.duration >= 1.5',
+    'exercise.distance >= 6', 'exercise.volume > 0']) {
+    const condition = parseCondition(text);
+    assert.equal(formatConditionSyntax(condition), text);
+    assert.equal(serializeClauseDraft(extractConditionClauses(condition).clauses[0]), text);
+  }
+  assert.throws(() => parseCondition('exercise.reps >= 0.5'), /whole-number/);
+});
+
 test('weekly graphical commands preserve fixed slots through create, edit, and succession', () => {
   const values = { name: 'Weekly math', lifetime: '2026-01-02..', scope: 'Math', schedule: 'weekly',
     condition: 'sessions.duration >= 12h', fixed_slots: 'Mon 09:00-10:00, Wed 14:00-15:00' };

@@ -30,7 +30,7 @@ import type { DraftCommitmentChange } from './plugin-services.ts';
 import { AnalyticsClient } from './analytics/client.ts';
 import { isIsoDate } from './domain/date.ts';
 import { InlineAnalysis } from './analytics/inline-analysis.ts';
-import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
+import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, pruneDashboardSidebarDuplicates, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
 const DATABASE_FINGERPRINT_INTERVAL_MS = 10_000;
@@ -171,6 +171,7 @@ export default class ExaminedHumanPlugin extends Plugin {
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
     this.app.workspace.onLayoutReady?.(() => {
       for(const leaf of this.app.workspace.getLeavesOfType('examined-human-weekly-assessment'))void leaf.setViewState({type:COMMITMENTS_VIEW_TYPE,active:false});
+      this.watchDashboardSidebarLayout();
       void this.ensureDashboardSidebar().catch(error => new Notice(`Could not create EH sidebar: ${String(error)}`));
     });
     this.app.workspace.onLayoutReady?.(() => {
@@ -506,18 +507,32 @@ export default class ExaminedHumanPlugin extends Plugin {
     return navigation;
   }
 
-  private ensureDashboardSidebar(): Promise<WorkspaceLeaf | null> {
+  private watchDashboardSidebarLayout(): void {
     const { workspace } = this.app;
-    const [existing,...duplicates] = workspace.getLeavesOfType(DASHBOARD_SIDEBAR_VIEW_TYPE);
-    if (existing) {
-      for(const duplicate of duplicates) duplicate.detach();
-      return Promise.resolve(existing);
-    }
+    let active = true;
+    let queued = false;
+    this.register(() => { active = false; });
+    this.registerEvent(workspace.on('layout-change', () => {
+      if (queued || !active) return;
+      queued = true;
+      // Let restoration finish updating its tree; detach itself emits layout changes.
+      queueMicrotask(() => {
+        queued = false;
+        if (active && !this.sidebarCreation) pruneDashboardSidebarDuplicates(workspace);
+      });
+    }));
+  }
+
+  private ensureDashboardSidebar(): Promise<WorkspaceLeaf | null> {
     if (this.sidebarCreation) return this.sidebarCreation;
+    const { workspace } = this.app;
+    const existing = pruneDashboardSidebarDuplicates(workspace);
+    if (existing) return Promise.resolve(existing);
     this.sidebarCreation = (async () => {
       const leaf = workspace.getRightLeaf(false);
       if (leaf) await leaf.setViewState({ type: DASHBOARD_SIDEBAR_VIEW_TYPE, active: false });
-      return leaf;
+      // A saved layout can restore another candidate while setViewState is pending.
+      return pruneDashboardSidebarDuplicates(workspace);
     })().finally(() => { this.sidebarCreation = null; });
     return this.sidebarCreation;
   }

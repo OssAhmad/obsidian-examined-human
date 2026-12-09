@@ -97,6 +97,11 @@ function resolveCondition(db: Database, node: Condition): Condition {
     return { ...node, left: resolveCondition(db, node.left), right: resolveCondition(db, node.right) };
   if ('target' in node && !Number.isFinite(node.target))
     throw new Error('Commitment target must be finite.');
+  if (node.kind === 'exercise' && node.exercise) {
+    const exercise = resolveEntity(db, node.exercise, 'exercises');
+    if (!exercise) throw new Error(`Unknown exercise: ${node.exercise}`);
+    return { ...node, exercise: exercise.name, exerciseId: exercise.id };
+  }
   if (node.kind === 'medication')
     return { ...node, catalogId: resolveHealth(db, 'medication', node.name).id };
   if ((node.kind === 'duration' || node.kind === 'count' || node.kind === 'distinct_days') && node.sessionType) {

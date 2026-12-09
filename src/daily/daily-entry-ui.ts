@@ -377,7 +377,7 @@ class DailyRowModal extends Modal {
       }catch(e){error.setText(String(e));save.disabled=false;}
     };
     save.addEventListener('click',()=>{try{void run(rawToggle.checked?rawInput.value:serializeFields());}catch(e){error.setText(String(e));}});
-    if(this.row)actions.createEl('button',{text:'Delete row',cls:'mod-warning'}).addEventListener('click',()=>{void run(null);});
+    if(this.row)actions.createEl('button',{text:'Delete entry',cls:'mod-warning'}).addEventListener('click',()=>{void run(null);});
     actions.createEl('button',{text:'Cancel'}).addEventListener('click',()=>this.close());
   }
 }

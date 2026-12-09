@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [0.10.3] - 2026-12-10
+
+- Add Bulk Edit for the selected day's prefilled Markdown. Apply merges edits into the draft and reports overwritten entries inline; Validate Day remains separate. The form includes guidance for use with an LLM.
+- Remove direct clipboard access. Use your device's normal copy and paste controls.
+- Show live progress from valid saved drafts before validation. Add numeric workout targets and show rule-by-rule progress bars for exercise and finance commitments.
+- Allow timed resistance sets, show only relevant set fields, and keep notes compact. Use Delete entry consistently in the Daily Assessment editors.
+- Prevent duplicate Examined Human sidebar tabs when Obsidian restores its layout.
+
 ## [0.10.2] - 2026-12-09
 
 - Restore visible manual commitment checkmarks from saved daily drafts. Checking and unchecking are reflected before validation without recording a final outcome.

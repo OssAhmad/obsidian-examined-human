@@ -96,6 +96,8 @@ export interface DashboardPreviewExerciseSet {
 export interface DashboardPreviewExercise {
   ordinal: number;
   exercise: string;
+  exerciseId?: number;
+  engagementId?: number;
   sets: DashboardPreviewExerciseSet[];
   notes: string | null;
 }
@@ -329,6 +331,8 @@ function inspectionFor(
       exercises: parsed.exercises.map((exercise) => ({
         ordinal: exercise.ordinal,
         exercise: exercise.resolvedExercise?.name ?? exercise.exercise,
+        exerciseId: exercise.resolvedExercise?.id,
+        engagementId: exercise.sessionIndex == null ? undefined : parsed.sessions[exercise.sessionIndex]?.resolvedEngagement?.id,
         sets: exercise.sets.map((set, index) => ({ set_number: index + 1, ...set })),
         notes: exercise.notes || null,
       })),

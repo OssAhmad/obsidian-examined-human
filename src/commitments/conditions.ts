@@ -26,6 +26,13 @@ export type Predicate = {
   compare: Compare;
   target: number;
 } | {
+  kind: 'exercise';
+  metric: ExerciseMetric;
+  exercise?: string;
+  exerciseId?: number;
+  compare: Compare;
+  target: number;
+} | {
   kind: 'fact';
   field: string;
   compare: Compare;
@@ -72,7 +79,16 @@ function sessionSelectorPlain(predicate: SessionPredicate): string {
   return `${predicate.sessionType ? ` of type ${JSON.stringify(predicate.sessionType)}` : ''}${predicate.scope === 'all' ? ' across all engagements' : ''}`;
 }
 
-export type EvidenceDomain = 'sessions' | 'finance' | 'nutrition' | 'daily' | 'health' | 'manual' | 'milestones' | 'sql';
+export const EXERCISE_METRICS = {
+  reps: { label: 'Reps', unit: 'reps' },
+  sets: { label: 'Sets', unit: 'sets' },
+  duration: { label: 'Set duration', unit: 'min' },
+  distance: { label: 'Distance', unit: 'km' },
+  volume: { label: 'Load volume', unit: 'kg-reps' },
+} as const;
+export type ExerciseMetric = keyof typeof EXERCISE_METRICS;
+
+export type EvidenceDomain = 'sessions' | 'finance' | 'exercise' | 'nutrition' | 'daily' | 'health' | 'manual' | 'milestones' | 'sql';
 /** A compound condition may belong to several domains, without creating
  * separate commitments or results. */
 export function evidenceDomains(condition: Condition): EvidenceDomain[] {
@@ -81,6 +97,7 @@ export function evidenceDomains(condition: Condition): EvidenceDomain[] {
     case 'manual': return ['manual'];
     case 'sql': return ['sql'];
     case 'money': return ['finance'];
+    case 'exercise': return ['exercise'];
     case 'fact': return [condition.field.startsWith('nutrition.') ? 'nutrition' : 'daily'];
     case 'medication': return ['health'];
     case 'milestone': return ['milestones'];
@@ -170,6 +187,8 @@ export function formatConditionSyntax(condition: Condition): string {
       return `sessions.distinct_days${sessionSelectorSyntax(condition.sessionType, condition.scope === 'all')} ${condition.compare} ${condition.target}${windowSyntax(condition.window)}`;
     case 'money':
       return `transactions.${condition.direction}.${condition.currency} ${condition.compare} ${condition.target}`;
+    case 'exercise':
+      return `exercise.${condition.metric}${condition.exercise ? `(${JSON.stringify(condition.exercise).replace(/\|/g, '\\u007c')})` : ''} ${condition.compare} ${condition.target}`;
     case 'fact':
       return `${condition.field} ${condition.compare} ${condition.target}`;
     case 'medication':
@@ -208,6 +227,8 @@ export function describeConditionPlain(condition: Condition): string {
       const dir = condition.direction === 'outflow' ? 'Spending' : condition.direction === 'inflow' ? 'Income' : 'Net cash flow';
       return `${dir} (${condition.currency}) ${condition.compare} ${condition.target}`;
     }
+    case 'exercise':
+      return `${EXERCISE_METRICS[condition.metric].label}${condition.exercise ? ` (${condition.exercise})` : ''} ${condition.compare} ${condition.target} ${EXERCISE_METRICS[condition.metric].unit}`;
     case 'fact': {
       const meta = CONDITION_FACT_META[condition.field];
       const name = meta?.label ?? condition.field;
@@ -241,6 +262,16 @@ export function parsePredicate(raw: string): Predicate {
   m = new RegExp('^transactions\\.(outflow|inflow|net)\\.([\\p{L}\\p{N}_-]+)\\s*' + OP + '\\s*(-?\\d+(?:\\.\\d+)?)$', 'iu').exec(raw);
   if (m)
     return { kind: 'money', direction: m[1].toLowerCase() as 'outflow' | 'inflow' | 'net', currency: m[2].toUpperCase(), compare: m[3] as Compare, target: Number(m[4]) };
+  const exercisePrefix = /^exercise\.(reps|sets|duration|distance|volume)(?:\(("(?:[^"\\]|\\.)*")\))?\s*/.source;
+  m = new RegExp(exercisePrefix + OP + '\\s*' + NUMBER + '$', 'i').exec(raw);
+  if (m) {
+    const metric = m[1].toLowerCase() as ExerciseMetric;
+    const exercise = m[2] ? (JSON.parse(m[2]) as string).trim() : undefined;
+    const target = Number(m[4]);
+    if (m[2] && !exercise) throw new Error('Enter an exercise name or omit it to count all linked exercises.');
+    if ((metric === 'reps' || metric === 'sets') && !Number.isSafeInteger(target)) throw new Error('Reps and sets require whole-number targets.');
+    return { kind: 'exercise', metric, ...(exercise ? { exercise } : {}), compare: m[3] as Compare, target };
+  }
   m = new RegExp('^([a-z_]+\\.[a-z_]+)\\s*' + OP + '\\s*' + NUMBER + '$', 'i').exec(raw);
   if (m && FACT_FIELDS.has(m[1].toLowerCase()))
     return { kind: 'fact', field: m[1].toLowerCase(), compare: m[2] as Compare, target: Number(m[3]) };

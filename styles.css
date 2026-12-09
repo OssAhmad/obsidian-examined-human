@@ -4092,9 +4092,12 @@ button.examined-human-event.examined-human-event--segmented {
 .eh-commitment-row.is-failed .eh-check-heading:first-child { color: var(--text-error); }
 .eh-check-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
 .eh-commitment-progress { margin-top: 5px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--color-red) 60%, var(--background-modifier-border)); overflow: hidden; }
-.eh-commitment-progress-fill { background: var(--color-blue); height: 100%; border-radius: 3px; }
-.eh-calorie-limit-progress { background: var(--background-modifier-border); }
-.eh-calorie-limit-progress .eh-commitment-progress-fill { background: var(--color-red); }
+.eh-commitment-progress-fill { background: var(--color-red); height: 100%; border-radius: 3px; }
+.eh-commitment-progress.is-met { background: color-mix(in srgb, var(--color-green) 28%, var(--background-modifier-border)); }
+.eh-commitment-progress.is-met .eh-commitment-progress-fill { background: var(--color-green); }
+.eh-commitment-progress.is-pending { background: var(--background-modifier-border); }
+.eh-calorie-limit-progress.is-met { background: var(--background-modifier-border); }
+.eh-calorie-limit-progress.is-met .eh-commitment-progress-fill { background: var(--color-red); }
 .eh-evidence-breakdown { flex-basis: 100%; }
 .eh-evidence-category { padding: 5px 10px; }
 .eh-portfolio-list { display: grid; gap: 8px; }

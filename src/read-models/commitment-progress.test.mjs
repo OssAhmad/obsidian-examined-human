@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createSchemaV1Database} from '../../test-support/database.mjs';
+import {createSchemaV1Database,SQL} from '../../test-support/database.mjs';
 import {createCommitment,evaluateClosingCommitments} from '../commitments/domain.ts';
 import {minimalDailyForm,applyDailyRowEdit} from '../logger/daily-row-edit.ts';
 import {queryCommitmentPortfolio} from './commitment-progress.ts';
-import {saveDailyDraft,saveDailyMarkdownDraft} from '../logger/daily-direct.ts';
+import {readDirectDaily,saveDailyDraft,saveDailyMarkdownDraft,projectDirectDailyDraft,validateDailyDraft} from '../logger/daily-direct.ts';
 import {queryRows} from './sql.ts';
 const today='2026-11-29', yesterday='2026-11-28';
 test('portfolio only uses valid open-draft rows and leaves stored closing results unchanged',()=>{
@@ -107,6 +107,74 @@ test('open upper-bound commitments pass while below target and fail once crossed
     assert.equal(portfolio.find(r=>r.id===calId)?.outcomes[0].progress?.passed,false);
     assert.equal(portfolio.find(r=>r.id===spendId)?.outcomes[0].progress?.passed,false);
   }finally{db.close();}
+});
+
+test('native finance and workout rules use valid saved drafts before validation, with or without a Markdown form',()=>{
+  const db=createSchemaV1Database();
+  const tomorrow='2026-11-30';
+  const thresholds={mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0};
+  try {
+    db.run(`INSERT INTO engagements(id,name,type_id) SELECT 1,'Gym',MIN(id) FROM engagement_types;
+      INSERT INTO engagements(id,name,type_id) SELECT 2,'Outside scope',MIN(id) FROM engagement_types;
+      INSERT INTO accounts(id,name,currency) VALUES(1,'Cash','USD');
+      INSERT INTO exercises(id,name,category) VALUES(1,'Squat','strength'),(2,'Run','endurance');
+      INSERT INTO exercise_aliases(exercise_id,alias) VALUES(1,'Barbell squat');`);
+    const rules=['transactions.outflow.USD <= 50','transactions.inflow.USD >= 80','transactions.net.USD >= 0',
+      'exercise.reps("Barbell squat") >= 15','exercise.sets <= 3','exercise.duration >= 6',
+      'exercise.distance >= 2','exercise.volume >= 250'];
+    const ids=rules.map((rule,i)=>createCommitment(db,['Goal '+i,today+'..','Gym','daily',rule]));
+    const stage=(section,line,key,date=today)=>saveDailyDraft(db,{date,today,section,line,key,thresholds});
+    const rows=[
+      ['Sessions','09:00-10:00 | exercise | Gym |'],
+      ['Sessions','10:00-11:00 | exercise | Outside scope |'],
+      ['Exercise Details','Squat | [20x8@60s, 20x7] | | session: #1'],
+      ['Exercise Details','Run | [5min, 2km] | | session: #1'],
+      ['Exercise Details','Squat | [100x500] | | session: #2'],
+      ['Transactions','-50 | Cash | Gym | Access'],
+      ['Transactions','80 | Cash | Gym | Refund'],
+      ['Transactions','-999 | Cash | Outside scope | Outside'],
+    ];
+    for(const [section,line] of rows)stage(section,line);
+    stage('Transactions','-1000 | Missing | Gym | Invalid');
+    stage('Exercise Details','Squat | [20x500] | | session: #99');
+    stage('Transactions','-1000 | Cash | Gym | Future',undefined,tomorrow);
+    const read=()=>queryCommitmentPortfolio(db,today,today,today,new Map(),'USD',false,undefined,undefined,
+      {openProjection:()=>new SQL.Database(db.export()),thresholds,sleepBoundary:21});
+    const expect=(values,passes)=>{
+      const result=read();
+      ids.forEach((id,i)=>{
+        const {progress}=result.find(r=>r.id===id).outcomes[0];
+        assert.equal(progress.evidence[0].value,values[i],rules[i]);
+        assert.equal(progress.passed,passes[i],rules[i]);
+        assert.equal(progress.draft,true,rules[i]);
+      });
+    };
+    const scratch=new SQL.Database(db.export());
+    try {
+      const issues=projectDirectDailyDraft(scratch,today,today,thresholds);
+      assert.equal(issues.length,2,JSON.stringify(issues));
+      assert.equal(queryRows(scratch,'SELECT COUNT(*) n FROM exercise_sets')[0].n,4);
+    } finally { scratch.close(); }
+    expect([50,80,30,15,3,6,2,300],rules.map(()=>true));
+    let ctx=readDirectDaily(db,today);
+    stage('Transactions','-100 | Cash | Gym | Access',ctx.sections.Transactions[0].key);
+    stage('Exercise Details','Squat | [20x2@60s, 20x7, BWx1] | | session: #1',ctx.sections['Exercise Details'][0].key);
+    expect([100,80,-20,10,4,6,2,180],[false,true,false,false,false,true,true,false]);
+    assert.equal(queryRows(db,'SELECT COUNT(*) n FROM transactions')[0].n,0);
+    assert.equal(queryRows(db,'SELECT COUNT(*) n FROM exercise_sets')[0].n,0);
+    assert.equal(queryRows(db,'SELECT COUNT(*) n FROM commitment_results')[0].n,0);
+    ctx=readDirectDaily(db,today);
+    stage('Transactions',null,ctx.sections.Transactions[3].key);
+    stage('Exercise Details',null,ctx.sections['Exercise Details'][3].key);
+    validateDailyDraft(db,today,today,thresholds);
+    const closed=evaluateClosingCommitments(db,today);
+    assert.deepEqual(ids.map(id=>closed.find(r=>r.commitmentId===id).evidence[0].value),[100,80,-20,10,4,6,2,180]);
+    let form=minimalDailyForm(today);
+    for(const [section,line] of rows)form=applyDailyRowEdit(form,today,{section,line});
+    form=applyDailyRowEdit(form,today,{section:'Transactions',line:'-1000 | Missing | Gym | Invalid'});
+    saveDailyMarkdownDraft(db,today,form);
+    expect([50,80,30,15,3,6,2,300],rules.map(()=>true));
+  } finally {db.close();}
 });
 
 test('EH-0155: typed global duration matches draft and import with overlap, clipping and canonical receipts', async () => {
