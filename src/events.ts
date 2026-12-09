@@ -134,6 +134,7 @@ export interface CalendarEvent {
   sourceKind?: 'actual' | 'planned';
   planningSource?: 'daily-note' | 'commitment';
   projectionColor?: string;
+  projectionGroupId?: string;
   pendingReview?: boolean;
   timeEstimated?: boolean;
   planningWarnings?: string[];

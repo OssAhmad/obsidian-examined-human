@@ -139,7 +139,7 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
   for (const a of actual.filter(a=>a.date<options.today)) {
     const lengths=history.get(a.engagement)??[]; lengths.push(a.end-a.start); history.set(a.engagement,lengths);
   }
-  const weeklyReservations: Array<{def: ProjectionDefinition; period: Period; owner: number; slots: WeeklyFixedSlot[]}> = [];
+  const weeklyReservations: Array<{def: ProjectionDefinition; period: ProjectionDefinition["outcomes"][number]; owner: number; slots: WeeklyFixedSlot[]}> = [];
   function warn(def: ProjectionDefinition, reason: string, dates: readonly string[]) {
     const key=`${def.id}\0${reason}`;
     let bucket=warningBuckets.get(key);
@@ -150,14 +150,16 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
     for (const date of dates) bucket.dates.add(date);
   }
   let sequence = 0;
-  function append(def: ProjectionDefinition, period: Period, date: string, interval: Interval, engagement: number, estimated: boolean, overflow = false, countAsSession = true) {
+  function append(def: ProjectionDefinition, period: Period, date: string, interval: Interval, engagement: number, estimated: boolean, overflow = false, countAsSession = true, overnight?: {id: string; label: string}) {
     const owner=byId.get(engagement);
     if (!owner) return;
     const event: CalendarEvent = {id:`commitment:${def.id}:${period.end}:${sequence++}`,date,
       title:def.name,engagementName:owner.name,engagementType:owner.type,sessionType:'',kind:'timed',
       startMinutes:interval.start,endMinutes:interval.end,durationMinutes:interval.end-interval.start,notes:def.notes,
       sourceKind:'planned',planningSource:'commitment',timeEstimated:estimated,projectionColor:def.color??owner.color??undefined,
-      planningWarnings:overflow?['Overlapping forecast — not feasible sequentially.']:['Commitment projection; not a recorded session.']};
+      projectionGroupId:overnight?.id,
+      planningWarnings:overnight?[overnight.label,'Commitment projection; not a recorded session.']:
+        overflow?['Overlapping forecast — not feasible sequentially.']:['Commitment projection; not a recorded session.']};
     const list=busy.get(date)??[];list.push(interval);busy.set(date,list);
     // A fixed event is an allocation for a session predicate only if the
     // predicate applies; it is never passed to canonical evaluation.
@@ -165,29 +167,56 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
     if (date>=options.from&&date<=options.through) result.events.push(event);
     if(overflow)result.overflowMinutes+=interval.end-interval.start;
   }
+  function reserve(def: ProjectionDefinition, period: Period, date: string, start: number, end: number,
+    owner: number, counts: boolean, weekly: boolean, includeStart: boolean) {
+    const next = addIsoDays(date,1);
+    const overnight = start>end;
+    const id = `commitment-fixed:${def.id}:${date}:${start}:${end}`;
+    const segments = overnight
+      ? [{date,start,end:1440}, ...(end>0?[{date:next,start:0,end}]:[])]
+      : [{date,start,end}];
+    for (const [part, segment] of segments.entries()) {
+      if((!includeStart&&part===0)||segment.date<options.today||
+          (segment.date===options.today&&segment.end<=options.now)||options.importedDates?.has(segment.date))continue;
+      if ((actualBusy.get(segment.date)??[]).some(i=>intersects(i,segment))) {
+        if (weekly) {
+          const covered=unionMinutes(actual.filter(a=>a.date===segment.date&&def.scopeIds.includes(a.engagement)&&intersects(a,segment))
+            .map(a=>({start:Math.max(a.start,segment.start),end:Math.min(a.end,segment.end)})));
+          if(covered<segment.end-segment.start)warn(def,'Fixed slot overlaps a recorded or draft session; the slot was not counted.',[segment.date]);
+        }
+        continue;
+      }
+      if(weekly&&(hard.get(segment.date)??[]).some(i=>intersects(i,segment))) {
+        warn(def,'Fixed slot overlaps another fixed projection; the slot was not counted.',[segment.date]);
+        continue;
+      }
+      const detail=overnight&&end>0?{id,label:`Overnight plan: ${date} ${formatMinutesAsClock(start)} to ${next} ${formatMinutesAsClock(end)} (part ${part+1} of 2).`}:undefined;
+      append(def,period,segment.date,segment,owner,false,false,counts,detail);
+      const list=hard.get(segment.date)??[];list.push(segment);hard.set(segment.date,list);
+    }
+  }
   for(const def of defs) for(const period of def.outcomes) {
-    if(period.end<options.today||period.state==='passed'||period.state==='failed'||!def.scopeIds.length)continue;
+    if(!def.scopeIds.length)continue;
+    const closed=period.end<options.today||period.state==='passed'||period.state==='failed';
     const fixedStart=def.plannedStart?inputTimeMinutes(def.plannedStart):null;
     const fixedEnd=def.plannedEnd?inputTimeMinutes(def.plannedEnd,true):null;
     const single=period.start===period.end;
     const requirements=sessionRequirements(def.condition);
     const engagement=def.scopeIds[0];
-    if(single&&fixedStart!=null&&fixedEnd!=null&&fixedEnd>fixedStart) {
-      const date=period.start,interval={start:fixedStart,end:fixedEnd};
-      if((date>options.today||fixedEnd>options.now)&&!(actualBusy.get(date)??[]).some(i=>intersects(i,interval))) {
-        append(def,period,date,interval,engagement,false,false,requirements.length>0);
-        const list=hard.get(date)??[];list.push(interval);hard.set(date,list);
-      }
+    if(single&&fixedStart!=null&&fixedEnd!=null&&fixedEnd!==fixedStart) {
+      if(!closed||(fixedStart>fixedEnd&&period.end>=addIsoDays(options.today,-1)))
+        reserve(def,period,period.start,fixedStart,fixedEnd,engagement,requirements.length>0,false,!closed);
       continue;
     }
+    if(def.schedule.kind==='weekly'&&def.schedule.fixedSlots?.length&&(!closed||period.end>=addIsoDays(options.today,-1))) {
+      const owner=def.scopes[0]?.id??engagement;
+      if(byId.has(owner))weeklyReservations.push({def,period,owner,slots:def.schedule.fixedSlots});
+    }
+    if(closed)continue;
     if(!requirements.length) {
       if((single||def.schedule.kind==='once')&&period.end>=options.from&&period.end<=options.through)
         (result.reminders[period.end]??=[]).push(def.name);
       continue;
-    }
-    if(def.schedule.kind==='weekly'&&def.schedule.fixedSlots?.length) {
-      const owner=def.scopes[0]?.id??engagement;
-      if(byId.has(owner))weeklyReservations.push({def,period,owner,slots:def.schedule.fixedSlots});
     }
     for(const predicate of requirements) demands.push({def,period,predicate,ids:new Set(def.scopeIds)});
   }
@@ -195,24 +224,12 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
   // Include the end of the last visible week in the budget, even if its slot card is offscreen.
   weeklyReservations.sort((a,b)=>a.period.start.localeCompare(b.period.start)||a.def.id-b.def.id);
   for(const {def,period,owner,slots} of weeklyReservations) {
-    const first=[options.today,period.start,def.start].sort().at(-1)!;
+    const first=[addIsoDays(options.today,-1),period.start,def.start].sort().at(-1)!;
     for(let date=first;date<=period.end;date=addIsoDays(date,1)) {
-      if((def.end&&date>def.end)||(def.discontinued&&date>=def.discontinued)||options.importedDates?.has(date))continue;
+      if((def.end&&date>def.end)||(def.discontinued&&date>=def.discontinued))continue;
       for(const slot of slots) {
-        if(slot.day!==weekday(date)||(date===options.today&&slot.end<=options.now))continue;
-        const interval={start:slot.start,end:slot.end};
-        if((actualBusy.get(date)??[]).some(i=>intersects(i,interval))) {
-          const covered=unionMinutes(actual.filter(a=>a.date===date&&def.scopeIds.includes(a.engagement)&&intersects(a,interval))
-            .map(a=>({start:Math.max(a.start,interval.start),end:Math.min(a.end,interval.end)})));
-          if(covered<interval.end-interval.start)warn(def,'Fixed slot overlaps a recorded or draft session; the slot was not counted.',[date]);
-          continue;
-        }
-        if((hard.get(date)??[]).some(i=>intersects(i,interval))) {
-          warn(def,'Fixed slot overlaps another fixed projection; the slot was not counted.',[date]);
-          continue;
-        }
-        append(def,period,date,interval,owner,false);
-        const list=hard.get(date)??[];list.push(interval);hard.set(date,list);
+        if(slot.day!==weekday(date))continue;
+        reserve(def,period,date,slot.start,slot.end,owner,true,true,period.state!=='passed'&&period.state!=='failed');
       }
     }
   }

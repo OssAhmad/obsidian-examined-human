@@ -11,10 +11,14 @@ export function parseWeeklyFixedSlots(raw: string): WeeklyFixedSlot[] {
     if (!match) throw new Error('Use fixed slots like Mon 09:00-10:00, Wed 14:00-15:00.');
     const day = parseWeekday(match[1]);
     const start = inputTimeMinutes(match[2]), end = inputTimeMinutes(match[3], true);
-    if (start === null || end === null || end <= start) throw new Error('A fixed slot needs a start before its end on the same day.');
+    if (start === null || end === null || end === start) throw new Error('A fixed slot needs two different valid times.');
     return { day, start, end };
   }).sort((a,b) => a.day - b.day || a.start - b.start);
-  if (slots.some((slot, i) => i > 0 && slots[i - 1].day === slot.day && slots[i - 1].end > slot.start))
+  const segmentsByDay = slots.flatMap(slot => slot.end > slot.start ? [slot] : [
+    { day: slot.day, start: slot.start, end: 1440 },
+    ...(slot.end > 0 ? [{ day: (slot.day + 1) % 7, start: 0, end: slot.end }] : []),
+  ]).sort((a,b) => a.day - b.day || a.start - b.start);
+  if (segmentsByDay.some((slot, i) => i > 0 && segmentsByDay[i - 1].day === slot.day && segmentsByDay[i - 1].end > slot.start))
     throw new Error('Fixed slots in the same commitment cannot overlap.');
   return slots;
 }
@@ -32,7 +36,8 @@ export function withWeeklyFixedSlots(schedule: Schedule, slots: WeeklyFixedSlot[
     throw new Error('Fixed slots need a weekly linked session-duration minimum, such as sessions.duration >= 12h.');
   if (plannedStart !== null || plannedEnd !== null)
     throw new Error('Fixed slots cannot be combined with planned_start or planned_end.');
-  if (condition.window && slots.some(slot => slot.start < condition.window!.start || slot.end > condition.window!.end))
+  const window = condition.window;
+  if (window && slots.some(slot => slot.start < window.start || slot.end > window.end || (slot.end < slot.start && (window.start !== 0 || window.end !== 1440))))
     throw new Error('Fixed slots must fit inside the duration rule’s time window.');
   return { kind: 'weekly', fixedSlots: slots };
 }

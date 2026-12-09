@@ -36,16 +36,19 @@ export interface CommitmentDefinition {
   streakEnabled: boolean | null;
 }
 export function definitions(db: Database): CommitmentDefinition[] {
-  return queryRows(db, 'SELECT * FROM commitments ORDER BY id').map(row => ({
+  return queryRows(db, 'SELECT * FROM commitments ORDER BY id').map(row => {
+    const schedule = JSON.parse(String(row.schedule)) as Schedule;
+    return {
     id: Number(row.id), name: String(row.name), start: String(row.start_date), end: row.end_date == null ? null : String(row.end_date),
-    discontinued: row.discontinued_on == null ? null : String(row.discontinued_on), schedule: JSON.parse(String(row.schedule)) as Schedule,
+    discontinued: row.discontinued_on == null ? null : String(row.discontinued_on), schedule,
     weekStart: Number(row.week_start), condition: JSON.parse(String(row.condition)) as Condition,
     scopes: queryRows(db, 'SELECT engagement_id,recursive FROM commitment_engagements WHERE commitment_id=?', [row.id]).map(s => ({ id: Number(s.engagement_id), recursive: Number(s.recursive) === 1 })),
     successor: row.successor_id == null ? null : Number(row.successor_id), inherit: Number(row.inherit_streak) === 1, inherited: Number(row.inherited_streak), inheritedDays: Number(row.inherited_days),
-    plannedStart: row.planned_start==null?null:String(row.planned_start), plannedEnd:row.planned_end==null?null:String(row.planned_end),
+    plannedStart: schedule.overnight?.start ?? (row.planned_start==null?null:String(row.planned_start)), plannedEnd:schedule.overnight?.end ?? (row.planned_end==null?null:String(row.planned_end)),
     color:row.color==null?null:String(row.color), emoji:row.emoji==null?null:String(row.emoji), notes:row.notes==null?null:String(row.notes),
     streakEnabled: row.streak_enabled == null ? null : Number(row.streak_enabled) === 1,
-  }));
+    };
+  });
 }
 
 /** Native reports show streaks only for open-ended recurring commitments.
@@ -106,6 +109,20 @@ function resolveCondition(db: Database, node: Condition): Condition {
 export function hasManualCondition(node: Condition): boolean {
   return 'left' in node ? hasManualCondition(node.left) || hasManualCondition(node.right) : node.kind === 'manual';
 }
+// Keep the schema's same-day CHECK intact. Overnight display plans live in
+// schedule JSON, separate from evaluation and from persisted session facts.
+function encodePlannedTimes(schedule: Schedule, start: string | null, end: string | null, single: boolean) {
+  const clean = { ...schedule };
+  delete clean.overnight;
+  if (start && end && start > end) {
+    if (!single && (clean.kind === 'once' || clean.kind === 'weekly' || clean.kind === 'monthly' || clean.kind === 'seasonal' || clean.kind === 'yearly'))
+      throw new Error('Use overnight planned times only on a single-day cadence, or use weekly fixed slots.');
+    clean.overnight = { start, end };
+    return { schedule: clean, start: null, end: null };
+  }
+  return { schedule: clean, start, end };
+}
+
 export function createCommitment(db: Database, args: string[], defaultWeekStart = 1): number {
   ensureSchema(db);
   const [rawName, lifetime, scope, scheduleRaw, conditionRaw, ...options] = args;
@@ -125,18 +142,19 @@ export function createCommitment(db: Database, args: string[], defaultWeekStart 
   const plannedStart = opts.has('planned_start') ? normalizeInputTime(opts.get('planned_start')!) : null;
   const plannedEnd = opts.has('planned_end') ? normalizeInputTime(opts.get('planned_end')!, true) : null;
   if (opts.has('planned_start') || opts.has('planned_end')) {
-    if (!plannedStart || !plannedEnd || plannedStart >= plannedEnd)
+    if (!plannedStart || !plannedEnd || plannedStart === plannedEnd)
       throw new Error('Provide a valid planned start and end.');
   }
   const rawSlots = opts.get('fixed_slots');
   const storedSchedule = withWeeklyFixedSlots(schedule, rawSlots ? parseWeeklyFixedSlots(rawSlots) : [], condition, plannedStart, plannedEnd);
+  const planned = encodePlannedTimes(storedSchedule, plannedStart, plannedEnd, schedule.kind === 'once' && (end ?? start) === start);
   const color = opts.get('color') ?? null;
   const preference = opts.has('streak_enabled') ? streakPreference(db, opts.get('streak_enabled')!) : null;
   if (color && !/^#[0-9a-f]{6}$/i.test(color))
     throw new Error('Use #RRGGBB for commitment color.');
   db.run(`INSERT INTO commitments(name,start_date,end_date,schedule,week_start,condition,planned_start,planned_end,color,emoji,notes)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?)`, [name.trim(), start, schedule.kind === 'once' ? (end ?? start) : end, JSON.stringify(storedSchedule), first, JSON.stringify(condition),
-    plannedStart, plannedEnd, color, opts.get('emoji') ?? null, opts.get('notes') ?? null]);
+  VALUES(?,?,?,?,?,?,?,?,?,?,?)`, [name.trim(), start, schedule.kind === 'once' ? (end ?? start) : end, JSON.stringify(planned.schedule), first, JSON.stringify(condition),
+    planned.start, planned.end, color, opts.get('emoji') ?? null, opts.get('notes') ?? null]);
   const id = lastInsertId(db);
   if (opts.has('streak_enabled')) db.run('UPDATE commitments SET streak_enabled=? WHERE id=?', [preference, id]);
   for (const s of scopes)
@@ -158,26 +176,8 @@ export function updateCommitment(db: Database, selector: string, fields: Map<str
   const id = resolveCommitment(db, selector), def = definitions(db).find(d => d.id === id)!;
   const pairedFields=['start_date','end_date','planned_start','planned_end'];
   const semanticFields=['schedule','condition','fixed_slots'];
-  const existingSlots=def.schedule.kind==='weekly' ? def.schedule.fixedSlots??[] : [];
-  const changedScheduleOrSlots = semanticFields.some(key => fields.has(key));
-  const editsPlannedTimes = fields.has('planned_start') || fields.has('planned_end');
-  if (changedScheduleOrSlots || (existingSlots.length && editsPlannedTimes)) {
+  if ([...pairedFields,...semanticFields].some(key => fields.has(key))) {
     if (date >= def.start) throw new Error('Active commitment semantics are immutable; supersede it instead.');
-    const scheduleText = fields.get('schedule'), conditionText = fields.get('condition');
-    if ((fields.has('schedule') && !scheduleText) || (fields.has('condition') && !conditionText))
-      throw new Error('Schedule and condition cannot be cleared.');
-    const schedule = scheduleText ? parseSchedule(scheduleText) : def.schedule;
-    const condition = conditionText ? resolveCondition(db,parseCondition(conditionText)) : def.condition;
-    const rawSlots = fields.get('fixed_slots');
-    const slots = fields.has('fixed_slots') ? (rawSlots ? parseWeeklyFixedSlots(rawSlots) : []) : existingSlots;
-    const plannedStart = fields.has('planned_start') ? fields.get('planned_start') ?? null : def.plannedStart;
-    const plannedEnd = fields.has('planned_end') ? fields.get('planned_end') ?? null : def.plannedEnd;
-    const storedSchedule = withWeeklyFixedSlots(schedule,slots,condition,plannedStart,plannedEnd);
-    if (changedScheduleOrSlots)
-      db.run('UPDATE commitments SET schedule=?,condition=? WHERE id=?',[JSON.stringify(storedSchedule),JSON.stringify(condition),id]);
-  }
-  if(pairedFields.some(key=>fields.has(key))){
-    if(date>=def.start)throw new Error('Active commitment semantics are immutable; supersede it instead.');
     const value=(key:string,fallback:string|null)=>fields.has(key)?fields.get(key)??null:fallback;
     const start=value('start_date',def.start),end=value('end_date',def.end);
     if(!start)throw new Error('Commitment start date is required.');
@@ -186,9 +186,20 @@ export function updateCommitment(db: Database, selector: string, fields: Map<str
     if(end&&end<start)throw new Error('Commitment end precedes start.');
     const rawStart=value('planned_start',def.plannedStart),rawEnd=value('planned_end',def.plannedEnd);
     const plannedStart=rawStart?normalizeInputTime(rawStart):null,plannedEnd=rawEnd?normalizeInputTime(rawEnd,true):null;
-    if((rawStart||rawEnd)&&(!plannedStart||!plannedEnd||plannedStart>=plannedEnd))throw new Error('Provide a valid planned start and end, or clear both.');
-    db.run('UPDATE commitments SET start_date=?,end_date=?,planned_start=?,planned_end=? WHERE id=?',
-      [start,end,plannedStart,plannedEnd,id]);
+    if((rawStart||rawEnd)&&(!plannedStart||!plannedEnd||plannedStart===plannedEnd))
+      throw new Error('Provide a valid planned start and end, or clear both.');
+    const scheduleText = fields.get('schedule'), conditionText = fields.get('condition');
+    if ((fields.has('schedule') && !scheduleText) || (fields.has('condition') && !conditionText))
+      throw new Error('Schedule and condition cannot be cleared.');
+    const schedule = scheduleText ? parseSchedule(scheduleText) : def.schedule;
+    const condition = conditionText ? resolveCondition(db,parseCondition(conditionText)) : def.condition;
+    const existingSlots=def.schedule.kind==='weekly' ? def.schedule.fixedSlots??[] : [];
+    const rawSlots = fields.get('fixed_slots');
+    const slots = fields.has('fixed_slots') ? (rawSlots ? parseWeeklyFixedSlots(rawSlots) : []) : existingSlots;
+    const storedSchedule = withWeeklyFixedSlots(schedule,slots,condition,plannedStart,plannedEnd);
+    const planned = encodePlannedTimes(storedSchedule,plannedStart,plannedEnd,schedule.kind === 'once' && (end ?? start) === start);
+    db.run('UPDATE commitments SET start_date=?,end_date=?,planned_start=?,planned_end=?,schedule=?,condition=? WHERE id=?',
+      [start,end,planned.start,planned.end,JSON.stringify(planned.schedule),JSON.stringify(condition),id]);
   }
   for (const [key, value] of fields) {
     if(pairedFields.includes(key)||semanticFields.includes(key))continue;

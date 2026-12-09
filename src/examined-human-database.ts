@@ -123,9 +123,11 @@ export class ExaminedHumanDatabase {
   ): Promise<SessionQueryResult> {
     return this.withDatabase(databasePath, async db => {
       const defs = projectionOptions && endDate >= todayDate
-        ? queryCommitmentOccurrences(db, startDate > todayDate ? startDate : todayDate, endDate, todayDate)
+        ? queryCommitmentOccurrences(db, addIsoDays(startDate > todayDate ? startDate : todayDate, -1), endDate, todayDate)
           .filter(def => def.scopeIds.length && def.outcomes.some(period =>
-            period.end >= todayDate && (period.state === 'open' || period.state === 'upcoming')))
+            (period.end >= todayDate && (period.state === 'open' || period.state === 'upcoming')) ||
+            (period.end >= addIsoDays(todayDate,-1) && (def.schedule.overnight ||
+              (def.schedule.kind === 'weekly' && def.schedule.fixedSlots?.some(slot => slot.start > slot.end))))))
         : [];
       const projectionStart = defs.length ? addIsoDays(todayDate, -366) : startDate;
       const historyStart = startDate < projectionStart ? startDate : projectionStart;

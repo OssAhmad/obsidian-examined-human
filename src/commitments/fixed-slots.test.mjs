@@ -19,11 +19,12 @@ function apply(db,raw,today='2026-11-25'){
   return errors;
 }
 
-test('fixed-slot grammar normalizes shorthand, permits midnight end, and rejects duplicate or overnight slots',()=>{
+test('fixed-slot grammar normalizes shorthand, permits overnight slots, and rejects overlapping intervals across midnight',()=>{
   const slots = parseWeeklyFixedSlots('WED 2300-2400, Monday 9:00-10:00, Mon 10:00-11:00');
   assert.equal(formatWeeklyFixedSlots(slots),'Mon 09:00-10:00, Mon 10:00-11:00, Wed 23:00-24:00');
   assert.throws(()=>parseWeeklyFixedSlots('Mon 09:00-10:00, Mon 09:30-11:00'),/overlap/);
-  assert.throws(()=>parseWeeklyFixedSlots('Mon 23:00-01:00'),/same day/);
+  assert.equal(formatWeeklyFixedSlots(parseWeeklyFixedSlots('Sun 23:00-01:00')),'Sun 23:00-01:00');
+  assert.throws(()=>parseWeeklyFixedSlots('Sat 23:00-01:00, Sun 00:30-01:30'),/overlap/);
 });
 
 test('Batch persists recurring reservations without a migration; scheduled edits can clear them or preserve on cadence edits',()=>{
@@ -53,4 +54,17 @@ test('Batch rejects incompatible fixed-slot rules, and active rules can only cha
     assert.equal(definitions(db)[0].successor,2);
     assert.equal(formatWeeklyFixedSlots(definitions(db)[1].schedule.fixedSlots),'Wed 11:00-12:00');
   }finally{db.close();}
+});
+
+test('overnight planned start/end round-trip without changing the same-day database constraint',()=>{
+  const db=fixture();
+  try {
+    assert.deepEqual(apply(db,'COMMITMENT_CREATE | Overnight | 2026-12-01.. | Math | once | manual | planned_start=23:00 | planned_end=06:00'),[]);
+    assert.equal(definitions(db)[0].plannedStart,'23:00');
+    assert.equal(definitions(db)[0].plannedEnd,'06:00');
+    assert.deepEqual(apply(db,'COMMITMENT_UPDATE | #1 | planned_start=02:00 | planned_end=05:00'),[]);
+    assert.equal(definitions(db)[0].plannedStart,'02:00');
+    assert.equal(definitions(db)[0].plannedEnd,'05:00');
+    assert.equal(definitions(db)[0].schedule.overnight,undefined);
+  } finally { db.close(); }
 });

@@ -4,7 +4,7 @@ export interface Period {
   end: string;
 }
 export interface WeeklyFixedSlot { day: number; start: number; end: number }
-export type Schedule = {
+export type Schedule = ({
   kind: 'once' | 'daily' | 'monthly' | 'seasonal' | 'yearly';
 } | {
   kind: 'weekly';
@@ -15,7 +15,7 @@ export type Schedule = {
 } | {
   kind: 'anniversary';
   monthDay: string;
-};
+}) & { overnight?: { start: string; end: string } };
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export function weekday(date: string): number { return new Date(date + 'T00:00:00Z').getUTCDay(); }
 export function startOfWeek(date: string, first = 1): string {

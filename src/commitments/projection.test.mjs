@@ -123,3 +123,27 @@ test('EH-0178: partial view still reserves fixed slots after its last visible da
   assert.deepEqual(result.events,[]);
   assert.deepEqual(result.warnings,[]);
 });
+
+test('EH-0170: explicit overnight and outside-hours projections preserve time, while flexible work remains in hours',()=>{
+  const single={start:today,end:today,state:'open'};
+  const midnight=def(71,'Early plan','manual',[1],{schedule:parseSchedule('once'),outcomes:[single],plannedStart:'02:00',plannedEnd:'05:00'});
+  const overnight=def(72,'Overnight plan','manual',[1],{schedule:parseSchedule('once'),outcomes:[single],plannedStart:'23:00',plannedEnd:'06:00'});
+  const math=def(73,'Math practice','sessions.duration >= 3h',[2]);
+  const result=projectCommitments([midnight,overnight,math],owners,[],{...opts,now:0});
+  assert.deepEqual(result.events.filter(e=>e.title==='Early plan').map(e=>[e.date,e.startMinutes,e.endMinutes]),[[today,120,300]]);
+  const pieces=result.events.filter(e=>e.title==='Overnight plan');
+  assert.deepEqual(pieces.map(e=>[e.date,e.startMinutes,e.endMinutes]),[[today,1380,1440],['2026-11-30',0,360]]);
+  assert.ok(pieces[0].projectionGroupId);
+  assert.equal(pieces[0].projectionGroupId,pieces[1].projectionGroupId);
+  assert.equal(pieces.reduce((sum,e)=>sum+e.durationMinutes,0),420);
+  const flexible=result.events.filter(e=>e.title==='Math practice');
+  assert.equal(flexible.reduce((sum,e)=>sum+e.durationMinutes,0),180);
+  assert.ok(flexible.every(e=>e.startMinutes>=opts.earliest&&e.endMinutes<=opts.latest));
+});
+
+test('EH-0170: yesterday’s overnight reservation can continue today without duplicating a locked day',()=>{
+  const start='2026-11-28';
+  const d=def(72,'Night plan','manual',[1],{start,schedule:parseSchedule('once'),outcomes:[{start,end:start,state:'passed'}],plannedStart:'23:00',plannedEnd:'06:00'});
+  const result=projectCommitments([d],owners,[],{...opts,now:120,importedDates:new Set([start])});
+  assert.deepEqual(result.events.map(e=>[e.date,e.startMinutes,e.endMinutes]),[[today,0,360]]);
+});
