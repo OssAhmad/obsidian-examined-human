@@ -9,7 +9,8 @@ import type {
   DailyInspection,
 } from '../logger/daily-note.ts';
 import type { CalendarEvent, ExerciseSetDetails } from '../events.ts';
-import { formatExerciseNumber, formatMinutesAsClock, parseDatabaseTime, titleForEngagement } from '../events.ts';
+import { formatMinutesAsClock, parseDatabaseTime, titleForEngagement } from '../events.ts';
+import { renderExerciseSetTables } from '../ui/exercise-set-tables.ts';
 import { dailyTimeTotals, type DailyTimeGrouping } from './daily-time.ts';
 import { renderDaySessions } from '../calendar/session-element.ts';
 import { unresolvedReferencesFromErrors, type UnresolvedReference } from '../commands/unresolved-references.ts';
@@ -542,22 +543,7 @@ function renderExercises(container: HTMLElement, exercises: DailyReportExercise[
     cardHeader.createEl('h4', { text: exercise.name });
     if (edit) cardHeader.createEl('button', { text: 'Edit sets / delete', attr: { type: 'button' } }).addEventListener('click', () => edit.open('Exercise Details', { name: exercise.name }));
     if (exercise.category) card.createDiv({ cls: 'examined-human-exercise-category', text: exercise.category });
-    if (exercise.sets.length > 0) {
-      const wrap = card.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-      const table = wrap.createEl('table', { cls: 'examined-human-exercise-table' });
-      const head = table.createEl('thead').createEl('tr');
-      for (const label of ['Set', 'Weight', 'Reps', 'Distance', 'Duration', 'Notes']) head.createEl('th', { text: label });
-      const body = table.createEl('tbody');
-      for (const [index, set] of exercise.sets.entries()) {
-        const row = body.createEl('tr');
-        row.createEl('td', { text: String(set.setNumber ?? index + 1) });
-        row.createEl('td', { text: set.weight == null ? '—' : formatExerciseNumber(set.weight) });
-        row.createEl('td', { text: set.reps == null ? '—' : formatExerciseNumber(set.reps) });
-        row.createEl('td', { text: set.distance == null ? '—' : formatExerciseNumber(set.distance) });
-        row.createEl('td', { text: set.durationMinutes == null ? '—' : duration(set.durationMinutes) });
-        row.createEl('td', { text: set.notes ?? '—' });
-      }
-    }
+    renderExerciseSetTables(card,exercise.sets);
     if (exercise.notes) card.createDiv({ cls: 'examined-human-session-notes', text: exercise.notes });
   }
 }

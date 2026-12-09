@@ -4225,10 +4225,24 @@ button.examined-human-event.examined-human-event--segmented {
 .eh-sidebar-config-editor { width: 100%; min-height: 300px; resize: vertical; font-family: var(--font-monospace); }
 .eh-sidebar-config-editor + .eh-inline-status { margin-block: 8px; }
 .eh-entry-set-field { grid-column: 1/-1; }
-.eh-entry-set-list { display: grid; gap: 8px; }
-.eh-entry-set-row { display: grid; grid-template-columns: repeat(4,minmax(55px,1fr)) auto; gap: 5px; align-items: end; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); padding: 8px; }
-@media (max-width: 600px) {
+.eh-entry-set-list { display: grid; gap: 8px; container: eh-entry-sets / inline-size; }
+.eh-entry-set-row { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; align-items: end; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); padding: 8px; }
+.eh-entry-set-row > .eh-entry-field[hidden] { display: none; }
+.eh-entry-set-row > .eh-entry-field > select { width: 100%; }
+.eh-entry-set-row > .eh-entry-set-note { grid-column: 1 / -2; }
+.eh-entry-set-row > button { grid-column: -2 / -1; justify-self: end; max-inline-size: 100%; }
+.modal-container .modal .modal-content .eh-entry-set-note > textarea {
+  /* Keep set notes compact even when a theme force-sizes modal textareas. */
+  box-sizing: border-box;
+  width: 100%;
+  height: 3.75em !important;
+  min-height: 3.75em !important;
+  overflow-y: auto;
+  resize: vertical;
+}
+@container eh-entry-sets (max-width: 380px) {
   .eh-entry-set-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .eh-entry-set-row > .eh-entry-set-note { grid-column: 1 / -1; }
 }
 
 /* Shared calendar-year and lifetime heatmaps. The color fill is independent of

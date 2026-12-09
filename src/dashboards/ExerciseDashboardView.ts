@@ -115,7 +115,7 @@ function describeSet(set: LoggedSet): string {
   const values: string[] = [];
   if (set.reps != null) values.push(`${formatDashboardNumber(set.reps)} reps`);
   if (set.weight != null) values.push(`${formatDashboardNumber(set.weight, 2)} kg`);
-  if (set.distance != null) values.push(`${formatDashboardNumber(set.distance, 2)} km`);
+  if (set.reps == null && set.weight == null && set.distance != null) values.push(`${formatDashboardNumber(set.distance, 2)} km`);
   if (set.durationSeconds != null) {
     const min = Math.floor(set.durationSeconds / 60);
     const sec = set.durationSeconds % 60;

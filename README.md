@@ -573,7 +573,7 @@ Use it to answer: **What did I eat, how complete is the evidence, over the selec
 
 ### Exercise Dashboard
 
-Select a workout by date and engagement to review its exercises, sets, and optional notes at both levels. Add exercise details to the intended session if there are several workouts on one day. When importing Markdown, use `| session: #N` to identify the numbered Sessions row.
+Select a workout by date and engagement to review its exercises, sets, and optional notes at both levels. Add exercise details to the intended session if there are several workouts on one day. When importing Markdown, use `| session: #N` to identify the numbered Sessions row. Resistance sets accept optional duration, for example `[18x8@45s, BWx9@0.75min]`. Endurance sets use duration, distance, or both, for example `[30min, 5km]`.
 
 The front/back muscle maps show which muscles were trained and estimate workload relative to comparable recent workouts. Hover, tap, or focus a group to see its name and highlight it. **My Muscles Today** combines today and the previous two days, with more weight on recent training. It is not a measure of fatigue, soreness, or readiness. Missing history or muscle mappings are called out rather than guessed.
 

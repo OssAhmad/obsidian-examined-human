@@ -190,16 +190,16 @@ export function parseExerciseSets(rawSets: string, setNotes?: readonly (string |
       continue;
     }
     flush();
-    const bodyweight = /^BWx(\d+)$/i.exec(token);
-    const strength = /^\+?(\d+(?:\.\d+)?)x(\d+)$/.exec(token);
-    if (!bodyweight && !strength) {
-      throw new Error(`Unsupported exercise set '${token}'. Use 80x6, +10x5, BWx8, 30min, or 5km.`);
+    // An @ duration belongs to this resistance set, never the next endurance set.
+    const resistance = /^(BW|\+?\d+(?:\.\d+)?)x(\d+)(?:\s*@\s*(\d+(?:\.\d+)?)(min|s))?$/i.exec(token);
+    if (!resistance) {
+      throw new Error(`Unsupported exercise set '${token}'. Use 80x6, BWx8@45s, 30min, or 5km.`);
     }
     const set = empty();
-    if (bodyweight) set.reps = Number(bodyweight[1]);
-    else if (strength) {
-      set.weight = Number(strength[1]);
-      set.reps = Number(strength[2]);
+    set.weight = resistance[1].toUpperCase() === 'BW' ? null : Number(resistance[1]);
+    set.reps = Number(resistance[2]);
+    if (resistance[3]) {
+      set.duration_minutes = Number(resistance[3]) / (resistance[4].toLowerCase() === 's' ? 60 : 1);
     }
     result.push(set);
   }

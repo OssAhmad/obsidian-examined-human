@@ -1,16 +1,11 @@
 import { App, Modal } from 'obsidian';
 import type {
   CalendarEvent,
-  ExerciseSetDetails,
   SessionExerciseDetails,
   SessionMilestoneDetails,
 } from '../events.ts';
-import { formatExerciseNumber, formatMinutesAsClock, formatTimeOfDay } from '../events.ts';
-
-interface ExerciseTableColumn {
-  label: string;
-  value: (set: ExerciseSetDetails) => string;
-}
+import { formatMinutesAsClock, formatTimeOfDay } from '../events.ts';
+import { renderExerciseSetTables } from '../ui/exercise-set-tables.ts';
 
 export class SessionDetailsModal extends Modal {
   constructor(
@@ -134,17 +129,7 @@ export class SessionDetailsModal extends Modal {
       return;
     }
 
-    const columns = this.exerciseColumns(exercise.sets);
-    const wrapper = card.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-    const table = wrapper.createEl('table', { cls: 'examined-human-exercise-table' });
-    const headerRow = table.createEl('thead').createEl('tr');
-    for (const column of columns) headerRow.createEl('th', { text: column.label });
-
-    const body = table.createEl('tbody');
-    for (const set of exercise.sets) {
-      const row = body.createEl('tr');
-      for (const column of columns) row.createEl('td', { text: column.value(set) });
-    }
+    renderExerciseSetTables(card,exercise.sets);
   }
 
   private renderMilestoneDetails(parent: HTMLElement): void {
@@ -178,33 +163,5 @@ export class SessionDetailsModal extends Modal {
     if (milestone.notes) card.createDiv({ cls: 'examined-human-milestone-notes', text: milestone.notes });
   }
 
-  private exerciseColumns(sets: ExerciseSetDetails[]): ExerciseTableColumn[] {
-    const columns: ExerciseTableColumn[] = [{
-      label: 'Set',
-      value: (set) => set.setNumber == null ? '—' : formatExerciseNumber(set.setNumber),
-    }];
-    if (sets.some((set) => set.weight != null)) {
-      columns.push({ label: 'Weight', value: (set) => this.exerciseValue(set.weight) });
-    }
-    if (sets.some((set) => set.reps != null)) {
-      columns.push({ label: 'Reps', value: (set) => this.exerciseValue(set.reps) });
-    }
-    if (sets.some((set) => set.distance != null)) {
-      columns.push({ label: 'Distance', value: (set) => this.exerciseValue(set.distance) });
-    }
-    if (sets.some((set) => set.durationMinutes != null)) {
-      columns.push({
-        label: 'Duration',
-        value: (set) => set.durationMinutes == null ? '—' : `${formatExerciseNumber(set.durationMinutes)} min`,
-      });
-    }
-    if (sets.some((set) => set.notes)) {
-      columns.push({ label: 'Notes', value: (set) => set.notes || '—' });
-    }
-    return columns;
-  }
 
-  private exerciseValue(value: number | null): string {
-    return value == null ? '—' : formatExerciseNumber(value);
-  }
 }

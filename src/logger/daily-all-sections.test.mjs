@@ -51,7 +51,7 @@ test('every Daily Assessment editor round-trips through draft save, reopen, prev
     ['Dinner', 'Oats | 75'],
     ['Snacks', 'Oats | 25'],
     ['Transactions', '-12.5 | Wallet | Example | Fixture expense'],
-    ['Exercise Details', 'Test squat | [40x10] | workout note | session: #1 | set-notes: ["set note"]'],
+    ['Exercise Details', 'Test squat | [40x10@0.75min] | workout note | session: #1 | set-notes: ["set note"]'],
     ['Medication', '08:00 | Sample medicine | 10 | dose note'],
     ['Symptoms', '11:30 | Sample symptom | symptom note'],
     ['Commitments', '#' + commitmentId + ' | 12:00'],
@@ -101,6 +101,8 @@ test('every Daily Assessment editor round-trips through draft save, reopen, prev
     assert.equal(workout.name, 'Test squat');
     assert.equal(workout.notes, 'workout note');
     assert.equal(workout.sets[0].notes, 'set note');
+    assert.equal(workout.sets[0].durationMinutes,0.75);
+    assert.equal(workout.sets[0].reps,10);
     assert.deepEqual(assessment.meals.map(meal => [meal.mealType, meal.amountG]),
       [['breakfast', 50], ['lunch', 100], ['dinner', 75], ['snacks', 25]]);
     assert.equal(assessment.transactions[0].amount, -12.5);

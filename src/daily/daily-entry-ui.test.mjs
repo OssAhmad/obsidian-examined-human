@@ -15,8 +15,59 @@ test('individual graphical exercise sets encode to the existing strict row gramm
   const encoded=encodeExerciseSets([['20','6','',''],['','8','',''],['','','30','5'],['','','','']]);
   assert.equal(encoded,'[20x6, BWx8, 30min, 5km]');
   assert.deepEqual(parseExerciseSets(encoded).map(s=>[s.weight,s.reps,s.duration_minutes,s.distance]),[[20,6,null,null],[null,8,null,null],[null,null,30,5]]);
-  assert.throws(()=>encodeExerciseSets([['20','6','30','']]),/not both/);
+  assert.equal(encodeExerciseSets([['20','6','0.75',''],['','8','1',''],['','','30','5']]),'[20x6@0.75min, BWx8@1min, 30min, 5km]');
+  assert.deepEqual(parseExerciseSets('[20x6@45s, BWx8@1min, 30min, 5km]').map(s=>[s.weight,s.reps,s.duration_minutes,s.distance]),
+    [[20,6,0.75,null],[null,8,1,null],[null,null,30,5]]);
+  assert.throws(()=>encodeExerciseSets([['20','6','0.75','2']]),/not both/);
   assert.throws(()=>encodeExerciseSets([['','','10',''],['','','','5']]),/cannot be expressed separately/);
+});
+
+test('exercise entry switches visible set fields without saving hidden measurements',async()=>{
+  const date='2026-08-22';
+  let saved;
+  const plugin={
+    app:{},
+    settings:{databasePath:'EH.db'},
+    database:{async commandCatalog(){return {engagements:[],accounts:[],exercises:[{name:'Example'}],health:{entries:{medication:[],symptom:[]}}};}},
+    logger:{
+      async readDailyEditor(){return {checksum:'checked',sections:{Sessions:[{key:'1',text:'09:00-10:00 | exercise | Gym |'}],'Exercise Details':[]},sessions:[{id:1,isExercise:true}]};},
+      async saveDailyEntry(_path,_checksum,entry){saved=entry;},
+    },
+    async refreshViews(){},
+  };
+  await openDailyEntryEditor(plugin,date,'Exercise Details',{prefill:['Example','[18x8@0.75min, 30min, 5km]','','session: #1']});
+  const modal=Modal.opened;
+  const rows=modal.contentEl.all().filter(el=>el.className==='eh-entry-set-row');
+  const field=(row,name)=>row.all().find(el=>el.getAttribute('aria-label')===name);
+  assert.equal(field(rows[0],'Distance (km)').parent.hidden,true);
+  assert.equal(field(rows[0],'Duration (min)').value,'0.75');
+  assert.equal(field(rows[1],'Reps').parent.hidden,true);
+  assert.equal(field(rows[1],'Distance (km)').parent.hidden,false);
+  const selector=field(rows[0],'Set type');
+  selector.value='endurance'; selector.trigger('change');
+  assert.equal(field(rows[0],'Reps').parent.hidden,true);
+  assert.equal(field(rows[0],'Distance (km)').parent.hidden,false);
+  selector.value='resistance'; selector.trigger('change');
+  modal.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Save').click();
+  await new Promise(setImmediate);
+  assert.match(saved.line,/18x8@0\.75min, 30min, 5km/);
+});
+
+test('mixed exercise sets have separate resistance and endurance columns in the report',async()=>{
+  const {renderExerciseSetTables}=await import('../ui/exercise-set-tables.ts');
+  const root=new TestElement();
+  renderExerciseSetTables(root,[
+    {setNumber:null,weight:18,reps:8,durationMinutes:0.75,distance:null,notes:'Warmup'},
+    {setNumber:null,weight:null,reps:null,durationMinutes:30,distance:5,notes:null},
+    {setNumber:null,weight:null,reps:9,durationMinutes:null,distance:null,notes:null},
+  ]);
+  const tables=root.all().filter(el=>el.tag==='table');
+  assert.deepEqual(tables.map(table=>table.getAttribute('aria-label')),['Resistance sets','Endurance sets','Resistance sets']);
+  assert.deepEqual(tables.map(table=>table.all().filter(el=>el.tag==='th').map(el=>el.textContent)),[
+    ['Set','Weight','Reps','Duration','Notes'],['Set','Distance','Duration'],['Set','Weight','Reps','Duration'],
+  ]);
+  assert.match(tables[0].text(),/45 sec/);
+  assert.deepEqual(tables.map(table=>table.all().find(el=>el.tag==='td').textContent),['1','2','3']);
 });
 
 test('same-day manual confirmation toggles the exact Markdown row with draft-only refresh',async()=>{
@@ -294,5 +345,13 @@ test('EH-0181 & EH-0174: mobile day column width applies consistently and Daily 
   }
   assert.match(css, /\.examined-human-daily-section-heading\s*\{[^}]*flex-wrap:\s*wrap/s);
   const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.equal((cssWithoutComments.match(/!important/g) ?? []).length, 1, 'keep only the documented modal textarea !important override');
+  const importantRules=Array.from(cssWithoutComments.matchAll(/([^{}]+)\{([^{}]*!important[^{}]*)\}/g));
+  assert.deepEqual(importantRules.map(match=>match[1].trim()),[
+    '.modal-container .modal .modal-content .eh-entry-set-note > textarea',
+    '.modal-container .modal .modal-content textarea.eh-entry-raw-editor',
+  ], 'only scoped modal textarea sizing may override theme !important rules');
+  for(const [, , declarations] of importantRules){
+    for(const override of declarations.split(';').filter(part=>part.includes('!important')))
+      assert.match(override.trim(),/^(?:min-)?height\s*:/);
+  }
 });

@@ -26,7 +26,8 @@ const field = (v: SqlValue | undefined): string => str(v).replace(/[\r\n]+/g,' '
 const rowText = (...values: Array<SqlValue | undefined>) => values.map(field).join(' | ');
 const safeNotes = (v: SqlValue | undefined): string => field(v).replace(/\|/g,'｜');
 function setText(set: Record<string, SqlValue>): string {
-  if(set.reps != null)return (set.weight == null?'BW':str(set.weight))+'x'+str(set.reps);
+  if(set.reps != null)return (set.weight == null?'BW':str(set.weight))+'x'+str(set.reps)+
+    (set.duration_minutes==null?(set.duration_seconds==null?'':'@'+str(set.duration_seconds)+'s'):'@'+str(set.duration_minutes)+'min');
   return [set.duration_minutes==null?'':str(set.duration_minutes)+'min',set.distance==null?'':str(set.distance)+'km'].filter(Boolean).join(', ');
 }
 function addRow(rows: DirectDailyRow[], key: SqlValue, text: string) { rows.push({key:String(key),text}); }
@@ -54,7 +55,7 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
   for(const e of queryRows(db,`SELECT se.id,se.session_id,ex.name,${noteCol} AS notes FROM session_exercises se
     JOIN sessions s ON s.id=se.session_id JOIN exercises ex ON ex.id=se.exercise_id
     WHERE s.date=? ORDER BY s.start_time,s.id,se.order_index,se.id`,[date])){
-    const sets=queryRows(db,'SELECT weight,reps,duration_minutes,distance,notes FROM exercise_sets WHERE session_exercise_id=? ORDER BY set_number,id',[e.id]);
+    const sets=queryRows(db,'SELECT weight,reps,duration_minutes,duration_seconds,distance,notes FROM exercise_sets WHERE session_exercise_id=? ORDER BY set_number,id',[e.id]);
     const setNotes=sets.map(s=>s.notes==null?null:String(s.notes));
     const note=(v:unknown)=>JSON.stringify(v).replace(/\|/g,'\\u007c');
     const text=rowText(e.name,'['+sets.map(setText).filter(Boolean).join(', ')+']',
