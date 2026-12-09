@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## [0.9.12] - 2026-12-09
+
+- Add and edit daily entries directly in the database from Daily Assessment, Calendar, Finance, Nutrition, Exercise, and Medical. Use **Copy as Markdown** for a dated snapshot or explicitly import the current note with a preview before replacing existing data.
+- Search all saved Daily Assessment snippets with fuzzy matching and open their prefilled editors.
+- Review workouts with interactive front/back muscle maps, individual exercise and set notes, and support for multiple workout sessions per day.
+- Improve commitment planning and show the records behind progress, with clearer nutrition labels and optional read-only SQL rules.
+- Browse engagements and dashboards with a consistent layout and smoother sidebar scrolling. New databases include starter foods and exercises.
+- Remove background form discovery and add an automated release preflight.
+
 - Filter commitment session evidence by canonical session type across linked engagements or across all engagements.
 - Reserve fixed recurring Calendar sessions for weekly duration minimums and project only the remaining workload. These reservations do not become recorded sessions.
 
