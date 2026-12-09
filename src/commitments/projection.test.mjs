@@ -147,3 +147,28 @@ test('EH-0170: yesterday’s overnight reservation can continue today without du
   const result=projectCommitments([d],owners,[],{...opts,now:120,importedDates:new Set([start])});
   assert.deepEqual(result.events.map(e=>[e.date,e.startMinutes,e.endMinutes]),[[today,0,360]]);
 });
+
+test('EH-0178: five reserved hours under a 25h cap leave 20h flexible, and a logged replacement counts once',()=>{
+  const schedule = {kind:'weekly',fixedSlots:[1,2,3,4,5].map(day=>({day,start:540,end:600}))};
+  const workCap=def(80,'Work cap','sessions.duration <= 25h',[2],{schedule});
+  const workFloor=def(81,'Work target','sessions.duration >= 28h',[2]);
+  const totals=result=>[result.events.filter(e=>!e.timeEstimated).reduce((sum,e)=>sum+e.durationMinutes,0),
+    result.events.filter(e=>e.timeEstimated).reduce((sum,e)=>sum+e.durationMinutes,0)];
+  assert.deepEqual(totals(projectCommitments([workCap,workFloor],owners,[],opts)),[300,1200]);
+  const logged=fact('2026-11-30',540,600);
+  assert.deepEqual(totals(projectCommitments([workCap,workFloor],owners,[logged],opts)),[240,1200]);
+  const extra=fact('2026-11-29',540,600);
+  assert.deepEqual(totals(projectCommitments([workCap,workFloor],owners,[logged,extra],opts)),[240,1140]);
+});
+
+test('EH-0178: another engagement remains unrestricted, and a cap window does not consume outside time',()=>{
+  const schedule = {kind:'weekly',fixedSlots:[{day:1,start:540,end:600}]};
+  const cap=def(80,'Morning cap','sessions.duration <= 1h @ 08:00-12:00',[2],{schedule});
+  const floor=def(81,'Work target','sessions.duration >= 2h',[2]);
+  const other=def(82,'Math target','sessions.duration >= 2h',[1]);
+  const {events}=projectCommitments([cap,floor,other],owners,[],opts);
+  assert.equal(events.filter(e=>e.title==='Math target').reduce((n,e)=>n+e.durationMinutes,0),120);
+  const flexible=events.filter(e=>e.title==='Work target');
+  assert.equal(flexible.reduce((n,e)=>n+e.durationMinutes,0),60);
+  assert.ok(flexible.every(e=>e.startMinutes>=720));
+});

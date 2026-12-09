@@ -82,6 +82,27 @@ export function guessSessionMinutes(history: readonly number[], seed: string): n
   return 10+Math.floor(stableRandom(seed)*111);
 }
 interface Demand { def: ProjectionDefinition; period: Period; predicate: SessionPredicate; ids: Set<number> }
+interface WeeklyCap extends Demand { maximum: number }
+
+function weeklyDurationCaps(condition: Condition): SessionPredicate[] {
+  if ('left' in condition) return condition.kind === 'and'
+    ? [...weeklyDurationCaps(condition.left), ...weeklyDurationCaps(condition.right)] : [];
+  return condition.kind === 'duration' && (condition.compare === '<=' || condition.compare === '<')
+    && !condition.sessionType && condition.scope !== 'all' ? [condition] : [];
+}
+
+function capRemainder(cap: WeeklyCap, activity: Activity[]): number {
+  return Math.max(0,cap.maximum-sessionMeasure(activity,cap.ids,cap.period,cap.predicate));
+}
+
+function restrictToBudget(slot: Interval, window: Interval, allowance: number): Interval[] {
+  const start=Math.max(slot.start,window.start),end=Math.min(slot.end,window.end);
+  if(end-start<=allowance)return [slot];
+  const before={start:slot.start,end:start+allowance};
+  const after={start:end-allowance,end:slot.end};
+  return [before,after].filter(piece=>piece.end>piece.start);
+}
+
 
 function placementFailureReason(
   predicate: SessionPredicate,
@@ -134,7 +155,7 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
   }
   const actualBusy = new Map([...busy].map(([day,items])=>[day,[...items]]));
   const hard = new Map([...busy].map(([day,items])=>[day,[...items]]));
-  const activity = [...actual], demands: Demand[] = [];
+  const activity = [...actual], budgetActivity=[...actual], demands: Demand[] = [], caps: WeeklyCap[] = [];
   const history = new Map<number,number[]>();
   for (const a of actual.filter(a=>a.date<options.today)) {
     const lengths=history.get(a.engagement)??[]; lengths.push(a.end-a.start); history.set(a.engagement,lengths);
@@ -163,7 +184,9 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
     const list=busy.get(date)??[];list.push(interval);busy.set(date,list);
     // A fixed event is an allocation for a session predicate only if the
     // predicate applies; it is never passed to canonical evaluation.
-    if(countAsSession)activity.push({...interval,date,engagement});
+    const scheduled={...interval,date,engagement};
+    budgetActivity.push(scheduled);
+    if(countAsSession)activity.push(scheduled);
     if (date>=options.from&&date<=options.through) result.events.push(event);
     if(overflow)result.overflowMinutes+=interval.end-interval.start;
   }
@@ -213,6 +236,12 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
       if(byId.has(owner))weeklyReservations.push({def,period,owner,slots:def.schedule.fixedSlots});
     }
     if(closed)continue;
+    if(def.schedule.kind==='weekly') {
+      for(const predicate of weeklyDurationCaps(def.condition)) {
+        const maximum=predicate.compare==='<'?Math.ceil(predicate.target)-1:Math.floor(predicate.target);
+        caps.push({def,period,predicate,ids:new Set(def.scopeIds),maximum});
+      }
+    }
     if(!requirements.length) {
       if((single||def.schedule.kind==='once')&&period.end>=options.from&&period.end<=options.through)
         (result.reminders[period.end]??=[]).push(def.name);
@@ -232,6 +261,10 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
         reserve(def,period,date,slot.start,slot.end,owner,true,true,period.state!=='passed'&&period.state!=='failed');
       }
     }
+  }
+  for(const cap of caps) {
+    if(sessionMeasure(budgetActivity,cap.ids,cap.period,cap.predicate)>cap.maximum)
+      warn(cap.def,'Recorded, draft, or fixed workload exceeds the weekly planning cap; explicit times were preserved.',[cap.period.end]);
   }
   // Narrower scopes and nearer deadlines first: a child allocation also
   // contributes to eligible parent targets without duplicate planned time.
@@ -256,9 +289,11 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
     candidates.sort((a,b)=>score(b)-score(a)||a-b);
     const owner=candidates[0];
     if(owner==null)continue;
+    const applicableCaps=caps.filter(cap=>cap.ids.has(owner)&&cap.period.start<=period.end&&cap.period.end>=period.start);
     const required=target(predicate);
     const lengths=candidates.flatMap(id=>history.get(id)??[]);
     let remaining=required-sessionMeasure(activity,ids,period,predicate);
+    let budgetRestricted=false;
     while(remaining>0 && steps++<5000 && eligible.length) {
       const seed=`${def.id}:${period.end}:${sequence}`;
       const desired=predicate.kind==='duration'
@@ -267,9 +302,22 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
       const candidateDays=eligible.filter(d=>predicate.kind!=='distinct_days'||
         !activity.some(a=>a.date===d.date&&ids.has(a.engagement)&&intersects(a,d.window)));
       let chosen:{date:string;slot:Interval;overflow:boolean}|undefined;
+      const activeBudgets=applicableCaps.map(cap=>({cap,allowance:capRemainder(cap,budgetActivity)}));
       for(const overflow of [false,true]) {
-        const slots=candidateDays.flatMap(d=>gaps(d.window,(overflow?hard:busy).get(d.date)??[])
-          .filter(g=>predicate.kind==='duration'?g.end>g.start:g.end-g.start>=desired).map(slot=>({date:d.date,slot,overflow})));
+        const slots=candidateDays.flatMap(d=>{
+          let dateGaps=gaps(d.window,(overflow?hard:busy).get(d.date)??[]);
+          for(const {cap,allowance} of activeBudgets) {
+            if(d.date<cap.period.start||d.date>cap.period.end)continue;
+            const window=cap.predicate.window??{start:0,end:1440};
+            dateGaps=dateGaps.flatMap(slot=>{
+              const pieces=restrictToBudget(slot,window,allowance);
+              if(pieces.length!==1||pieces[0]!==slot)budgetRestricted=true;
+              return pieces;
+            });
+          }
+          return dateGaps.filter(g=>predicate.kind==='duration'?g.end>g.start:g.end-g.start>=desired)
+            .map(slot=>({date:d.date,slot,overflow}));
+        });
         slots.sort((a,b)=>unionMinutes(busy.get(a.date)??[])-unionMinutes(busy.get(b.date)??[])
           ||stableRandom(seed+a.date+a.slot.start)-stableRandom(seed+b.date+b.slot.start));
         chosen=slots[0];if(chosen)break;
@@ -285,7 +333,9 @@ export function projectCommitments(defs: ProjectionDefinition[], engagements: Pr
       remaining=chosen.overflow?Math.min(next,remaining-(predicate.kind==='duration'?duration:1)):next;
     }
     if(remaining>0) {
-      const reason=placementFailureReason(predicate,remaining,options,fixedStart,fixedEnd,eligible.length,first,end);
+      const reason=budgetRestricted
+        ? 'Weekly cap limits the remaining flexible allocation.'
+        : placementFailureReason(predicate,remaining,options,fixedStart,fixedEnd,eligible.length,first,end);
       const dates:string[]=[];
       if(eligible.length===0){
         for(let date=first;date<=end;date=addIsoDays(date,1))dates.push(date);

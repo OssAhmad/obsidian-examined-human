@@ -31,9 +31,9 @@ export function withWeeklyFixedSlots(schedule: Schedule, slots: WeeklyFixedSlot[
   plannedStart: string | null, plannedEnd: string | null): Schedule {
   if (!slots.length) return schedule.kind === 'weekly' ? { kind: 'weekly' } : schedule;
   if (schedule.kind !== 'weekly' || condition.kind !== 'duration' ||
-      (condition.compare !== '>=' && condition.compare !== '>') || condition.target <= 0 ||
+      !['>=','>','<=','<'].includes(condition.compare) || condition.target < 0 ||
       ('sessionType' in condition && condition.sessionType != null) || ('scope' in condition && condition.scope === 'all'))
-    throw new Error('Fixed slots need a weekly linked session-duration minimum, such as sessions.duration >= 12h.');
+    throw new Error('Fixed slots need a weekly linked session-duration rule: a minimum (>= 12h) or a cap (<= 25h).');
   if (plannedStart !== null || plannedEnd !== null)
     throw new Error('Fixed slots cannot be combined with planned_start or planned_end.');
   const window = condition.window;

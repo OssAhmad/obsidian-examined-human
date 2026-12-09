@@ -4,6 +4,7 @@ import { createSchemaV1Database } from '../../test-support/database.mjs';
 import { applyAdminEvents } from '../logger/admin/command-handlers.ts';
 import { splitAdminFields } from '../forms/command-fields.ts';
 import { definitions } from './definitions.ts';
+import { evaluateClosingCommitments } from './evaluation.ts';
 import { formatWeeklyFixedSlots, parseWeeklyFixedSlots } from './fixed-slots.ts';
 
 function fixture(){
@@ -46,7 +47,7 @@ test('Batch rejects incompatible fixed-slot rules, and active rules can only cha
   const common='COMMITMENT_CREATE | Math rule | 2026-12-01.. | Math';
   try{
     assert.notEqual(apply(db,common+' | daily | sessions.duration >= 12h | fixed_slots=Mon 09:00-10:00').length,0);
-    assert.notEqual(apply(db,common+' | weekly | sessions.duration <= 12h | fixed_slots=Mon 09:00-10:00').length,0);
+    assert.notEqual(apply(db,common+' | weekly | sessions.count <= 12 | fixed_slots=Mon 09:00-10:00').length,0);
     assert.notEqual(apply(db,common+' | weekly | sessions.duration >= 12h @ 11:00-14:00 | fixed_slots=Mon 09:00-10:00').length,0);
     assert.deepEqual(apply(db,common+' | weekly | sessions.duration >= 12h | fixed_slots=Mon 09:00-10:00'),[]);
     assert.notEqual(apply(db,'COMMITMENT_UPDATE | #1 | fixed_slots=null','2026-12-03').length,0);
@@ -66,5 +67,20 @@ test('overnight planned start/end round-trip without changing the same-day datab
     assert.equal(definitions(db)[0].plannedStart,'02:00');
     assert.equal(definitions(db)[0].plannedEnd,'05:00');
     assert.equal(definitions(db)[0].schedule.overnight,undefined);
+  } finally { db.close(); }
+});
+
+test('fixed reservations on a weekly cap never count as completed work at closing',()=>{
+  const db=fixture();
+  try {
+    assert.deepEqual(apply(db,'COMMITMENT_CREATE | Work cap | 2026-12-07.. | Math | weekly | sessions.duration <= 25h | fixed_slots=Mon 09:00-10:00, Tue 09:00-10:00, Wed 09:00-10:00, Thu 09:00-10:00, Fri 09:00-10:00'),[]);
+    for(let day=7;day<=13;day++){
+      const date='2026-12-'+String(day).padStart(2,'0');
+      db.run('INSERT INTO imported_notes(note_date,file_name,file_path) VALUES (?,?,?)',[date,date+'.md',date+'.md']);
+    }
+    db.run("INSERT INTO sessions(engagement_id,date,start_time,end_time,duration_minutes) VALUES (1,'2026-12-13','09:00','10:00',60)");
+    const result=evaluateClosingCommitments(db,'2026-12-13')[0];
+    assert.equal(result.evidence[0].value,60);
+    assert.equal(result.passed,true);
   } finally { db.close(); }
 });

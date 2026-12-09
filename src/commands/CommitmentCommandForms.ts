@@ -765,7 +765,7 @@ export class CommitmentCommandModal extends Modal {
           attr: { 'aria-label': 'Fixed weekly sessions' },
         });
         slots.addEventListener('input', () => { this.fixedSlots = slots.value; });
-        slotsField.createEl('p', { text: 'Use a linked session-duration minimum. Fixed sessions reserve Calendar time; they are not logged activity.' });
+        slotsField.createEl('p', { text: 'Use a linked session-duration minimum or cap. Fixed sessions reserve Calendar time; they are not logged activity.' });
       }
     };
     select.addEventListener('change', () => {

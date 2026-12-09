@@ -135,5 +135,5 @@ test('weekly graphical commands preserve fixed slots through create, edit, and s
   assert.equal(creation.at(-1), 'fixed_slots="Mon 09:00-10:00, Wed 14:00-15:00"');
   assert.match(buildCommitmentCommand('supersede', { ...values, inherit: 'true' }, 1), /fixed_slots=.*Mon 09:00-10:00/);
   assert.match(buildCommitmentCommand('update', { fixed_slots: 'null' }, 1), /fixed_slots=null/);
-  assert.throws(() => buildCommitmentCommand('create', { ...values, schedule: 'daily' }), /weekly linked session-duration minimum/);
+  assert.throws(() => buildCommitmentCommand('create', { ...values, schedule: 'daily' }), /weekly linked session-duration rule/);
 });
