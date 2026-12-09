@@ -1,7 +1,7 @@
 import { Modal, setIcon, type App } from 'obsidian';
 import { isIsoDate } from '../domain/date.ts';
 import { DAILY_EDIT_SECTIONS, type DailyEditSection } from '../logger/daily-row-edit.ts';
-import { readDailySnippets, SNIPPET_FORMATS, snippetKey, snippetPrefill, validateSnippet, type DailySnippet } from './snippets.ts';
+import { readDailySnippets, searchDailySnippets, SNIPPET_FORMATS, snippetPrefill, validateSnippet, type DailySnippet } from './snippets.ts';
 
 export class SnippetSettingsModal extends Modal {
   private snippets: DailySnippet[];
@@ -80,25 +80,93 @@ export class SnippetSettingsModal extends Modal {
   }
 }
 
-class AddSnippetModal extends Modal {
-  constructor(app: App, private snippets: DailySnippet[], private expand: (section: DailyEditSection, prefill: string[]) => void) { super(app); }
-  override onOpen(): void {
-    this.setTitle('Add Snippet');
-    const label = this.contentEl.createEl('label', { cls: 'eh-entry-field', text: 'Snippet' });
-    const input = label.createEl('input', { type: 'text' });
-    const error = this.contentEl.createDiv({ cls: 'eh-inline-status', attr: { role: 'status' } });
-    if (!this.snippets.length) error.setText('No snippets configured. Add one in Examined Human settings.');
-    input.addEventListener('keydown', event => {
-      if (event.key !== 'Enter' || event.isComposing) return;
+let snippetPickerId=0;
+
+function renderSnippetPicker(host:HTMLElement,getSnippets:()=>unknown,expand:(section:DailyEditSection,prefill:string[])=>void):void {
+  const box=host.createDiv({cls:'eh-snippet-picker'});
+  const id='eh-snippet-list-'+(++snippetPickerId);
+  const trigger=box.createEl('button',{cls:'examined-human-toolbar-button',text:'Add Snippet',
+    attr:{type:'button','aria-expanded':'false','aria-controls':id}});
+  const dropdown=box.createDiv({cls:'eh-snippet-dropdown'});
+  dropdown.hidden=true;
+  const input=dropdown.createEl('input',{type:'text',placeholder:'Search snippets…',
+    attr:{'aria-label':'Search snippets',autocomplete:'off',role:'combobox','aria-autocomplete':'list','aria-expanded':'false','aria-controls':id}});
+  const list=dropdown.createDiv({cls:'eh-snippet-options',attr:{id,role:'listbox','aria-label':'Saved snippets'}});
+  const status=dropdown.createDiv({cls:'eh-snippet-empty',attr:{role:'status'}});
+  let snippets:DailySnippet[]=[];
+  let matches:DailySnippet[]=[];
+  let rows:HTMLButtonElement[]=[];
+  let selected=-1;
+
+  function setOpen(open:boolean) {
+    dropdown.hidden=!open;
+    trigger.setAttribute('aria-expanded',String(open));
+    input.setAttribute('aria-expanded',String(open));
+    if(!open)input.removeAttribute('aria-activedescendant');
+  }
+  function select(index:number,scroll=false) {
+    selected=index;
+    for(const [i,row] of rows.entries())row.setAttribute('aria-selected',String(index===i));
+    const active=rows[index];
+    if(active) {
+      input.setAttribute('aria-activedescendant',active.getAttribute('id')??'');
+      if(scroll)active.scrollIntoView?.({block:'nearest'});
+    } else input.removeAttribute('aria-activedescendant');
+  }
+  function choose(snippet:DailySnippet) {
+    setOpen(false);
+    trigger.focus();
+    expand(snippet.section,snippetPrefill(snippet.section,snippet.template));
+  }
+  function render() {
+    matches=searchDailySnippets(snippets,input.value);
+    list.empty();
+    status.setText(snippets.length ? (matches.length?'':'No matching snippets.') : 'No snippets yet. Add one in Examined Human settings.');
+    rows=matches.map((snippet,index)=>{
+      const row=list.createEl('button',{cls:'eh-snippet-option',
+        attr:{id:id+'-'+index,type:'button',role:'option',tabindex:'-1','aria-selected':'false'}});
+      row.createSpan({text:snippet.name});
+      row.createSpan({cls:'eh-snippet-section',text:snippet.section});
+      row.addEventListener('mousedown',event=>event.preventDefault());
+      row.addEventListener('click',()=>choose(snippet));
+      return row;
+    });
+    select(matches.length?0:-1);
+    list.scrollTop=0;
+  }
+  trigger.addEventListener('click',()=>{
+    if(!dropdown.hidden){setOpen(false);return;}
+    snippets=readDailySnippets(getSnippets());
+    input.value='';
+    setOpen(true);
+    render();
+    input.focus();
+  });
+  input.addEventListener('input',render);
+  box.addEventListener('focusout',event=>{
+    if(!dropdown.hidden&&!box.contains(event.relatedTarget as Node|null))setOpen(false);
+  });
+  box.addEventListener('keydown',event=>{
+    if(dropdown.hidden||event.isComposing)return;
+    if(event.key==='Escape'){
       event.preventDefault();
       event.stopPropagation();
-      const found = this.snippets.find(snippet => snippetKey(snippet.name) === snippetKey(input.value));
-      if (!found) { error.setText('No snippet with that name.'); return; }
-      this.close();
-      this.expand(found.section, snippetPrefill(found.section, found.template));
-    });
-    input.focus();
-  }
+      setOpen(false);
+      trigger.focus();
+      return;
+    }
+    if(event.target!==input||!matches.length)return;
+    if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+      event.preventDefault();
+      event.stopPropagation();
+      const direction=event.key==='ArrowDown'?1:-1;
+      select((selected+direction+matches.length)%matches.length,true);
+    }else if(event.key==='Enter'&&selected>=0){
+      event.preventDefault();
+      event.stopPropagation();
+      choose(matches[selected]);
+    }
+  });
 }
 
 class DateJumpModal extends Modal {
@@ -133,6 +201,5 @@ export function renderSnippetDateControls(host: HTMLElement, options: {
   setIcon(button, 'calendar');
   button.addEventListener('click', () => new DateJumpModal(options.app, options.date, options.onDate).open());
   const open = options.onOpen;
-  if (open) host.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Add Snippet' })
-    .addEventListener('click', () => new AddSnippetModal(options.app, readDailySnippets(options.snippets()), open).open());
+  if (open) renderSnippetPicker(host,options.snippets,open);
 }

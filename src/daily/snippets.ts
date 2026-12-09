@@ -53,6 +53,34 @@ export function snippetPrefill(section: DailyEditSection, template: string): str
 
 export const snippetKey = (name: string): string => name.trim().toLowerCase();
 
+const searchableSnippetName = (name:string):string =>
+  snippetKey(name).normalize('NFD').replace(/\p{M}+/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+
+function scoreSnippet(name:string,query:string):number {
+  if(name===query)return 0;
+  if(name.startsWith(query))return 1;
+  if(name.includes(query))return 2;
+  const compact=query.replace(/ /g,'');
+  if(name.split(' ').map(word=>word[0]??'').join('').startsWith(compact))return 3;
+  let index=0,first=-1,last=-1;
+  for(let i=0;i<name.length&&index<compact.length;i++){
+    if(name[i]!==compact[index])continue;
+    if(first<0)first=i;
+    last=i;
+    index++;
+  }
+  return index===compact.length?4+((last-first+1-compact.length)+first/Math.max(1,name.length))/Math.max(1,name.length):Infinity;
+}
+
+export function searchDailySnippets(snippets:readonly DailySnippet[],query:string):DailySnippet[] {
+  const clean=searchableSnippetName(query);
+  if(!clean)return [...snippets];
+  return snippets.map(snippet=>({snippet,score:scoreSnippet(searchableSnippetName(snippet.name),clean)}))
+    .filter(result=>Number.isFinite(result.score))
+    .sort((left,right)=>left.score-right.score)
+    .map(result=>result.snippet);
+}
+
 export function validateSnippet(snippet: DailySnippet, existing: readonly DailySnippet[] = []): DailySnippet {
   const name = snippet.name.trim();
   if (!name || /[\r\n]/.test(name)) throw new Error('Enter a snippet name on one line.');

@@ -1707,6 +1707,46 @@ button.examined-human-event.examined-human-event--segmented {
   color: var(--text-normal);
 }
 
+/* Daily Assessment snippet search sits under the toolbar, even when it wraps on mobile. */
+.examined-human-daily-toolbar .examined-human-toolbar-actions { position: relative; }
+.eh-snippet-dropdown {
+  position: absolute;
+  z-index: 20;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  display: grid;
+  gap: var(--size-4-1);
+  width: min(21rem, 100%);
+  box-sizing: border-box;
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-l);
+}
+.eh-snippet-dropdown[hidden] { display: none; }
+.eh-snippet-dropdown input { width: 100%; }
+.eh-snippet-options { max-height: min(18rem, 42vh); overflow-y: auto; overscroll-behavior: contain; }
+.eh-snippet-option {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  height: auto;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--size-4-2);
+  background: transparent;
+  box-shadow: none;
+  padding: var(--size-4-2);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.eh-snippet-option:hover, .eh-snippet-option[aria-selected="true"] { background: var(--background-modifier-hover); }
+.eh-snippet-section, .eh-snippet-empty { color: var(--text-muted); font-size: var(--font-ui-small); }
+.eh-snippet-empty:empty { display: none; }
+.is-mobile .eh-snippet-option { min-height: 44px; }
+
 .examined-human-daily-toolbar {
   flex: 0 0 auto;
 }
