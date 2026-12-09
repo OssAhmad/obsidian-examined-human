@@ -8,6 +8,8 @@ import type ExaminedHumanPlugin from './main.ts';
 import { SidebarConfigurationModal } from './sidebar/config-modal.ts';
 import { ReleaseNotesModal } from './ui/ReleaseNotesModal.ts';
 import { isIsoDate } from './domain/date.ts';
+import type { DailySnippet } from './daily/snippets.ts';
+import { SnippetSettingsModal } from './daily/snippet-ui.ts';
 
 export interface ExaminedHumanSettings {
   databasePath: string;
@@ -24,6 +26,7 @@ export interface ExaminedHumanSettings {
   projectionStartHour: number;
   projectionEndHour: number;
   sidebarConfiguration: string;
+  dailySnippets: DailySnippet[];
   backupRetentionLimit: number;
   dismissedWarningKeys: string[];
   initialScrollHour: number;
@@ -53,6 +56,7 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   projectionStartHour: 7,
   projectionEndHour: 22,
   sidebarConfiguration: '',
+  dailySnippets: [],
   backupRetentionLimit: 0,
   dismissedWarningKeys: [],
   initialScrollHour: 7,
@@ -271,6 +275,16 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
             'After a successful Daily import, remove the exact validated Daily Form block from its source note. Note cleanup has no separate backup.',
             { control: { type: 'toggle', key: 'removeFormAfterDailyImport' } },
           ),
+        ]),
+        group('daily-snippet-tools', 'Daily snippets', 'Reusable entry templates for Daily Assessment.', [
+          definition('daily-snippets', 'Manage daily snippets', 'Create named Markdown-row templates for Add Snippet in Daily Assessment.', {
+            action: () => new SnippetSettingsModal(this.app, this.plugin.settings.dailySnippets, async next => {
+              const previous = this.plugin.settings.dailySnippets;
+              this.plugin.settings.dailySnippets = next;
+              try { await this.plugin.saveSettings(); }
+              catch (error) { this.plugin.settings.dailySnippets = previous; throw error; }
+            }).open(),
+          }),
         ]),
         group('sidebar-configuration','Sidebar','Customize the sidebar only if you want advanced controls.',[
           definition('configure-sidebar','Configure sidebar (YAML)','Validate, preview, reset or copy the sidebar configuration.',{

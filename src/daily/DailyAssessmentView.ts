@@ -14,6 +14,7 @@ import { unresolvedReferencesFromErrors } from '../commands/unresolved-reference
 import { isIsoDate } from '../domain/date.ts';
 import { makeDailyEntryActions, DAILY_EDIT_SECTIONS } from './daily-entry-ui.ts';
 import { dailyRequest } from './request.ts';
+import { renderSnippetDateControls } from './snippet-ui.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import {
@@ -260,9 +261,10 @@ export class DailyAssessmentView extends ReadingView {
         : 'Review journal data and safely import historical notes',
     });
     const actions = header.createDiv({ cls: 'examined-human-toolbar-actions' });
-    const dateInput=actions.createEl('input',{type:'date',value:this.selectedDate??'',attr:{'aria-label':'Daily Assessment date'}});
-    dateInput.addEventListener('change',()=>{if(isIsoDate(dateInput.value)){this.selectedDate=dateInput.value;void this.refresh();}});
+    const date = this.selectedDate ?? moment().format('YYYY-MM-DD');
+    const onDate = (next: string) => { this.selectedDate = next; void this.refresh(); };
     if (this.readOnly) {
+      renderSnippetDateControls(actions, { app: this.app, date, onDate, snippets: () => [] });
       bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
       return;
     }
@@ -284,6 +286,14 @@ export class DailyAssessmentView extends ReadingView {
         this.actionButton.addEventListener('click', () => { void this.handleImport(); });
       }
     }
+    renderSnippetDateControls(actions, {
+      app: this.app, date, onDate,
+      snippets: () => this.plugin.settings.dailySnippets,
+      onOpen: (section, prefill) => {
+        const path = this.selectedItem?.filePath || undefined;
+        makeDailyEntryActions(this.plugin, date, path, undefined, this.displayedSource).open(section, { prefill });
+      },
+    });
     const discoverButton = actions.createEl('button', { text: 'Discover forms', cls: 'examined-human-toolbar-button' });
     discoverButton.addEventListener('click', () => {
       discoverButton.disabled = true;

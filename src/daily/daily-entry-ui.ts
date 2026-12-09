@@ -27,7 +27,7 @@ type EntryServices=Pick<FormWorkflowServices,'app'|'logger'|'database'|'settings
 type ManualServices=Pick<EntryServices,'app'|'logger'|'database'|'settings'|'knownForms'|'refreshViews'|'refreshDraftViews'>;
 type Choice={name:string;aliases?:string[];unit?:string|null};
 interface Field {label:string;choices?:Choice[];placeholder?:string;value?:string}
-interface EditorOptions {ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
+interface EditorOptions {prefill?:readonly string[];ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
 interface Target{file:TFile;text:string}
 const clock=(n:number)=>formatMinutesAsClock(Math.min(1439,Math.max(0,Math.round(n))));
 async function targetFor(plugin:Pick<ManualServices,'app'|'knownForms'>,date:string,preferredPath?:string):Promise<Target>{
@@ -269,8 +269,11 @@ class DailyRowModal extends Modal {
       });return;
     }
     const raw=this.row?rawValues(this.section,this.row.text):null;
-    const initial=raw?.length===this.fields.length?raw:this.fields.map(f=>f.value??'');
-    if(!this.row&&this.section==='Sessions'){initial[0]=this.options.start===undefined?'':clock(this.options.start);initial[1]=this.options.end===undefined?'':clock(this.options.end);}
+    const initial=raw?.length===this.fields.length?raw:this.fields.map((field,index)=>(this.row?undefined:this.options.prefill?.[index])??field.value??'');
+    if(!this.row&&this.section==='Sessions'){
+      if(this.options.start!==undefined)initial[0]=clock(this.options.start);
+      if(this.options.end!==undefined)initial[1]=clock(this.options.end);
+    }
     const box=this.contentEl.createDiv({cls:'eh-entry-fields'});
     const exercise=this.section==='Exercise Details';
     let sets:ReturnType<typeof exerciseSetField>|undefined;
@@ -285,7 +288,7 @@ class DailyRowModal extends Modal {
         const select=holder.createEl('select',{attr:{'aria-label':field.label}});
         select.createEl('option',{text:sessions.length?'Select a session':'Add a session for this day first',value:''});
         for(const session of sessions)select.createEl('option',{value:String(session.ordinal),text:session.text.trim()});
-        select.value=initial[i]||(obvious?String(obvious.ordinal):'');
+        select.value=initial[i]||(!this.options.prefill&&obvious?String(obvious.ordinal):'');
         return select;
       }
       return suggestionField(box,field,initial[i]??'');
