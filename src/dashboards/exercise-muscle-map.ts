@@ -1,10 +1,10 @@
 import type { WorkloadSummary } from '../read-models/exercise-workload.ts';
-import { backMuscleShapes, frontMuscleShapes } from './exercise-muscle-art.ts';
+import { backMuscleShapes, backOutline, frontMuscleShapes, frontOutline } from './exercise-muscle-art.ts';
 
 const NS = 'http://www.w3.org/2000/svg';
 const labels = {
-  neck:'Neck', chest:'Chest', abs:'Abdominals', obliques:'Obliques', serratus:'Serratus anterior',
-  'front-delts':'Front deltoids', 'side-delts':'Side deltoids', 'rear-delts':'Rear deltoids',
+  neck:'Neck', chest:'Chest', abs:'Abdominals', obliques:'Obliques & serratus',
+  'front-delts':'Front & side deltoids', 'rear-delts':'Rear deltoids',
   biceps:'Biceps', triceps:'Triceps', forearms:'Forearms', traps:'Trapezius', 'upper-back':'Upper back',
   lats:'Lats', 'lower-back':'Lower back', glutes:'Glutes', 'hip-flexors':'Hip flexors', adductors:'Adductors',
   quads:'Quadriceps', hamstrings:'Hamstrings', calves:'Calves', shins:'Tibialis anterior',
@@ -12,7 +12,8 @@ const labels = {
 type MuscleGroup = keyof typeof labels;
 const shapeGroups: Array<readonly [RegExp, MuscleGroup]> = [
   [/^(neck-|nape$)/,'neck'], [/^chest-/,'chest'], [/^abs-/,'abs'], [/^obliques-/,'obliques'],
-  [/^serratus-/,'serratus'], [/^shoulder-front-/,'front-delts'], [/^shoulder-side-/,'side-delts'],
+  [/^shoulder-front-/,'front-delts'],
+  [/^upper-back-/,'upper-back'],
   [/^deltoid-rear-/,'rear-delts'], [/^biceps-/,'biceps'], [/^triceps-/,'triceps'], [/^forearm-/,'forearms'],
   [/^traps-upper-/,'traps'], [/^traps-(mid|lower)-/,'upper-back'], [/^lats-/,'lats'], [/^lower-back-/,'lower-back'],
   [/^gluteus-/,'glutes'], [/^hip-flexor-/,'hip-flexors'], [/^adductors-/,'adductors'],
@@ -27,14 +28,14 @@ for(const [id,label] of Object.entries(labels)) {
   const group=id as MuscleGroup;
   alias([group],id.replace(/-/g,' '),label.toLowerCase());
 }
-alias(['front-delts','side-delts','rear-delts'],'deltoid','deltoids','shoulder','shoulders');
-alias(['front-delts'],'front deltoid','anterior deltoid','anterior deltoids');
-alias(['side-delts'],'side deltoid','lateral deltoid','lateral deltoids','middle deltoids');
+alias(['front-delts','rear-delts'],'deltoid','deltoids','shoulder','shoulders');
+alias(['front-delts'],'front deltoid','front deltoids','anterior deltoid','anterior deltoids',
+  'side deltoid','side deltoids','lateral deltoid','lateral deltoids','middle deltoids');
 alias(['rear-delts'],'rear deltoid','posterior deltoid','posterior deltoids');
 alias(['chest'],'pecs','pectorals','pectoralis major');
 alias(['abs'],'rectus abdominis','core','abdominal');
 alias(['obliques'],'external oblique','external obliques','internal obliques');
-alias(['serratus'],'serratus');
+alias(['obliques'],'serratus','serratus anterior');
 alias(['biceps'],'biceps brachii');
 alias(['triceps'],'triceps brachii');
 alias(['forearms'],'forearm','grip','forearm flexors','forearm extensors');
@@ -103,11 +104,12 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
     }
   };
   const select=(key:MuscleGroup)=>{pinned=pinned===key?undefined:key;draw();};
-  for(const [side,viewBox,shapes] of [
-    ['Front','0 0 35 93',frontMuscleShapes],['Back','37 0 35 93',backMuscleShapes],
+  for(const [side,viewBox,outline,shapes] of [
+    ['Front','115 66 500 1350',frontOutline,frontMuscleShapes],['Back','839 66 500 1350',backOutline,backMuscleShapes],
   ] as const) {
     const figure=figures.createEl('figure');
     const svg=svgNode(figure,'svg',{viewBox,role:'group','aria-label':side+' muscle map'});
+    svgNode(svg,'path',{d:outline,class:'eh-exercise-muscle-silhouette','aria-hidden':'true'});
     const groups=new Map<MuscleGroup,SVGGElement>();
     for(const [id,d] of shapes) {
       const key=muscleGroupForShape(id);
