@@ -4398,14 +4398,16 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 .modal-container .modal .modal-content button.eh-check-toggle[aria-pressed='true'],
 .markdown-rendered button.eh-check-toggle[aria-pressed='true'] { color:var(--text-success); }
 .eh-check-toggle.is-staging { opacity:.55; }
-.eh-check-toggle.eh-check-animated { animation:eh-confirmation-pop 220ms ease-out; }
+.eh-check-toggle.eh-check-animated, .eh-check-symbol.eh-check-animated { animation:eh-confirmation-pop 220ms ease-out; }
+.eh-commitment-progress-fill { transition:width 220ms ease-out; }
 @keyframes eh-confirmation-pop {
   0% { transform:scale(.72); opacity:.55; }
   65% { transform:scale(1.25); opacity:1; }
   100% { transform:scale(1); opacity:1; }
 }
 @media (prefers-reduced-motion:reduce) {
-  .eh-check-toggle.eh-check-animated { animation:none; }
+  .eh-check-toggle.eh-check-animated, .eh-check-symbol.eh-check-animated { animation:none; }
+  .eh-commitment-progress-fill { transition:none; }
 }
 .eh-shared-heatmap .eh-shared-heatmap-cell.is-deadline:not(.is-current) {
   --eh-date-glow:color-mix(in srgb,var(--color-red) 76%,transparent);

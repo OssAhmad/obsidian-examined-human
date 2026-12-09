@@ -82,9 +82,9 @@ export function validateFacts(db: Database, parsed: ParsedDailyNote, errors: str
   if (review) {
     parsed.exercises = parsed.exercises.filter(row => row.sessionIndex !== undefined && row.resolvedExercise && row.sets.length > 0);
   }
-  for (const milestone of review ? [] : parsed.milestones) {
+  for (const milestone of parsed.milestones) {
     checkRow(errors, milestone.location, () => {
-      milestone.resolvedEngagement = resolveEntity(db, milestone.engagement, 'engagements');
+      milestone.resolvedEngagement = resolveDailyEntity(db, milestone.engagement, 'engagements', review);
       if (!milestone.resolvedEngagement) {
         errors.push(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);
         return;
@@ -144,19 +144,29 @@ function validReviewSession(session: ParsedSession): boolean {
   return session.parsedInterval != null && session.resolvedEngagement != null && (!session.type || session.sessionType != null);
 }
 
+/** Resolve one row with the same grammar and catalogs as Daily Assessment. */
+export function reviewSessionRow(db: Database, line: string, ordinal: number): ParsedSession | null {
+  const fields = parseSessionRowFields(line);
+  if (!fields) return null;
+  const session: ParsedSession = {
+    ...fields, ordinal, parsedInterval: null, sessionType: null,
+    resolvedEngagement: null, engagementType: '',
+  };
+  resolveSession(db, session, undefined, true);
+  return validReviewSession(session) ? session : null;
+}
+
+export function sessionDeletionBlocked(db: Database, id: number | string | null): boolean {
+  return queryRows(db,'SELECT 1 FROM session_exercises WHERE session_id=? UNION ALL SELECT 1 FROM engagement_milestones WHERE session_id=? LIMIT 1',[id,id]).length > 0;
+}
+
 export function reviewDailySessions(db: Database, date: string, sourceText: string): CalendarEvent[] {
   const body = reviewDailyBody(sourceText, date);
   if (body == null) return [];
   const sessions = dailyFormSections(body, []).get('sessions');
   return entries(sessions?.content).flatMap((line, index) => {
-    const fields = parseSessionRowFields(line);
-    if (!fields) return [];
-    const session: ParsedSession = {
-      ...fields, ordinal: index + 1, parsedInterval: null, sessionType: null,
-      resolvedEngagement: null, engagementType: '',
-    };
-    resolveSession(db, session, undefined, true);
-    if (!validReviewSession(session)) return [];
+    const session = reviewSessionRow(db, line, index + 1);
+    if (!session) return [];
     const interval = session.parsedInterval!;
     const name = session.resolvedEngagement!.name;
     return [{

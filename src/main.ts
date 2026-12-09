@@ -24,7 +24,7 @@ import { DashboardSidebarView } from './sidebar/DashboardSidebarView.ts';
 import { CommitmentsView } from './commitments/CommitmentsView.ts';
 import { InlineAssessment } from './reports/inline-assessment.ts';
 import { dailyRequest } from './daily/request.ts';
-import { loadCommitmentPortfolio, patchRenderedCommitments } from './commitments/presentation.ts';
+import { loadCommitmentPortfolio, patchRenderedCommitments, captureCommitmentFeedback, restoreCommitmentFeedback } from './commitments/presentation.ts';
 import { loadDailyCommitments, loadDailyPreview } from './reports/assessment-loaders.ts';
 import type { DraftCommitmentChange } from './plugin-services.ts';
 import { AnalyticsClient } from './analytics/client.ts';
@@ -571,12 +571,15 @@ export default class ExaminedHumanPlugin extends Plugin {
           continue;
         }
         if(view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof DailyAssessmentView||view instanceof EngagementDashboardView){
-          if(records)patchRenderedCommitments(view.contentEl,records);
-          if(view instanceof DailyAssessmentView){
-            if(change.section && await view.refreshStagedReport(change,records).catch(()=>false)) continue;
-            // Other snapshots retain their stale-source guard and notice.
-            view.draftSourceChanged(change.sourcePath);
+          if(view instanceof DailyAssessmentView&&change.section){
+            const before=captureCommitmentFeedback(view.contentEl);
+            if(await view.refreshStagedReport(change,records).catch(()=>false)){
+              restoreCommitmentFeedback(view.contentEl,before);
+              continue;
+            }
           }
+          if(records)patchRenderedCommitments(view.contentEl,records);
+          if(view instanceof DailyAssessmentView)view.draftSourceChanged(change.sourcePath);
         }
       }
       if(this.dailyLogModal){
@@ -620,6 +623,11 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   private async redrawViews(): Promise<void> {
+    const feedbackTypes=[EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE];
+    const hosts=feedbackTypes.flatMap(type=>this.app.workspace.getLeavesOfType(type))
+      .flatMap(({view})=>view instanceof DailyAssessmentView||view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof EngagementDashboardView?[view.contentEl]:[]);
+    if(this.dailyLogModal)hosts.push(this.dailyLogModal.contentEl);
+    const feedback=hosts.map(host=>({host,before:captureCommitmentFeedback(host)}));
     const calendarRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE)
       .map(async (leaf) => {
         if (leaf.view instanceof TimelineView) await leaf.view.refresh(true);
@@ -672,6 +680,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       ...nutritionRefreshes,
       ...exerciseRefreshes,
     ]);
+    for(const {host,before} of feedback)restoreCommitmentFeedback(host,before);
     const failed = results.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
   }

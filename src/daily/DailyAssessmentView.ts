@@ -413,7 +413,7 @@ export class DailyAssessmentView extends ReadingView {
       const settings=this.plugin.settings;
       void this.plugin.logger.validateDailyDay(settings.databasePath, editor.checksum, date, moment().format('YYYY-MM-DD'), {
         mealCalorieLimitKcal:settings.mealCalorieLimitKcal, dailyCalorieLimitKcal:settings.dailyCalorieLimitKcal, minimumProteinG:settings.minimumProteinG,
-      }, settings.valuationReferenceUnit).then(async()=>{
+      }, settings.valuationReferenceUnit,settings.sleepDayBoundaryHour).then(async()=>{
         this.dayErrors=null;
         await this.plugin.refreshViews();
         new Notice('Day validated.');

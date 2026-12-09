@@ -33,6 +33,8 @@ import {
   queryWeeklyPlanIndex,
 } from './read-models/weekly.ts';
 import { getSqlJs } from './sql-runtime.ts';
+import type { CommitmentDraftProjectionOptions, CommitmentSqlDraftSnapshot } from './read-models/daily-commitment-projection.ts';
+import type { SqlRuleResult } from './commitments/sql-rules.ts';
 import { queryDashboardOverview, type DashboardOverview } from './read-models/dashboard-overview.ts';
 import { ANALYSIS_LIMITS } from './analytics/types.ts';
 import { addIsoDays } from './domain/date.ts';
@@ -53,6 +55,7 @@ interface RefreshSnapshot {
 
 export class ExaminedHumanDatabase {
   private readonly snapshots = new Map<string, RefreshSnapshot>();
+  private readonly liveSqlBatches = new WeakMap<Uint8Array,Map<string,Promise<SqlRuleResult[]>>>();
 
   async withReadSnapshot<T>(path: string, work: () => Promise<T>): Promise<T> {
     let normalizedPath: string;
@@ -164,18 +167,63 @@ export class ExaminedHumanDatabase {
     reference = 'USD',
     includeHistory = false,
     commitmentId?: number,
+    draftConfig?: Pick<CommitmentDraftProjectionOptions,'thresholds'|'sleepBoundary'>,
   ) {
-    return this.withDatabase(databasePath, async db => {
-      if (typeof pending === 'function') {
-        const plan = planCommitmentPortfolioDraftDates(db, from, through, today, includeHistory, commitmentId);
-        const resolved = plan.neededDates.size > 0
-          ? await pending(plan.neededDates)
-          : new Map<string, string | null>();
-        return queryCommitmentPortfolio(db, from, through, today, resolved, reference, includeHistory, commitmentId, plan);
-      }
-      return queryCommitmentPortfolio(db, from, through, today, pending, reference, includeHistory, commitmentId);
+    return this.withReadSnapshot(databasePath,()=>this.withDatabase(databasePath, async db => {
+      const [SQL, bytes]=await Promise.all([getSqlJs(),this.sourceBytes(this.normalizeVaultPath(databasePath))]);
+      let sqlDraft:CommitmentSqlDraftSnapshot|undefined;
+      const projection:CommitmentDraftProjectionOptions={
+        thresholds:draftConfig?.thresholds??{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0},
+        sleepBoundary:draftConfig?.sleepBoundary??21,openProjection:()=>new SQL.Database(bytes),
+        captureSqlDraft:snapshot=>{sqlDraft=snapshot;},
+      };
+      const plan = planCommitmentPortfolioDraftDates(db, from, through, today, includeHistory, commitmentId);
+      const resolved = typeof pending==='function'
+        ? plan.neededDates.size>0 ? await pending(plan.neededDates) : new Map<string,string|null>()
+        : pending;
+      const records=queryCommitmentPortfolio(db,from,through,today,resolved,reference,includeHistory,commitmentId,plan,projection);
+      if(sqlDraft)await this.attachLiveSqlProgress(bytes,sqlDraft,today,records);
+      return records;
+    }));
+  }
+  private async runLiveSql(bytes:Uint8Array,rules:readonly {sql:string;date:string}[]):Promise<SqlRuleResult[]>{
+    const {executeSqlRules}=await import('./commitments/sql-runner.ts');
+    return executeSqlRules(async()=>bytes,rules);
+  }
+
+  private async attachLiveSqlProgress(bytes:Uint8Array,snapshot:CommitmentSqlDraftSnapshot,today:string,
+    records:ReturnType<typeof queryCommitmentPortfolio>):Promise<void>{
+    const rules=records.flatMap(record=>{
+      if(record.condition.kind!=='sql')return [];
+      const predicate=record.condition;
+      return record.outcomes.flatMap(outcome=>{
+        if(outcome.state!=='open'||![...snapshot.dates].some(date=>outcome.start<=date&&date<=today))return [];
+        if([...snapshot.incomplete].some(date=>outcome.start<=date&&date<=today)){
+          outcome.progress={evidence:[],passed:false,draft:true,warning:'SQL preview needs a complete, valid replacement form. No result was recorded.'};
+          return [];
+        }
+        return [{outcome,predicate}];
+      });
+    });
+    if(!rules.length)return;
+    const inputs=rules.map(({predicate})=>({sql:predicate.sql,date:today}));
+    const key=JSON.stringify([[...snapshot.dates],inputs]);
+    let cache=this.liveSqlBatches.get(bytes);
+    if(!cache){cache=new Map();this.liveSqlBatches.set(bytes,cache);}
+    let task=cache.get(key);
+    if(!task){task=this.runLiveSql(snapshot.bytes,inputs);cache.set(key,task);}
+    let results:SqlRuleResult[];
+    try{results=await task;}
+    catch(error){results=inputs.map(()=>({status:'error',message:String(error)}));}
+    rules.forEach(({outcome,predicate},index)=>{
+      const result=results[index];
+      const decided=result?.status==='pass'||result?.status==='fail';
+      const passed=result?.status==='pass';
+      outcome.progress={evidence:decided?[{predicate,value:Number(passed),passed}]:[],passed,draft:true,
+        warning:decided?undefined:result&&'message' in result?result.message:'SQL preview returned no data.'};
     });
   }
+
   engagementHeatmap(databasePath:string,id:number,recursive:boolean,range:HeatmapRange,firstDay:number){
     return this.withDatabase(databasePath,db=>queryEngagementHeatmap(db,id,recursive,range,firstDay));
   }

@@ -10,6 +10,7 @@ import { renderSharedHeatmap } from '../heatmap/render.ts';
 import { formatDashboardDate } from '../dashboards/DashboardViewBase.ts';
 import { CONDITION_FACT_META } from './conditions.ts';
 import { renderOccurrenceBreakdown } from './evidence-presentation.ts';
+import { dailyNutritionThresholds } from '../daily/request.ts';
 
 export type CommitmentOutcome = CommitmentRecord['outcomes'][number];
 export function commitmentScopeLabel(record:CommitmentRecord):string{
@@ -43,6 +44,7 @@ export async function loadCommitmentPortfolio(app:App,plugin:Pick<ExaminedHumanP
     plugin.settings.valuationReferenceUnit,
     includeHistory,
     commitmentId,
+    {thresholds:dailyNutritionThresholds(plugin.settings),sleepBoundary:plugin.settings.sleepDayBoundaryHour},
   );
 }
 export function outcomeEvidence(outcome:CommitmentOutcome):Evidence[]{
@@ -59,8 +61,33 @@ function displayEvidence(item:Evidence):string{
     return display(item.value) + ' / ' + display(p.target) + ' ' + CONDITION_FACT_META[p.field].unit;
   return display(item.value) + ' / ' + display(p.target);
 }
-interface OutcomeHandle { id:number; start:string; end:string; update:(record:CommitmentRecord,outcome:CommitmentOutcome)=>void }
+interface OutcomeVisual { signature:string; widths:string[] }
+interface OutcomeHandle {
+  id:number; start:string; end:string;
+  update:(record:CommitmentRecord,outcome:CommitmentOutcome)=>void;
+  visual:()=>OutcomeVisual|null;
+  animateFrom:(before:OutcomeVisual)=>void;
+}
 const outcomeHandles=new WeakMap<HTMLElement,OutcomeHandle>();
+const outcomeKey=(handle:OutcomeHandle)=>`${handle.id}:${handle.start}:${handle.end}`;
+
+export function captureCommitmentFeedback(root:HTMLElement):Map<string,OutcomeVisual>{
+  const visuals=new Map<string,OutcomeVisual>();
+  for(const row of Array.from(root.querySelectorAll<HTMLElement>('.eh-commitment-row'))){
+    const handle=outcomeHandles.get(row),visual=handle?.visual();
+    if(handle&&visual)visuals.set(outcomeKey(handle),visual);
+  }
+  return visuals;
+}
+
+export function restoreCommitmentFeedback(root:HTMLElement,before:ReadonlyMap<string,OutcomeVisual>):void{
+  if(!before.size)return;
+  for(const row of Array.from(root.querySelectorAll<HTMLElement>('.eh-commitment-row'))){
+    const handle=outcomeHandles.get(row);
+    const previous=handle&&before.get(outcomeKey(handle));
+    if(previous)handle.animateFrom(previous);
+  }
+}
 
 /** Patch only registered visible cards for the changed occurrence. No view
  * rebuild, no replacement of the checkbox DOM, and no expensive heatmap redraw. */
@@ -86,7 +113,7 @@ function outcomePresentation(record:CommitmentRecord,value:CommitmentOutcome,man
   const checked=Boolean(manualDate&&value.progress?.manualDates?.includes(manualDate));
   const manualVerified=checked||Boolean(value.progress?.evidence.some(item=>item.predicate.kind==='manual'&&item.passed));
   if(passed)return {visualState:'passed',symbol:'✓',checked};
-  if(value.state==='unevaluated'||(record.condition?.kind==='sql'&&!value.recorded&&value.state==='open'))return {visualState:'open',symbol:'○',checked};
+  if(value.state==='unevaluated'||(record.condition?.kind==='sql'&&!value.recorded&&value.state==='open'&&!value.progress?.evidence.length))return {visualState:'open',symbol:'○',checked};
   if(value.state==='upcoming')return {visualState:'upcoming',symbol:'◷',checked};
   if(value.state==='failed'||!checkable)return {visualState:'failed',symbol:'✕',checked};
   return {visualState:'open',symbol:manualVerified?'◉':'○',checked};
@@ -101,7 +128,24 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
   const title=identity.createSpan();
   const metadata=head.createDiv({cls:'eh-check-meta'});
   const evidenceHost=row.createDiv({cls:'eh-check-evidence'});
-  let previousState='',previousSymbol='',previousChecked:boolean|undefined,animationTimer:number|undefined;
+  let previousState='',previousSymbol='',animationTimer:number|undefined;
+  let visual:OutcomeVisual|null=null;
+  let bars:HTMLElement[]=[];
+  const animateFrom=(before:OutcomeVisual)=>{
+    if(!visual||before.signature===visual.signature)return;
+    glyph.removeClass('eh-check-animated');
+    if(animationTimer!==undefined)(window.clearTimeout??globalThis.clearTimeout)(animationTimer);
+    void glyph.offsetWidth;
+    glyph.addClass('eh-check-animated');
+    animationTimer=(window.setTimeout??globalThis.setTimeout)(()=>glyph.removeClass('eh-check-animated'),240) as unknown as number;
+    for(const [index,bar] of bars.entries()){
+      const prior=before.widths[index], target=visual.widths[index];
+      if(!prior||prior===target)continue;
+      bar.style.width=prior;
+      void bar.offsetWidth;
+      bar.style.width=target;
+    }
+  };
   if(options.onManual){
     const button=glyph as HTMLButtonElement;
     let staging=false;
@@ -109,10 +153,12 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
       if(staging)return;
       staging=true;
       button.setAttribute('aria-disabled','true');
+      button.setAttribute('aria-busy','true');
       button.addClass('is-staging');
       void Promise.resolve(options.onManual?.()).finally(()=>{
         staging=false;
         button.removeAttribute('aria-disabled');
+        button.removeAttribute('aria-busy');
         button.removeClass('is-staging');
       });
     });
@@ -128,16 +174,7 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     if(current.color)row.style.setProperty('--eh-commitment-color',current.color);
     if(previousState!==visualState){if(previousState)row.removeClass('is-'+previousState);row.addClass('is-'+visualState);previousState=visualState;}
     if(symbol!==previousSymbol)glyph.setText(symbol);
-    if(previousSymbol&&(symbol!==previousSymbol||checked!==previousChecked)){
-      glyph.removeClass('eh-check-animated');
-      if(animationTimer!==undefined)window.clearTimeout(animationTimer);
-      // Re-arm the same animation if the toggle changes again during its pop.
-      void glyph.offsetWidth;
-      glyph.addClass('eh-check-animated');
-      animationTimer=window.setTimeout(()=>glyph.removeClass('eh-check-animated'),240);
-    }
     previousSymbol=symbol;
-    previousChecked=checked;
     if(options.onManual){
       glyph.setAttribute('aria-label',checked?'Remove manual confirmation':'Record manual confirmation');
       glyph.setAttribute('aria-pressed',String(checked));
@@ -148,7 +185,10 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     if(local?.draft||value.progress?.draft)metadata.createSpan({cls:'eh-commitment-muted',text:'Draft'});
     if(value.state==='upcoming'||value.end!==value.start)metadata.createSpan({cls:'eh-commitment-muted',text:value.end});
     evidenceHost.empty();
-    for(const item of outcomeEvidence(value)){
+    const before=visual;
+    const evidence=outcomeEvidence(value);
+    bars=[];
+    for(const item of evidence){
       if(item.predicate.kind==='manual')continue;
       const p=item.predicate;
       const line=evidenceHost.createDiv({cls:'eh-check-heading'});
@@ -156,18 +196,22 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
         text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='fact'?(CONDITION_FACT_META[p.field]?.label ?? p.field):p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
       });
       line.createSpan({text:displayEvidence(item)});
-      const nutrition = p.kind === 'fact' && p.field.startsWith('nutrition.');
       const calorieLimit = p.kind === 'fact' && p.field === 'nutrition.calories' && (p.compare === '<' || p.compare === '<=');
-      if ((nutrition||p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days') && p.target>0) {
+      if ((p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days'||p.kind==='money'||p.kind==='medication'||p.kind==='milestone'||p.kind==='fact') && p.target>0) {
         const track=evidenceHost.createDiv({cls:calorieLimit ? 'eh-commitment-progress eh-calorie-limit-progress' : 'eh-commitment-progress',
           attr: { 'aria-hidden': 'true' } });
-        track.createDiv({cls:'eh-commitment-progress-fill'}).style.width=`${Math.max(0,Math.min(100,item.value/p.target*100))}%`;
+        const fill=track.createDiv({cls:'eh-commitment-progress-fill'});
+        fill.style.width=`${Math.max(0,Math.min(100,item.value/p.target*100))}%`;
+        bars.push(fill);
       }
     }
+    visual={signature:JSON.stringify([visualState,symbol,checked,local?.draft||value.progress?.draft,evidence.map(item=>[item.value,item.passed])]),
+      widths:bars.map(bar=>bar.style.width)};
+    if(before)animateFrom(before);
     if(value.progress?.warning)evidenceHost.createDiv({cls:'eh-commitment-muted',text:value.progress.warning});
     if(value.state==='failed'&&!value.recorded)evidenceHost.createDiv({cls:'eh-commitment-muted',text:'Closing date not imported'});
   };
-  outcomeHandles.set(row,{id:record.id,start:outcome.start,end:outcome.end,update});
+  outcomeHandles.set(row,{id:record.id,start:outcome.start,end:outcome.end,update,visual:()=>visual,animateFrom});
   update(record,outcome);
 }
 export interface CommitmentHeatmapContext {app:App;services:DashboardServices;today:string;from:string|null;through:string}

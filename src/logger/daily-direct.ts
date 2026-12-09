@@ -3,7 +3,7 @@ import { queryRows, requireIsoDate, lastInsertId, assertSchemaV1 } from './datab
 import { hasTableColumns } from '../read-models/sql.ts';
 import { findEhForm } from '../forms/form-document.ts';
 import { dailyFormBody, parseDaily } from './daily/parse.ts';
-import { validateFacts } from './daily/resolve.ts';
+import { sessionDeletionBlocked, validateFacts } from './daily/resolve.ts';
 import { minimalDailyForm, applyDailyRowEdit, applyDailyMetricsEdit, DAILY_METRIC_KEYS, DAILY_EDIT_SECTIONS, stagedDailyRows, readStagedDailyMetrics, type DailyEditSection, type DailyMetricValues } from './daily-row-edit.ts';
 import { inspectDailyHealth } from './daily-health.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
@@ -284,10 +284,16 @@ export function inspectDirectDailyDraft<T>(db:Database,date:string,today:string,
   return applyDailyDraftRows(db,date,date>today?date:today,thresholds,capture);
 }
 
+/** Apply only valid rows to a private, disposable projection database. This
+ * must never receive the vault writer or the canonical reader connection. */
+export function projectDirectDailyDraft(db:Database,date:string,today:string,thresholds:NutritionThresholds):DailyDraftIssue[]{
+  return applyDailyDraftRows(db,date,today,thresholds,issues=>issues,true);
+}
+
 export type DraftPreviewKeys = Partial<Record<DailyEditSection, Record<string,string>>>;
 function applyDailyDraftRows(db:Database,date:string,today:string,thresholds:NutritionThresholds):void;
-function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:NutritionThresholds,capture:(issues:DailyDraftIssue[],keys:DraftPreviewKeys)=>T):T;
-function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:NutritionThresholds,capture?:(issues:DailyDraftIssue[],keys:DraftPreviewKeys)=>T):T|void {
+function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:NutritionThresholds,capture:(issues:DailyDraftIssue[],keys:DraftPreviewKeys)=>T,retainProjection?:boolean):T;
+function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:NutritionThresholds,capture?:(issues:DailyDraftIssue[],keys:DraftPreviewKeys)=>T,retainProjection=false):T|void {
   const visible=readDirectDaily(db,date);
   const drafts=stagedRows(db,date);
   const metrics=decodeDraftMetrics(readReview(db,date)?.draft_metrics);
@@ -359,7 +365,7 @@ function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:
     }
     if(capture){
       const value=capture(issues,previewKeys);
-      db.run('ROLLBACK TO eh_validate_day');
+      if(!retainProjection)db.run('ROLLBACK TO eh_validate_day');
       db.run('RELEASE eh_validate_day');
       return value;
     }
@@ -430,7 +436,7 @@ export function writeDirectDaily(db:Database,edit:DirectDailyEdit,sessionOrder?:
     return;
   }
   if(section==='Sessions'&&line===null){
-    if(queryRows(db,'SELECT 1 FROM session_exercises WHERE session_id=? UNION ALL SELECT 1 FROM engagement_milestones WHERE session_id=? LIMIT 1',[id,id]).length)
+    if(sessionDeletionBlocked(db,id))
       throw new Error('Move or remove the workout details or milestones before deleting this session.');
     db.run('DELETE FROM sessions WHERE id=? AND date=?',[id,date]);return;
   }

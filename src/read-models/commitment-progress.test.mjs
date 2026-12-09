@@ -4,6 +4,7 @@ import {createSchemaV1Database} from '../../test-support/database.mjs';
 import {createCommitment,evaluateClosingCommitments} from '../commitments/domain.ts';
 import {minimalDailyForm,applyDailyRowEdit} from '../logger/daily-row-edit.ts';
 import {queryCommitmentPortfolio} from './commitment-progress.ts';
+import {saveDailyDraft,saveDailyMarkdownDraft} from '../logger/daily-direct.ts';
 import {queryRows} from './sql.ts';
 const today='2026-11-29', yesterday='2026-11-28';
 test('portfolio only uses valid open-draft rows and leaves stored closing results unchanged',()=>{
@@ -25,6 +26,43 @@ test('portfolio only uses valid open-draft rows and leaves stored closing result
     assert.equal(record.outcomes[1].progress?.passed,true);
     assert.equal(record.outcomes[1].progress?.draft,true);
     assert.equal(record.heatmapOutcomes.length,2);
+  }finally{db.close();}
+});
+
+test('SQLite session drafts replace rather than duplicate stored and legacy session evidence',()=>{
+  const db=createSchemaV1Database();
+  try{
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 1,'Math',id FROM engagement_types WHERE code='course'");
+    db.run("INSERT INTO daily_metrics(date) VALUES(?)",[today]);
+    db.run("INSERT INTO sessions(id,engagement_id,date,start_time,end_time,duration_minutes) VALUES(5,1,?,'09:00','09:30',30)",[today]);
+    const id=createCommitment(db,['Live study',today+'..','Math','daily','sessions.duration >= 60m']);
+    const cap=createCommitment(db,['Session cap',today+'..','Math','daily','sessions.duration(session_type="study", scope=all) <= 55m']);
+    const thresholds={mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0};
+    const save=(line,key,date=today)=>saveDailyDraft(db,{date,today,section:'Sessions',line,key,thresholds});
+    const read=(id,pending)=>queryCommitmentPortfolio(db,today,today,today,pending,'USD',false,id)[0].outcomes[0].progress;
+    assert.equal(read(id).evidence[0].value,30);
+    save('09:00-10:00 | study | Math | edit','5');
+    save('09:45-10:20 | study | Math | overlaps the edit');
+    save('10:20-13:20 | study | Unknown engagement | bad row');
+    save('12:00-13:00 | mystery | Math | invalid session type');
+    save('10:20-13:20 | study | Math | future',undefined,'2026-11-30');
+    db.run('PRAGMA query_only=ON');
+    assert.equal(read(id).evidence[0].value,80);
+    assert.equal(read(id).passed,true);
+    assert.equal(read(id).draft,true);
+    assert.equal(read(cap).evidence[0].value,80);
+    assert.equal(read(cap).passed,false);
+    assert.ok(read(id).evidence[0].sessions.every(row=>row.id.startsWith('draft:')));
+    assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM commitment_results')[0].n,0);
+    assert.deepEqual(queryRows(db,'SELECT duration_minutes FROM sessions').map(r=>r.duration_minutes),[30]);
+    db.run('PRAGMA query_only=OFF');
+    save(null,'5');
+    assert.equal(read(id).evidence[0].value,35);
+    assert.equal(read(id).passed,false);
+    assert.equal(read(id).draft,true);
+    const form=line=>applyDailyRowEdit(minimalDailyForm(today),today,{section:'Sessions',line});
+    saveDailyMarkdownDraft(db,today,form('11:00-12:15 | Math | imported as draft'));
+    assert.equal(read(id,new Map([[today,form('13:00-14:00 | Math | older source')]])).evidence[0].value,75);
   }finally{db.close();}
 });
 
@@ -138,6 +176,25 @@ test('EH-0155: a missing imported day cannot make a weekly upper bound pass', ()
     assert.equal(result.passed, false);
     assert.equal(result.importedDays, 1);
   } finally { db.close(); }
+});
+
+test('a valid milestone row in a saved Markdown form counts even before other invalid rows are fixed',()=>{
+  const db=createSchemaV1Database();
+  try{
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 1,'Math',id FROM engagement_types WHERE code='course'");
+    const id=createCommitment(db,['Milestone',today+'..','Math','daily','milestones.exists("First chapter")']);
+    let note=applyDailyRowEdit(minimalDailyForm(today),today,{section:'Sessions',line:'09:00-10:00 | Math | Chapter'});
+    note=note.replace('##### Milestones\nENTRIES:',[
+      '##### Milestones','ENTRIES:','Math | First chapter | pages | 20 | 09:00-10:00',
+      'Math | First chapter | pages | 20 | 12:00-13:00',
+    ].join('\n'));
+    saveDailyMarkdownDraft(db,today,note);
+    const [record]=queryCommitmentPortfolio(db,today,today,today,undefined,'USD',false,id);
+    assert.deepEqual(record.outcomes[0].progress.evidence.map(e=>e.value),[1]);
+    assert.equal(record.outcomes[0].progress.passed,true);
+    assert.equal(record.outcomes[0].progress.draft,true);
+    assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM engagement_milestones')[0].n,0);
+  }finally{db.close();}
 });
 
 test('EH-0103 stores the exact serving contributions at close and does not reread edited meal rows', async () => {

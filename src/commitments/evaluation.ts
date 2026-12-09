@@ -138,8 +138,10 @@ export function canonicalDayDates(db:Database,start:string,end:string):Set<strin
   }
   return new Set(saved.map(row=>String(row.day)));
 }
-export function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string, sqlPassed?: boolean): CommitmentEvaluation {
-  const imported = canonicalDayDates(db,period.start,period.end);
+export function evaluate(db: Database, def: CommitmentDefinition, period: Period, reference: string, sqlPassed?: boolean,
+  options?: {through?:string;excludeDates?:ReadonlySet<string>}): CommitmentEvaluation {
+  const imported = canonicalDayDates(db,period.start,options?.through??period.end);
+  for(const date of options?.excludeDates??[])imported.delete(date);
   const ids = new Set(engagementScopeIds(db, def.scopes)), evidence: Evidence[] = [];
   function walk(node: Condition): boolean {
     if ('left' in node) {

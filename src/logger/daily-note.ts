@@ -131,6 +131,7 @@ export interface DailyInspection {
     transactions: DashboardPreviewTransaction[];
     exercises: DashboardPreviewExercise[];
     valuationRates: Array<{ unit: string; value: number }>;
+    milestones?: Array<{ engagementId:number; name:string }>;
   };
   mealInspection: MealInspection;
 }
@@ -332,6 +333,8 @@ function inspectionFor(
         notes: exercise.notes || null,
       })),
       valuationRates: parsed.valuationRates.map((rate) => ({ unit: rate.unitLabel, value: rate.value })),
+      milestones: parsed.milestones.flatMap(m=>m.resolvedEngagement&&m.sessionIndex!=null
+        ? [{engagementId:m.resolvedEngagement.id,name:m.milestone}] : []),
     },
     mealInspection: parsed.mealInspection,
   };

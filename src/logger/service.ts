@@ -6,6 +6,7 @@ import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
 import { applyDailyMetricsEdit, applyDailyRowEdit, DAILY_EDIT_SECTIONS, stagedDailyRows, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
 import { applyDailyDraftImport, planDailyDraftImport, type DraftImportChoices } from './daily-draft-import.ts';
+import { updateInferredCommitmentSleep } from '../read-models/daily-commitment-projection.ts';
 import { queryDailyAssessment } from '../read-models/daily.ts';
 import { queryDailyHealth } from '../read-models/medical.ts';
 import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
@@ -417,14 +418,14 @@ export class LoggerService {
     });
   }
 
-  validateDailyDay(databasePath:string,checksum:string,date:string,today:string,thresholds:NutritionThresholds,reference='USD') {
+  validateDailyDay(databasePath:string,checksum:string,date:string,today:string,thresholds:NutritionThresholds,reference='USD',sleepBoundary=21) {
     return this.enqueue(async()=>{
       if(date>today)throw new Error('Future days can be drafted but not validated.');
       const snapshot=await this.inspectDatabase(databasePath,(db,current)=>({markdown:readDailyMarkdownDraft(db,date),current}));
       if(snapshot.current!==checksum)throw new Error('The database changed after preview. Refresh and retry; no data was written.');
       const input=snapshot.markdown===null?null:await this.dailyInput({
         databasePath, noteDate:date, todayDate:today, fileName:date, filePath:'@eh/days/'+date,
-        sourceText:snapshot.markdown, nutritionThresholds:thresholds, valuationReferenceUnit:reference,
+        sourceText:snapshot.markdown, nutritionThresholds:thresholds, valuationReferenceUnit:reference,sleepDayBoundaryHour:sleepBoundary,
         replaceExisting:true, activeMarkdownOnly:true, validationDraft:true,
       });
       return this.mutateDatabase(databasePath,db=>{
@@ -433,7 +434,10 @@ export class LoggerService {
           if(!preview.ready)throw new Error(preview.errors.join('\n'));
           writeHistoricalDailyNote(db,input);
           recordDailyValidation(db,date);
-        }else validateDailyDraft(db,date,today,thresholds);
+        }else{
+          validateDailyDraft(db,date,today,thresholds);
+          updateInferredCommitmentSleep(db,date,today,sleepBoundary);
+        }
         return {commitmentResults:evaluateClosingCommitments(db,date,reference)};
       },{
         expectedDatabaseChecksum:checksum,
