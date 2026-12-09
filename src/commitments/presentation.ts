@@ -8,6 +8,8 @@ import { readPendingDailySources } from '../forms/pending-daily-sources.ts';
 import type { ExaminedHumanPluginServices } from '../plugin-services.ts';
 import { renderSharedHeatmap } from '../heatmap/render.ts';
 import { formatDashboardDate } from '../dashboards/DashboardViewBase.ts';
+import { CONDITION_FACT_META } from './conditions.ts';
+import { renderOccurrenceBreakdown } from './evidence-presentation.ts';
 
 export type CommitmentOutcome = CommitmentRecord['outcomes'][number];
 export function commitmentScopeLabel(record:CommitmentRecord):string{
@@ -46,13 +48,15 @@ export async function loadCommitmentPortfolio(app:App,plugin:Pick<ExaminedHumanP
 export function outcomeEvidence(outcome:CommitmentOutcome):Evidence[]{
   if(outcome.progress)return outcome.progress.evidence;
   const stored=outcome.evidence as {predicates?:Evidence[]}|null;
-  return stored?.predicates??[];
+  return Array.isArray(stored?.predicates) ? stored.predicates : [];
 }
 function displayEvidence(item:Evidence):string{
   const p=item.predicate;
   if(p.kind==='manual')return item.passed?'Manual confirmed':'Manual not confirmed';
   const display=(n:number)=>p.kind==='duration'?formatMinutesAsClock(n):new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n);
-  return `${display(item.value)} / ${display(p.target)}`;
+  if (p.kind === 'fact' && CONDITION_FACT_META[p.field]?.unit)
+    return display(item.value) + ' / ' + display(p.target) + ' ' + CONDITION_FACT_META[p.field].unit;
+  return display(item.value) + ' / ' + display(p.target);
 }
 interface OutcomeHandle { id:number; start:string; end:string; update:(record:CommitmentRecord,outcome:CommitmentOutcome)=>void }
 const outcomeHandles=new WeakMap<HTMLElement,OutcomeHandle>();
@@ -132,11 +136,14 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
       const p=item.predicate;
       const line=evidenceHost.createDiv({cls:'eh-check-heading'});
       if(!options.compact||p.kind==='money'||p.kind==='fact'||p.kind==='medication'||p.kind==='milestone')line.createSpan({
-        text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='fact'?p.field:p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
+        text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='fact'?(CONDITION_FACT_META[p.field]?.label ?? p.field):p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
       });
       line.createSpan({text:displayEvidence(item)});
-      if((p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days')&&p.target>0){
-        const track=evidenceHost.createDiv({cls:'eh-commitment-progress'});
+      const nutrition = p.kind === 'fact' && p.field.startsWith('nutrition.');
+      const calorieLimit = p.kind === 'fact' && p.field === 'nutrition.calories' && (p.compare === '<' || p.compare === '<=');
+      if ((nutrition||p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days') && p.target>0) {
+        const track=evidenceHost.createDiv({cls:calorieLimit ? 'eh-commitment-progress eh-calorie-limit-progress' : 'eh-commitment-progress',
+          attr: { 'aria-hidden': 'true' } });
         track.createDiv({cls:'eh-commitment-progress-fill'}).style.width=`${Math.max(0,Math.min(100,item.value/p.target*100))}%`;
       }
     }
@@ -157,7 +164,7 @@ export function renderCommitmentDetails(parent:HTMLElement,record:CommitmentReco
   renderSharedHeatmap(heatmap,{app:context.app,key:'commitment:'+record.id,today:context.today,from:context.from??record.start,through:context.through,
     color:record.color??'var(--color-green)',firstDay:settings.firstDayOfWeek,birthday:settings.birthday,
     load:range=>context.services.database.commitmentHeatmap(settings.databasePath,record,range,settings.firstDayOfWeek,context.today)});
-  const history=parent.createEl('details');history.createEl('summary',{text:'Occurrence history and evidence'});
+  const history=parent.createEl('details');history.createEl('summary',{text:'Evidence'});
   history.addEventListener('toggle',()=>{
     if(!history.open||history.children.length>1)return;
     const list=history.createDiv({cls:'eh-occurrence-history'});
@@ -166,7 +173,19 @@ export function renderCommitmentDetails(parent:HTMLElement,record:CommitmentReco
       const row=list.createDiv({cls:'eh-occurrence-line is-'+visualState});
       const dates=outcome.start===outcome.end?formatDashboardDate(outcome.start):`${formatDashboardDate(outcome.start)} – ${formatDashboardDate(outcome.end)}`;
       row.createSpan({text:`${symbol} ${dates}`});
-      row.createSpan({text:outcomeEvidence(outcome).map(displayEvidence).join(' · ')||(!outcome.recorded&&outcome.state==='failed'?'Closing date not imported':outcome.state),cls:'eh-commitment-muted'});
+      const evidence = outcomeEvidence(outcome);
+      row.createSpan({text:evidence.map(item => {
+        if (item.predicate.kind !== 'fact') return displayEvidence(item);
+        return (CONDITION_FACT_META[item.predicate.field]?.label ?? item.predicate.field) + ': ' + displayEvidence(item);
+      }).join(' · ') || (!outcome.recorded && outcome.state === 'failed' ? 'Closing date not imported' : outcome.state), cls:'eh-commitment-muted'});
+      if (evidence.length) {
+        const drilldown = row.createEl('details', { cls: 'eh-evidence-breakdown' });
+        drilldown.createEl('summary', { text: 'Contributing records' });
+        drilldown.addEventListener('toggle', () => {
+          if (!drilldown.open || drilldown.children.length > 1) return;
+          renderOccurrenceBreakdown(drilldown, evidence, new Map(record.scopeIds.map((id,i)=>[id,record.scopeNames[i]])));
+        });
+      }
     }
   });
 }

@@ -111,7 +111,10 @@ test('EH-0155: typed global duration matches draft and import with overlap, clip
     for (const [id, draft] of [[global, draftGlobal], [linked, draftLinked]]) {
       const result = commitmentResults.find(item => item.commitmentId === id);
       assert.equal(result.passed, draft.passed);
-      assert.deepEqual(result.evidence, draft.evidence);
+      const removeSourceIds = rows => rows.map(item=>({...item, sessions:item.sessions.map(({id,...row})=>row)}));
+      assert.deepEqual(removeSourceIds(result.evidence), removeSourceIds(draft.evidence));
+      assert.ok(draft.evidence[0].sessions.every(row=>row.id.startsWith('pending:')));
+      assert.ok(result.evidence[0].sessions.every(row=>row.id.startsWith('stored:')));
     }
     const before = queryRows(db, 'SELECT passed, evidence FROM commitment_results WHERE commitment_id = ?', [global]);
     db.run("UPDATE session_types SET is_active=0 WHERE code='kos gav'");
@@ -134,5 +137,27 @@ test('EH-0155: a missing imported day cannot make a weekly upper bound pass', ()
     assert.equal(result.evidence[0].value, 0);
     assert.equal(result.passed, false);
     assert.equal(result.importedDays, 1);
+  } finally { db.close(); }
+});
+
+test('EH-0103 stores the exact serving contributions at close and does not reread edited meal rows', async () => {
+  const { writeHistoricalDailyNote } = await import('../logger/daily-note.ts');
+  const { replacementInput } = await import('../../test-support/daily-reimport.mjs');
+  const db = createSchemaV1Database();
+  try {
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 1,'Diet',id FROM engagement_types WHERE code='leisure'");
+    db.run("INSERT INTO foods(name,calories_kcal_per_100g,protein_g_per_100g,carbs_g_per_100g,fat_g_per_100g,salt_g_per_100g) VALUES('Oats',400,15,65,7,0)");
+    const id = createCommitment(db, ['Diet', today+'..', 'Diet', 'daily', 'nutrition.calories < 1800 AND nutrition.protein >= 30']);
+    const note = applyDailyRowEdit(minimalDailyForm(today),today,{section:'Breakfast',line:'Oats | 200'});
+    const draft = queryCommitmentPortfolio(db,today,today,today,new Map([[today,note]]),'USD',false,id)[0].outcomes[0].progress;
+    assert.deepEqual(draft.evidence.map(e=>e.servings.map(r=>[r.food,r.meal,r.grams,r.value])), [[['Oats','breakfast',200,800]],[['Oats','breakfast',200,30]]]);
+    const input = { ...replacementInput(today), todayDate:'2026-11-30', sourceText:note };
+    const saved = writeHistoricalDailyNote(db,input).commitmentResults.find(r=>r.commitmentId===id);
+    assert.deepEqual(saved.evidence.map(e=>e.servings.map(r=>[r.food,r.meal,r.grams,r.value])), [[['Oats','breakfast',200,800]],[['Oats','breakfast',200,30]]]);
+    db.run("UPDATE daily_meals SET calories=0,protein_g=0");
+    const result = queryCommitmentPortfolio(db,today,today,'2026-11-30',new Map(),'USD',false,id)[0].outcomes[0];
+    assert.equal(result.state,'passed');
+    assert.equal(result.progress,undefined);
+    assert.deepEqual(result.evidence.predicates, saved.evidence);
   } finally { db.close(); }
 });

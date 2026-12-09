@@ -4052,6 +4052,10 @@ button.examined-human-event.examined-human-event--segmented {
 .eh-check-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
 .eh-commitment-progress { margin-top: 5px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--color-red) 60%, var(--background-modifier-border)); overflow: hidden; }
 .eh-commitment-progress-fill { background: var(--color-blue); height: 100%; border-radius: 3px; }
+.eh-calorie-limit-progress { background: var(--background-modifier-border); }
+.eh-calorie-limit-progress .eh-commitment-progress-fill { background: var(--color-red); }
+.eh-evidence-breakdown { flex-basis: 100%; }
+.eh-evidence-category { padding: 5px 10px; }
 .eh-portfolio-list { display: grid; gap: 8px; }
 .eh-portfolio-card { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: 4px 12px 10px; background: var(--background-primary); min-width: 0; max-width: 100%; box-sizing: border-box; }
 .eh-portfolio-card > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; cursor: pointer; }

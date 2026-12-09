@@ -9,11 +9,14 @@ import { compareValue, type Condition, type Predicate } from './conditions.ts';
 import { definitions, hasCommitmentSchema, type CommitmentDefinition } from './definitions.ts';
 import { captureInitialInheritance, updateStreak } from './streaks.ts';
 import { importedSessionObservations, measureSessionEvidence } from './session-evidence.ts';
+import { importedServingEvidence, type ServingEvidenceRow, type SessionEvidenceRow } from './evidence-details.ts';
 export interface Evidence {
   predicate: Predicate;
   value: number;
   passed: boolean;
   contributions?: Record<number, number>;
+  sessions?: SessionEvidenceRow[];
+  servings?: ServingEvidenceRow[];
 }
 export interface CommitmentEvaluation {
   commitmentId: number;
@@ -44,6 +47,7 @@ function factValue(db: Database, p: Extract<Predicate, {
 }>, period: Period, imported: Set<string>): {
   value: number;
   complete: boolean;
+  observedDates: Set<string>;
 } {
   const fields: Record<string, string> = { 'nutrition.calories': 'calories', 'nutrition.protein': 'protein_g', 'nutrition.carbs': 'carbs_g', 'nutrition.fat': 'fat_g', 'nutrition.salt': 'salt_g', 'nutrition.fiber': 'fiber_g', 'nutrition.cholesterol': 'cholesterol_mg' };
   const nutrition = p.field.startsWith('nutrition.') && !['nutrition.calories', 'nutrition.protein'].includes(p.field);
@@ -61,12 +65,14 @@ function factValue(db: Database, p: Extract<Predicate, {
         coveredDays.add(day);
     }
   }
-  return { value, complete: [...imported].every(day => coveredDays.has(day)) && !rows.some(r => imported.has(String(r.day)) && r.value == null) };
+  return { value, observedDates: coveredDays, complete: [...imported].every(day => coveredDays.has(day)) && !rows.some(r => imported.has(String(r.day)) && r.value == null) };
 }
 function evaluatePredicate(db: Database, p: Predicate, def: CommitmentDefinition, period: Period, ids: Set<number>, imported: Set<string>, reference: string): Evidence {
   const complete = imported.size === daysInPeriod(period);
   let value = 0, covered = complete;
   let contributions: Record<number, number> = {};
+  let sessions: SessionEvidenceRow[] | undefined;
+  let servings: ServingEvidenceRow[] | undefined;
   if (p.kind === 'manual') {
     const rows = queryRows(db, 'SELECT date,time FROM commitment_confirmations WHERE commitment_id=? AND date BETWEEN ? AND ?', [def.id, period.start, period.end]);
     value = rows.filter(r => imported.has(String(r.date)) && (!p.window || inWindow(String(r.time), p.window))).length;
@@ -76,6 +82,7 @@ function evaluatePredicate(db: Database, p: Predicate, def: CommitmentDefinition
     const result = measureSessionEvidence(importedSessionObservations(db, period, imported), ids, period, p);
     value = result.value;
     contributions = result.contributions;
+    sessions = result.sessions;
   }
   else if (p.kind === 'money') {
     for (const row of queryRows(db, `SELECT t.date,t.category,t.amount,a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.date BETWEEN ? AND ?`, [period.start, period.end])) {
@@ -98,6 +105,7 @@ function evaluatePredicate(db: Database, p: Predicate, def: CommitmentDefinition
     const fact = factValue(db, p, period, imported);
     value = fact.value;
     covered &&= fact.complete;
+    if (p.field.startsWith('nutrition.')) servings = importedServingEvidence(db, p.field, period, fact.observedDates);
   }
   else if (p.kind === 'milestone') {
     value = queryRows(db, 'SELECT date,engagement_id FROM engagement_milestones WHERE name=? COLLATE NOCASE AND date BETWEEN ? AND ?', [p.name, period.start, period.end])
@@ -112,7 +120,7 @@ function evaluatePredicate(db: Database, p: Predicate, def: CommitmentDefinition
   }
   const monotonic = p.kind !== 'money' || p.direction !== 'net';
   return { predicate: p, value, passed: compareValue(value, p.compare, p.target) && (covered || (monotonic && (p.compare === '>=' || p.compare === '>'))),
-    ...(Object.keys(contributions).length ? { contributions } : {}) };
+    ...(Object.keys(contributions).length ? { contributions } : {}), ...(sessions ? { sessions } : {}), ...(servings ? { servings } : {}) };
 }
 function inWindow(raw: string, window: {
   start: number;

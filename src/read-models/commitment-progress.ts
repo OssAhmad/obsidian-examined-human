@@ -12,6 +12,7 @@ import { inputTimeMinutes } from '../domain/time.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
 import type { PendingDailySources } from '../forms/pending-daily-sources.ts';
 import { addIsoDays } from '../domain/date.ts';
+import { type ServingEvidenceRow } from '../commitments/evidence-details.ts';
 
 export interface ProvisionalProgress { evidence: Evidence[]; passed: boolean; draft: boolean; warning?: string; manualDates?:string[] }
 export type CommitmentRecord = Omit<ReturnType<typeof queryCommitmentOccurrences>[number],'outcomes'> & {
@@ -99,7 +100,7 @@ export function queryCommitmentPortfolio(
         draft.set(date,{review,confirmations});
         for (const event of reviewDailySessions(db, date, text)) {
           const engagement = ids.get(event.engagementName);
-          if (engagement != null) activity.push({ date, engagement, start: event.startMinutes, end: event.endMinutes, sessionType: event.sessionType || null });
+          if (engagement != null) activity.push({ id: event.id, date, engagement, engagementName: event.engagementName, start: event.startMinutes, end: event.endMinutes, sessionType: event.sessionType || null });
         }
       } catch { /* A malformed/unavailable form never counts as evidence. */ }
     }
@@ -112,6 +113,7 @@ export function queryCommitmentPortfolio(
       const evidence=canonical.evidence.map(item=>{
         const p=item.predicate;
         let value=item.value;
+        const servings = item.servings ? [...item.servings] : undefined;
         const inWindow=(time:string)=>{const n=inputTimeMinutes(time);return n!=null&&(!('window' in p)||!p.window||n>=p.window.start&&n<p.window.end);};
         if(p.kind==='duration'||p.kind==='count'||p.kind==='distinct_days'){
           const measured = measureSessionEvidence(activity, new Set(record.scopeIds), outcome, p);
@@ -125,7 +127,7 @@ export function queryCommitmentPortfolio(
               else { covered = false; break; }
             }
           }
-          return { predicate: p, value: measured.value, passed: covered && compareValue(measured.value, p.compare, p.target),
+          return { predicate: p, value: measured.value, passed: covered && compareValue(measured.value, p.compare, p.target), sessions: measured.sessions,
             ...(Object.keys(measured.contributions).length ? { contributions: measured.contributions } : {}) };
         }else for(const [date,entry] of draft){
           if(date<outcome.start||date>outcome.end)continue;
@@ -150,6 +152,13 @@ export function queryCommitmentPortfolio(
             }
           }else if(p.kind==='fact'&&review){
             const column=FACT_COLUMNS[p.field]??p.field.slice(6);
+            if (servings && p.field.startsWith('nutrition.')) review.meals.forEach((row, i) => {
+              const amount = (row as unknown as Record<string, unknown>)[column];
+              if (typeof amount !== 'number' || !Number.isFinite(amount)) return;
+              const serving: ServingEvidenceRow = { id: 'draft:' + date + ':' + i, date, food: row.food,
+                meal: row.meal_type, grams: row.amount_g, value: amount };
+              servings.push(serving);
+            });
             if(p.field.startsWith('nutrition.')&&!['nutrition.calories','nutrition.protein'].includes(p.field)){
               const values=review.meals.map(row=>(row as unknown as Record<string,unknown>)[column]).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
               value+=values.reduce((s,v)=>s+v,0);hasDraft||=values.length>0;
@@ -159,7 +168,7 @@ export function queryCommitmentPortfolio(
             }
           }
         }
-        return {...item,value,passed:p.kind==='manual'?value>0:compareValue(value,p.compare,p.target)};
+        return {...item,value,...(servings ? { servings } : {}),passed:p.kind==='manual'?value>0:compareValue(value,p.compare,p.target)};
       });
       let i=0;
       const walk=(node:typeof record.condition):boolean=>{
