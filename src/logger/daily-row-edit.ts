@@ -94,7 +94,7 @@ export function readStagedDailyMetrics(source: string, date: string): DailyMetri
   return values;
 }
 
-export function applyDailyMetricsEdit(source: string, date: string, updates: Partial<DailyMetricValues>): string {
+export function applyDailyMetricsEdit(source: string, date: string, updates: Partial<DailyMetricValues>, allowInvalid = false): string {
   const form = formFor(source, date);
   const nl = lineEndingFor(source);
   const cleaned: Partial<DailyMetricValues> = {};
@@ -102,7 +102,7 @@ export function applyDailyMetricsEdit(source: string, date: string, updates: Par
     if (updates[key] === undefined) continue;
     const value = updates[key].trim();
     if (/[\r\n]/.test(value)) throw new Error(`Daily metric "${key}" must be a single line.`);
-    if (key !== 'notes' && value !== '') {
+    if (!allowInvalid && key !== 'notes' && value !== '') {
       const parsed = Number(value);
       if (!Number.isFinite(parsed) || (key === 'weight_kg' && parsed < 0)) {
         throw new Error(`Enter a valid numeric value for ${key}.`);

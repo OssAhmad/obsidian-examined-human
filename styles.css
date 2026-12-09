@@ -4222,6 +4222,11 @@ button.examined-human-event.examined-human-event--segmented {
 
 .eh-commitment-history.is-aggregate { grid-template-rows: 14px; grid-auto-columns: 14px; }
 .eh-tree-branch { margin-inline-start: 10px; padding-inline-start: 7px; border-inline-start: 1px solid var(--background-modifier-border); }
+.eh-bulk-edit-modal { width: min(840px, 94vw); }
+.eh-bulk-edit-source { display: block; width: 100%; height: min(48dvh, 500px); min-height: 120px; resize: vertical; font-family: var(--font-monospace); }
+.eh-bulk-edit-status { margin-block: 6px; font-size: var(--font-small); white-space: normal; overflow-wrap: anywhere; }
+.eh-bulk-edit-status:empty { display: none; }
+.eh-bulk-edit-status.is-warning { color: var(--text-error); }
 .eh-sidebar-config-editor { width: 100%; min-height: 300px; resize: vertical; font-family: var(--font-monospace); }
 .eh-sidebar-config-editor + .eh-inline-status { margin-block: 8px; }
 .eh-entry-set-field { grid-column: 1/-1; }

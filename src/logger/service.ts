@@ -5,7 +5,7 @@ import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
 import { applyDailyMetricsEdit, applyDailyRowEdit, DAILY_EDIT_SECTIONS, stagedDailyRows, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
-import { applyDailyDraftImport, planDailyDraftImport, type DraftImportChoices } from './daily-draft-import.ts';
+import { applyDailyDraftImport, planDailyDraftImport, saveBulkDailyDraft, type DraftImportChoices } from './daily-draft-import.ts';
 import { updateInferredCommitmentSleep } from '../read-models/daily-commitment-projection.ts';
 import { queryDailyAssessment } from '../read-models/daily.ts';
 import { queryDailyHealth } from '../read-models/medical.ts';
@@ -358,8 +358,19 @@ export class LoggerService {
     });
   }
 
-  exportDailyMarkdown(databasePath: string, date: string): Promise<string> {
-    return this.inspectDatabase(databasePath, db => exportDirectDaily(db,date));
+  readBulkDailyDraft(databasePath:string,date:string) {
+    return this.inspectDatabase(databasePath,(db,checksum)=>({text:exportDirectDaily(db,date),checksum}));
+  }
+
+  saveBulkDailyDraft(databasePath:string,checksum:string,date:string,today:string,source:string,thresholds:NutritionThresholds) {
+    return this.enqueue(async()=>{
+      if(!checksum)throw new Error('Open Bulk Edit before saving.');
+      const {value,databaseChecksum}=await this.mutateDatabase(databasePath,db=>{
+        const result=saveBulkDailyDraft(db,source,date,today,thresholds);
+        return {...result,text:exportDirectDaily(db,date)};
+      },{expectedDatabaseChecksum:checksum,staleMessage:'The database changed since Bulk Edit opened. Keep your text and reopen Bulk Edit. Nothing was saved.'});
+      return {...value,checksum:databaseChecksum};
+    });
   }
 
   readDailySidebarDates(databasePath:string,today:string) {
@@ -666,20 +677,21 @@ export class LoggerService {
   private async mutateDatabase<T>(
     databasePathSetting: string,
     operation: (db: Database) => T,
-    { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction }: {
+    { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction, staleMessage }: {
       createDailyBackup?: boolean;
       enforceForeignKeys?: boolean;
       expectedDatabaseChecksum?: string;
+      staleMessage?: string;
       beforePersist?: () => Promise<void>;
       afterTransaction?: (db: Database, value: T) => Promise<void>;
     } = {},
-  ): Promise<{ value: T; backupPath: string | null; databasePath: string; backupsPruned: number; backupRetentionWarning: string | null }> {
+  ): Promise<{ value: T; backupPath: string | null; databasePath: string; backupsPruned: number; backupRetentionWarning: string | null; databaseChecksum:string }> {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
     const databaseFile = this.requireFile(databasePath, 'Examined Human database');
     const originalBytes = await this.readDatabaseBytes(databasePath, databaseFile);
     const originalChecksum = await sha256Bytes(originalBytes);
     if (expectedDatabaseChecksum && originalChecksum !== expectedDatabaseChecksum) {
-      throw new Error('The database changed after preview. Review and confirm the action again; no data was written.');
+      throw new Error(staleMessage??'The database changed after preview. Review and confirm the action again; no data was written.');
     }
     const SQL = await getSqlJs();
     const db = new SQL.Database(originalBytes);
@@ -713,7 +725,7 @@ export class LoggerService {
       const retention = backupPath
         ? await this.pruneBackups(databasePath, backupPath)
         : { backupsPruned: 0, backupRetentionWarning: null };
-      return { value, backupPath, databasePath, ...retention };
+      return { value, backupPath, databasePath, databaseChecksum:stagedChecksum, ...retention };
     } finally {
       db.close();
     }

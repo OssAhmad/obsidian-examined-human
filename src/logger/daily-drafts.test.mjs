@@ -12,7 +12,7 @@ import {
 
 import { queryDailyAssessment } from '../read-models/daily.ts';
 import { createCommitment } from '../commitments/definitions.ts';
-import { applyDailyDraftImport, planDailyDraftImport } from './daily-draft-import.ts';
+import { applyDailyDraftImport, planDailyDraftImport, saveBulkDailyDraft } from './daily-draft-import.ts';
 
 const today='2026-01-02';
 const tomorrow='2026-01-03';
@@ -197,6 +197,29 @@ test('row-by-row import revises matched entries, keeps omitted entries, and can 
     assert.equal(count(db,'sessions'),4);
     assert.equal(count(db,'exercise_sets'),1);
     assert.equal(queryRows(db,'SELECT id FROM sessions WHERE notes=?',['updated'])[0].id,Number(before.sections.Sessions[0].key));
+  }finally{db.close();}
+});
+
+test('bulk merge overwrites unambiguous rows, preserves omissions, and saves incomplete observations',()=>{
+  const db=makeDatabase();
+  try{
+    stage(db,'Sessions','07:00-08:00 | Example | original');
+    stage(db,'Transactions','-5 | Wallet | Example | Keep this');
+    const before=exportDirectDaily(db,today);
+    let incoming=applyDailyRowEdit(minimalDailyForm(today),today,{section:'Sessions',line:'07:00-08:30 | Example | revised'});
+    incoming=applyDailyRowEdit(incoming,today,{section:'Sessions',line:' | Missing engagement | incomplete'});
+    assert.deepEqual(saveBulkDailyDraft(db,incoming,today,today,thresholds),
+      {saved:2,overridden:1,ambiguous:0,unchangedSections:[]});
+    const result=readDirectDaily(db,today);
+    assert.deepEqual(result.sections.Sessions.map(row=>row.text),['07:00-08:30 | Example | revised',' | Missing engagement | incomplete']);
+    assert.equal(result.sections.Transactions.length,1);
+    assert.equal(result.validated,false);
+    assert.equal(count(db,'sessions'),0);
+    saveDailyMarkdownDraft(db,today,before);
+    const malformedMetric=before.replace(/^mood:$/m,'mood: rough');
+    assert.equal(saveBulkDailyDraft(db,malformedMetric,today,today,thresholds).saved,1);
+    assert.match(exportDirectDaily(db,today),/mood: rough/);
+    assert.equal(count(db,'daily_metrics'),0);
   }finally{db.close();}
 });
 

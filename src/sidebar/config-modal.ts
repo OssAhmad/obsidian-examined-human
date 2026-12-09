@@ -1,4 +1,4 @@
-import { Modal,moment,Notice,type App } from 'obsidian';
+import { Modal,moment,type App } from 'obsidian';
 import type ExaminedHumanPlugin from '../main.ts';
 import { DEFAULT_SIDEBAR_CONFIGURATION,parseSidebarConfiguration } from './config.ts';
 
@@ -23,7 +23,7 @@ export class SidebarConfigurationModal extends Modal {
     const actions=this.contentEl.createDiv({cls:'modal-button-container'});
     actions.createEl('button',{text:'Validate / Preview'}).addEventListener('click',()=>{try{validate();}catch(e){status.setText(String(e));}});
     actions.createEl('button',{text:'Reset to default'}).addEventListener('click',()=>{input.value=DEFAULT_SIDEBAR_CONFIGURATION;validate();});
-    actions.createEl('button',{text:'Copy YAML'}).addEventListener('click',()=>{void navigator.clipboard.writeText(input.value).then(()=>new Notice('Copied sidebar configuration')).catch(e=>status.setText(String(e)));});
+    actions.createEl('button',{text:'Select YAML'}).addEventListener('click',()=>{input.focus();input.select();});
     actions.createEl('button',{text:'Apply',cls:'mod-cta'}).addEventListener('click',()=>{
       try{validate();this.plugin.settings.sidebarConfiguration=input.value;void this.plugin.saveSettings().then(()=>this.plugin.refreshViews()).then(()=>this.close()).catch(e=>status.setText(String(e)));}
       catch(e){status.setText(String(e));}

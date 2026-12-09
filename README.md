@@ -10,7 +10,7 @@ The connecting idea is an **engagement**: anything you meaningfully engage with,
 
 Examined Human runs on desktop and mobile. Your notes and database remain in your vault. It does not require an account, server, Python installation, or cloud service.
 
-**Access and privacy.** EH reads the selected database and only reads a form when you explicitly choose its note for import. It does not enumerate the vault to find forms. Copy buttons write to the clipboard only when clicked; EH never reads the clipboard. SQLite runs locally via the bundled SQL.js WebAssembly, including the analytical worker. EH does not send vault data to an external API.
+**Access and privacy.** EH reads the selected database and only reads a form when you explicitly choose its note for import. It does not enumerate the vault to find forms. EH does not access the system clipboard. You can copy or paste selected text using your device's normal controls. SQLite runs locally via the bundled SQL.js WebAssembly, including the analytical worker. EH does not send vault data to an external API.
 
 > Current release: [**0.10.2**](https://github.com/OssAhmad/obsidian-examined-human/releases/tag/0.10.2)
 > Requires Obsidian **1.8.7 or newer**
@@ -23,7 +23,7 @@ This README is the user manual and feature reference. See [CHANGELOG.md](CHANGEL
 
 Past unvalidated dates are red, today is blue until validated, and validated days are faint green. Select a future date with the calendar. It stays pinned above today as a bright green card once you save a draft; an empty future date appears only while selected.
 
-**Copy as Markdown** copies the selected day's working version. **Import Daily Form** reviews and merges a chosen note into the draft. It never validates the day.
+**Bulk Edit** opens the selected day's working Markdown for editing and normal copy/paste. **Import Daily Form** reviews and merges a chosen note into the draft. It never validates the day.
 
 ## Find your way
 
@@ -41,7 +41,7 @@ Past unvalidated dates are red, today is blue until validated, and validated day
 
 1. Create an engagement in Command Center, such as a project, course, or habit. Add a commitment there when you want to plan ahead.
 2. Open **Daily Assessment** and save what happened. Use **Add Snippet** for entries you repeat.
-3. Use **Validate Day** when you're done logging, then review the Calendar and dashboards. **Copy as Markdown** makes a readable snapshot.
+3. Use **Validate Day** when you're done logging, then review the Calendar and dashboards. **Bulk Edit** opens the working Markdown, which you can select and copy.
 4. Use **Import Daily Form** only if you want to bring entries in from Markdown.
 
 Editing a Markdown note never silently changes the database. Import merges into a draft, and only Validate Day finalizes it. Future commitment projections are planning only. Historical Weekly and Budget records remain available for read-only analysis.
@@ -97,7 +97,7 @@ Open **Daily Assessment** from the Examined Human sidebar or the command palette
 
 ### 3. Optional Markdown forms
 
-Use **Copy as Markdown** in Daily Assessment for a readable archive or to prepare a bulk edit. The plugin does not search for forms or read the clipboard. Open the chosen note and run **Examined Human: Import Daily Form** or **Examined Human: Import Medical Form from Current Note**.
+Use **Bulk Edit** in Daily Assessment to edit or copy the working Markdown. Apply merges it straight into the selected day's draft, leaves omitted rows alone, and reports any replaced lines above the button. The plugin does not search for forms or access the clipboard. Open the chosen note and run **Examined Human: Import Daily Form** or **Examined Human: Import Medical Form from Current Note**.
 
 ### 4. Use Markdown templates if needed
 
@@ -200,7 +200,7 @@ Only the draft changes. Open that date in **Daily Assessment** and select **Vali
 
 ### Correcting a validated day
 
-Edit individual entries in Daily Assessment and validate again. For several changes, use **Copy as Markdown**, edit the copied form, and import it into the draft. To delete a row, delete it in Daily Assessment rather than omitting it from the form.
+Edit individual entries in Daily Assessment and validate again. For several changes, use **Bulk Edit** and click **Apply** to update the draft without creating a note. To delete a row, delete it in Daily Assessment rather than omitting it from the form.
 
 Some legacy sections, including Valuation Rates and Milestones, do not merge into an existing day. The review names the sections it will leave untouched. An empty day can accept a complete legacy form into its draft; review any full-form replacement warning in Daily Assessment before validating.
 
@@ -419,7 +419,7 @@ On wider desktop panes, the day timeline uses the Calendar's configured desktop 
 
 The time chart can switch between **Time by engagement** and **Time by session type**, both here and in the active-file import preview. Session-type grouping uses the explicit session type, falling back to the engagement type when blank. Related types are combined: academic/course/certification/exam time becomes Study; career/startup time becomes Work; authorship/article/book/speech time becomes Writing; fitness becomes Exercise; relationship becomes Social; and Chore joins Maintenance. Reading, Research, Thinking, Practice, Meditation, and Leisure stay separate. An engagement named exactly Sleep always has its own Sleep category. This changes only the chart, not stored records or the inferred daily activity flags; totals use `hh:mm`.
 
-Daily Assessment shows the selected date's draft or validated entries. Use the calendar icon to jump to any date. **Copy as Markdown** exports the working day; **Import Daily Form** reviews a note for merging into the draft.
+Daily Assessment shows the selected date's draft or validated entries. Use the calendar icon to jump to any date. **Bulk Edit** lets you edit or manually copy the day's Markdown; **Import Daily Form** reviews a note for merging into the draft.
 
 Use **+** and **Edit** to manage saved entries. Catalog choices accept canonical names and aliases; create missing references in Command Center. For bulk imports, the current-note preview shows validation problems before allowing a save. Embedded reports remain read-only.
 
@@ -597,7 +597,7 @@ Use it to answer: **What did this report or Daily medical log actually record, a
 
 1. Save entries from Daily Assessment or Calendar. Review the working day, then use **Validate Day** in Daily Assessment to finalize them.
 2. Use commitments to plan; dashed Calendar projections are not evidence.
-3. Review the stored facts. Use **Copy as Markdown** only if you want an archive or a draft for bulk import.
+3. Review the stored facts. Use **Bulk Edit** to edit the draft or manually copy it as an archive.
 4. Review the coming week and stored commitment outcomes in the relevant dashboards.
 
 Use **Examined Human: Reload EH.db and refresh all dashboards** whenever you want every open view to reread the selected database immediately.

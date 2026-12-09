@@ -140,13 +140,74 @@ test('stored Daily Assessment keeps future draft cards pinned while switching to
   assert.match(view.contentEl.text(), /Validated/i);
   assert.equal(firstSidebarDate().getAttribute('aria-label'),future+', Future date, saved draft');
   assert.match(firstSidebarDate().className,/is-future-draft/);
-  assert.match(view.contentEl.text(), /Copy as Markdown/);
+  assert.match(view.contentEl.text(), /Bulk Edit/);
   assert.ok(view.contentEl.all().some(el => el.className.includes('eh-row-edit-button')));
   assert.equal(
     view.contentEl.all().some(el => el.className.includes('daily-replacement-warning')),
     false,
     'the direct editor must not display a full-day replacement warning',
   );
+});
+
+test('Bulk Edit applies pasted Markdown in place and shows an inline overwrite warning without a pop-up', async () => {
+  const db=replacementDatabase();
+  const input=replacementInput();
+  writeHistoricalDailyNote(db,input);
+  let bytes=db.export();
+  db.close();
+  const databaseFile=new TFile('EH.db');
+  let writes=0,refreshes=0;
+  const app={vault:{
+    getAbstractFileByPath:path=>path==='EH.db'?databaseFile:null,
+    readBinary:async()=>bytes.slice().buffer,
+    modifyBinary:async(file,data)=>{assert.equal(file,databaseFile);bytes=new Uint8Array(data);writes++;},
+    adapter:{stat:async()=>null,readBinary:async()=>bytes.slice().buffer},
+  }};
+  const plugin=new ExaminedHumanPlugin(app);
+  plugin.settings={...plugin.settings,databasePath:'EH.db'};
+  plugin.database=new ExaminedHumanDatabase(app);
+  plugin.logger=new LoggerService(app,'test');
+  plugin.knownForms=()=>[];
+  plugin.refreshViews=async()=>{refreshes++;};
+  const view=new DailyAssessmentView({app},plugin);
+  await view.setState({date:input.noteDate});
+  const button=(root,label)=>root.all().find(el=>el.tag==='button'&&el.textContent===label);
+  const notices=Notice.messages.length;
+  const {pending,modal}=await openModal(()=>button(view.contentEl,'Bulk Edit').trigger('click'));
+  await pending;
+  const editor=modal.contentEl.all().find(el=>el.tag==='textarea');
+  assert.match(editor.value,/original study/);
+  const apply=button(modal.contentEl,'Apply');
+  const status=modal.contentEl.all().find(el=>el.className.includes('eh-bulk-edit-status'));
+  editor.value=editor.value.replace('original study','corrected study');
+  apply.trigger('click');
+  for(let i=0;apply.disabled&&i<80;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(writes,1,status.textContent);
+  assert.equal(refreshes,1);
+  assert.equal(Modal.opened,modal);
+  assert.equal(Notice.messages.length,notices);
+  assert.match(status.textContent,/Replaced 1 existing line/);
+  assert.match(status.className,/is-warning/);
+  assert.ok(modal.contentEl.children.indexOf(status)<modal.contentEl.children.findIndex(el=>el.className.includes('modal-button-container')));
+  const reopened=await plugin.logger.readBulkDailyDraft('EH.db',input.noteDate);
+  assert.match(reopened.text,/corrected study/);
+  assert.match(reopened.text,/original workout/);
+  assert.match(reopened.text,/original money/);
+  const invalid=editor.value.replace('corrected study','second edit');
+  editor.value=invalid;
+  apply.trigger('click');
+  for(let i=0;apply.disabled&&i<80;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(writes,2,status.textContent);
+  assert.match(editor.value,/second edit/);
+  const external=await plugin.logger.readBulkDailyDraft('EH.db',input.noteDate);
+  await plugin.logger.saveBulkDailyDraft('EH.db',external.checksum,input.noteDate,input.todayDate,external.text.replace('second edit','other editor'),input.nutritionThresholds);
+  editor.value=editor.value.replace('second edit','stale edit');
+  apply.trigger('click');
+  for(let i=0;apply.disabled&&i<80;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(writes,3,status.textContent);
+  assert.match(status.textContent,/Nothing was saved/);
+  assert.match(editor.value,/stale edit/);
+  modal.close();
 });
 
 test('invalid or future assessments cannot expose a destructive confirmation button', async () => {

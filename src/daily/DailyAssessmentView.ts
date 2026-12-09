@@ -13,6 +13,7 @@ import { openReferenceRepair } from '../commands/CommandForms.ts';
 import { unresolvedReferencesFromErrors } from '../commands/unresolved-references.ts';
 import { addIsoDays, isIsoDate } from '../domain/date.ts';
 import { makeDailyEntryActions, DAILY_EDIT_SECTIONS } from './daily-entry-ui.ts';
+import { BulkDailyEditModal } from './BulkDailyEditModal.ts';
 import { dailyRequest } from './request.ts';
 import { renderSnippetDateControls } from './snippet-ui.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
@@ -440,14 +441,17 @@ export class DailyAssessmentView extends ReadingView {
         makeDailyEntryActions(this.plugin, date).open(section, { prefill });
       },
     });
-    const copyButton = actions.createEl('button', { text: 'Copy as Markdown', cls: 'examined-human-toolbar-button' });
-    copyButton.addEventListener('click', () => {
-      copyButton.disabled = true;
-      void this.plugin.logger.exportDailyMarkdown(this.plugin.settings.databasePath, date)
-        .then(text => navigator.clipboard.writeText(text))
-        .then(() => new Notice('Copied the selected day as Markdown.'))
-        .catch((error: unknown) => new Notice(String(error), 8000))
-        .finally(() => { copyButton.disabled = false; });
+    const bulkButton = actions.createEl('button', { text: 'Bulk Edit', cls: 'examined-human-toolbar-button' });
+    const bulkStatus = actions.createDiv({cls:'eh-bulk-edit-status is-warning',attr:{role:'status'}});
+    bulkButton.addEventListener('click', () => {
+      if(bulkButton.disabled)return;
+      bulkButton.disabled=true;
+      bulkStatus.setText('');
+      const databasePath=this.plugin.settings.databasePath;
+      void this.plugin.logger.readBulkDailyDraft(databasePath,date)
+        .then(snapshot=>{if(this.selectedDate===date)new BulkDailyEditModal(this.app,this.plugin,date,databasePath,snapshot).open();})
+        .catch((error:unknown)=>bulkStatus.setText(error instanceof Error?error.message:String(error)))
+        .finally(()=>{bulkButton.disabled=false;});
     });
     bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
   }
@@ -646,10 +650,8 @@ export class DailyAssessmentView extends ReadingView {
     const block = container.createDiv({ cls: 'examined-human-daily-output-block' });
     const header = block.createDiv({ cls: 'examined-human-daily-output-header' });
     header.createEl('strong', { text: label });
-    header.createEl('button', { text: 'Copy', cls: 'examined-human-toolbar-button' }).addEventListener('click', () => {
-      void navigator.clipboard.writeText(output)
-        .then(() => new Notice('Copied logger output.'))
-        .catch(() => new Notice('Could not copy logger output.'));
+    header.createEl('button', { text: 'Select output', cls: 'examined-human-toolbar-button' }).addEventListener('click', () => {
+      textarea.focus();textarea.select();
     });
     const textarea = block.createEl('textarea', { cls: 'examined-human-daily-output', attr: { readonly: 'true', rows: '7' } });
     textarea.value = output;

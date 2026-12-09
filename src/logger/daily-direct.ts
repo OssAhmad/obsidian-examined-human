@@ -259,11 +259,11 @@ export function saveDailyDraft(db:Database,edit:DirectDailyEdit):void {
     else db.run('INSERT INTO eh_daily_draft_rows(date,section,base_key,line) VALUES(?,?,?,?)',[date,section,key,line]);
   }
 }
-export function saveDailyMetricsDraft(db:Database,date:string,today:string,values:DailyMetricValues):void {
+export function saveDailyMetricsDraft(db:Database,date:string,today:string,values:DailyMetricValues,allowInvalid=false):void {
   requireIsoDate(date,'Date'); requireIsoDate(today,'Today');
   markDraft(db,date);
   const markdown=readDailyMarkdownDraft(db,date);
-  if(markdown!==null){saveDailyMarkdownDraft(db,date,applyDailyMetricsEdit(markdown,date,values));return;}
+  if(markdown!==null){saveDailyMarkdownDraft(db,date,applyDailyMetricsEdit(markdown,date,values,allowInvalid));return;}
   db.run('UPDATE eh_daily_review SET draft_metrics=? WHERE date=?',[JSON.stringify(values),date]);
 }
 export function recordDailyValidation(db:Database,date:string):void {

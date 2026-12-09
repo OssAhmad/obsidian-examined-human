@@ -1,6 +1,6 @@
 import type { DailyHealth } from '../logger/daily-health.ts';
 import type { DraftPreviewKeys } from '../logger/daily-direct.ts';
-import { Platform, App, Notice } from 'obsidian';
+import { Platform, App } from 'obsidian';
 import type { DailyAssessmentQueryResult, DailyMealRecord, DailyMetricsRecord } from '../read-models/daily.ts';
 import type {
   DashboardCompleteness,
@@ -282,9 +282,13 @@ function renderBlockers(
   }
   const list = section.createEl('ol', { cls: 'examined-human-daily-validation-callout is-error eh-daily-error-list' });
   for (const error of report.errors) list.createEl('li', { text: error });
-  const copy = section.createEl('button', { text: 'Copy errors', cls: 'examined-human-toolbar-button' });
-  copy.addEventListener('click', () => {
-    void navigator.clipboard.writeText(report.errors.map((error, index) => (index + 1) + '. ' + error).join('\n\n')).then(() => new Notice('Copied validation errors.')).catch(() => new Notice('Could not copy validation errors.'));
+  const select = section.createEl('button', { text: 'Select errors to copy', cls: 'examined-human-toolbar-button' });
+  select.addEventListener('click', () => {
+    const selection=list.ownerDocument.getSelection();
+    const range=list.ownerDocument.createRange();
+    range.selectNodeContents(list);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
   });
 }
 

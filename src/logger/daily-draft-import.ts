@@ -12,7 +12,7 @@ import {
   DAILY_EDIT_SECTIONS, DAILY_METRIC_KEYS, readStagedDailyMetrics, stagedDailyRows,
   type DailyEditSection, type DailyMetricKey,
 } from './daily-row-edit.ts';
-import { readDirectDaily, saveDailyDraft, saveDailyMarkdownDraft, saveDailyMetricsDraft, type DirectDailyRow } from './daily-direct.ts';
+import { exportDirectDaily, readDirectDaily, saveDailyDraft, saveDailyMarkdownDraft, saveDailyMetricsDraft, type DirectDailyRow } from './daily-direct.ts';
 import type { NutritionThresholds } from './meals.ts';
 
 export interface DraftImportRow {
@@ -108,11 +108,11 @@ function unsupportedSections(source:string,date:string):string[]{
 
 /** Pair identical rows one-for-one before proposing edits, so a change cannot
  * claim a row that this same form also explicitly keeps. */
-export function planDailyDraftImport(db:Database,source:string,date:string,choices:DraftImportChoices={}):DraftImportPlan{
+export function planDailyDraftImport(db:Database,source:string,date:string,choices:DraftImportChoices={},bulk=false):DraftImportPlan{
   const ctx=readDirectDaily(db,date);
   const rows:DraftImportRow[]=[];
   const extra=unsupportedSections(source,date);
-  const wholeNewDraft=extra.length>0&&!ctx.hasDrafts&&Object.values(previewDailyReplacement(db,date).records).every(count=>count===0);
+  const wholeNewDraft=!bulk&&extra.length>0&&!ctx.hasDrafts&&Object.values(previewDailyReplacement(db,date).records).every(count=>count===0);
   const blockers:string[]=[];
   const existingOwners=ctx.sections.Sessions.map(row=>row.key);
   let importedOwners:string[]=[];
@@ -138,13 +138,13 @@ export function planDailyDraftImport(db:Database,source:string,date:string,choic
       const exerciseRows=imported.filter(row=>normalize(parseSessionRowFields(row.text)?.type??'')==='exercise');
       inferredExerciseOwner=exerciseRows.length===1?exerciseRows[0].ordinal:undefined;
       importedOwners=planned.map(row=>{
-        const choice=choices[row.id]??(row.candidates.length===1?row.candidates[0].key:undefined);
+        const choice=bulk?automaticDraftChoice(row,planned):choices[row.id]??(row.candidates.length===1?row.candidates[0].key:undefined);
         return row.unchangedKey??(choice&&choice!==ADD?choice:row.id);
       });
       // If the form changes ownership choices, do not silently assume which
       // stored workout to replace. This row can still be added to that session.
       const repeatedTarget=planned.some(row=>row.candidates.some(a=>planned.some(other=>other!==row&&other.candidates.some(b=>a.key===b.key))));
-      if((planned.some(row=>row.candidates.length>1)||repeatedTarget)&&stagedDailyRows(source,date,'Exercise Details').length)
+      if(!bulk&&(planned.some(row=>row.candidates.length>1)||repeatedTarget)&&stagedDailyRows(source,date,'Exercise Details').length)
         blockers.push('More than one existing session matches a workout in this form. Resolve the matching session first, then import the workout.');
     }
     rows.push(...planned);
@@ -158,9 +158,31 @@ export function planDailyDraftImport(db:Database,source:string,date:string,choic
   return {rows,metrics,blockers,wholeNewDraft,unchangedOnMerge:wholeNewDraft?[]:extra};
 }
 
+function automaticDraftChoice(row:DraftImportRow,rows:readonly DraftImportRow[]):string {
+  const match=row.candidates.length===1?row.candidates[0]:undefined;
+  return match&&!rows.some(other=>other!==row&&other.section===row.section&&other.candidates.some(candidate=>candidate.key===match.key))
+    ? match.key : ADD;
+}
+
+export function saveBulkDailyDraft(db:Database,source:string,date:string,today:string,thresholds:NutritionThresholds) {
+  const plan=planDailyDraftImport(db,source,date,{},true);
+  const pending=plan.rows.filter(row=>!row.unchangedKey);
+  const choices=Object.fromEntries(pending.map(row=>[row.id,automaticDraftChoice(row,pending)]));
+  const overridden=pending.filter(row=>choices[row.id]!==ADD).length+plan.metrics.filter(metric=>metric.before).length;
+  const ambiguous=pending.filter(row=>row.candidates.length&&choices[row.id]===ADD).length;
+  const before=plan.unchangedOnMerge.length?dailyFormSections(dailyFormBody(exportDirectDaily(db,date),date)):null;
+  const after=before?dailyFormSections(dailyFormBody(source,date)):null;
+  const unchangedSections=plan.unchangedOnMerge.filter(name=>
+    before?.get(normalize(name))?.content.trim()!==after?.get(normalize(name))?.content.trim());
+  const saved=applyDraftPlan(db,source,date,today,thresholds,choices,plan,true);
+  return {saved,overridden,ambiguous,unchangedSections};
+}
+
 export function applyDailyDraftImport(db:Database,source:string,date:string,today:string,thresholds:NutritionThresholds,choices:DraftImportChoices):number{
-  // Compare against the exact default plan reviewed in the dialog.
-  const plan=planDailyDraftImport(db,source,date);
+  return applyDraftPlan(db,source,date,today,thresholds,choices,planDailyDraftImport(db,source,date));
+}
+
+function applyDraftPlan(db:Database,source:string,date:string,today:string,thresholds:NutritionThresholds,choices:DraftImportChoices,plan:DraftImportPlan,bulk=false):number{
   if(plan.blockers.length)throw new Error(plan.blockers.join('\n'));
   if(plan.wholeNewDraft){saveDailyMarkdownDraft(db,date,source);return plan.rows.length+plan.metrics.length;}
   const commands=plan.rows.filter(row=>!row.unchangedKey).map(row=>{
@@ -191,7 +213,7 @@ export function applyDailyDraftImport(db:Database,source:string,date:string,toda
   if(plan.metrics.length){
     const values={...ctx.metrics};
     for(const change of plan.metrics)values[change.field]=change.after;
-    saveDailyMetricsDraft(db,date,today,values);
+    saveDailyMetricsDraft(db,date,today,values,bulk);
   }
   return commands.length+plan.metrics.length;
 }
