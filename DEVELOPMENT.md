@@ -24,7 +24,7 @@ npm ci
 - `src/logger/persistence/` owns reusable transaction and integrity verification infrastructure.
 - `src/plugin-services.ts` is the stable capability interface supplied to views and note-staging workflows.
 - Despite its historical name, `src/forms/form-discovery.ts` parses bounded forms from text already supplied by an explicit caller; it never lists vault files.
-- `src/logger/daily-direct.ts` validates canonical Daily edits and serializes the optional Markdown export. `src/daily/daily-entry-ui.ts` and `src/dashboards/contextual-capture.ts` share the entry controls.
+- `src/logger/daily-direct.ts` owns SQLite draft storage, row validation and optional Markdown export. `src/logger/daily-draft-import.ts` plans and applies the explicit row-by-row draft merge. `src/daily/daily-entry-ui.ts` and `src/dashboards/contextual-capture.ts` share the entry controls.
 - `src/daily/snippet-ui.ts` renders the searchable catalogue; `src/daily/snippets.ts` owns matching, validation, and editor prefill.
 - `src/sidebar/dashboard-navigation.ts` and `src/sidebar/DashboardSidebarView.ts` own the dashboard registry, Stoic icon, shared-tab navigation, and compact activity summary.
 - `src/commands/HealthCommandForms.ts` and `src/commands/CommitmentCommandForms.ts` produce commands. `src/commands/command-staging.ts` previews and applies confirmed admin batches through the guarded Command Center service.
@@ -50,14 +50,14 @@ The read boundary and write boundary are intentionally separate:
 
 - `ExaminedHumanDatabase` and dashboard queries are permanently read-only.
 - Approved mutations belong only in `LoggerService`.
-- Confirmed writes use a preview, transaction, stale-file and WAL checks, integrity checks, and verified replacement. Only Daily imports and reimports automatically create verified pre-write backups. Make an independent copy before schema upgrades or high-impact maintenance.
+- Guarded writes use a transaction, stale-file and WAL checks, integrity checks, and verified persistence. Draft edits require no separate preview; bulk operations do. Whole-form validation and legacy full Daily imports create verified pre-write backups. Ordinary draft writes and row-by-row validations do not.
 - Calendar and dashboard refresh do not discover notes or reconcile Markdown forms. Standalone Meals imports and Weekly/Budget planning writes are retired; legacy component records remain compatible with explicit full Daily import.
 
 Do not add direct SQLite writes to a view or to the reader. Do not place raw SQL or row mapping in DOM-rendering code.
 
 Database paths must remain vault-relative. Never read or replace main-database bytes while a nonempty SQLite WAL contains uncheckpointed frames. The database source boundary is rebuilt by visible Refresh actions, database/WAL fingerprint changes, and the unconditional periodic reload described in the architecture document.
 
-Calendar renders saved sessions and display-only commitment projections. Actual entries can be corrected directly. Bulk replacement is a separate, explicitly confirmed current-note action; it leaves the source note unchanged. Weekly and Budget tables remain historical data.
+Calendar renders finalized sessions and display-only commitment projections. Entry editors save corrections to SQLite drafts; Daily Assessment is the only normal finalization surface. Weekly and Budget tables remain read-only historical data.
 
 Keep session titles engagement-first, duration formatted as `hh:mm`, `chor` distinct from `chore`, and optional exercise/milestone tables backward-compatible.
 
@@ -90,7 +90,7 @@ The guarded writer disables foreign keys before BEGIN for table rebuilds, checks
 
 ## Form processing
 
-Explicit import parses bounded Daily and Medical Markdown blocks from the active note only. Historical Weekly and Budget blocks are recognized by compatibility utilities:
+Explicit import parses bounded Daily and Medical Markdown only from a note chosen by the user. Historical Weekly and Budget blocks are recognized by compatibility utilities:
 
 - `#### EH Daily Form`
 - `#### EH Weekly Form`
@@ -108,7 +108,15 @@ Keep explicit note selection, parsing, validation, and persistence separate:
 5. the guarded writer repeats conflict checks and applies the approved mutation;
 6. post-write integrity and replacement checks verify the result.
 
-On first import of a legacy form, Admin Events are applied to the disposable in-memory inspection database before dependent session, meal, exercise, transaction, milestone, valuation, medication, or symptom references are validated. In particular, `prepareDaily` resolves `inspectDailyHealth` after `applyAdminEvents`, not during initial parsing. This lets one Daily Form introduce canonical records or aliases and use them in the same preview and confirmed import. New forms do not include Admin Events. Daily Assessment uses a single full inspection; the standalone Meals inspection and import UI have been removed.
+**Daily forms** normally merge into the working draft. Unmatched rows append, unchanged rows are skipped, and omitted rows stay put. The preview pairs replacements with the old rows. Confirmation binds the reviewed database checksum and source text. The merge leaves unsupported legacy sections unchanged on an existing day and identifies them in the review. An empty day can accept an entire legacy form as a draft. Whole-form validation is distinct from a row merge; a replacement is explicitly acknowledged and backed up. Only `ENGAGEMENT_CREATE` is allowed among legacy Admin Events in a stored Markdown draft. Use Command Center for other catalog changes.
+
+### Daily drafts and validation
+
+- `saveDailyEntry` and `saveDailyMetrics` persist the working version without writing canonical facts. Incomplete rows are allowed. Keep request nutrition thresholds restricted to the three supported fields.
+- Direct draft preview applies the same row checks to a disposable database snapshot and rolls back. Render valid rows in the normal assessment sections; expose invalid rows for repair. Health preview must include the same daily-health projection as the canonical reader, and health child rows require their daily parent first.
+- `validateDailyDay` finalizes the selected date, including today, in the guarded writer. Future dates stay draft-only. Evaluate commitments closing on this date after the facts and validation receipt exist. The SQL worker sees a staged read-only snapshot before persistence. No final result is written by a draft save, a Markdown import, or a checkbox click.
+- The commitment read model overlays saved manual draft checks for open periods, so checking or unchecking is visible before Validate Day. Do not treat other unfinished entries as final evidence.
+- Regression coverage: `src/logger/daily-all-sections.test.mjs`, `src/logger/daily-drafts.test.mjs`, and `src/daily/manual-draft-checkbox.test.mjs`. Before retiring a working route, test its replacement from entry through reopen, validation, and the downstream report or commitment result.
 
 Daily session rows use one shared parser in `src/forms/session-row.ts` and accept exactly two shapes:
 
@@ -159,7 +167,7 @@ The shared registry has nine dashboards: Calendar, Daily Assessment, Commitments
 
 Normal selection reuses the most recent unpinned EH dashboard leaf. Preserve notes, other plugins, and pinned dashboards by opening a fresh main leaf instead. Selecting the current dashboard preserves it. Ctrl/Cmd-click, middle-click, the visible ↗ action, and dashboard commands request a fresh tab. Navigation is serialized; the mobile right drawer collapses after navigation. Do not replace the sidebar leaf itself with a dashboard.
 
-The default sidebar has foldable This day so far, This week so far, and Dashboards sections, with optional YAML configuration and lifetime totals at the bottom. Manual checkoffs record canonical confirmations through the shared writer. The compact sidebar read model counts canonical time, sessions, participating engagements, and session dates across all history through today, excluding projections. Format duration as `hh:mm`. All visible Refresh buttons call the shared refresh boundary; background changes show a per-view notice without redrawing the reader. Preserve nested and outer scroll and selection. The ten-minute authoritative source check remains necessary even when metadata is unchanged.
+The default sidebar has foldable This day so far, This week so far, and Dashboards sections, with optional YAML configuration and lifetime totals. Manual checkoffs update the Daily Assessment draft and are shown provisionally; they do not record a finalized result on click.
 
 Daily Assessment and active-file previews share the same time-chart selector: engagement or presentation-only session-type grouping. Use the explicit type, falling back to engagement type; keep exact canonical Sleep separate. Do not rewrite persisted taxonomy to implement grouped chart labels. The release-notes modal and Health editor use scoped responsive widths and scrollable content with visible actions; other plugins' modal styling must remain untouched.
 

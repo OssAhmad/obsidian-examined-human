@@ -5,10 +5,10 @@ EH form: <% "unimported" %>
 # Examined Human Daily Form
 
 > [!info] Using this template
-> Create the note through Templater so `EH form` becomes `unimported`. The date must be an ISO date (`YYYY-MM-DD`); the default below expects the note title to be that date. Keep the `#### EH Daily Form`, section headings, `ENTRIES:` markers, and final `#### END` unchanged. Daily Assessment can review past, current and future dates; only dates strictly before today can be imported after confirmation. Use the + controls and staged-row editor to edit unimported forms without writing to SQLite. Full reimport removes and replaces all facts for that date, never merges them. Any legacy Admin Events must be empty. If source cleanup is enabled in Settings, a successful import removes only this bounded form block and preserves the rest of the note.
+> This template is optional. For routine logging, save entries in **Daily Assessment** without a note. To use this template, set an ISO date (`YYYY-MM-DD`); the Templater default uses the note title. Keep `#### EH Daily Form`, the section headings, the `ENTRIES:` markers, and `#### END` unchanged. Run **Examined Human: Import Daily Form**, check the row changes, then confirm **Import into draft**. Existing rows omitted from the form are kept. Finish in Daily Assessment with **Validate Day** on today or a past date. Import does not edit the source note.
 
 > [!info] Medication and Symptoms
-> These sections are included in full Daily import and reimport. Existing databases need **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** first, even when the Medical sections are empty. New databases are ready. Use **Command Center → Health** to create or edit catalog records. Confirm the change before recording those names in this form. One vault represents one owner; there is no People setup. Blank means unrecorded; standalone `none` means explicitly none. See the [README Health guide](../README.md#health-records).
+> Use **Command Center → Health** to create or edit catalog records. Older databases may need **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**. Confirm the change before recording those names. A blank section is unrecorded; a complete legacy Daily Form can use standalone `none` to record an explicit absence. See the [README Health guide](../README.md#health-records).
 
 #### EH Daily Form
 date: <% tp.file.title %>
