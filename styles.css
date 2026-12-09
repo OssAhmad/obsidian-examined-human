@@ -2255,6 +2255,7 @@ button.examined-human-event.examined-human-event--segmented {
   .examined-human-daily-layout {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
   }
 
   .examined-human-daily-sidebar {
@@ -4519,6 +4520,7 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
   .examined-human-daily-layout {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
   }
   .examined-human-daily-sidebar {
     display: flex;
