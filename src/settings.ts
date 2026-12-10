@@ -84,7 +84,7 @@ interface DeclarativeSettingDefinition {
   name: string;
   description: string;
   desc?: string;
-  type?: 'group' | 'page';
+  type?: 'group';
   heading?: string;
   items?: DeclarativeSettingDefinition[];
   control?: DeclarativeControl;
@@ -109,15 +109,6 @@ function group(
   items: DeclarativeSettingDefinition[],
 ): DeclarativeSettingDefinition {
   return definition(id, heading, description, { type: 'group', heading, items });
-}
-
-function page(
-  id: string,
-  name: string,
-  description: string,
-  items: DeclarativeSettingDefinition[],
-): DeclarativeSettingDefinition {
-  return definition(id, name, description, { type: 'page', items });
 }
 
 function wholeNumber(minimum: number, maximum?: number): (value: number) => string | void {
@@ -155,165 +146,89 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
     ]));
 
     return [
-      page('general', 'General', 'Database, Journal, assessment, import, and maintenance preferences.', [
-        group('general-storage', 'Storage', 'Connect the plugin to its database.', [
-          definition(
-            'database-path',
-            'Database path',
-            'Vault-relative path, for example EH.db or data/EH.db. Absolute paths are not supported.',
-            { render: (setting: Setting) => this.renderDatabasePath(setting) },
-          ),
-          definition(
-            'journal-folder',
-            'Journal folder',
-            'Vault-relative destination for the legacy Create Daily Form action. Leave blank to use the vault root.',
-            {
-              control: {
-                type: 'text',
-                key: 'journalFolder',
-                placeholder: DEFAULT_JOURNAL_FOLDER,
-                validate: (value: string) => {
-                  try { normalizeJournalFolder(value); } catch (error) {
-                    return error instanceof Error ? error.message : String(error);
-                  }
-                },
-              },
-            },
-          ),
-          definition(
-            'daily-note-name-format',
-            'Daily note naming convention',
-            `Pattern used when creating new Daily Forms inside the Journal folder (for example YYYY-MM-DD or YYYY/MM/YYYY-MM-DD). Today: ${formatDailyNoteRelativePath(this.plugin?.settings?.journalFolder ?? DEFAULT_JOURNAL_FOLDER, this.plugin?.settings?.dailyNoteNameFormat ?? DEFAULT_DAILY_NOTE_NAME_FORMAT, moment().format('YYYY-MM-DD'))}.`,
-            {
-              control: {
-                type: 'text',
-                key: 'dailyNoteNameFormat',
-                placeholder: DEFAULT_DAILY_NOTE_NAME_FORMAT,
-                validate: (value: string) => {
-                  try { normalizeDailyNoteNameFormat(value); } catch (error) {
-                    return error instanceof Error ? error.message : String(error);
-                  }
-                },
-              },
-            },
-          ),
-          definition('first-day-of-week','First day of week','Default for new weekly commitments and week navigation. Existing commitments retain their own setting.',{
-            control:{type:'dropdown',key:'firstDayOfWeek',defaultValue:'1',options:{'1':'Monday','2':'Tuesday','3':'Wednesday','4':'Thursday','5':'Friday','6':'Saturday','0':'Sunday'}},
-          }),
-          definition('birthday','Birthday (optional)','Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.',{
-            control:{type:'text',key:'birthday',placeholder:'YYYY-MM-DD',validate:(value:string)=>!value.trim()||isIsoDate(value.trim())&&value.trim()<=moment().format('YYYY-MM-DD')?undefined:'Enter a valid past or current date.'},
-          }),
-          definition('projection-start','Earliest projected start','Automatic commitment blocks will start no earlier than this hour.',{
-            control:{type:'number',key:'projectionStartHour',min:0,max:23,step:1,validate:wholeNumber(0,23)},
-          }),
-          definition('projection-end','Latest projected end','Automatic commitment blocks end by this hour; 24 means midnight.',{
-            control:{type:'number',key:'projectionEndHour',min:1,max:24,step:1,validate:wholeNumber(1,24)},
-          }),
-          definition(
-            'backup-retention-limit',
-            'Backup retention limit',
-            'Number of newest Daily import backups to keep. Use 0 to keep them all. Older backups from other actions are kept separately.',
-            {
-              control: {
-                type: 'number', key: 'backupRetentionLimit', min: 0, step: 1,
-                placeholder: '0', validate: wholeNumber(0),
-              },
-            },
-          ),
-        ]),
-        group('general-assessment', 'Assessment defaults', 'Defaults shared by daily and domain dashboards.', [
-          definition(
-            'sleep-day-boundary',
-            'Sleep day boundary',
-            'Sleep from this hour on the previous date up to the same hour on the assessment date counts toward that day.',
-            { control: { type: 'dropdown', key: 'sleepDayBoundaryHour', options: sleepHours, defaultValue: '21' } },
-          ),
-          definition(
-            'default-dashboard-period',
-            'Default dashboard period',
-            'Inclusive days shown when analytical dashboards open. Each dashboard can still switch to all time.',
-            {
-              control: {
-                type: 'number', key: 'defaultDashboardDays', min: 1, max: 3650, step: 1,
-                validate: wholeNumber(1, 3650),
-              },
-            },
-          ),
-          definition(
-            'hidden-dashboard-warnings',
-            'Hidden dashboard warnings',
-            'Restore non-blocking warning types hidden with “Don’t show again.” Import blockers and confirmations are never hidden.',
-            { render: (setting: Setting) => this.renderHiddenWarnings(setting) },
-          ),
-        ]),
-        group('daily-snippet-tools', 'Daily snippets', 'Reusable entry templates for Daily Assessment.', [
-          definition('daily-snippets', 'Manage daily snippets', 'Create named Markdown-row templates for Add Snippet in Daily Assessment.', {
-            action: () => new SnippetSettingsModal(this.app, this.plugin.settings.dailySnippets, async next => {
-              const previous = this.plugin.settings.dailySnippets;
-              this.plugin.settings.dailySnippets = next;
-              try { await this.plugin.saveSettings(); }
-              catch (error) { this.plugin.settings.dailySnippets = previous; throw error; }
-            }).open(),
-          }),
-        ]),
-        group('sidebar-configuration','Sidebar','Customize the sidebar only if you want advanced controls.',[
-          definition('configure-sidebar','Configure sidebar (YAML)','Validate, preview, reset or copy the sidebar configuration.',{
-            action:()=>new SidebarConfigurationModal(this.app,this.plugin).open(),
-          }),
-        ]),
-        ...(Platform.isDesktopApp ? [group('agent-draft-bridge', 'Agent Draft Bridge', 'Let local desktop agents read and save Bulk Edit drafts. This setting applies to this device.', [
-          definition(
-            'mcp-draft-bridge-enabled',
-            'Enable MCP draft bridge',
-            'Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication.',
-            { control: { type: 'toggle', key: 'mcpDraftBridgeEnabled' } },
-          ),
-          definition(
-            'mcp-draft-bridge-port',
-            'Localhost port',
-            'Loopback port (1024–65535) used when the Desktop MCP bridge is enabled.',
-            {
-              control: {
-                type: 'number', key: 'mcpDraftBridgePort', min: 1024, max: 65535, step: 1,
-                placeholder: '3847', validate: wholeNumber(1024, 65535),
-              },
-            },
-          ),
-          definition(
-            'mcp-draft-bridge-credentials',
-            'Bridge endpoint and token',
-            'Copy the authenticated MCP client snippet or rotate the Bearer secret.',
-            { render: (setting: Setting) => this.renderMcpBridgeCredentials(setting) },
-          ),
-        ])] : []),
-        group('general-tools', 'Tools and maintenance', 'Open administrative tools and maintain the official database schema.', [
-          definition('medical-dashboard', 'Open Medical Dashboard', 'Browse imported EH Medical Forms.',
-            { action: () => this.plugin.activateMedicalDashboardView() }),
-          definition('release-notes', 'What’s new', 'Read the notes for this build.',
-            { action: () => new ReleaseNotesModal(this.app).open() }),
-          definition(
-            'command-center',
-            'Open Command Center',
-            'Audit canonical data and stage corrections into eligible EH Forms.',
-            { action: () => this.plugin.activateCommandCenterView() },
-          ),
-          definition(
-            'schema-upgrade',
-            'Update to schema v1',
-            'Apply all missing Schema v1 updates, including Medical Forms, with one reviewed database update.',
-            { render: (setting: Setting) => this.renderSchemaUpgrade(setting) },
-          ),
-        ]),
-      ]),
-      page('nutrition', 'Nutrition', 'Review recorded nutrition observations.', [
+      group('general-storage', 'Storage', 'Connect the plugin to its database.', [
         definition(
-          'open-nutrition-dashboard',
-          'Open Nutrition Dashboard',
-          'Review neutral nutritional observations and trends.',
-          { action: () => this.plugin.activateNutritionDashboardView() },
+          'database-path',
+          'Database path',
+          'Vault-relative path, for example EH.db or data/EH.db. Absolute paths are not supported.',
+          { render: (setting: Setting) => this.renderDatabasePath(setting) },
+        ),
+        definition(
+          'journal-folder',
+          'Journal folder',
+          'Vault-relative destination for the legacy Create Daily Form action. Leave blank to use the vault root.',
+          {
+            control: {
+              type: 'text',
+              key: 'journalFolder',
+              placeholder: DEFAULT_JOURNAL_FOLDER,
+              validate: (value: string) => {
+                try { normalizeJournalFolder(value); } catch (error) {
+                  return error instanceof Error ? error.message : String(error);
+                }
+              },
+            },
+          },
+        ),
+        definition(
+          'daily-note-name-format',
+          'Daily note naming convention',
+          `Pattern used when creating new Daily Forms inside the Journal folder (for example YYYY-MM-DD or YYYY/MM/YYYY-MM-DD). Today: ${formatDailyNoteRelativePath(this.plugin?.settings?.journalFolder ?? DEFAULT_JOURNAL_FOLDER, this.plugin?.settings?.dailyNoteNameFormat ?? DEFAULT_DAILY_NOTE_NAME_FORMAT, moment().format('YYYY-MM-DD'))}.`,
+          {
+            control: {
+              type: 'text',
+              key: 'dailyNoteNameFormat',
+              placeholder: DEFAULT_DAILY_NOTE_NAME_FORMAT,
+              validate: (value: string) => {
+                try { normalizeDailyNoteNameFormat(value); } catch (error) {
+                  return error instanceof Error ? error.message : String(error);
+                }
+              },
+            },
+          },
+        ),
+        definition('first-day-of-week','First day of week','Default for new weekly commitments and week navigation. Existing commitments retain their own setting.',{
+          control:{type:'dropdown',key:'firstDayOfWeek',defaultValue:'1',options:{'1':'Monday','2':'Tuesday','3':'Wednesday','4':'Thursday','5':'Friday','6':'Saturday','0':'Sunday'}},
+        }),
+        definition('birthday','Birthday (optional)','Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.',{
+          control:{type:'text',key:'birthday',placeholder:'YYYY-MM-DD',validate:(value:string)=>!value.trim()||isIsoDate(value.trim())&&value.trim()<=moment().format('YYYY-MM-DD')?undefined:'Enter a valid past or current date.'},
+        }),
+        definition('projection-start','Earliest projected start','Automatic commitment blocks will start no earlier than this hour.',{
+          control:{type:'number',key:'projectionStartHour',min:0,max:23,step:1,validate:wholeNumber(0,23)},
+        }),
+        definition('projection-end','Latest projected end','Automatic commitment blocks end by this hour; 24 means midnight.',{
+          control:{type:'number',key:'projectionEndHour',min:1,max:24,step:1,validate:wholeNumber(1,24)},
+        }),
+        definition(
+          'backup-retention-limit',
+          'Backup retention limit',
+          'Number of newest Daily import backups to keep. Use 0 to keep them all. Older backups from other actions are kept separately.',
+          {
+            control: {
+              type: 'number', key: 'backupRetentionLimit', min: 0, step: 1,
+              placeholder: '0', validate: wholeNumber(0),
+            },
+          },
         ),
       ]),
-      page('financial', 'Financial', 'Configure valuation display and open the financial dashboard.', [
+      group('general-assessment', 'Assessment defaults', 'Defaults shared by daily and domain dashboards.', [
+        definition(
+          'sleep-day-boundary',
+          'Sleep day boundary',
+          'Sleep from this hour on the previous date up to the same hour on the assessment date counts toward that day.',
+          { control: { type: 'dropdown', key: 'sleepDayBoundaryHour', options: sleepHours, defaultValue: '21' } },
+        ),
+        definition(
+          'default-dashboard-period',
+          'Default dashboard period',
+          'Inclusive days shown when analytical dashboards open. Each dashboard can still switch to all time.',
+          {
+            control: {
+              type: 'number', key: 'defaultDashboardDays', min: 1, max: 3650, step: 1,
+              validate: wholeNumber(1, 3650),
+            },
+          },
+        ),
         definition(
           'valuation-display-label',
           'Valuation display label',
@@ -327,60 +242,89 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           { control: { type: 'text', key: 'valuationReferenceUnit', placeholder: 'USD' } },
         ),
         definition(
-          'open-financial-dashboard',
-          'Open Financial Dashboard',
-          'Review accounts, transactions, valuations, and net flow.',
-          { action: () => this.plugin.activateFinancialDashboardView() },
+          'hidden-dashboard-warnings',
+          'Hidden dashboard warnings',
+          'Restore non-blocking warning types hidden with “Don’t show again.” Import blockers and confirmations are never hidden.',
+          { render: (setting: Setting) => this.renderHiddenWarnings(setting) },
         ),
       ]),
-      page('styling', 'Styling', 'Configure calendar layout and session colors.', [
+      group('daily-snippet-tools', 'Daily snippets', 'Reusable entry templates for Daily Assessment.', [
+        definition('daily-snippets', 'Manage daily snippets', 'Create named Markdown-row templates for Add Snippet in Daily Assessment.', {
+          action: () => new SnippetSettingsModal(this.app, this.plugin.settings.dailySnippets, async next => {
+            const previous = this.plugin.settings.dailySnippets;
+            this.plugin.settings.dailySnippets = next;
+            try { await this.plugin.saveSettings(); }
+            catch (error) { this.plugin.settings.dailySnippets = previous; throw error; }
+          }).open(),
+        }),
+      ]),
+      group('sidebar-configuration','Sidebar','Customize the sidebar only if you want advanced controls.',[
+        definition('configure-sidebar','Configure sidebar (YAML)','Validate, preview, reset or copy the sidebar configuration.',{
+          action:()=>new SidebarConfigurationModal(this.app,this.plugin).open(),
+        }),
+      ]),
+      ...(Platform.isDesktopApp ? [group('agent-draft-bridge', 'Agent Draft Bridge', 'Let local desktop agents read and save Bulk Edit drafts. This setting applies to this device.', [
+        definition(
+          'mcp-draft-bridge-enabled',
+          'Enable MCP draft bridge',
+          'Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication.',
+          { control: { type: 'toggle', key: 'mcpDraftBridgeEnabled' } },
+        ),
+        definition(
+          'mcp-draft-bridge-port',
+          'Localhost port',
+          'Loopback port (1024–65535) used when the Desktop MCP bridge is enabled.',
+          {
+            control: {
+              type: 'number', key: 'mcpDraftBridgePort', min: 1024, max: 65535, step: 1,
+              placeholder: '3847', validate: wholeNumber(1024, 65535),
+            },
+          },
+        ),
+        definition(
+          'mcp-draft-bridge-credentials',
+          'Bridge endpoint and token',
+          'Copy the authenticated MCP client snippet or rotate the Bearer secret.',
+          { render: (setting: Setting) => this.renderMcpBridgeCredentials(setting) },
+        ),
+      ])] : []),
+      group('general-tools', 'Tools and maintenance', 'Open administrative tools and maintain the official database schema.', [
+        definition('medical-dashboard', 'Open Medical Dashboard', 'Browse imported EH Medical Forms.',
+          { action: () => this.plugin.activateMedicalDashboardView() }),
+        definition('release-notes', 'What’s new', 'Read the notes for this build.',
+          { action: () => new ReleaseNotesModal(this.app).open() }),
+        definition(
+          'command-center',
+          'Open Command Center',
+          'Audit canonical data and stage corrections into eligible EH Forms.',
+          { action: () => this.plugin.activateCommandCenterView() },
+        ),
+        definition(
+          'schema-upgrade',
+          'Update to schema v1',
+          'Apply all missing Schema v1 updates, including Medical Forms, with one reviewed database update.',
+          { render: (setting: Setting) => this.renderSchemaUpgrade(setting) },
+        ),
+      ]),
+      group('styling', 'Styling', 'Configure calendar layout and session colors.', [
         definition('milestone-line-color', 'Milestone timeline color', 'Color for milestone lines, connectors and date markers. Reset to follow your Obsidian theme.', {
           render: (setting: Setting) => this.renderMilestoneColor(setting),
         }),
-        group('styling-calendar', 'Calendar layout', 'Choose the opening position and day-column widths.', [
-          definition(
-            'initial-calendar-hour',
-            'Initial hour',
-            'Vertical position used when the calendar opens or jumps to today.',
-            { control: { type: 'slider', key: 'initialScrollHour', min: 0, max: 23, step: 1 } },
-          ),
-          definition(
-            'desktop-day-width',
-            'Desktop day width',
-            'Width of each calendar day while scrolling horizontally on desktop.',
-            { control: { type: 'slider', key: 'dayColumnWidth', min: 120, max: 280, step: 10 } },
-          ),
-          definition(
-            'mobile-day-width',
-            'Mobile day width',
-            'Width of each calendar day while scrolling horizontally on mobile.',
-            { control: { type: 'slider', key: 'mobileDayColumnWidth', min: 120, max: 280, step: 10 } },
-          ),
-        ]),
-        group(
-          'styling-colors',
-          'Calendar type colors',
-          'A session type controls color when present; otherwise the engagement type is used.',
-          COLOR_TYPES.map((type) => definition(
-            `color-${type}`,
-            `${type} color`,
-            `Calendar color for ${type} sessions or engagements.`,
-            { render: (setting: Setting) => this.renderSessionColor(setting, type) },
-          )),
-        ),
-      ]),
-      page('exercise', 'Exercise', 'Exercise data is resolved from canonical exercise sessions and structured sets.', [
-        definition(
-          'exercise-session-recognition',
-          'Exercise session recognition',
-          'Exercise Details attach to the chosen same-day session. If the choice is ambiguous, add | session: #N to the exercise row.',
-        ),
-        definition(
-          'open-exercise-dashboard',
-          'Open Exercise Dashboard',
-          'Review sessions, exercises, sets, volume, distance, and duration.',
-          { action: () => this.plugin.activateExerciseDashboardView() },
-        ),
+        definition('initial-calendar-hour', 'Initial calendar hour', 'Vertical position used when the calendar opens or jumps to today.', {
+          control: { type: 'slider', key: 'initialScrollHour', min: 0, max: 23, step: 1 },
+        }),
+        definition('desktop-day-width', 'Desktop calendar day width', 'Width of each calendar day while scrolling horizontally on desktop.', {
+          control: { type: 'slider', key: 'dayColumnWidth', min: 120, max: 280, step: 10 },
+        }),
+        definition('mobile-day-width', 'Mobile calendar day width', 'Width of each calendar day while scrolling horizontally on mobile.', {
+          control: { type: 'slider', key: 'mobileDayColumnWidth', min: 120, max: 280, step: 10 },
+        }),
+        ...COLOR_TYPES.map((type) => definition(
+          `color-${type}`,
+          `${type} color`,
+          `Calendar color for ${type} sessions or engagements. A session type controls color when present.`,
+          { render: (setting: Setting) => this.renderSessionColor(setting, type) },
+        )),
       ]),
     ];
   }
@@ -446,7 +390,7 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
   }
 
   private renderLegacyDefinition(item: DeclarativeSettingDefinition): void {
-    if (item.type === 'page' || item.type === 'group') {
+    if (item.type === 'group') {
       new Setting(this.containerEl).setName(item.name).setHeading();
       if (item.description) this.containerEl.createEl('p', { text: item.description, cls: 'setting-item-description' });
       for (const child of item.items ?? []) this.renderLegacyDefinition(child);

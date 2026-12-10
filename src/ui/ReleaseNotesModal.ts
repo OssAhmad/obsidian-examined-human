@@ -1,24 +1,16 @@
 import { App, Modal } from 'obsidian';
 
-// A versioned ID shows these notes once for this release.
-export const RELEASE_NOTES_ID = '0.9.9';
+// Change this ID when publishing a new set of notes.
+export const RELEASE_NOTES_ID = 'post-0.10.3-daily-drafts';
 export const RELEASE_NOTES = [
-  'Examined Human 0.9.9 retires Weekly Assessment and active Weekly/Budget Form imports. Your historical plans, notes and database tables are retained; use Commitments and read-only inline analytics instead.',
-  'Commitments now have a portfolio, foldable default sidebar agenda, provisional progress (with red crosses for unfulfilled non-manual rules, ticks when satisfied, and open/filled circles for checkable commitments), and stored closing-date outcomes. Annual anniversaries are distinct from annual aggregate targets.',
-  'The Calendar can display valid draft sessions (including future planned-session notes/instructions on cards, tooltips, and day logs) and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.',
-  'Edit unimported daily sessions, foods, transactions, exercise details and health entries through the shared Daily assessment staging controls. These write reviewable Markdown only; historical imports still need explicit confirmation.',
-  'Finance and Nutrition show general recorded facts rather than prescribed budget and diet workflows. The Medical Dashboard adds a common period selector and recorded observation counts.',
-  'Use Settings to configure projection hours, the first weekday, or advanced YAML sidebar sections. Update the database to schema v1 only through the reviewed Settings action.',
-  'Click a Calendar date heading to open its Daily Log in a pop-up over the Calendar, including medication and symptoms, using the shared assessment report. Import controls stay in Daily Assessment.',
-  'Fixed medical updates for older report tables with a separate person_id foreign key. Reports and linked measurements are preserved.',
-  'Daily Assessment puts only the scrollable time summary beside the day timeline; food, finance, medical entries, and notes are full width below.',
-  'The Stoic portico icon opens the EH sidebar with simple Lucide icons, colored selection accents, and a compact activity summary. Select a dashboard to switch in place; Ctrl/Cmd-click or use ↗ to open another tab, including on mobile.',
-  'Medical Dashboard now lists only imported EH Medical Forms in a left navigator with wrapping names and vertical-only scrolling. Entries retain their imported order.',
-  'Medical Forms support measurements, written findings, procedures, and confirmed report replacement.',
-  'Daily Forms now group Medication and Symptoms under Medical, and Transactions and Valuation Rates under Financial. Older flat forms remain supported.',
-  'All database updates, including medical updates, use Settings → Examined Human → General → Tools and maintenance → Update to schema v1. The button shows Already updated when no updates remain.',
-  'Command Center → Health lists measurements, symptoms, medications, procedures, units, value types, and aliases. Confirmed catalog changes save directly to the database.',
-  'Each vault represents one owner. Medical Forms no longer need a People catalog or a person field. Existing review databases use the same Settings schema update.',
+  'Log without a Markdown note. Daily Assessment, Calendar’s Daily Log, and the EH Sidebar share one saved draft. Valid entries appear in the report immediately; unfinished entries stay editable. Use Validate Day to finalize a past or current day.',
+  'Open a date from Calendar to add entries, apply a snippet, use Bulk Edit, or validate the day. The Sidebar also has an Add Draft shortcut. Existing daily notes no longer hide a saved Calendar draft.',
+  'Bulk Edit opens the current draft as editable Markdown. Apply keeps entries you leave out, reports replacements, and closes on success. Import Daily Form previews changes and merges into the draft without validating it.',
+  'One snippet can stage several lines across sections, such as a workout session and its sets. Exercise details stay attached to their intended session. The plugin blocks full-form conversions that would lose recorded details.',
+  'Manual checkoffs and valid draft progress update in place. Open commitments distinguish partial progress from failure; SQL rules do not count incomplete replacements as reliable evidence.',
+  'Daily draft editors are more compact on mobile. Draft views refresh without unnecessary redraws or false database-change banners, while real external changes are still detected.',
+  'On desktop, enable Agent Draft Bridge in Settings to let a local MCP client read, preview, or edit drafts. It is off by default, uses a device-local credential, and rejects stale edits. Validate Day remains a separate action in Obsidian.',
+  'Settings opens directly to Storage, Assessment defaults, and the other controls. Styling has its own section on the same screen. Open Medical Dashboard, Command Center, What’s New, and the schema update under Tools and maintenance.',
 ];
 
 export class ReleaseNotesModal extends Modal {
@@ -27,7 +19,7 @@ export class ReleaseNotesModal extends Modal {
     this.modalEl.addClass('examined-human-release-notes-modal');
     this.contentEl.empty();
     this.contentEl.createEl('h2', { text: 'What’s new in Examined Human' });
-    this.contentEl.createEl('p', { text: '0.9.9 development preview — native dashboards and commitments' });
+    this.contentEl.createEl('p', { text: 'Daily drafts, faster editing, and desktop AI entry' });
     const list = this.contentEl.createEl('ul');
     RELEASE_NOTES.forEach(text => { list.createEl('li', { text }); });
     this.contentEl.createDiv({ cls: 'examined-human-modal-actions' }).createEl('button', { text: 'Close', cls: 'mod-cta' }).addEventListener('click', () => this.close());

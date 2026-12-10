@@ -81,6 +81,21 @@ test('migration is exposed in shared Settings definitions and is absent from com
   assert.doesNotMatch(main,/id: 'upgrade-medical-database'/);assert.match(main,/id: 'open-medical-dashboard', name: 'Medical Dashboard'/);
 });
 
+test('settings open directly to their groups, with styling inline and valuation options preserved',()=>{
+  const definitions=new ExaminedHumanSettingTab({},{}).getSettingDefinitions();
+  assert.equal(definitions[0].id,'general-storage');
+  assert.ok(definitions.every(item=>item.type==='group'));
+  assert.ok(!definitions.some(item=>['general','nutrition','financial','exercise'].includes(item.id)));
+  const styling=definitions.find(item=>item.id==='styling');
+  assert.ok(styling.items.some(item=>item.id==='desktop-day-width'));
+  assert.ok(styling.items.some(item=>item.id==='mobile-day-width'));
+  assert.ok(styling.items.some(item=>item.id==='milestone-line-color'));
+  assert.ok(styling.items.some(item=>item.id.startsWith('color-')));
+  const assessment=definitions.find(item=>item.id==='general-assessment');
+  assert.ok(assessment.items.some(item=>item.control?.key==='valuationUnitLabel'));
+  assert.ok(assessment.items.some(item=>item.control?.key==='valuationReferenceUnit'));
+});
+
 test('the unified Settings button shows Already updated only when every capability is ready', async () => {
   for (const needed of [true, false]) {
     const plugin = { settings: { databasePath: 'EH.db' }, logger: {
@@ -130,6 +145,6 @@ test('the single update button passes the reviewed checksum and becomes Already 
 });
 test('release notes show changes and acknowledge only when dismissed',()=>{
   let dismissed=0;const modal=new ReleaseNotesModal({},()=>{dismissed++;});modal.open();
-  assert.match(modal.contentEl.text(),/Medical Dashboard/);assert.match(modal.contentEl.text(),/Settings/);
+  assert.match(modal.contentEl.text(),/Medical Dashboard/);assert.match(modal.contentEl.text(),/Settings/);assert.match(modal.contentEl.text(),/Agent Draft Bridge/);assert.match(modal.contentEl.text(),/Bulk Edit/);assert.doesNotMatch(modal.contentEl.text(),/0\.9\.9/);
   assert.equal(dismissed,0);modal.close();assert.equal(dismissed,1);
 });

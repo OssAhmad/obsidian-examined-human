@@ -6,7 +6,7 @@ EH form: false
 
 These four forms contain fictional test data. They are for manual import in a disposable database, not personal health history. No sample has been imported automatically.
 
-1. In Examined Human settings, create and select a new database such as `EH-medical-demo.db`. Keep a note of your original database path so you can switch back afterwards. A new database already has the health schema. For an existing official v1 database, use **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** and review its backup confirmation.
+1. In Examined Human settings, create and select a new database such as `EH-medical-demo.db`. Keep a note of your original database path so you can switch back afterwards. A new database already has the health schema. For an existing official v1 database, use **Settings → Examined Human → Tools and maintenance → Update to schema v1** and review its backup confirmation.
 2. In **Command Center → Health**, add the catalog records below and choose **Apply to database** after reviewing each preview. No setup Daily Form is needed. Skip records that already exist in the demo database. Leave aliases blank. Use the listed measurement value type; only numeric measurements and medication take units.
 
 | Catalog | Canonical name | Unit | Measurement value type |

@@ -119,7 +119,7 @@ The Daily templates include manual commitment confirmations. Command Center crea
 
 The templates, including historical Weekly/Budget examples, also have [Persian versions and a Persian usage guide](<EH Forms/fa/README.md>). Persian names, notes, explanations, and examples are supported. Parser keywords, section headings, command/type codes, weekday labels, and numeric date/time syntax remain unchanged; the Persian guide explains these boundaries. This translates the templates, not the plugin interface or its calendar system.
 
-The Daily templates group Medication and Symptoms under Medical, and Transactions and Valuation Rates under Financial. Existing databases need the confirmed **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** action before importing health entries. Read [Health records](#health-records) for catalog setup, Medical import/reimport, and the plain records dashboard.
+The Daily templates group Medication and Symptoms under Medical, and Transactions and Valuation Rates under Financial. Existing databases need the confirmed **Settings → Examined Human → Tools and maintenance → Update to schema v1** action before importing health entries. Read [Health records](#health-records) for catalog setup, Medical import/reimport, and the plain records dashboard.
 
 Start with the explained forms. Use the minimal forms after the entry formats feel familiar.
 
@@ -227,7 +227,7 @@ The Financial Dashboard uses the same direct editor for dated transactions, incl
 
 ## Health records
 
-Record daily medication and symptoms directly in **Daily Assessment** or through the Medical dashboard’s entry controls. For source reports, use **Import Medical Form from Current Note** and review the preview. If an older database needs the health schema, go to **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**. The plugin never migrates a database automatically.
+Record daily medication and symptoms directly in **Daily Assessment** or through the Medical dashboard’s entry controls. For source reports, use **Import Medical Form from Current Note** and review the preview. If an older database needs the health schema, go to **Settings → Examined Human → Tools and maintenance → Update to schema v1**. The plugin never migrates a database automatically.
 
 Each vault represents one owner; use separate vaults for different people's records. There is no People catalog or person field to set up.
 
@@ -442,7 +442,7 @@ The active dashboard has been replaced by Commitments. Historical Weekly assessm
 
 ### Commitments
 
-Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** after reviewing the migration preview. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. For batch administration, use **Command Center → Batch**:
+Commitments are intentions associated with one or more canonical engagements, not separate check groups or synchronized Markdown settings notes. Enable the schema in **Settings → Examined Human → Tools and maintenance → Update to schema v1** after reviewing the migration preview. An engagement may have one parent; recursive scopes include that parent and all descendants without changing ownership of any facts. For batch administration, use **Command Center → Batch**:
 
 ```text
 ENGAGEMENT_UPDATE | Linear Algebra | parent=Mathematics | color=#2563EB | emoji=📐
@@ -651,7 +651,7 @@ Close or finish the write in the other SQLite application, then use **Examined H
 
 ### Health says a migration is required, although the connection test passes
 
-The general connection test and the optional health feature have different requirements. Run **Settings → Examined Human → General → Tools and maintenance → Update to schema v1** for the selected database, review and confirm, then refresh. Earlier medical review databases also need this action to remove their old People fields. New databases need no separate health upgrade. The current Daily templates contain Medical sections, so an older database requires the upgrade even when those sections have no entries. If the action says the database is already current but Health still fails, check the selected database path and reload the plugin.
+The general connection test and the optional health feature have different requirements. Run **Settings → Examined Human → Tools and maintenance → Update to schema v1** for the selected database, review and confirm, then refresh. Earlier medical review databases also need this action to remove their old People fields. New databases need no separate health upgrade. The current Daily templates contain Medical sections, so an older database requires the upgrade even when those sections have no entries. If the action says the database is already current but Health still fails, check the selected database path and reload the plugin.
 
 ### A health record is missing or import says “Unknown”
 

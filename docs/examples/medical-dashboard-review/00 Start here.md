@@ -9,7 +9,7 @@ Five fictional source notes are dated October 20, 21, 22, 24, and 25. Each conta
 ## Before importing
 
 1. Reload Examined Human in Wax Vault so the review build is running.
-2. Prefer a new disposable database such as `EH-medical-dashboard-review.db` in Settings → Examined Human → General. Remember your original path so you can switch back. New databases already include the medical tables. For an older database, use **Settings → Examined Human → General → Tools and maintenance → Update to schema v1**. Migration is not a command-palette action.
+2. Prefer a new disposable database such as `EH-medical-dashboard-review.db` in Settings → Examined Human → Storage. Remember your original path so you can switch back. New databases already include the medical tables. For an older database, use **Settings → Examined Human → Tools and maintenance → Update to schema v1**. Migration is not a command-palette action.
 3. In **Command Center → Health**, add the catalog records below and choose **Apply to database** after reviewing each preview. No setup Daily Form is needed. Skip records that already exist in the demo database. Leave aliases blank. Use the listed measurement value type; only numeric measurements and medication take units.
 
 | Catalog | Canonical name | Unit | Measurement value type |
