@@ -190,8 +190,8 @@ export function exportDirectDailyBody(db:Database,date:string,context?:DirectDai
   return result.replace(/^---\nEH form: unimported\n---\n\n/,'');
 }
 
-export function exportDirectDaily(db:Database,date:string):string {
-  return DAILY_EDIT_GUIDE+exportDirectDailyBody(db,date);
+export function exportDirectDaily(db:Database,date:string,context?:DirectDailyContext):string {
+  return DAILY_EDIT_GUIDE+exportDirectDailyBody(db,date,context);
 }
 
 function tryMaterializeDailyMarkdown(db:Database,date:string,context?:DirectDailyContext):string|null {

@@ -14,11 +14,17 @@ export function runDatabaseTransaction<T>(
   db: Database,
   operation: (db: Database) => T,
   enforceForeignKeys = true,
+  shouldCommit?: (value: T) => boolean,
 ): T {
   db.run(`PRAGMA foreign_keys = ${enforceForeignKeys ? 'ON' : 'OFF'}`);
   db.run('BEGIN IMMEDIATE');
   try {
     const value = operation(db);
+    if (shouldCommit && !shouldCommit(value)) {
+      db.run('ROLLBACK');
+      if (!enforceForeignKeys) db.run('PRAGMA foreign_keys = ON');
+      return value;
+    }
     verifyDatabaseIntegrity(db);
     db.run('COMMIT');
     if (!enforceForeignKeys) db.run('PRAGMA foreign_keys = ON');

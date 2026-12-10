@@ -208,8 +208,9 @@ function formatReadSummary(result: McpDraftReadResult): string {
 }
 
 function formatSaveSummary(result: McpDraftSaveResult | McpDraftPreviewResult): string {
+  const status = result.preview ? 'Preview (not saved)' : result.saved > 0 ? 'Saved draft' : 'No draft changes';
   const lines = [
-    `${result.preview ? 'Preview (not saved)' : 'Saved draft'} for ${result.date}`,
+    `${status} for ${result.date}`,
     `${result.preview ? 'Base revision' : 'Revision'}: ${result.revision}`,
     `Changes: ${result.saved} total, ${result.overridden} replaced, ${result.deleted} deleted, ${result.ambiguous} ambiguous`,
   ];

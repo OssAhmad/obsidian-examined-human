@@ -208,7 +208,7 @@ function mergeBulkDailyDraft(
   const pending=plan.rows.filter(row=>!row.unchangedKey);
   const choices=Object.fromEntries(pending.map(row=>[row.id,automaticDraftChoice(row,pending)]));
   const ambiguous=pending.filter(row=>row.candidates.length&&choices[row.id]===ADD).length;
-  const before=plan.unchangedOnMerge.length?dailyFormSections(dailyFormBody(exportDirectDaily(db,date),date)):null;
+  const before=plan.unchangedOnMerge.length?dailyFormSections(dailyFormBody(exportDirectDaily(db,date,context),date)):null;
   const after=before?dailyFormSections(dailyFormBody(source,date)):null;
   const unchangedSections=plan.unchangedOnMerge.filter(name=>
     before?.get(normalize(name))?.content.trim()!==after?.get(normalize(name))?.content.trim());
@@ -346,14 +346,14 @@ export function readMcpDailyDraftSnapshot(
   request: DailyDraftPreviewRequest,
   pluginVersion: string,
   inspect: (input: DailyNoteInput) => DailyInspection,
+  ctx = readDirectDaily(db, date),
 ): McpDraftSnapshot {
-  const ctx = readDirectDaily(db, date);
-  const state = readDailyEditorState(db, date, request, pluginVersion, inspect);
+  const state = readDailyEditorState(db, date, request, pluginVersion, inspect, ctx);
   return {
     date,
     validated: state.validated,
     hasDrafts: state.hasDrafts,
-    markdown: exportDirectDaily(db, date),
+    markdown: exportDirectDaily(db, date, ctx),
     rows: listEditableDraftRows(ctx),
     issues: state.display?.issues ?? [],
   };
@@ -401,6 +401,6 @@ export function applyMcpDraftMutation(
     if (unchangedSections.length > 0) warnings.push(`Ignored edits in non-draft sections: ${unchangedSections.join(', ')}.`);
   }
 
-  const snapshot = readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect);
+  const snapshot = readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect, saved === 0 ? ctx : undefined);
   return { ...snapshot, preview, saved, overridden, deleted, ambiguous, unchangedSections, warnings };
 }

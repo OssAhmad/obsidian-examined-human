@@ -544,8 +544,9 @@ export default class ExaminedHumanPlugin extends Plugin {
           this.settings.sleepDayBoundaryHour,
         ),
         saveDraft: async (date, revision, input) => {
+          const databasePath = this.settings.databasePath;
           const { databaseChecksum, ...result } = await this.logger.saveMcpDailyDraft(
-            this.settings.databasePath,
+            databasePath,
             revision,
             date,
             moment().format('YYYY-MM-DD'),
@@ -554,7 +555,13 @@ export default class ExaminedHumanPlugin extends Plugin {
             this.settings.valuationReferenceUnit,
             this.settings.sleepDayBoundaryHour,
           );
-          await this.refreshDraftViews({ date, databaseChecksum });
+          if (result.saved > 0 && this.settings.databasePath === databasePath) {
+            try {
+              await this.refreshDraftViews({ date, databaseChecksum });
+            } catch {
+              result.warnings.push('Draft saved. Refresh Daily Assessment to see the changes.');
+            }
+          }
           return result;
         },
       });

@@ -50,8 +50,8 @@ test('MCP draft bridge enforces loopback Origin/Host/Bearer auth and performs re
     readDraft: targetDate => logger.readMcpDailyDraft('EH.db', targetDate, date, thresholds),
     previewDraft: (targetDate, rev, input) => logger.previewMcpDailyDraft('EH.db', rev, targetDate, date, input, thresholds),
     saveDraft: async (targetDate, rev, input) => {
-      const saved = await logger.saveMcpDailyDraft('EH.db', rev, targetDate, date, input, thresholds);
-      refreshes.push({ targetDate, revision: saved.revision });
+      const { databaseChecksum, ...saved } = await logger.saveMcpDailyDraft('EH.db', rev, targetDate, date, input, thresholds);
+      if (saved.saved > 0) refreshes.push({ targetDate, databaseChecksum });
       return saved;
     },
   }, () => http);
@@ -148,6 +148,20 @@ test('MCP draft bridge enforces loopback Origin/Host/Bearer auth and performs re
     assert.equal(conflictRes.json.result.isError, true);
     assert.match(conflictRes.json.result.content[0].text, /changed since reading the draft/);
     assert.equal(state.writes, 1);
+
+    // Saving unchanged text skips both persistence and refresh.
+    const readsBeforeUnchangedSave = state.reads;
+    const unchangedRes = await postJson(port, '/mcp', authHeaders, {
+      jsonrpc: '2.0', id: 7, method: 'tools/call',
+      params: { name: 'save_daily_draft', arguments: { date, revision: saveData.revision, markdown: saveData.markdown } },
+    });
+    const unchanged = unchangedRes.json.result;
+    assert.match(unchanged.content[0].text, /No draft changes/);
+    assert.equal(unchanged.structuredContent.saved, 0);
+    assert.equal(unchanged.structuredContent.revision, saveData.revision);
+    assert.equal(state.reads, readsBeforeUnchangedSave + 1);
+    assert.equal(state.writes, 1);
+    assert.equal(refreshes.length, 1);
   } finally {
     await bridge.stop();
   }

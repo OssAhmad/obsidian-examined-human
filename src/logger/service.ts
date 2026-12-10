@@ -397,6 +397,7 @@ export class LoggerService {
         {
           expectedDatabaseChecksum: async checksum => await this.mcpDraftRevision(databasePath, date, checksum) === revision,
           staleMessage: STALE_MCP_DRAFT,
+          shouldPersist: result => result.saved > 0,
         },
       );
       return { ...value, databaseChecksum, revision: await this.mcpDraftRevision(databasePath, date, databaseChecksum) };
@@ -730,13 +731,14 @@ export class LoggerService {
   private async mutateDatabase<T>(
     databasePathSetting: string,
     operation: (db: Database) => T,
-    { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction, staleMessage }: {
+    { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction, staleMessage, shouldPersist }: {
       createDailyBackup?: boolean;
       enforceForeignKeys?: boolean;
       expectedDatabaseChecksum?: string | ((actualChecksum: string) => Promise<boolean>);
       staleMessage?: string;
       beforePersist?: () => Promise<void>;
       afterTransaction?: (db: Database, value: T) => Promise<void>;
+      shouldPersist?: (value: T) => boolean;
     } = {},
   ): Promise<{ value: T; backupPath: string | null; databasePath: string; backupsPruned: number; backupRetentionWarning: string | null; databaseChecksum:string }> {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
@@ -752,7 +754,15 @@ export class LoggerService {
     const SQL = await getSqlJs();
     const db = new SQL.Database(originalBytes);
     try {
-      const value = runDatabaseTransaction(db, operation, enforceForeignKeys);
+      let persist = true;
+      const shouldCommit = shouldPersist && ((value: T) => {
+        persist = shouldPersist(value);
+        return persist;
+      });
+      const value = runDatabaseTransaction(db, operation, enforceForeignKeys, shouldCommit);
+      if (!persist) {
+        return { value, databasePath, databaseChecksum: originalChecksum, backupPath: null, backupsPruned: 0, backupRetentionWarning: null };
+      }
       await afterTransaction?.(db, value);
       const stagedBytes = db.export();
       const stagedChecksum = await sha256Bytes(stagedBytes);

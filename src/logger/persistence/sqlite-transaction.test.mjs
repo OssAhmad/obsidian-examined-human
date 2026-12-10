@@ -43,6 +43,21 @@ test('runDatabaseTransaction rolls back when the mutation fails', () => {
   }
 });
 
+test('runDatabaseTransaction discards staged changes when persistence is skipped', () => {
+  const db = new SQL.Database();
+  try {
+    db.run('CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
+    const value = runDatabaseTransaction(db, transaction => {
+      transaction.run("INSERT INTO records (value) VALUES ('discarded')");
+      return 0;
+    }, true, count => count > 0);
+    assert.equal(value, 0);
+    assert.equal(rowCount(db, 'records'), 0);
+    runDatabaseTransaction(db, transaction => transaction.run("INSERT INTO records (value) VALUES ('kept')"));
+    assert.equal(rowCount(db, 'records'), 1);
+  } finally { db.close(); }
+});
+
 test('runDatabaseTransaction rejects foreign-key violations before commit', () => {
   const db = new SQL.Database();
   try {
