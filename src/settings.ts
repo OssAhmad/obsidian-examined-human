@@ -1,4 +1,4 @@
-import { App, moment, Notice, PluginSettingTab, Setting } from 'obsidian';
+import { App, moment, Notice, Platform, PluginSettingTab, Setting } from 'obsidian';
 import { DEFAULT_SESSION_COLORS, ENGAGEMENT_TYPES, SESSION_TYPES } from './events.ts';
 import { DEFAULT_DAILY_NOTE_NAME_FORMAT, formatDailyNoteRelativePath, normalizeDailyNoteNameFormat } from './forms/daily-note-name.ts';
 import { DEFAULT_JOURNAL_FOLDER, normalizeJournalFolder } from './forms/journal-folder.ts';
@@ -9,6 +9,7 @@ import { ReleaseNotesModal } from './ui/ReleaseNotesModal.ts';
 import { isIsoDate } from './domain/date.ts';
 import type { DailySnippet } from './daily/snippets.ts';
 import { SnippetSettingsModal } from './daily/snippet-ui.ts';
+import { generateMcpToken } from './mcp/draft-bridge.ts';
 
 export interface ExaminedHumanSettings {
   databasePath: string;
@@ -35,6 +36,9 @@ export interface ExaminedHumanSettings {
   sessionColors: Record<string, string>;
   milestoneLineColor: string;
   lastSeenReleaseNotes: string;
+  mcpDraftBridgeEnabled: boolean;
+  mcpDraftBridgePort: number;
+  mcpDraftBridgeToken: string;
 }
 
 export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
@@ -62,6 +66,9 @@ export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
   sessionColors: { ...DEFAULT_SESSION_COLORS },
   milestoneLineColor: '',
   lastSeenReleaseNotes: '',
+  mcpDraftBridgeEnabled: false,
+  mcpDraftBridgePort: 3847,
+  mcpDraftBridgeToken: '',
 };
 
 type DeclarativeControl =
@@ -260,6 +267,33 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
             action:()=>new SidebarConfigurationModal(this.app,this.plugin).open(),
           }),
         ]),
+        group('agent-draft-bridge', 'Agent Draft Bridge (Desktop)', 'Opt-in localhost MCP server (127.0.0.1) so desktop agents can read and save Bulk Edit drafts without touching the database.', [
+          definition(
+            'mcp-draft-bridge-enabled',
+            'Enable MCP draft bridge',
+            Platform.isDesktopApp
+              ? 'Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication.'
+              : 'Available on Obsidian Desktop only.',
+            { control: { type: 'toggle', key: 'mcpDraftBridgeEnabled' } },
+          ),
+          definition(
+            'mcp-draft-bridge-port',
+            'Localhost port',
+            'Loopback port (1024–65535) used when the Desktop MCP bridge is enabled.',
+            {
+              control: {
+                type: 'number', key: 'mcpDraftBridgePort', min: 1024, max: 65535, step: 1,
+                placeholder: '3847', validate: wholeNumber(1024, 65535),
+              },
+            },
+          ),
+          definition(
+            'mcp-draft-bridge-credentials',
+            'Bridge endpoint and token',
+            'Copy the authenticated MCP client snippet or rotate the Bearer secret.',
+            { render: (setting: Setting) => this.renderMcpBridgeCredentials(setting) },
+          ),
+        ]),
         group('general-tools', 'Tools and maintenance', 'Open administrative tools and maintain the official database schema.', [
           definition('medical-dashboard', 'Open Medical Dashboard', 'Browse imported EH Medical Forms.',
             { action: () => this.plugin.activateMedicalDashboardView() }),
@@ -396,9 +430,24 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
       case 'initialScrollHour': this.plugin.settings.initialScrollHour = Number(value); break;
       case 'dayColumnWidth': this.plugin.settings.dayColumnWidth = Number(value); break;
       case 'mobileDayColumnWidth': this.plugin.settings.mobileDayColumnWidth = Number(value); break;
+      case 'mcpDraftBridgeEnabled':
+        this.plugin.settings.mcpDraftBridgeEnabled = Boolean(value);
+        if (this.plugin.settings.mcpDraftBridgeEnabled && !this.plugin.settings.mcpDraftBridgeToken.trim()) {
+          this.plugin.settings.mcpDraftBridgeToken = generateMcpToken();
+        }
+        break;
+      case 'mcpDraftBridgePort':
+        this.plugin.settings.mcpDraftBridgePort = Number(value);
+        break;
       default: throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
+    if (key === 'mcpDraftBridgeEnabled' || key === 'mcpDraftBridgePort') {
+      await this.plugin.reconcileMcpBridge().catch(error => {
+        new Notice(`MCP draft bridge error: ${error instanceof Error ? error.message : String(error)}`, 8000);
+      });
+      this.updateDeclarativeOrLegacy();
+    }
     if (['sleepDayBoundaryHour', 'firstDayOfWeek', 'birthday', 'projectionStartHour', 'projectionEndHour', 'valuationUnitLabel', 'valuationReferenceUnit', 'dayColumnWidth', 'mobileDayColumnWidth'].includes(key)) {
       await this.plugin.refreshViews();
     }
@@ -508,6 +557,53 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
           new Notice(`Examined Human database creation failed: ${error instanceof Error ? error.message : String(error)}`, 10000);
         } finally { button.setDisabled(false); }
       }));
+  }
+
+  private renderMcpBridgeCredentials(setting: Setting): void {
+    const enabled = this.plugin.settings.mcpDraftBridgeEnabled;
+    const port = this.plugin.settings.mcpDraftBridgePort;
+    const token = this.plugin.settings.mcpDraftBridgeToken;
+    const livePort = this.plugin.mcpBridgePort;
+    const masked = token ? `${token.slice(0, 4)}…${token.slice(-4)}` : 'not generated';
+    const statusText = !Platform.isDesktopApp
+      ? 'Available on Obsidian Desktop only.'
+      : enabled
+        ? (livePort ? `Listening at http://127.0.0.1:${livePort}/mcp · Token: ${masked}` : `Configured for http://127.0.0.1:${port}/mcp (not running)`)
+        : `Disabled · Token: ${masked}`;
+    setting.setDesc(statusText);
+    setting
+      .addButton(button => button
+        .setButtonText('Copy MCP config')
+        .setDisabled(!Platform.isDesktopApp || !token)
+        .onClick(async () => {
+          const config = JSON.stringify({
+            mcpServers: {
+              'examined-human': {
+                serverUrl: `http://127.0.0.1:${livePort ?? port}/mcp`,
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                },
+              },
+            },
+          }, null, 2);
+          try {
+            await navigator.clipboard.writeText(config);
+            new Notice('Copied Examined Human MCP config to clipboard.');
+          } catch {
+            new Notice('Clipboard access unavailable. Check data.json or regenerate token.', 6000);
+          }
+        }))
+      .addButton(button => button
+        .setButtonText('Regenerate token')
+        .onClick(async () => {
+          this.plugin.settings.mcpDraftBridgeToken = generateMcpToken();
+          await this.plugin.saveSettings();
+          await this.plugin.reconcileMcpBridge().catch(error => {
+            new Notice(`MCP draft bridge error: ${error instanceof Error ? error.message : String(error)}`, 8000);
+          });
+          new Notice('Generated new MCP Bearer token.');
+          this.updateDeclarativeOrLegacy();
+        }));
   }
 
   private renderHiddenWarnings(setting: Setting): void {

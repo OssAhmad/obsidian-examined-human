@@ -23,7 +23,7 @@ import { SourceMonitor } from './refresh/source-monitor.ts';
 import { DashboardSidebarView } from './sidebar/DashboardSidebarView.ts';
 import { CommitmentsView } from './commitments/CommitmentsView.ts';
 import { InlineAssessment } from './reports/inline-assessment.ts';
-import { dailyRequest } from './daily/request.ts';
+import { dailyRequest, dailyNutritionThresholds } from './daily/request.ts';
 import { loadCommitmentPortfolio, patchRenderedCommitments, captureCommitmentFeedback, restoreCommitmentFeedback } from './commitments/presentation.ts';
 import { loadDailyCommitments, loadDailyPreview } from './reports/assessment-loaders.ts';
 import type { DraftCommitmentChange } from './plugin-services.ts';
@@ -31,6 +31,7 @@ import { AnalyticsClient } from './analytics/client.ts';
 import { isIsoDate } from './domain/date.ts';
 import { InlineAnalysis } from './analytics/inline-analysis.ts';
 import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, pruneDashboardSidebarDuplicates, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
+import { McpDraftBridge, generateMcpToken } from './mcp/draft-bridge.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
 const DATABASE_FINGERPRINT_INTERVAL_MS = 10_000;
@@ -80,6 +81,11 @@ export default class ExaminedHumanPlugin extends Plugin {
   private sourceListeners = new Set<{ listener: (message: string) => void; notePath: () => string | readonly string[] | null }>();
   private dashboardNavigation: Promise<void> = Promise.resolve();
   private sidebarCreation: Promise<WorkspaceLeaf | null> | null = null;
+  private mcpBridge: McpDraftBridge | null = null;
+
+  get mcpBridgePort(): number | null {
+    return this.mcpBridge?.port ?? null;
+  }
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -169,6 +175,11 @@ export default class ExaminedHumanPlugin extends Plugin {
       callback: () => { void this.refreshViews(); },
     });
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
+    if (Platform.isDesktopApp && this.settings.mcpDraftBridgeEnabled) {
+      void this.reconcileMcpBridge().catch(error => {
+        new Notice(`EH MCP draft bridge could not start: ${error instanceof Error ? error.message : String(error)}`, 8000);
+      });
+    }
     this.app.workspace.onLayoutReady?.(() => {
       for(const leaf of this.app.workspace.getLeavesOfType('examined-human-weekly-assessment'))void leaf.setViewState({type:COMMITMENTS_VIEW_TYPE,active:false});
       this.watchDashboardSidebarLayout();
@@ -310,6 +321,9 @@ export default class ExaminedHumanPlugin extends Plugin {
       valuationReferenceUnit: storedText(stored?.valuationReferenceUnit, DEFAULT_SETTINGS.valuationReferenceUnit),
       dismissedWarningKeys: sanitizeDismissedWarningKeys(stored?.dismissedWarningKeys),
       lastSeenReleaseNotes: typeof stored?.lastSeenReleaseNotes === 'string' ? stored.lastSeenReleaseNotes : '',
+      mcpDraftBridgeEnabled: Boolean(stored?.mcpDraftBridgeEnabled),
+      mcpDraftBridgePort: boundedInteger(stored?.mcpDraftBridgePort, DEFAULT_SETTINGS.mcpDraftBridgePort, 1024, 65535),
+      mcpDraftBridgeToken: typeof stored?.mcpDraftBridgeToken === 'string' ? stored.mcpDraftBridgeToken.trim() : '',
     };
     if (hadRetiredSettings) await this.saveData(this.settings);
   }
@@ -470,7 +484,57 @@ export default class ExaminedHumanPlugin extends Plugin {
     await modal.refresh();
   }
 
-  onunload(): void { this.dailyLogModal?.close(); this.analytics.invalidate(); this.inlineRefreshers.clear(); }
+  async reconcileMcpBridge(): Promise<void> {
+    if (!Platform.isDesktopApp || !this.settings.mcpDraftBridgeEnabled) {
+      await this.mcpBridge?.stop();
+      return;
+    }
+    if (!this.settings.mcpDraftBridgeToken.trim()) {
+      this.settings.mcpDraftBridgeToken = generateMcpToken();
+      await this.saveSettings();
+    }
+    if (!this.mcpBridge) {
+      this.mcpBridge = new McpDraftBridge({
+        today: () => moment().format('YYYY-MM-DD'),
+        version: this.manifest?.version ?? '0.10.3',
+        readDraft: date => this.logger.readMcpDailyDraft(
+          this.settings.databasePath,
+          date,
+          moment().format('YYYY-MM-DD'),
+          dailyNutritionThresholds(this.settings),
+          this.settings.valuationReferenceUnit,
+          this.settings.sleepDayBoundaryHour,
+        ),
+        previewDraft: (date, revision, input) => this.logger.previewMcpDailyDraft(
+          this.settings.databasePath,
+          revision,
+          date,
+          moment().format('YYYY-MM-DD'),
+          input,
+          dailyNutritionThresholds(this.settings),
+          this.settings.valuationReferenceUnit,
+          this.settings.sleepDayBoundaryHour,
+        ),
+        saveDraft: async (date, revision, input) => {
+          const result = await this.logger.saveMcpDailyDraft(
+            this.settings.databasePath,
+            revision,
+            date,
+            moment().format('YYYY-MM-DD'),
+            input,
+            dailyNutritionThresholds(this.settings),
+            this.settings.valuationReferenceUnit,
+            this.settings.sleepDayBoundaryHour,
+          );
+          await this.refreshDraftViews({ date, databaseChecksum: result.revision });
+          return result;
+        },
+      });
+    }
+    await this.mcpBridge.start(this.settings.mcpDraftBridgePort, this.settings.mcpDraftBridgeToken);
+  }
+
+  onunload(): void { void this.mcpBridge?.stop(); this.dailyLogModal?.close(); this.analytics.invalidate(); this.inlineRefreshers.clear(); }
 
   async activateCommandCenterView(): Promise<void> {
     await this.openDashboard(EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE, true);

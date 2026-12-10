@@ -1,0 +1,377 @@
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { McpDraftMutationInput, McpDraftMutationResult, McpDraftSnapshot } from '../logger/daily-draft-import.ts';
+
+export interface DesktopHttpModule {
+  createServer(handler: (req: IncomingMessage, res: ServerResponse) => void): Server;
+}
+
+export interface McpDraftReadResult extends McpDraftSnapshot {
+  revision: string;
+}
+
+export interface McpDraftSaveResult extends McpDraftMutationResult {
+  revision: string;
+}
+
+export interface McpDraftBridgeHandlers {
+  today: () => string;
+  version: string;
+  readDraft: (date: string) => Promise<McpDraftReadResult>;
+  previewDraft: (date: string, revision: string, input: McpDraftMutationInput) => Promise<McpDraftSaveResult>;
+  saveDraft: (date: string, revision: string, input: McpDraftMutationInput) => Promise<McpDraftSaveResult>;
+}
+
+const PROTOCOL_VERSION = '2025-11-25';
+const MAX_BODY_BYTES = 512 * 1024;
+const EDIT_SECTIONS = [
+  'Sessions', 'Breakfast', 'Lunch', 'Dinner', 'Snacks',
+  'Transactions', 'Exercise Details', 'Medication', 'Symptoms', 'Commitments',
+] as const;
+
+const ROW_TARGET_SCHEMA = {
+  type: 'object',
+  properties: {
+    ref: { type: 'string', description: 'Row ref returned by read_daily_draft, e.g. Sessions:markdown:1' },
+    section: { type: 'string', enum: EDIT_SECTIONS },
+  },
+  required: ['ref'],
+};
+
+const TOOLS = [
+  {
+    name: 'read_daily_draft',
+    description:
+      'Read one day\'s Bulk Edit Daily Form Markdown draft, exact row refs (for targeted updates/deletions), validation issues, and its revision token.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'ISO date (YYYY-MM-DD). Defaults to today.' },
+      },
+    },
+  },
+  {
+    name: 'save_daily_draft',
+    description:
+      'Save edited Bulk Edit Markdown and/or targeted row replacements/deletions into a day\'s draft without validating the day. Set preview=true first to inspect effects without writing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'ISO date (YYYY-MM-DD). Defaults to today.' },
+        revision: { type: 'string', description: 'Revision token returned by read_daily_draft.' },
+        markdown: { type: 'string', description: 'Edited Bulk Edit Daily Form Markdown text.' },
+        preview: { type: 'boolean', description: 'Dry-run only (no DB write). Defaults to false.' },
+        replace: {
+          type: 'array',
+          description: 'Explicitly replace existing draft rows in place (safe for changing session times or fields).',
+          items: {
+            type: 'object',
+            properties: {
+              ...ROW_TARGET_SCHEMA.properties,
+              line: { type: 'string', description: 'Replacement row in strict Daily Form Markdown format.' },
+            },
+            required: ['ref', 'line'],
+          },
+        },
+        delete: {
+          type: 'array',
+          description: 'Explicitly remove existing draft rows by ref.',
+          items: ROW_TARGET_SCHEMA,
+        },
+      },
+      required: ['revision'],
+    },
+  },
+];
+
+export function generateMcpToken(): string {
+  const bytes = new Uint8Array(24);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function fixedTimeEqual(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+function loadDesktopHttp(): DesktopHttpModule | null {
+  const scope = globalThis as { require?: (id: string) => unknown; window?: { require?: (id: string) => unknown } };
+  const loader = scope.require ?? scope.window?.require;
+  if (typeof loader !== 'function') return null;
+  try {
+    return loader('http') as DesktopHttpModule;
+  } catch {
+    return null;
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
+  res.end(JSON.stringify(body));
+}
+
+function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    req.on('data', (chunk: Uint8Array) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        req.destroy();
+        reject(Object.assign(new Error('Request body too large.'), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = new TextDecoder().decode(concatBytes(chunks));
+        resolve(JSON.parse(text));
+      } catch {
+        reject(Object.assign(new Error('Invalid JSON payload.'), { statusCode: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of chunks) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function requireIsoDateArg(value: unknown, fallback: string): string {
+  const date = typeof value === 'string' && value.trim() ? value.trim() : fallback;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Enter an ISO date in YYYY-MM-DD format.');
+  return date;
+}
+
+function formatReadSummary(result: McpDraftReadResult): string {
+  const lines = [
+    `Date: ${result.date} (${result.validated ? 'validated' : result.hasDrafts ? 'draft' : 'empty'})`,
+    `Revision: ${result.revision}`,
+    `Rows (${result.rows.length}):`,
+    ...result.rows.map(row => `- ${row.ref} => ${row.text}`),
+  ];
+  if (result.issues.length) {
+    lines.push(`Issues (${result.issues.length}):`);
+    for (const issue of result.issues) lines.push(`- ${issue.section}${issue.key ? ':' + issue.key : ''}: ${issue.message}`);
+  }
+  lines.push('', result.markdown);
+  return lines.join('\n');
+}
+
+function formatSaveSummary(result: McpDraftSaveResult): string {
+  const lines = [
+    `${result.preview ? 'Preview (not saved)' : 'Saved draft'} for ${result.date}`,
+    `Revision: ${result.revision}`,
+    `Changes: ${result.saved} total, ${result.overridden} replaced, ${result.deleted} deleted, ${result.ambiguous} ambiguous`,
+  ];
+  if (result.warnings.length) {
+    lines.push('Warnings:', ...result.warnings.map(w => `- ${w}`));
+  }
+  if (result.issues.length) {
+    lines.push(`Remaining issues (${result.issues.length}):`, ...result.issues.map(i => `- ${i.section}: ${i.message}`));
+  } else {
+    lines.push('Remaining issues: 0');
+  }
+  return lines.join('\n');
+}
+
+export class McpDraftBridge {
+  private server: Server | null = null;
+  private boundPort: number | null = null;
+
+  constructor(
+    private handlers: McpDraftBridgeHandlers,
+    private httpLoader: () => DesktopHttpModule | null = loadDesktopHttp,
+  ) {}
+
+  get port(): number | null {
+    return this.boundPort;
+  }
+
+  get running(): boolean {
+    return this.server !== null;
+  }
+
+  async start(port: number, token: string): Promise<number> {
+    await this.stop();
+    if (!token.trim()) throw new Error('MCP draft bridge requires an authentication token.');
+    const http = this.httpLoader();
+    if (!http) throw new Error('Node http module is only available on Obsidian Desktop.');
+
+    const server = http.createServer((req, res) => {
+      void this.handleRequest(req, res, port, token);
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error) => reject(error);
+      server.once('error', onError);
+      server.listen(port, '127.0.0.1', () => {
+        server.removeListener('error', onError);
+        const address = server.address();
+        this.boundPort = typeof address === 'object' && address ? address.port : port;
+        resolve();
+      });
+    });
+
+    this.server = server;
+    return this.boundPort ?? port;
+  }
+
+  async stop(): Promise<void> {
+    const active = this.server;
+    this.server = null;
+    this.boundPort = null;
+    if (!active) return;
+    await new Promise<void>(resolve => {
+      active.close(() => resolve());
+    });
+  }
+
+  private async handleRequest(req: IncomingMessage, res: ServerResponse, expectedPort: number, token: string): Promise<void> {
+    // Reject browser cross-origin requests cleanly per MCP transport security rules.
+    if (req.headers.origin) {
+      sendJson(res, 403, { error: 'Browser Origin requests are not permitted.' });
+      return;
+    }
+    const host = req.headers.host?.toLowerCase();
+    const activePort = this.boundPort ?? expectedPort;
+    const allowedHosts = new Set([
+      `127.0.0.1:${activePort}`,
+      `localhost:${activePort}`,
+      '127.0.0.1',
+      'localhost',
+    ]);
+    if (!host || !allowedHosts.has(host)) {
+      sendJson(res, 403, { error: 'Invalid Host header.' });
+      return;
+    }
+
+    const auth = req.headers.authorization ?? '';
+    const presented = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length).trim() : '';
+    if (!presented || !fixedTimeEqual(presented, token)) {
+      sendJson(res, 401, { error: 'Unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
+      return;
+    }
+
+    const urlPath = (req.url ?? '/').split('?')[0];
+    if (urlPath !== '/mcp') {
+      sendJson(res, 404, { error: 'Not found' });
+      return;
+    }
+    if (req.method === 'GET') {
+      sendJson(res, 405, { error: 'SSE streams are disabled on this stateless endpoint; use POST /mcp.' }, { Allow: 'POST' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' }, { Allow: 'POST' });
+      return;
+    }
+
+    let message: unknown;
+    try {
+      message = await readJsonBody(req);
+    } catch (error) {
+      const code = (error as { statusCode?: number }).statusCode ?? 400;
+      sendJson(res, code, { jsonrpc: '2.0', id: null, error: { code: -32700, message: error instanceof Error ? error.message : String(error) } });
+      return;
+    }
+
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Expected a single JSON-RPC 2.0 object.' } });
+      return;
+    }
+
+    const rpc = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: Record<string, unknown> };
+    const id = rpc.id ?? null;
+    if (rpc.id === undefined) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
+      sendJson(res, 400, { jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid JSON-RPC request.' } });
+      return;
+    }
+
+    try {
+      if (rpc.method === 'initialize') {
+        sendJson(res, 200, {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: { tools: {} },
+            serverInfo: { name: 'examined-human-drafts', version: this.handlers.version },
+          },
+        });
+        return;
+      }
+      if (rpc.method === 'ping') {
+        sendJson(res, 200, { jsonrpc: '2.0', id, result: {} });
+        return;
+      }
+      if (rpc.method === 'tools/list') {
+        sendJson(res, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS } });
+        return;
+      }
+      if (rpc.method === 'tools/call') {
+        const result = await this.callTool(rpc.params);
+        sendJson(res, 200, { jsonrpc: '2.0', id, result });
+        return;
+      }
+      sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${rpc.method}` } });
+    } catch (error) {
+      sendJson(res, 200, {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32603, message: error instanceof Error ? error.message : String(error) },
+      });
+    }
+  }
+
+  private async callTool(params: Record<string, unknown> | undefined) {
+    const name = typeof params?.name === 'string' ? params.name : '';
+    const args = (params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
+    try {
+      if (name === 'read_daily_draft') {
+        const date = requireIsoDateArg(args.date, this.handlers.today());
+        const result = await this.handlers.readDraft(date);
+        return {
+          content: [{ type: 'text', text: formatReadSummary(result) }],
+          structuredContent: result,
+        };
+      }
+      if (name === 'save_daily_draft') {
+        const date = requireIsoDateArg(args.date, this.handlers.today());
+        const revision = typeof args.revision === 'string' ? args.revision.trim() : '';
+        const preview = Boolean(args.preview);
+        const input: McpDraftMutationInput = {
+          markdown: typeof args.markdown === 'string' ? args.markdown : undefined,
+          replace: Array.isArray(args.replace) ? (args.replace as McpDraftMutationInput['replace']) : undefined,
+          delete: Array.isArray(args.delete) ? (args.delete as McpDraftMutationInput['delete']) : undefined,
+        };
+        const result = preview
+          ? await this.handlers.previewDraft(date, revision, input)
+          : await this.handlers.saveDraft(date, revision, input);
+        return {
+          content: [{ type: 'text', text: formatSaveSummary(result) }],
+          structuredContent: result,
+        };
+      }
+      return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };
+    } catch (error) {
+      return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true };
+    }
+  }
+}

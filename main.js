@@ -3159,6 +3159,44 @@ function entryLines(sectionText) {
 // src/logger/daily-row-edit.ts
 init_date();
 
+// src/forms/fields.ts
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function labeledValue(text2, label, bullet = false) {
+  var _a;
+  const prefix = bullet ? "-[ \\t]*" : "";
+  const match2 = new RegExp(`^${prefix}${escapeRegExp(label)}:[ \\t]*(.*?)[ \\t]*$`, "im").exec(text2);
+  return ((_a = match2 == null ? void 0 : match2[1]) == null ? void 0 : _a.trim()) || null;
+}
+function splitDelimitedFields(line, expected) {
+  var _a;
+  if (expected != null) {
+    for (const delimiter2 of ["|", ";"]) {
+      const parts = line.split(delimiter2).map((part) => part.trim());
+      if (parts.length === expected) return parts;
+    }
+  }
+  const command2 = /^\s*[A-Z_]+\s*([|;])/.exec(line);
+  const delimiter = (_a = command2 == null ? void 0 : command2[1]) != null ? _a : line.includes("|") ? "|" : ";";
+  return line.split(delimiter).map((part) => part.trim());
+}
+
+// src/forms/session-row.ts
+var SESSION_ROW_FORMAT = "interval | engagement | notes, or interval | type | engagement | notes";
+function parseSessionRowFields(line) {
+  const parts = splitDelimitedFields(line);
+  if (parts.length === 3) {
+    const [interval, engagement, notes] = parts;
+    return { interval, type: "", engagement, notes };
+  }
+  if (parts.length === 4) {
+    const [interval, type, engagement, notes] = parts;
+    return { interval, type, engagement, notes };
+  }
+  return null;
+}
+
 // src/logger/note-staging.ts
 function stageDailyFormSection(options2) {
   var _a, _b, _c;
@@ -3225,8 +3263,7 @@ function formFor(source, date) {
   if (dates.length !== 1 || dates[0][1] !== date) throw new Error("The Daily Form date changed or is ambiguous.");
   return form;
 }
-function selectedSection(body, name) {
-  const sections = dailyFormSections(body);
+function selectedSection(sections, name) {
   if (!meals.has(name)) return sections.get(name.toLowerCase());
   const parent4 = sections.get("meals");
   if (!parent4) return;
@@ -3236,11 +3273,22 @@ function selectedSection(body, name) {
   return child ? { ...child, headingStart: child.headingStart + parent4.contentStart, contentStart: child.contentStart + parent4.contentStart, contentEnd: child.contentEnd + parent4.contentStart } : void 0;
 }
 function stagedDailyRows(source, date, section) {
-  const form = formFor(source, date), selected = selectedSection(form.body, section);
+  const form = formFor(source, date);
+  return rowsForSection(form.bodyStart, selectedSection(dailyFormSections(form.body), section), section);
+}
+function allStagedDailyRows(source, date) {
+  const form = formFor(source, date);
+  const sections = dailyFormSections(form.body);
+  return new Map(DAILY_EDIT_SECTIONS.map((section) => [
+    section,
+    rowsForSection(form.bodyStart, selectedSection(sections, section), section)
+  ]));
+}
+function rowsForSection(bodyStart, selected, section) {
   if (!selected) return [];
   const marker = findEntriesMarker(selected.content);
   if (!marker) return [];
-  let offset = form.bodyStart + selected.contentStart + marker.end, ordinal = 0;
+  let offset = bodyStart + selected.contentStart + marker.end, ordinal = 0;
   const rows = [];
   for (const part of selected.content.slice(marker.end).matchAll(/[^\r\n]*(?:\r\n|\n|$)/g)) {
     const text2 = part[0].replace(/\r?\n$/, "");
@@ -3248,6 +3296,69 @@ function stagedDailyRows(source, date, section) {
     offset += part[0].length;
   }
   return rows;
+}
+function remapExerciseOwner(line, remap) {
+  const delimiter = line.includes("|") ? "|" : ";";
+  const fields = line.split(delimiter);
+  for (let index2 = 3; index2 < fields.length; index2++) {
+    const owner = /^([ \t]*session\s*:\s*#)([1-9]\d*)([ \t]*)$/i.exec(fields[index2]);
+    if (!owner) continue;
+    const ordinal = Number(owner[2]);
+    if (!Number.isSafeInteger(ordinal)) continue;
+    fields[index2] = owner[1] + remap(ordinal) + owner[3];
+    return fields.join(delimiter);
+  }
+  return line;
+}
+function appendDailyRows(source, date, section, lines) {
+  var _a;
+  if (!lines.length) return source;
+  for (const line of lines) {
+    if (!line.trim() || /[\r\n]/.test(line) || /^\s*#+(?:\s|$)/.test(line))
+      throw new Error("Enter exactly one nonempty observation row.");
+  }
+  if ((section === "Medication" || section === "Symptoms") && lines.some((line) => line.trim().toLowerCase() === "none")) {
+    return lines.reduce((text2, line) => applyDailyRowEdit(text2, date, { section, line }), source);
+  }
+  const [first2, ...rest] = lines;
+  const updated = applyDailyRowEdit(source, date, { section, line: first2 });
+  if (!rest.length) return updated;
+  const rows = stagedDailyRows(updated, date, section);
+  if (section === "Commitments") {
+    const confirmations = new Set(rows.map((row) => row.text.trim()));
+    for (const line of rest) {
+      const value = line.trim();
+      if (confirmations.has(value)) throw new Error("This confirmation is already staged.");
+      confirmations.add(value);
+    }
+  }
+  const end = (_a = rows.at(-1)) == null ? void 0 : _a.end;
+  if (end === void 0) throw new Error("The saved entry is no longer available.");
+  const nl = lineEndingFor(updated);
+  return updated.slice(0, end) + (updated.slice(0, end).endsWith(nl) ? "" : nl) + rest.join(nl) + nl + updated.slice(end);
+}
+function deleteSessionRow(source, date, session, rows, nl) {
+  const typed = rows.filter((row) => {
+    var _a;
+    return ((_a = parseSessionRowFields(row.text)) == null ? void 0 : _a.type.trim().toLowerCase()) === "exercise";
+  });
+  const implicitOwner = typed.length === 1 && typed[0].ordinal === session.ordinal;
+  const changed = [{ row: session, line: null }];
+  for (const exercise2 of stagedDailyRows(source, date, "Exercise Details")) {
+    let explicit = false;
+    const line = remapExerciseOwner(exercise2.text, (ordinal) => {
+      explicit = true;
+      if (ordinal === session.ordinal) throw new Error("Move or remove the linked Exercise Details before deleting this session.");
+      return ordinal > session.ordinal ? ordinal - 1 : ordinal;
+    });
+    if (!explicit && implicitOwner) throw new Error("Move or remove the linked Exercise Details before deleting this session.");
+    if (line !== exercise2.text) changed.push({ row: exercise2, line });
+  }
+  for (const { row, line } of changed.sort((a, b) => b.row.start - a.row.start)) {
+    const ending = source.slice(row.start, row.end).endsWith(nl) ? nl : "";
+    source = source.slice(0, row.start) + (line === null ? "" : line + ending) + source.slice(row.end);
+  }
+  return source;
 }
 function applyDailyRowEdit(source, date, edit) {
   const form = formFor(source, date);
@@ -3260,6 +3371,7 @@ function applyDailyRowEdit(source, date, edit) {
       return r.ordinal === ((_a = edit.row) == null ? void 0 : _a.ordinal) && r.start === edit.row.start && r.end === edit.row.end && r.text === edit.row.text;
     });
     if (!row) throw new Error("The source row changed. Refresh and retry.");
+    if (edit.section === "Sessions" && edit.line === null) return deleteSessionRow(source, date, row, rows, nl);
     const ending = source.slice(row.start, row.end).endsWith(nl) ? nl : "";
     return source.slice(0, row.start) + (edit.line === null ? "" : edit.line + ending) + source.slice(row.end);
   }
@@ -3271,7 +3383,7 @@ function applyDailyRowEdit(source, date, edit) {
     throw new Error("This confirmation is already staged.");
   if ((edit.section === "Medication" || edit.section === "Symptoms") && rows.length === 1 && rows[0].text.trim().toLowerCase() === "none")
     return applyDailyRowEdit(source, date, { ...edit, row: rows[0] });
-  const section = selectedSection(form.body, edit.section);
+  const section = selectedSection(dailyFormSections(form.body), edit.section);
   if (section) {
     const marker = findEntriesMarker(section.content);
     if (marker && rows.length) {
@@ -3678,44 +3790,6 @@ function colorForSession(event3, colors3) {
   if (!sessionType && event3.engagementColor && /^#[0-9a-f]{6}$/i.test(event3.engagementColor)) return event3.engagementColor;
   const engagementType = event3.engagementType.trim().toLowerCase();
   return (_a = colors3[sessionType || engagementType]) != null ? _a : UNKNOWN_TYPE_COLOR;
-}
-
-// src/forms/fields.ts
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function labeledValue(text2, label, bullet = false) {
-  var _a;
-  const prefix = bullet ? "-[ \\t]*" : "";
-  const match2 = new RegExp(`^${prefix}${escapeRegExp(label)}:[ \\t]*(.*?)[ \\t]*$`, "im").exec(text2);
-  return ((_a = match2 == null ? void 0 : match2[1]) == null ? void 0 : _a.trim()) || null;
-}
-function splitDelimitedFields(line, expected) {
-  var _a;
-  if (expected != null) {
-    for (const delimiter2 of ["|", ";"]) {
-      const parts = line.split(delimiter2).map((part) => part.trim());
-      if (parts.length === expected) return parts;
-    }
-  }
-  const command2 = /^\s*[A-Z_]+\s*([|;])/.exec(line);
-  const delimiter = (_a = command2 == null ? void 0 : command2[1]) != null ? _a : line.includes("|") ? "|" : ";";
-  return line.split(delimiter).map((part) => part.trim());
-}
-
-// src/forms/session-row.ts
-var SESSION_ROW_FORMAT = "interval | engagement | notes, or interval | type | engagement | notes";
-function parseSessionRowFields(line) {
-  const parts = splitDelimitedFields(line);
-  if (parts.length === 3) {
-    const [interval, engagement, notes] = parts;
-    return { interval, type: "", engagement, notes };
-  }
-  if (parts.length === 4) {
-    const [interval, type, engagement, notes] = parts;
-    return { interval, type, engagement, notes };
-  }
-  return null;
 }
 
 // src/forms/command-fields.ts
@@ -7658,12 +7732,13 @@ function inspectionFor(db, input, parsed, imported, errors, warnings3) {
         };
       }),
       exercises: parsed.exercises.map((exercise2) => {
-        var _a2, _b, _c, _d, _e;
+        var _a2, _b, _c, _d, _e, _f;
         return {
           ordinal: exercise2.ordinal,
           exercise: (_b = (_a2 = exercise2.resolvedExercise) == null ? void 0 : _a2.name) != null ? _b : exercise2.exercise,
           exerciseId: (_c = exercise2.resolvedExercise) == null ? void 0 : _c.id,
           engagementId: exercise2.sessionIndex == null ? void 0 : (_e = (_d = parsed.sessions[exercise2.sessionIndex]) == null ? void 0 : _d.resolvedEngagement) == null ? void 0 : _e.id,
+          sessionOrdinal: exercise2.sessionIndex == null ? void 0 : (_f = parsed.sessions[exercise2.sessionIndex]) == null ? void 0 : _f.ordinal,
           sets: exercise2.sets.map((set4, index2) => ({ set_number: index2 + 1, ...set4 })),
           notes: exercise2.notes || null
         };
@@ -8179,9 +8254,14 @@ function editorRows(target2, date, section) {
 }
 async function editorTarget(plugin, date, preferredPath) {
   if (preferredPath) return targetFor(plugin, date, preferredPath);
+  const databasePath = plugin.settings.databasePath;
   const db = plugin.database;
-  const direct = (db == null ? void 0 : db.readDailyEditor) ? await db.readDailyEditor(plugin.settings.databasePath, date) : await plugin.logger.readDailyEditor(plugin.settings.databasePath, date);
-  return { text: "", direct };
+  const direct = (db == null ? void 0 : db.readDailyEditor) ? await db.readDailyEditor(databasePath, date) : await plugin.logger.readDailyEditor(databasePath, date);
+  return { text: "", direct: { ...direct, databasePath } };
+}
+function reviewedDraftPath(plugin, draft) {
+  if (plugin.settings.databasePath !== draft.databasePath) throw new Error("The database changed. Reopen this editor before saving.");
+  return draft.databasePath;
 }
 var clock = (n) => formatMinutesAsClock(Math.min(1439, Math.max(0, Math.round(n))));
 async function targetFor(plugin, date, preferredPath) {
@@ -8595,11 +8675,12 @@ var DailyRowModal = class _DailyRowModal extends import_obsidian4.Modal {
     const save = actions.createEl("button", { text: this.target.direct ? "Save" : "Stage", cls: "mod-cta" });
     const run = async (line) => {
       var _a2, _b2, _c;
+      if (save.disabled) return;
       save.disabled = true;
       try {
         const { file, direct } = this.target;
         if (direct) {
-          const result = await this.plugin.logger.saveDailyEntry(this.plugin.settings.databasePath, direct.checksum, { date: this.date, today: (0, import_obsidian4.moment)().format("YYYY-MM-DD"), section: this.section, key: (_a2 = this.row) == null ? void 0 : _a2.key, line, thresholds: dailyNutritionThresholds(this.plugin.settings) }, this.plugin.settings.valuationReferenceUnit);
+          const result = await this.plugin.logger.saveDailyEntry(reviewedDraftPath(this.plugin, direct), direct.checksum, { date: this.date, today: (0, import_obsidian4.moment)().format("YYYY-MM-DD"), section: this.section, key: (_a2 = this.row) == null ? void 0 : _a2.key, line, thresholds: dailyNutritionThresholds(this.plugin.settings) }, this.plugin.settings.valuationReferenceUnit);
           this.close();
           await this.plugin.refreshDraftViews({ date: this.date, section: this.section, commitmentId: this.options.commitmentId, databaseChecksum: result == null ? void 0 : result.databaseChecksum });
         } else {
@@ -8677,7 +8758,14 @@ var DailyMetricsModal = class extends import_obsidian4.Modal {
       const { file, direct } = this.target;
       if (direct) {
         save.disabled = true;
-        void this.plugin.logger.saveDailyMetrics(this.plugin.settings.databasePath, direct.checksum, this.date, (0, import_obsidian4.moment)().format("YYYY-MM-DD"), values, this.plugin.settings.valuationReferenceUnit).then(async (result) => {
+        void Promise.resolve().then(() => this.plugin.logger.saveDailyMetrics(
+          reviewedDraftPath(this.plugin, direct),
+          direct.checksum,
+          this.date,
+          (0, import_obsidian4.moment)().format("YYYY-MM-DD"),
+          values,
+          this.plugin.settings.valuationReferenceUnit
+        )).then(async (result) => {
           var _a2, _b2;
           this.close();
           await this.plugin.refreshDraftViews({ date: this.date, section: "Daily Metrics", databaseChecksum: result == null ? void 0 : result.databaseChecksum });
@@ -8802,7 +8890,7 @@ async function performManualConfirmation(plugin, date, id2, name, preferredPath,
     const matching2 = rows.filter((row) => matchingConfirmationRows([row], id2, name).length > 0);
     const today = (0, import_obsidian4.moment)().format("YYYY-MM-DD"), time2 = (0, import_obsidian4.moment)().format("HH:mm");
     if (target2.direct && date === today && (matching2.length === 1 || matching2.length === 0 && (!condition || manualTimeAllowed(condition, time2)))) {
-      const result = await plugin.logger.saveDailyEntry(plugin.settings.databasePath, target2.direct.checksum, { date, today, section: "Commitments", key: (_a = matching2[0]) == null ? void 0 : _a.key, line: matching2.length ? null : "#" + id2 + " | " + time2, thresholds: dailyNutritionThresholds(plugin.settings) }, plugin.settings.valuationReferenceUnit);
+      const result = await plugin.logger.saveDailyEntry(reviewedDraftPath(plugin, target2.direct), target2.direct.checksum, { date, today, section: "Commitments", key: (_a = matching2[0]) == null ? void 0 : _a.key, line: matching2.length ? null : "#" + id2 + " | " + time2, thresholds: dailyNutritionThresholds(plugin.settings) }, plugin.settings.valuationReferenceUnit);
       await plugin.refreshDraftViews({ date, section: "Commitments", commitmentId: id2, databaseChecksum: result == null ? void 0 : result.databaseChecksum });
       await (onSaved == null ? void 0 : onSaved());
       return;
@@ -15726,7 +15814,7 @@ function attachMilestoneDetails(db, startDate, endDate, events) {
 }
 
 // src/read-models/session-draft-evidence.ts
-function readRow(db, date, line, id2, ordinal) {
+function readRow(db, date, line, id2, ordinal, draftRowKey) {
   var _a, _b;
   const session = reviewSessionRow(db, line, ordinal);
   if (!(session == null ? void 0 : session.parsedInterval) || !session.resolvedEngagement) return null;
@@ -15739,10 +15827,13 @@ function readRow(db, date, line, id2, ordinal) {
     engagementName: session.resolvedEngagement.name,
     start,
     end,
-    sessionType: (_b = (_a = session.sessionType) == null ? void 0 : _a.code) != null ? _b : null
+    sessionType: (_b = (_a = session.sessionType) == null ? void 0 : _a.code) != null ? _b : null,
+    draftRowKey,
+    engagementType: session.engagementType,
+    notes: session.notes || null
   };
 }
-function sessionDraftOverlays(db, start, end, canonical) {
+function sessionDraftOverlays(db, start, end, canonical, includeMarkdown = true) {
   var _a, _b, _c, _d;
   const result = /* @__PURE__ */ new Map();
   if (!hasTableColumns(db, "eh_daily_review", ["date", "draft_markdown"]) || !hasTableColumns(db, "eh_daily_draft_rows", ["date", "section", "id", "line", "base_key"])) return result;
@@ -15772,7 +15863,8 @@ function sessionDraftOverlays(db, start, end, canonical) {
           complete = false;
           continue;
         }
-        const next = typeof row.line === "string" ? readRow(db, date, row.line, "draft:" + date + ":" + String(row.id), Number(row.id)) : null;
+        const draftId = String(row.id);
+        const next = typeof row.line === "string" ? readRow(db, date, row.line, "draft:" + date + ":" + draftId, Number(row.id), base != null ? base : "draft:" + draftId) : null;
         if (row.line !== null && !next || row.line === null && base !== null && sessionDeletionBlocked(db, base)) {
           complete = false;
           continue;
@@ -15791,6 +15883,7 @@ function sessionDraftOverlays(db, start, end, canonical) {
     }
     result.set(date, { rows: [...kept.values()], touched, complete });
   }
+  if (!includeMarkdown) return result;
   const full = queryRows(db, "SELECT date,draft_markdown FROM eh_daily_review WHERE draft_markdown IS NOT NULL AND date BETWEEN ? AND ?", [start, end]);
   for (const source of full) {
     const date = String(source.date);
@@ -15926,9 +16019,16 @@ function queryPlannedEvents(db, startDate, endDate, importedDates, todayDate, is
   }
   return events;
 }
-function querySessions(db, startDate, endDate, todayDate = startDate, includePlanning = true, pendingSources, includeDetails = true) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+function querySessions(db, startDate, endDate, todayDate = startDate, includePlanning = true, pendingSources, includeDetails = true, parsedDrafts) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
   validateSchema(db);
+  const draftEvents = (date, text2) => {
+    const cached = parsedDrafts == null ? void 0 : parsedDrafts.get(date);
+    if ((cached == null ? void 0 : cached.text) === text2) return cached.events;
+    const events2 = reviewDailySessions(db, date, text2);
+    parsedDrafts == null ? void 0 : parsedDrafts.set(date, { text: text2, events: events2 });
+    return events2;
+  };
   const importedDates = includePlanning ? importedNoteDates(db, startDate, endDate) : /* @__PURE__ */ new Set();
   const { dayStates, unfinalizedDates } = includePlanning ? queryPlanningState(db, startDate, endDate, todayDate, importedDates) : { dayStates: {}, unfinalizedDates: /* @__PURE__ */ new Set() };
   const draftMarkdownByDate = /* @__PURE__ */ new Map();
@@ -15944,7 +16044,6 @@ function querySessions(db, startDate, endDate, todayDate = startDate, includePla
         AND (r.draft_markdown IS NOT NULL OR ${legacySql})
     `, [startDate, endDate])) {
       const date = String(draft.date);
-      if (pendingSources == null ? void 0 : pendingSources.has(date)) continue;
       if (typeof draft.draft_markdown === "string") draftMarkdownByDate.set(date, draft.draft_markdown);
       else if (Number(draft.has_legacy_sessions) === 1) legacyDraftDates.add(date);
     }
@@ -16014,7 +16113,7 @@ function querySessions(db, startDate, endDate, todayDate = startDate, includePla
       start: event3.startMinutes,
       end: event3.endMinutes,
       sessionType: event3.sessionType || null
-    })));
+    })), false);
     for (const date of legacyDraftDates) {
       const overlay = overlays.get(date);
       if (!overlay) continue;
@@ -16029,13 +16128,14 @@ function querySessions(db, startDate, endDate, todayDate = startDate, includePla
             date: item.date,
             sessionType: (_g = item.sessionType) != null ? _g : "",
             engagementName: (_h = item.engagementName) != null ? _h : "",
-            engagementType: "",
-            title: titleForEngagement((_i = item.engagementName) != null ? _i : ""),
+            engagementType: (_i = item.engagementType) != null ? _i : "",
+            title: titleForEngagement((_j = item.engagementName) != null ? _j : ""),
             kind: "timed",
             startMinutes: item.start,
             endMinutes: item.end,
             durationMinutes: item.end - item.start,
-            notes: null,
+            notes: (_k = item.notes) != null ? _k : null,
+            draftRowKey: item.draftRowKey,
             sourceKind: "planned",
             planningSource: "daily-note",
             pendingReview: true
@@ -16047,7 +16147,7 @@ function querySessions(db, startDate, endDate, todayDate = startDate, includePla
         lifecycleState: "draft",
         overdue: false,
         pendingReview: true,
-        message: "Unsaved daily draft."
+        message: "Saved Daily draft awaiting validation."
       };
     }
   }
@@ -16058,19 +16158,19 @@ function querySessions(db, startDate, endDate, todayDate = startDate, includePla
   if (includePlanning) {
     for (const [date, text2] of draftMarkdownByDate) {
       if (date < startDate || date > endDate) continue;
-      events.push(...reviewDailySessions(db, date, text2));
+      events.push(...draftEvents(date, text2));
       dayStates[date] = {
         source: "planned",
         lifecycleState: "draft",
         overdue: false,
         pendingReview: true,
-        message: "Unsaved daily draft."
+        message: "Saved Daily draft awaiting validation."
       };
     }
     const storedDates = new Set(sourceRows.map((row) => String(row.date)));
     for (const [date, text2] of pendingSources != null ? pendingSources : []) {
-      if (date < startDate || date > endDate || importedDates.has(date)) continue;
-      if (!storedDates.has(date) && text2 != null) events.push(...reviewDailySessions(db, date, text2));
+      if (date < startDate || date > endDate || importedDates.has(date) || draftMarkdownByDate.has(date) || legacyDraftDates.has(date)) continue;
+      if (!storedDates.has(date) && text2 != null) events.push(...draftEvents(date, text2));
       if (!storedDates.has(date)) dayStates[date] = {
         source: "planned",
         lifecycleState: "pending-review",
@@ -18288,6 +18388,58 @@ function getSqlJs() {
   return sqlPromise;
 }
 
+// src/read-models/daily-preview-events.ts
+function previewExerciseDetails(exercise2) {
+  return {
+    name: exercise2.exercise,
+    category: null,
+    notes: exercise2.notes,
+    sets: exercise2.sets.map((set4, index2) => {
+      var _a, _b, _c, _d, _e, _f;
+      return {
+        setNumber: (_a = set4.set_number) != null ? _a : index2 + 1,
+        weight: (_b = set4.weight) != null ? _b : null,
+        reps: (_c = set4.reps) != null ? _c : null,
+        distance: (_d = set4.distance) != null ? _d : null,
+        durationMinutes: (_e = set4.duration_minutes) != null ? _e : null,
+        notes: (_f = set4.notes) != null ? _f : null
+      };
+    })
+  };
+}
+function previewSessionEvents(inspection) {
+  var _a;
+  const exercises = /* @__PURE__ */ new Map();
+  for (const exercise2 of inspection.preview.exercises) {
+    if (exercise2.sessionOrdinal == null) continue;
+    const list = (_a = exercises.get(exercise2.sessionOrdinal)) != null ? _a : [];
+    list.push(previewExerciseDetails(exercise2));
+    exercises.set(exercise2.sessionOrdinal, list);
+  }
+  return inspection.preview.sessions.flatMap((session) => {
+    var _a2, _b, _c;
+    const start = parseDatabaseTime((_a2 = session.start_time) != null ? _a2 : "");
+    const end = parseDatabaseTime((_b = session.end_time) != null ? _b : "");
+    if (start == null || end == null || end <= start) return [];
+    return [{
+      id: "inspection:" + session.ordinal,
+      date: inspection.date,
+      sessionType: session.session_type,
+      engagementName: session.engagement,
+      engagementType: session.engagement_type,
+      title: titleForEngagement(session.engagement),
+      kind: "timed",
+      startMinutes: start,
+      endMinutes: end,
+      durationMinutes: (_c = session.duration_minutes) != null ? _c : end - start,
+      notes: session.notes,
+      sourceKind: "planned",
+      planningSource: "daily-note",
+      exerciseDetails: exercises.get(session.ordinal)
+    }];
+  });
+}
+
 // src/logger/daily-direct.ts
 var sectionsByMeal = { Breakfast: "breakfast", Lunch: "lunch", Dinner: "dinner", Snacks: "snacks" };
 function isMeal(section) {
@@ -18309,6 +18461,22 @@ function readDirectDaily(db, date, includeDrafts = true) {
   requireIsoDate(date, "Date");
   assertSchemaV1(db);
   const sections = { Sessions: [], Transactions: [], Breakfast: [], Lunch: [], Dinner: [], Snacks: [], "Exercise Details": [], Medication: [], Symptoms: [], Commitments: [] };
+  const review = readReview(db, date);
+  const validated = review ? review.validated === 1 : queryRows(db, "SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1", [date]).length > 0;
+  const markdown = typeof (review == null ? void 0 : review.draft_markdown) === "string" ? review.draft_markdown : null;
+  const hasMarkdownDraft = markdown !== null;
+  if (includeDrafts && markdown !== null) {
+    for (const [section, rows] of allStagedDailyRows(markdown, date)) sections[section] = rows.map((row) => ({ key: "markdown:" + row.ordinal, text: row.text, draft: true }));
+    const sessions3 = sections.Sessions.map((row, index2) => {
+      var _a2;
+      return {
+        id: -(index2 + 1),
+        label: row.text,
+        isExercise: ((_a2 = parseSessionRowFields(row.text)) == null ? void 0 : _a2.type.trim().toLowerCase()) === "exercise"
+      };
+    });
+    return { sections, metrics: readStagedDailyMetrics(markdown, date), sessions: sessions3, validated, hasDrafts: true, hasMarkdownDraft };
+  }
   const source = queryRows(db, "SELECT mood,energy,stress,weight_kg,notes FROM daily_metrics WHERE date=?", [date])[0];
   let metrics = { mood: str(source == null ? void 0 : source.mood), energy: str(source == null ? void 0 : source.energy), stress: str(source == null ? void 0 : source.stress), weight_kg: str(source == null ? void 0 : source.weight_kg), notes: str(source == null ? void 0 : source.notes) };
   let sessions2 = queryRows(db, `SELECT s.id,s.start_time,s.end_time,s.notes,t.code,e.name FROM sessions s JOIN engagements e ON e.id=s.engagement_id
@@ -18349,19 +18517,12 @@ function readDirectDaily(db, date, includeDrafts = true) {
   if (hasTableColumns(db, "commitment_confirmations", ["date"])) for (const c of queryRows(db, `SELECT c.id,c.name,r.time FROM commitment_confirmations r
     JOIN commitments c ON c.id=r.commitment_id WHERE r.date=? ORDER BY r.time,c.id`, [date]))
     addRow(sections.Commitments, str(c.id) + ":" + str(c.time), [JSON.stringify(c.name), str(c.time)].join(" | "));
-  const review = readReview(db, date);
-  const validated = review ? review.validated === 1 : queryRows(db, "SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1", [date]).length > 0;
   let hasDrafts = false;
-  const hasMarkdownDraft = typeof (review == null ? void 0 : review.draft_markdown) === "string";
   if (includeDrafts) {
-    const markdown = typeof (review == null ? void 0 : review.draft_markdown) === "string" ? review.draft_markdown : null;
-    const drafts = markdown ? [] : stagedRows(db, date);
+    const drafts = stagedRows(db, date);
     const draftMetrics = decodeDraftMetrics(review == null ? void 0 : review.draft_metrics);
-    hasDrafts = Boolean(markdown || drafts.length > 0 || draftMetrics);
-    if (markdown) {
-      for (const section of DAILY_EDIT_SECTIONS) sections[section] = stagedDailyRows(markdown, date, section).map((row) => ({ key: "markdown:" + row.ordinal, text: row.text, draft: true }));
-      metrics = readStagedDailyMetrics(markdown, date);
-    } else if (draftMetrics) metrics = draftMetrics;
+    hasDrafts = Boolean(drafts.length > 0 || draftMetrics);
+    if (draftMetrics) metrics = draftMetrics;
     for (const entry of drafts) {
       const section = sections[entry.section], index2 = section.findIndex((r) => r.key === entry.baseKey);
       if (entry.line === null) {
@@ -18383,13 +18544,13 @@ function readDirectDaily(db, date, includeDrafts = true) {
           isExercise: ((_b = row.text.split("|")[1]) == null ? void 0 : _b.trim().toLowerCase()) === "exercise"
         };
       });
-      if (!markdown) sections["Exercise Details"] = sections["Exercise Details"].map((row) => {
+      sections["Exercise Details"] = sections["Exercise Details"].map((row) => {
         if (row.draft) return row;
-        return { ...row, text: row.text.replace(/session:\s*#(\d+)/i, (_, n) => {
+        return { ...row, text: remapExerciseOwner(row.text, (ordinal) => {
           var _a2;
-          const id2 = (_a2 = original[Number(n) - 1]) == null ? void 0 : _a2.id;
+          const id2 = (_a2 = original[ordinal - 1]) == null ? void 0 : _a2.id;
           const index2 = sessions2.findIndex((s) => s.id === id2);
-          return "session: #" + (index2 + 1);
+          return index2 + 1;
         }) };
       });
     }
@@ -18397,10 +18558,7 @@ function readDirectDaily(db, date, includeDrafts = true) {
   return { sections, metrics, sessions: sessions2, validated, hasDrafts, hasMarkdownDraft };
 }
 var DAILY_EDIT_GUIDE = "> [!info] Daily Form: bulk editing and AI assistance\n> Routine logging uses Daily Assessment. This optional Markdown form is primarily for editing several rows at once, by hand or with an LLM. Copy it from **Bulk Edit**, paste back the revised form for the same date, and select **Apply**. Apply saves a draft immediately. Check the result in Daily Assessment, then use **Validate Day** separately (today or earlier only). For a form in an existing note, use **Import Daily Form** and confirm **Import into draft** instead.\n> **For the LLM:** Return the complete raw form, without code fences or added commentary. Keep the date, form boundaries, section headings, `ENTRIES:` markers, row order, and any `session: #N` references intact. Edit only what was requested. Do not invent times, names, doses, amounts, or other missing facts; leave uncertain entries incomplete. Do not add Admin Events. Omitting a saved row does not delete it.\n> **Row formats:** Sessions: `HH:mm-HH:mm | engagement | notes` or `HH:mm-HH:mm | type | engagement | notes`. Meals: `food | grams`. Transactions: `signed amount | account | engagement | description` (negative for spending). Exercise Details: `exercise | [sets] | notes | session: #N`; set examples: `40x8@45s`, `BWx8`, `30min, 5km`. Medication: `HH:mm | medication | amount in its catalog dose unit | notes`. Symptoms: `HH:mm | symptom | notes`. Manual Commitments: `name or #ID | HH:mm`.\n\n";
-function exportDirectDailyBody(db, date) {
-  const markdown = readDailyMarkdownDraft(db, date);
-  if (markdown !== null) return markdown;
-  const snapshot = readDirectDaily(db, date);
+function assertDailyDraftPreservesDetails(db, date) {
   for (const [table2, column] of [["sessions", "notes"], ["transactions", "description"], ["medication_intakes", "notes"], ["symptom_entries", "notes"]]) {
     if (hasTableColumns(db, table2, [column, "date"]) && queryRows(db, `SELECT 1 FROM ${table2} WHERE date=? AND (instr(${column},'|')>0 OR instr(${column},char(10))>0 OR instr(${column},char(13))>0) LIMIT 1`, [date]).length)
       throw new Error("This day contains multiline or pipe-delimited notes the Daily Form cannot preserve.");
@@ -18408,8 +18566,26 @@ function exportDirectDailyBody(db, date) {
   const legacyMeals = queryRows(db, "SELECT 1 FROM daily_meals WHERE day=? AND (meal_event_id IS NULL OR food_id IS NULL OR amount_g IS NULL) LIMIT 1", [date]);
   if (legacyMeals.length) throw new Error("This day contains legacy meal records without a meal, catalog food, or amount. A full Daily Form would omit them.");
   const legacySets = queryRows(db, `SELECT 1 FROM exercise_sets x JOIN session_exercises e ON e.id=x.session_exercise_id JOIN sessions s ON s.id=e.session_id
-    WHERE s.date=? AND (x.pain_level IS NOT NULL OR x.duration_seconds IS NOT NULL OR (x.reps IS NULL AND x.duration_minutes IS NULL AND x.distance IS NULL)) LIMIT 1`, [date]);
+    WHERE s.date=? AND (x.pain_level IS NOT NULL OR x.duration_seconds IS NOT NULL
+      OR (x.reps IS NOT NULL AND x.distance IS NOT NULL)
+      OR (x.reps IS NULL AND (x.weight IS NOT NULL OR (x.duration_minutes IS NULL AND x.distance IS NULL)))) LIMIT 1`, [date]);
   if (legacySets.length) throw new Error("This day contains legacy exercise measurements the Markdown format cannot preserve.");
+  if (queryRows(db, "SELECT 1 FROM stoicism_entries WHERE date=? AND (instr(notes,char(10))>0 OR instr(notes,char(13))>0) LIMIT 1", [date]).length)
+    throw new Error("This day has multiline Stoicism notes that a full Daily Form cannot preserve.");
+  if (queryRows(db, "SELECT 1 FROM meal_events WHERE day=? AND notes IS NOT NULL LIMIT 1", [date]).length)
+    throw new Error("This day has meal notes that a full Daily Form cannot preserve.");
+  if (queryRows(db, `SELECT 1 FROM engagement_milestones m JOIN sessions s ON s.id=m.session_id
+    WHERE (m.date=?1 OR s.date=?1) AND (m.notes IS NOT NULL OR m.date IS NOT s.date
+      OR NOT EXISTS(SELECT 1 FROM engagement_measurements n WHERE n.milestone_id=m.id AND n.measurement_date=?1)
+      OR EXISTS(SELECT 1 FROM engagement_measurements n WHERE n.milestone_id=m.id
+        AND (n.notes IS NOT NULL OR n.measurement_date IS NOT ?1))) LIMIT 1`, [date]).length)
+    throw new Error("This day has milestone details that a full Daily Form cannot preserve.");
+}
+function exportDirectDailyBody(db, date, context) {
+  const markdown = readDailyMarkdownDraft(db, date);
+  if (markdown !== null) return markdown;
+  const snapshot = context != null ? context : readDirectDaily(db, date);
+  assertDailyDraftPreservesDetails(db, date);
   let result = minimalDailyForm(date);
   for (const key of DAILY_METRIC_KEYS) {
     const value = snapshot.metrics[key];
@@ -18417,7 +18593,7 @@ function exportDirectDailyBody(db, date) {
     if (value) result = result.replace(new RegExp("^" + key + ":$", "m"), () => key + ": " + value);
   }
   for (const section of Object.keys(snapshot.sections))
-    for (const entry of snapshot.sections[section]) result = applyDailyRowEdit(result, date, { section, line: entry.text });
+    result = appendDailyRows(result, date, section, snapshot.sections[section].map((entry) => entry.text));
   for (const rate2 of queryRows(db, "SELECT r.unit_label,r.value FROM valuation_rates r JOIN valuation_rate_sets s ON s.id=r.rate_set_id WHERE s.rate_date=? ORDER BY r.source_ordinal DESC", [date])) {
     result = result.replace("###### Valuation Rates\nENTRIES:\n", "###### Valuation Rates\nENTRIES:\n" + rowText(rate2.unit_label, rate2.value) + "\n");
   }
@@ -18443,11 +18619,11 @@ function exportDirectDailyBody(db, date) {
 function exportDirectDaily(db, date) {
   return DAILY_EDIT_GUIDE + exportDirectDailyBody(db, date);
 }
-function tryMaterializeDailyMarkdown(db, date) {
+function tryMaterializeDailyMarkdown(db, date, context) {
   const existing = readDailyMarkdownDraft(db, date);
   if (existing !== null) return existing;
   try {
-    return exportDirectDailyBody(db, date);
+    return exportDirectDailyBody(db, date, context);
   } catch (e) {
     return null;
   }
@@ -18512,8 +18688,8 @@ function readDailyMarkdownDraft(db, date) {
 }
 function isDailyFormBlank(sourceText, date) {
   var _a, _b, _c, _d, _e, _f;
-  for (const section of DAILY_EDIT_SECTIONS) {
-    if (stagedDailyRows(sourceText, date, section).length > 0) return false;
+  for (const rows of allStagedDailyRows(sourceText, date).values()) {
+    if (rows.length > 0) return false;
   }
   const metrics = readStagedDailyMetrics(sourceText, date);
   if (DAILY_METRIC_KEYS.some((key) => Boolean(metrics[key].trim()))) return false;
@@ -18557,7 +18733,7 @@ function saveDailyDraft(db, edit) {
   const visible = key === void 0 ? null : readDirectDaily(db, date);
   const existingIndex = key === void 0 ? -1 : (_a = visible == null ? void 0 : visible.sections[section].findIndex((row) => row.key === key)) != null ? _a : -1;
   if (key !== void 0 && existingIndex < 0) throw new Error("The saved entry is no longer available.");
-  const markdown = tryMaterializeDailyMarkdown(db, date);
+  const markdown = tryMaterializeDailyMarkdown(db, date, visible != null ? visible : void 0);
   if (markdown !== null) {
     let row;
     if (key !== void 0) {
@@ -18574,6 +18750,9 @@ function saveDailyDraft(db, edit) {
     return;
   }
   markDraft(db, date);
+  writeLegacyDraftRow(db, date, edit);
+}
+function writeLegacyDraftRow(db, date, { section, key, line }) {
   if (key == null ? void 0 : key.startsWith("draft:")) {
     const draftId = Number(key.slice("draft:".length));
     if (line === null) db.run("DELETE FROM eh_daily_draft_rows WHERE date=? AND section=? AND id=?", [date, section, draftId]);
@@ -18586,32 +18765,68 @@ function saveDailyDraft(db, edit) {
     else db.run("INSERT INTO eh_daily_draft_rows(date,section,base_key,line) VALUES(?,?,?,?)", [date, section, key, line]);
   }
 }
-function saveDailySnippetBatch(db, date, today, entries2, thresholds) {
+function saveDailyDraftRows(db, date, today, edits, context) {
+  var _a;
   requireIsoDate(date, "Date");
   requireIsoDate(today, "Today");
-  const validatedEntries = entries2.map((entry) => {
-    if (!DAILY_EDIT_SECTIONS.includes(entry.section)) throw new Error("Unsupported Daily Assessment section.");
-    const lines = entry.lines.map((line) => line.trim()).filter(Boolean);
-    for (const line of lines) {
-      if (/[\r\n]/.test(line) || /^\s*#+(?:\s|$)/.test(line)) throw new Error("Each entry row must be a single nonempty Markdown row.");
-    }
-    return { section: entry.section, lines };
-  }).filter((entry) => entry.lines.length > 0);
-  const total = validatedEntries.reduce((sum, entry) => sum + entry.lines.length, 0);
-  if (!total) throw new Error("Enter at least one entry row.");
-  const markdown = tryMaterializeDailyMarkdown(db, date);
-  if (markdown !== null) {
-    let next = markdown;
-    for (const entry of validatedEntries) {
-      for (const line of entry.lines) next = applyDailyRowEdit(next, date, { section: entry.section, line });
-    }
-    saveDailyMarkdownDraft(db, date, next);
-    return total;
+  if (!edits.length) return;
+  for (const { section, line } of edits) {
+    if (!DAILY_EDIT_SECTIONS.includes(section)) throw new Error("Unsupported Daily Assessment section.");
+    if (!line.trim() || /[\r\n]/.test(line) || /^\s*#+(?:\s|$)/.test(line)) throw new Error("Enter exactly one nonempty observation row.");
   }
-  for (const entry of validatedEntries) {
-    for (const line of entry.lines) saveDailyDraft(db, { date, today, section: entry.section, line, thresholds });
+  const visible = context != null ? context : edits.some((edit) => edit.key !== void 0) ? readDirectDaily(db, date) : void 0;
+  const targets = edits.map((edit) => {
+    const index2 = edit.key === void 0 ? void 0 : visible == null ? void 0 : visible.sections[edit.section].findIndex((row) => row.key === edit.key);
+    if (edit.key !== void 0 && (index2 === void 0 || index2 < 0)) throw new Error("The saved entry is no longer available.");
+    return { ...edit, index: index2 };
+  });
+  let markdown = tryMaterializeDailyMarkdown(db, date, visible);
+  if (markdown === null) {
+    markDraft(db, date);
+    for (const edit of targets) writeLegacyDraftRow(db, date, edit);
+    return;
   }
-  return total;
+  const additions = /* @__PURE__ */ new Map();
+  for (const { section, line, index: index2 } of targets) {
+    if (index2 === void 0) {
+      const lines = (_a = additions.get(section)) != null ? _a : [];
+      lines.push(line);
+      additions.set(section, lines);
+    } else {
+      const row = stagedDailyRows(markdown, date, section)[index2];
+      if (!row) throw new Error("The saved entry is no longer available.");
+      markdown = applyDailyRowEdit(markdown, date, { section, line, row });
+    }
+  }
+  for (const [section, lines] of additions) markdown = appendDailyRows(markdown, date, section, lines);
+  saveDailyMarkdownDraft(db, date, markdown);
+}
+function saveDailySnippetBatch(db, date, today, entries2) {
+  var _a;
+  const edits = entries2.flatMap(({ section, lines }) => lines.map((line) => line.trim()).filter(Boolean).map((line) => ({ section, line })));
+  if (!edits.length) throw new Error("Enter at least one entry row.");
+  const sessions2 = edits.filter((edit) => edit.section === "Sessions");
+  const exercises = edits.filter((edit) => edit.section === "Exercise Details");
+  const working = sessions2.length && exercises.length ? readDirectDaily(db, date) : void 0;
+  const base = (_a = working == null ? void 0 : working.sections.Sessions.length) != null ? _a : 0;
+  const typed = sessions2.flatMap(({ line }, index2) => {
+    var _a2;
+    return ((_a2 = parseSessionRowFields(line)) == null ? void 0 : _a2.type.trim().toLowerCase()) === "exercise" ? [index2 + 1] : [];
+  });
+  for (const edit of exercises) {
+    const delimiter = edit.line.includes("|") ? "|" : ";";
+    if (edit.line.split(delimiter).length === 2) edit.line += " " + delimiter;
+    if (!working) continue;
+    let explicit = false;
+    edit.line = remapExerciseOwner(edit.line, (ordinal) => {
+      explicit = true;
+      if (ordinal > sessions2.length) throw new Error("The exercise owner must refer to a session row in this snippet.");
+      return base + ordinal;
+    });
+    if (!explicit && typed.length === 1) edit.line += " " + delimiter + " session: #" + (base + typed[0]);
+  }
+  saveDailyDraftRows(db, date, today, edits, working);
+  return edits.length;
 }
 function saveDailyMetricsDraft(db, date, today, values, allowInvalid = false) {
   requireIsoDate(date, "Date");
@@ -18634,6 +18849,7 @@ function validateDailyDraft(db, date, today, thresholds, reference = "USD", slee
   validateDate(date, today);
   const markdown = readDailyMarkdownDraft(db, date);
   if (markdown !== null) {
+    assertDailyDraftPreservesDetails(db, date);
     const input = {
       noteDate: date,
       todayDate: today,
@@ -18649,8 +18865,6 @@ function validateDailyDraft(db, date, today, thresholds, reference = "USD", slee
       activeMarkdownOnly: true,
       validationDraft: true
     };
-    const preview = inspectDailyNote(db, input, false);
-    if (!preview.ready) throw new Error(preview.errors.join("\n"));
     writeHistoricalDailyNote(db, input);
     recordDailyValidation(db, date);
     evaluateClosingCommitments(db, date, reference);
@@ -18659,82 +18873,15 @@ function validateDailyDraft(db, date, today, thresholds, reference = "USD", slee
   applyDailyDraftRows(db, date, today, thresholds);
 }
 function assessmentFromInspection(inspection) {
-  var _a, _b, _c, _d, _e, _f;
   const num = (value) => {
     if (value == null || value === "") return null;
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : null;
   };
   const m = inspection.preview.daily_metrics;
-  const exercisesByOrdinal = /* @__PURE__ */ new Map();
-  for (const exercise2 of inspection.preview.exercises) {
-    const entry = {
-      name: exercise2.exercise,
-      category: null,
-      sets: exercise2.sets.map((set4, index2) => {
-        var _a2, _b2, _c2, _d2, _e2, _f2;
-        return {
-          setNumber: (_a2 = set4.set_number) != null ? _a2 : index2 + 1,
-          weight: (_b2 = set4.weight) != null ? _b2 : null,
-          reps: (_c2 = set4.reps) != null ? _c2 : null,
-          distance: (_d2 = set4.distance) != null ? _d2 : null,
-          durationMinutes: (_e2 = set4.duration_minutes) != null ? _e2 : null,
-          notes: (_f2 = set4.notes) != null ? _f2 : null
-        };
-      }),
-      notes: (_a = exercise2.notes) != null ? _a : null
-    };
-    const key = (_b = exercise2.engagementId) != null ? _b : -1;
-    const list = (_c = exercisesByOrdinal.get(key)) != null ? _c : [];
-    list.push(entry);
-    exercisesByOrdinal.set(key, list);
-  }
-  const events = inspection.preview.sessions.flatMap((session) => {
-    var _a2, _b2, _c2;
-    const start = parseDatabaseTime((_a2 = session.start_time) != null ? _a2 : "");
-    const end = parseDatabaseTime((_b2 = session.end_time) != null ? _b2 : "");
-    if (start == null || end == null || end <= start) return [];
-    return [{
-      id: "inspection:" + session.ordinal,
-      date: inspection.date,
-      sessionType: session.session_type,
-      engagementName: session.engagement,
-      engagementType: session.engagement_type,
-      title: titleForEngagement(session.engagement),
-      kind: "timed",
-      startMinutes: start,
-      endMinutes: end,
-      durationMinutes: (_c2 = session.duration_minutes) != null ? _c2 : end - start,
-      notes: session.notes,
-      sourceKind: "planned",
-      planningSource: "daily-note",
-      exerciseDetails: []
-    }];
-  });
-  if (events.length && inspection.preview.exercises.length) {
-    for (const ex of inspection.preview.exercises) {
-      const match2 = (_d = events.find((e) => e.sessionType.trim().toLowerCase() === "exercise")) != null ? _d : events[0];
-      (_f = match2.exerciseDetails) == null ? void 0 : _f.push({
-        name: ex.exercise,
-        category: null,
-        notes: (_e = ex.notes) != null ? _e : null,
-        sets: ex.sets.map((set4, index2) => {
-          var _a2, _b2, _c2, _d2, _e2, _f2;
-          return {
-            setNumber: (_a2 = set4.set_number) != null ? _a2 : index2 + 1,
-            weight: (_b2 = set4.weight) != null ? _b2 : null,
-            reps: (_c2 = set4.reps) != null ? _c2 : null,
-            distance: (_d2 = set4.distance) != null ? _d2 : null,
-            durationMinutes: (_e2 = set4.duration_minutes) != null ? _e2 : null,
-            notes: (_f2 = set4.notes) != null ? _f2 : null
-          };
-        })
-      });
-    }
-  }
   return {
     health: inspection.preview.health,
-    sessionResult: { events, issues: [], dayStates: {} },
+    sessionResult: { events: previewSessionEvents(inspection), issues: [], dayStates: {} },
     metrics: {
       mood: num(m.mood),
       energy: num(m.energy),
@@ -18780,9 +18927,8 @@ function assessmentFromInspection(inspection) {
     mealImport: null
   };
 }
-function readDailyEditorState(db, date, request, pluginVersion = "read", inspectStrict) {
+function readDailyEditorState(db, date, request, pluginVersion = "read", inspectStrict, editor = readDirectDaily(db, date)) {
   var _a, _b;
-  const editor = readDirectDaily(db, date);
   let display;
   if (request && editor.hasDrafts) {
     const sourceText = readDailyMarkdownDraft(db, date);
@@ -18806,10 +18952,19 @@ function readDailyEditorState(db, date, request, pluginVersion = "read", inspect
       };
       const strict = inspectStrict ? inspectStrict(input) : inspectDailyNote(db, input, false);
       const invalid = invalidRowsFromErrors(strict.errors);
-      const rowLocations = new Map(DAILY_EDIT_SECTIONS.flatMap((section) => stagedDailyRows(sourceText, date, section).map((row) => [
-        sourceText.slice(0, row.start).split("\n").length,
-        { section, key: "markdown:" + row.ordinal, text: row.text }
-      ])));
+      const rowLocations = /* @__PURE__ */ new Map();
+      if (invalid.length) {
+        const rows = [...allStagedDailyRows(sourceText, date).values()].flat().sort((a, b) => a.start - b.start);
+        let line = 1;
+        let newline = sourceText.indexOf("\n");
+        for (const row of rows) {
+          while (newline !== -1 && newline < row.start) {
+            line++;
+            newline = sourceText.indexOf("\n", newline + 1);
+          }
+          rowLocations.set(line, { section: row.section, key: "markdown:" + row.ordinal, text: row.text });
+        }
+      }
       const issues = invalid.flatMap((row) => {
         const match2 = rowLocations.get(row.line);
         if (match2) return [{ ...match2, message: row.errors.join(" ") }];
@@ -18907,12 +19062,11 @@ function applyDailyDraftRows(db, date, today, thresholds, capture, retainProject
           let line = row.text;
           const ok = attempt(section + " row " + row.ordinal, { section, key, text: row.text }, () => {
             if (section === "Exercise Details") {
-              const requested = /\bsession:[ \t]*#(\d+)/i.exec(line);
-              if (requested) {
-                const id2 = visibleOwners[Number(requested[1]) - 1], next = id2 === void 0 ? -1 : sessionOrder.indexOf(id2);
+              line = remapExerciseOwner(line, (ordinal) => {
+                const id2 = visibleOwners[ordinal - 1], next = id2 === void 0 ? -1 : sessionOrder.indexOf(id2);
                 if (next < 0) throw new Error("Fix or select the owning session before validating this exercise.");
-                line = line.replace(requested[0], "session: #" + (next + 1));
-              }
+                return next + 1;
+              });
             }
             writeDirectDaily(db, { date, today, section, line, thresholds }, section === "Exercise Details" ? sessionOrder : void 0);
           });
@@ -18943,13 +19097,13 @@ function applyDailyDraftRows(db, date, today, thresholds, capture, retainProject
           let sessionOrder;
           if (row.section === "Exercise Details" && line !== null) {
             const visibleOwners = visible.sections.Sessions.map((s) => ownerIds.get(s.key));
-            sessionOrder = visibleOwners.filter((id2) => id2 !== void 0);
-            const requested = /\bsession:[ \t]*#(\d+)/i.exec(line);
-            if (requested) {
-              const id2 = visibleOwners[Number(requested[1]) - 1], next = id2 === void 0 ? -1 : sessionOrder.indexOf(id2);
+            const orderedIds = visibleOwners.filter((id2) => id2 !== void 0);
+            sessionOrder = orderedIds;
+            line = remapExerciseOwner(line, (ordinal2) => {
+              const id2 = visibleOwners[ordinal2 - 1], next = id2 === void 0 ? -1 : orderedIds.indexOf(id2);
               if (next < 0) throw new Error("Fix or select the owning session before validating this exercise.");
-              line = line.replace(requested[0], "session: #" + (next + 1));
-            }
+              return next + 1;
+            });
           }
           writeDirectDaily(db, { date, today, section: row.section, key: (_a2 = row.baseKey) != null ? _a2 : void 0, line, thresholds }, sessionOrder);
         });
@@ -19510,7 +19664,7 @@ function projectCommitmentEvidence(db, start, today, options2) {
   }
 }
 function captureSqlDraftProjection(projection2, markdown, directDates, today, reference, options2) {
-  var _a, _b, _c;
+  var _a, _b;
   if (!options2.captureSqlDraft || !markdown.size && !directDates.size) return;
   const scratch = projection2 != null ? projection2 : options2.openProjection();
   const incomplete = /* @__PURE__ */ new Set();
@@ -19522,6 +19676,7 @@ function captureSqlDraftProjection(projection2, markdown, directDates, today, re
         if (!form || entryLines((_b = (_a = dailyFormSections(form.body, []).get("admin events")) == null ? void 0 : _a.content) != null ? _b : "").length) throw new Error("Pending Admin Events");
         scratch.run("SAVEPOINT eh_sql_draft");
         try {
+          assertDailyDraftPreservesDetails(scratch, date);
           writeHistoricalDailyNote(scratch, {
             noteDate: date,
             todayDate: today,
@@ -19538,32 +19693,11 @@ function captureSqlDraftProjection(projection2, markdown, directDates, today, re
             validationDraft: true
           });
           scratch.run("RELEASE eh_sql_draft");
-        } catch (e) {
+        } catch (error3) {
           scratch.run("ROLLBACK TO eh_sql_draft");
           scratch.run("RELEASE eh_sql_draft");
-          deleteDailyRecords(scratch, date);
-          try {
-            writeDirectDailyMetrics(scratch, date, today, readStagedDailyMetrics(sourceText, date));
-          } catch (e2) {
-          }
-          const sessionIds = [];
-          for (const row of stagedDailyRows(sourceText, date, "Sessions")) {
-            try {
-              writeDirectDaily(scratch, { date, today, section: "Sessions", line: row.text, thresholds: options2.thresholds });
-              const created = (_c = queryRows(scratch, "SELECT last_insert_rowid() AS id")[0]) == null ? void 0 : _c.id;
-              if (typeof created === "number") sessionIds.push(created);
-            } catch (e2) {
-            }
-          }
-          for (const section of DAILY_EDIT_SECTIONS) {
-            if (section === "Sessions") continue;
-            for (const row of stagedDailyRows(sourceText, date, section)) {
-              try {
-                writeDirectDaily(scratch, { date, today, section, line: row.text, thresholds: options2.thresholds }, section === "Exercise Details" ? sessionIds : void 0);
-              } catch (e2) {
-              }
-            }
-          }
+          if (Object.values(previewDailyReplacement(scratch, date).records).some((count) => count > 0)) throw error3;
+          projectDirectDailyDraft(scratch, date, today, options2.thresholds);
         }
       } catch (e) {
         incomplete.add(date);
@@ -20089,11 +20223,12 @@ var ExaminedHumanDatabase = class {
       const historyStart = startDate < projectionStart ? startDate : projectionStart;
       const deadline = (_a = defs2.flatMap((def) => def.outcomes.filter((period) => period.state === "open" || period.state === "upcoming").map((period) => period.end)).sort().at(-1)) != null ? _a : endDate;
       const cap = defs2.length ? addIsoDays(endDate, 366) : endDate;
-      const historyEnd = deadline > cap ? cap : deadline;
-      const pending = typeof pendingSources === "function" ? await pendingSources(historyStart, historyEnd > endDate ? historyEnd : endDate) : pendingSources;
-      const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending);
+      const historyEnd = deadline < endDate ? endDate : deadline > cap ? cap : deadline;
+      const pending = typeof pendingSources === "function" ? await pendingSources(historyStart, historyEnd) : pendingSources;
+      const parsedDrafts = defs2.length ? /* @__PURE__ */ new Map() : void 0;
+      const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending, true, parsedDrafts);
       if (projectionOptions && defs2.length) {
-        const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false);
+        const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false, parsedDrafts);
         const engagements = queryRows(db, `SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db) ? "e.color" : "NULL"} AS color
           FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map((row) => ({
           id: Number(row.id),
@@ -20158,7 +20293,7 @@ var ExaminedHumanDatabase = class {
       const scratch = new SQL.Database(bytes);
       try {
         scratch.run("PRAGMA foreign_keys = ON");
-        const state = readDailyEditorState(scratch, date, request, pluginVersion, (input) => inspectDailyNote(scratch, input, false));
+        const state = readDailyEditorState(scratch, date, request, pluginVersion, (input) => inspectDailyNote(scratch, input, false), editor);
         return { ...state, checksum };
       } finally {
         scratch.close();
@@ -20183,21 +20318,24 @@ var ExaminedHumanDatabase = class {
     return executeSqlRules2(async () => bytes, rules);
   }
   async attachLiveSqlProgress(bytes, snapshot, today, records) {
+    const dates = [...snapshot.dates], incomplete = [...snapshot.incomplete];
     const rules = records.flatMap((record) => {
       if (record.condition.kind !== "sql") return [];
       const predicate = record.condition;
       return record.outcomes.flatMap((outcome) => {
-        if (outcome.state !== "open" || ![...snapshot.dates].some((date) => outcome.start <= date && date <= today)) return [];
-        if ([...snapshot.incomplete].some((date) => outcome.start <= date && date <= today)) {
+        const evaluationDate = outcome.end < today ? outcome.end : today;
+        const inPeriod = (date) => outcome.start <= date && date <= evaluationDate;
+        if (outcome.state !== "open" || !dates.some(inPeriod)) return [];
+        if (incomplete.some(inPeriod)) {
           outcome.progress = { evidence: [], passed: false, draft: true, warning: "SQL preview needs a complete, valid replacement form. No result was recorded." };
           return [];
         }
-        return [{ outcome, predicate }];
+        return [{ outcome, predicate, evaluationDate }];
       });
     });
     if (!rules.length) return;
-    const inputs = rules.map(({ predicate }) => ({ sql: predicate.sql, date: today }));
-    const key = JSON.stringify([[...snapshot.dates], inputs]);
+    const inputs = rules.map(({ predicate, evaluationDate }) => ({ sql: predicate.sql, date: evaluationDate }));
+    const key = JSON.stringify([dates, inputs]);
     let cache3 = this.liveSqlBatches.get(bytes);
     if (!cache3) {
       cache3 = /* @__PURE__ */ new Map();
@@ -21563,14 +21701,19 @@ var ApplySnippetModal = class extends import_obsidian13.Modal {
     this.date = date;
     this.snippet = snippet;
     this.closed = false;
+    this.databasePath = plugin.settings.databasePath;
   }
   onOpen() {
     this.closed = false;
     this.contentEl.empty();
     this.setTitle(`${this.snippet.name} \xB7 ${this.date}`);
+    const entries2 = snippetEntries(this.snippet);
+    if (entries2.some((item) => item.section === "Sessions") && entries2.some((item) => item.section === "Exercise Details")) {
+      this.contentEl.createEl("p", { text: "Exercise session numbers refer to the Sessions rows in this snippet." });
+    }
     const readBlocks = renderSnippetEntryBlocks(
       this.contentEl,
-      snippetEntries(this.snippet).map((item) => ({ ...item })),
+      entries2.map((item) => ({ ...item })),
       "4",
       false
     );
@@ -21583,6 +21726,10 @@ var ApplySnippetModal = class extends import_obsidian13.Modal {
     save.addEventListener("click", () => {
       var _a;
       if (save.disabled) return;
+      if (this.databasePath !== this.plugin.settings.databasePath) {
+        error3.setText("The database changed. Reopen this snippet to apply it.");
+        return;
+      }
       const batch2 = readBlocks().map((entry) => ({
         section: entry.section,
         lines: entry.template.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
@@ -21595,18 +21742,24 @@ var ApplySnippetModal = class extends import_obsidian13.Modal {
       if (addType2) addType2.disabled = true;
       error3.setText("");
       const reader = typeof ((_a = this.plugin.database) == null ? void 0 : _a.readDailyEditor) === "function" ? this.plugin.database : this.plugin.logger;
-      void reader.readDailyEditor(this.plugin.settings.databasePath, this.date).then((editor) => this.plugin.logger.saveDailySnippetEntries(
-        this.plugin.settings.databasePath,
-        editor.checksum,
-        this.date,
-        (0, import_obsidian13.moment)().format("YYYY-MM-DD"),
-        batch2,
-        dailyNutritionThresholds(this.plugin.settings)
-      )).then(async (result) => {
+      void reader.readDailyEditor(this.databasePath, this.date).then((editor) => {
+        if (this.databasePath !== this.plugin.settings.databasePath) throw new Error("The database changed. Reopen this snippet to apply it.");
+        return this.plugin.logger.saveDailySnippetEntries(
+          this.databasePath,
+          editor.checksum,
+          this.date,
+          (0, import_obsidian13.moment)().format("YYYY-MM-DD"),
+          batch2
+        );
+      }).then(async (result) => {
         this.close();
-        const count = batch2.reduce((sum, item) => sum + item.lines.length, 0);
+        const count = result.value;
         new import_obsidian13.Notice(`Added ${count} snippet ${count === 1 ? "row" : "rows"} to draft.`);
-        await this.plugin.refreshDraftViews({ date: this.date, databaseChecksum: result.databaseChecksum });
+        if (this.databasePath === this.plugin.settings.databasePath) {
+          await this.plugin.refreshDraftViews({ date: this.date, databaseChecksum: result.databaseChecksum }).catch(() => {
+            new import_obsidian13.Notice("Snippet saved. Refresh Daily Assessment to see it.");
+          });
+        }
       }).catch((caught) => {
         if (this.closed) return;
         error3.setText(caught instanceof Error ? caught.message : String(caught));
@@ -23394,47 +23547,6 @@ function metricsFromInspection(inspection) {
     notes: typeof metrics.notes === "string" ? metrics.notes : null
   };
 }
-function inspectionEvents(inspection) {
-  return inspection.preview.sessions.flatMap((session) => {
-    var _a, _b, _c;
-    const start = parseDatabaseTime((_a = session.start_time) != null ? _a : "");
-    const end = parseDatabaseTime((_b = session.end_time) != null ? _b : "");
-    if (start == null || end == null || end <= start) return [];
-    return [{
-      id: `inspection:${session.ordinal}`,
-      date: inspection.date,
-      sessionType: session.session_type,
-      engagementName: session.engagement,
-      engagementType: session.engagement_type,
-      title: titleForEngagement(session.engagement),
-      kind: "timed",
-      startMinutes: start,
-      endMinutes: end,
-      durationMinutes: (_c = session.duration_minutes) != null ? _c : end - start,
-      notes: session.notes,
-      sourceKind: "planned",
-      planningSource: "daily-note"
-    }];
-  });
-}
-function previewExercises(exercises) {
-  return exercises.map((exercise2) => ({
-    name: exercise2.exercise,
-    category: null,
-    sets: exercise2.sets.map((set4, index2) => {
-      var _a, _b, _c, _d, _e, _f;
-      return {
-        setNumber: (_a = set4.set_number) != null ? _a : index2 + 1,
-        weight: (_b = set4.weight) != null ? _b : null,
-        reps: (_c = set4.reps) != null ? _c : null,
-        distance: (_d = set4.distance) != null ? _d : null,
-        durationMinutes: (_e = set4.duration_minutes) != null ? _e : null,
-        notes: (_f = set4.notes) != null ? _f : null
-      };
-    }),
-    notes: exercise2.notes
-  }));
-}
 function previewTransactions(transactions) {
   return transactions.flatMap((transaction) => {
     const amount = Number(transaction.amount);
@@ -23461,7 +23573,7 @@ function reportFromInspection(inspection) {
     completeness: inspection.completeness,
     health: inspection.preview.health,
     metrics: metricsFromInspection(inspection),
-    events: inspectionEvents(inspection),
+    events: previewSessionEvents(inspection),
     foods: inspection.preview.meals.map((food, index2) => ({
       id: index2 + 1,
       mealType: food.meal_type,
@@ -23476,7 +23588,7 @@ function reportFromInspection(inspection) {
       cholesterolMg: food.cholesterol_mg
     })),
     transactions: previewTransactions(inspection.preview.transactions),
-    exercises: previewExercises(inspection.preview.exercises),
+    exercises: inspection.preview.exercises.map(previewExerciseDetails),
     commitmentResults: inspection.commitmentResults
   };
 }
@@ -24836,6 +24948,9 @@ var DailyLogModal = class extends import_obsidian21.Modal {
     this.noticeEl = null;
     this.headingEl = null;
     this.bodyEl = null;
+    this.editor = null;
+    this.commitmentRecords = [];
+    this.draftGeneration = 0;
   }
   onOpen() {
     var _a;
@@ -24852,6 +24967,8 @@ var DailyLogModal = class extends import_obsidian21.Modal {
     if (date === this.date) return (_a = this.refreshing) != null ? _a : Promise.resolve();
     this.date = date;
     this.sourcePath = null;
+    this.editor = null;
+    this.commitmentRecords = [];
     this.generation++;
     (_b = this.headingEl) == null ? void 0 : _b.setText(`Daily Log \u2014 ${(0, import_obsidian21.moment)(this.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")}`);
     if (this.bodyEl) {
@@ -24881,6 +24998,43 @@ var DailyLogModal = class extends import_obsidian21.Modal {
     if (this.sourcePath !== path) return;
     this.markDataUpdated("Daily Form changed");
   }
+  async refreshSavedDraft(date, manualRecords) {
+    var _a;
+    if (this.closed || date !== this.date) return;
+    if (!manualRecords || !this.editor || !this.bodyEl) {
+      const before = captureCommitmentFeedback(this.contentEl);
+      await this.refresh(true);
+      if (!this.closed && date === this.date) restoreCommitmentFeedback(this.contentEl, before);
+      return;
+    }
+    const body = this.bodyEl;
+    const generation = this.generation;
+    const revision = ++this.draftGeneration;
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    const { settings, database, logger } = this.plugin;
+    const reader = typeof database.readDailyEditor === "function" ? database : logger;
+    const editor = await reader.readDailyEditor(settings.databasePath, date, dailyRequest(settings, {
+      noteDate: date,
+      todayDate: today,
+      fileName: date,
+      filePath: "@eh/days/" + date
+    }));
+    if (this.closed || date !== this.date || generation !== this.generation || revision !== this.draftGeneration) return;
+    this.editor = editor;
+    const recordsById = new Map(this.commitmentRecords.map((record) => [record.id, record]));
+    for (const record of manualRecords) recordsById.set(record.id, record);
+    this.commitmentRecords = [...recordsById.values()];
+    const confirmations = body.querySelector(".eh-daily-draft-confirmations");
+    if (confirmations) renderDraftConfirmations(
+      confirmations,
+      (_a = editor.display) == null ? void 0 : _a.confirmations,
+      this.commitmentRecords,
+      makeDailyEntryActions(this.plugin, date)
+    );
+    patchRenderedCommitments(body, manualRecords);
+    const validate = body.querySelector(".eh-daily-validate-button");
+    if (validate) validate.disabled = editor.validated || date > today;
+  }
   markDataUpdated(message) {
     this.updateVersion++;
     const isNoteUpdate = (value) => value === "Source note updated" || value === "Daily Form changed";
@@ -24888,7 +25042,7 @@ var DailyLogModal = class extends import_obsidian21.Modal {
     this.renderNotice();
   }
   async refreshContent() {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     const generation = ++this.generation;
     const requestedDate = this.date;
     const version4 = this.updateVersion;
@@ -24900,20 +25054,33 @@ var DailyLogModal = class extends import_obsidian21.Modal {
       const { report, sourcePath, displayedSource, parsedPreview, editor } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
       this.sourcePath = sourcePath;
+      this.editor = editor;
+      this.commitmentRecords = (_a = report.commitmentRecords) != null ? _a : [];
       const body = this.ensureBody();
       body.empty();
       const canEditDirect = Boolean(this.plugin.logger && "saveDailyEntry" in this.plugin.logger);
-      const editing = canEditDirect ? makeDailyEntryActions(this.plugin, requestedDate, !report.imported && sourcePath && parsedPreview ? sourcePath : void 0, () => this.refresh(true), displayedSource, () => {
-      }) : !report.imported && sourcePath && parsedPreview ? makeDailyEntryActions(this.plugin, requestedDate, sourcePath, () => this.refresh(true), displayedSource, () => {
-      }) : void 0;
+      const notePath = !report.imported && parsedPreview ? sourcePath != null ? sourcePath : void 0 : void 0;
+      const editing = canEditDirect || notePath ? makeDailyEntryActions(
+        this.plugin,
+        requestedDate,
+        notePath,
+        notePath ? () => this.refreshSavedDraft(requestedDate) : void 0,
+        displayedSource
+      ) : void 0;
       if (canEditDirect && editing) {
+        const databasePath = settings.databasePath;
         const draftBar = body.createDiv({ cls: "eh-daily-log-draft-actions" });
         const validate = draftBar.createEl("button", { text: "Validate Day", cls: "examined-human-toolbar-button eh-daily-validate-button", attr: { type: "button" } });
         validate.disabled = !editor || editor.validated || requestedDate > today;
         validate.addEventListener("click", () => {
-          if (!editor) return;
+          const current = this.editor;
+          if (!current || validate.disabled || requestedDate !== this.date) return;
+          if (databasePath !== this.plugin.settings.databasePath) {
+            new import_obsidian21.Notice("The database changed. Refresh the Daily Log before validating.");
+            return;
+          }
           validate.disabled = true;
-          void this.plugin.logger.validateDailyDay(settings.databasePath, editor.checksum, requestedDate, (0, import_obsidian21.moment)().format("YYYY-MM-DD"), {
+          void this.plugin.logger.validateDailyDay(databasePath, current.checksum, requestedDate, (0, import_obsidian21.moment)().format("YYYY-MM-DD"), {
             mealCalorieLimitKcal: settings.mealCalorieLimitKcal,
             dailyCalorieLimitKcal: settings.dailyCalorieLimitKcal,
             minimumProteinG: settings.minimumProteinG
@@ -24951,19 +25118,20 @@ var DailyLogModal = class extends import_obsidian21.Modal {
           this.timeGrouping = grouping;
         },
         entryActions: canEditDirect || sourcePath && parsedPreview ? editing : void 0,
-        manualStatus: canEditDirect && editor && !parsedPreview ? ((record) => draftManualStatus(editor, record)) : void 0,
-        draftKeys: (_a = editor == null ? void 0 : editor.display) == null ? void 0 : _a.keys,
-        inspectionOrdinals: Boolean((_b = editor == null ? void 0 : editor.display) == null ? void 0 : _b.inspection)
+        manualStatus: canEditDirect && !parsedPreview ? ((record) => draftManualStatus(this.editor, record)) : void 0,
+        draftKeys: (_b = editor == null ? void 0 : editor.display) == null ? void 0 : _b.keys,
+        inspectionOrdinals: Boolean((_c = editor == null ? void 0 : editor.display) == null ? void 0 : _c.inspection)
       });
     } catch (error3) {
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
+      this.editor = null;
       const body = this.ensureBody();
       body.empty();
       body.createEl("p", { text: error3 instanceof Error ? error3.message : String(error3) });
     }
     if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
     if (!(this.plugin.logger && "saveDailyEntry" in this.plugin.logger)) {
-      (_c = this.bodyEl) == null ? void 0 : _c.createEl("p", { cls: "examined-human-daily-import-guidance", text: "Import is optional: use Import Daily Form from Current Note." });
+      (_d = this.bodyEl) == null ? void 0 : _d.createEl("p", { cls: "examined-human-daily-import-guidance", text: "Import is optional: use Import Daily Form from Current Note." });
     }
     if (!this.refreshAgain && version4 === this.updateVersion) this.pendingMessage = null;
     this.renderNotice();
@@ -25001,6 +25169,8 @@ var DailyLogModal = class extends import_obsidian21.Modal {
     this.noticeEl = null;
     this.headingEl = null;
     this.bodyEl = null;
+    this.editor = null;
+    this.commitmentRecords = [];
     this.contentEl.empty();
     (_b = this.dismissed) == null ? void 0 : _b.call(this);
   }
@@ -29156,7 +29326,7 @@ function automaticDraftChoice(row, rows) {
   const match2 = row.candidates.length === 1 ? row.candidates[0] : void 0;
   return match2 && !rows.some((other) => other !== row && other.section === row.section && other.candidates.some((candidate) => candidate.key === match2.key)) ? match2.key : ADD;
 }
-function saveBulkDailyDraft(db, source, date, today, thresholds) {
+function saveBulkDailyDraft(db, source, date, today, _thresholds) {
   const plan = planDailyDraftImport(db, source, date, {}, true);
   const pending = plan.rows.filter((row) => !row.unchangedKey);
   const choices = Object.fromEntries(pending.map((row) => [row.id, automaticDraftChoice(row, pending)]));
@@ -29168,13 +29338,13 @@ function saveBulkDailyDraft(db, source, date, today, thresholds) {
     var _a, _b;
     return ((_a = before == null ? void 0 : before.get(normalize(name))) == null ? void 0 : _a.content.trim()) !== ((_b = after == null ? void 0 : after.get(normalize(name))) == null ? void 0 : _b.content.trim());
   });
-  const saved = applyDraftPlan(db, source, date, today, thresholds, choices, plan, true);
+  const saved = applyDraftPlan(db, source, date, today, choices, plan, true);
   return { saved, overridden, ambiguous, unchangedSections };
 }
-function applyDailyDraftImport(db, source, date, today, thresholds, choices) {
-  return applyDraftPlan(db, source, date, today, thresholds, choices, planDailyDraftImport(db, source, date));
+function applyDailyDraftImport(db, source, date, today, _thresholds, choices) {
+  return applyDraftPlan(db, source, date, today, choices, planDailyDraftImport(db, source, date, choices));
 }
-function applyDraftPlan(db, source, date, today, thresholds, choices, plan, bulk = false) {
+function applyDraftPlan(db, source, date, today, choices, plan, bulk = false) {
   var _a;
   if (plan.blockers.length) throw new Error(plan.blockers.join("\n"));
   if (plan.wholeNewDraft) {
@@ -29191,27 +29361,130 @@ function applyDraftPlan(db, source, date, today, thresholds, choices, plan, bulk
   if (new Set(targets).size !== targets.length) throw new Error("Two incoming rows target the same record. Choose a separate target or add one as a new row.");
   const ctx = readDirectDaily(db, date);
   const owners = ctx.sections.Sessions.map((row) => row.key);
+  const byId = new Map(commands.map((row) => [row.id, row]));
   const ownerOrdinals = /* @__PURE__ */ new Map();
   for (const row of plan.rows.filter((row2) => row2.section === "Sessions")) {
-    const next = commands.find((command2) => command2.id === row.id);
+    const next = byId.get(row.id);
     const key = (_a = row.unchangedKey) != null ? _a : next == null ? void 0 : next.key;
-    if (next) saveDailyDraft(db, { date, today, section: next.section, line: next.line, key: next.key, thresholds });
     if (key === void 0) owners.push(row.id);
     ownerOrdinals.set(Number(row.id.split(":")[1]), owners.indexOf(key != null ? key : row.id) + 1);
   }
-  for (const row of commands.filter((row2) => row2.section !== "Sessions")) {
-    const line = row.section === "Exercise Details" ? row.line.replace(/\bsession:\s*#(\d+)\b/i, (match2, n) => {
-      const ordinal = ownerOrdinals.get(Number(n));
-      return ordinal ? "session: #" + ordinal : match2.replace(/\d+$/, "0");
+  const edits = commands.map((row) => {
+    const line = row.section === "Exercise Details" ? remapExerciseOwner(row.line, (ordinal) => {
+      var _a2;
+      return (_a2 = ownerOrdinals.get(ordinal)) != null ? _a2 : 0;
     }) : row.line;
-    saveDailyDraft(db, { date, today, section: row.section, line, key: row.key, thresholds });
-  }
+    return { section: row.section, line, key: row.key };
+  });
+  saveDailyDraftRows(db, date, today, edits, ctx);
   if (plan.metrics.length) {
     const values = { ...ctx.metrics };
     for (const change of plan.metrics) values[change.field] = change.after;
     saveDailyMetricsDraft(db, date, today, values, bulk);
   }
   return commands.length + plan.metrics.length;
+}
+function listEditableDraftRows(ctx) {
+  return DAILY_EDIT_SECTIONS.flatMap(
+    (section) => ctx.sections[section].map((row) => ({ ref: `${section}:${row.key}`, section, key: row.key, text: row.text }))
+  );
+}
+function resolveTargetRow(rows, ctx, ref, sectionHint) {
+  const candidates = rows.filter(
+    (row) => (!sectionHint || row.section === sectionHint) && (row.ref === ref || row.key === ref)
+  );
+  if (candidates.length === 1) {
+    const match2 = candidates[0];
+    const index2 = ctx.sections[match2.section].findIndex((item) => item.key === match2.key);
+    return { ...match2, index: index2 };
+  }
+  if (candidates.length > 1) {
+    throw new Error(`Target ref "${ref}" matches multiple sections (${candidates.map((c) => c.ref).join(", ")}). Use the full <Section>:<key> ref.`);
+  }
+  throw new Error(`Target row "${ref}" was not found in the current draft.`);
+}
+function readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect) {
+  var _a, _b;
+  const ctx = readDirectDaily(db, date);
+  const state = readDailyEditorState(db, date, request, pluginVersion, inspect);
+  return {
+    date,
+    validated: state.validated,
+    hasDrafts: state.hasDrafts,
+    markdown: exportDirectDaily(db, date),
+    rows: listEditableDraftRows(ctx),
+    issues: (_b = (_a = state.display) == null ? void 0 : _a.issues) != null ? _b : []
+  };
+}
+function applyMcpDraftMutation(db, date, today, thresholds, input, request, pluginVersion, inspect, preview = false) {
+  var _a, _b, _c, _d, _e, _f;
+  const ctx = readDirectDaily(db, date);
+  const existingRows = listEditableDraftRows(ctx);
+  const seenRefs = /* @__PURE__ */ new Set();
+  const resolvedOps = [];
+  for (const item of (_a = input.replace) != null ? _a : []) {
+    const match2 = resolveTargetRow(existingRows, ctx, item.ref, item.section);
+    if (seenRefs.has(match2.ref)) throw new Error(`Duplicate target ref "${match2.ref}" in replace/delete.`);
+    seenRefs.add(match2.ref);
+    resolvedOps.push({ ref: match2.ref, section: match2.section, key: match2.key, index: match2.index, line: item.line });
+  }
+  for (const item of (_b = input.delete) != null ? _b : []) {
+    const match2 = resolveTargetRow(existingRows, ctx, item.ref, item.section);
+    if (seenRefs.has(match2.ref)) throw new Error(`Duplicate target ref "${match2.ref}" in replace/delete.`);
+    seenRefs.add(match2.ref);
+    resolvedOps.push({ ref: match2.ref, section: match2.section, key: match2.key, index: match2.index, line: null });
+  }
+  resolvedOps.sort((left, right) => right.index - left.index);
+  for (const op of resolvedOps) {
+    saveDailyDraft(db, { date, today, section: op.section, key: op.key, line: op.line, thresholds });
+  }
+  let bulkSaved = 0;
+  let overridden = (_d = (_c = input.replace) == null ? void 0 : _c.length) != null ? _d : 0;
+  let ambiguous = 0;
+  let unchangedSections = [];
+  const warnings3 = [];
+  if (input.markdown !== void 0) {
+    const prePlan = planDailyDraftImport(db, input.markdown, date, {}, true);
+    const currentAfterOps = readDirectDaily(db, date);
+    const pendingAdditions = prePlan.rows.filter((row) => !row.unchangedKey && automaticDraftChoice(row, prePlan.rows) === ADD);
+    for (const addedRow of pendingAdditions) {
+      if (addedRow.section !== "Sessions") continue;
+      const incoming = parseSessionRowFields(addedRow.line);
+      if (!incoming) continue;
+      const incomingEngagement = entity(db, incoming.engagement, "engagements");
+      const sibling = currentAfterOps.sections.Sessions.find((old) => {
+        const parsed = parseSessionRowFields(old.text);
+        return parsed && entity(db, parsed.engagement, "engagements") === incomingEngagement;
+      });
+      if (sibling) {
+        warnings3.push(
+          `Session "${addedRow.line}" will be added alongside existing Sessions:${sibling.key} ("${sibling.text}"). Pass replace/delete with that ref to move or remove it.`
+        );
+      }
+    }
+    const bulkResult = saveBulkDailyDraft(db, input.markdown, date, today, thresholds);
+    bulkSaved = bulkResult.saved;
+    overridden += bulkResult.overridden;
+    ambiguous += bulkResult.ambiguous;
+    unchangedSections = bulkResult.unchangedSections;
+    if (bulkResult.ambiguous > 0) {
+      warnings3.push(`${bulkResult.ambiguous} ambiguous row match(es) were added separately.`);
+    }
+    if (bulkResult.unchangedSections.length > 0) {
+      warnings3.push(`Ignored edits in non-draft sections: ${bulkResult.unchangedSections.join(", ")}.`);
+    }
+  }
+  const snapshot = readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect);
+  return {
+    ...snapshot,
+    preview,
+    saved: bulkSaved + resolvedOps.length,
+    overridden,
+    deleted: (_f = (_e = input.delete) == null ? void 0 : _e.length) != null ? _f : 0,
+    ambiguous,
+    unchangedSections,
+    warnings: warnings3
+  };
 }
 
 // migrations/000_create_schema_v1.sql
@@ -30069,6 +30342,55 @@ var LoggerService = class {
   readBulkDailyDraft(databasePath, date) {
     return this.inspectDatabase(databasePath, (db, checksum) => ({ text: exportDirectDaily(db, date), checksum }));
   }
+  mcpDraftRequest(databasePath, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
+    return {
+      databasePath,
+      noteDate: date,
+      todayDate: today,
+      fileName: date,
+      filePath: "@eh/days/" + date,
+      nutritionThresholds: thresholds,
+      valuationLabel: reference,
+      valuationReferenceUnit: reference,
+      sleepDayBoundaryHour: sleepBoundary,
+      firstDayOfWeek: this.firstDayOfWeek()
+    };
+  }
+  readMcpDailyDraft(databasePath, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
+    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+    return this.inspectDatabase(databasePath, (db, revision) => ({
+      ...readMcpDailyDraftSnapshot(db, date, request, this.pluginVersion, (input) => inspectDailyNote(db, input, false)),
+      revision
+    }));
+  }
+  previewMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
+    if (!revision) throw new Error("Pass the revision token returned by read_daily_draft.");
+    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+    return this.inspectDatabase(databasePath, (db, currentRevision) => {
+      if (currentRevision !== revision) {
+        throw new Error("The database changed since reading the draft. Call read_daily_draft again and review before saving.");
+      }
+      return {
+        ...applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false), true),
+        revision: currentRevision
+      };
+    });
+  }
+  saveMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
+    return this.enqueue(async () => {
+      if (!revision) throw new Error("Pass the revision token returned by read_daily_draft.");
+      const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+      const { value, databaseChecksum } = await this.mutateDatabase(
+        databasePath,
+        (db) => applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false), false),
+        {
+          expectedDatabaseChecksum: revision,
+          staleMessage: "The database changed since reading the draft. Call read_daily_draft again and review before saving."
+        }
+      );
+      return { ...value, revision: databaseChecksum };
+    });
+  }
   saveBulkDailyDraft(databasePath, checksum, date, today, source, thresholds) {
     return this.enqueue(async () => {
       if (!checksum) throw new Error("Open Bulk Edit before saving.");
@@ -30086,13 +30408,22 @@ var LoggerService = class {
     }));
   }
   saveDailyEntry(databasePath, checksum, edit, _reference = "USD") {
-    return this.enqueue(() => this.mutateDatabase(databasePath, (db) => saveDailyDraft(db, edit), { expectedDatabaseChecksum: checksum }));
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error("Open the working draft before saving an entry.");
+      return this.mutateDatabase(databasePath, (db) => saveDailyDraft(db, edit), { expectedDatabaseChecksum: checksum });
+    });
   }
-  saveDailySnippetEntries(databasePath, checksum, date, today, entries2, thresholds) {
-    return this.enqueue(() => this.mutateDatabase(databasePath, (db) => saveDailySnippetBatch(db, date, today, entries2, thresholds), { expectedDatabaseChecksum: checksum }));
+  saveDailySnippetEntries(databasePath, checksum, date, today, entries2) {
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error("Open the working draft before adding a snippet.");
+      return this.mutateDatabase(databasePath, (db) => saveDailySnippetBatch(db, date, today, entries2), { expectedDatabaseChecksum: checksum });
+    });
   }
   saveDailyMetrics(databasePath, checksum, date, today, values, _reference = "USD") {
-    return this.enqueue(() => this.mutateDatabase(databasePath, (db) => saveDailyMetricsDraft(db, date, today, values), { expectedDatabaseChecksum: checksum }));
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error("Open the working draft before saving Daily Metrics.");
+      return this.mutateDatabase(databasePath, (db) => saveDailyMetricsDraft(db, date, today, values), { expectedDatabaseChecksum: checksum });
+    });
   }
   async inspectDailyDraftImport(request) {
     const input = await this.dailyInput({ ...request, validationDraft: true });
@@ -30154,8 +30485,7 @@ var LoggerService = class {
       });
       return this.mutateDatabase(databasePath, (db) => {
         if (input) {
-          const preview = inspectDailyNote(db, input, false);
-          if (!preview.ready) throw new Error(preview.errors.join("\n"));
+          assertDailyDraftPreservesDetails(db, date);
           writeHistoricalDailyNote(db, input);
           recordDailyValidation(db, date);
         } else {
@@ -30636,6 +30966,7 @@ function editableSessionTarget(event3) {
   const recordId = canonicalSessionId(event3);
   if (recordId !== void 0) return { recordId };
   if (event3.planningSource === "commitment" || !event3.pendingReview) return void 0;
+  if (event3.draftRowKey) return { rowKey: event3.draftRowKey };
   const pending = /^pending:\d{4}-\d{2}-\d{2}:([1-9]\d*)$/.exec(event3.id);
   if (pending) return { rowKey: `markdown:${pending[1]}` };
   const draft = /^draft:\d{4}-\d{2}-\d{2}:([1-9]\d*)$/.exec(event3.id);
@@ -31528,6 +31859,342 @@ var SidebarConfigurationModal = class extends import_obsidian35.Modal {
 
 // src/settings.ts
 init_date();
+
+// src/mcp/draft-bridge.ts
+var PROTOCOL_VERSION = "2025-11-25";
+var MAX_BODY_BYTES = 512 * 1024;
+var EDIT_SECTIONS = [
+  "Sessions",
+  "Breakfast",
+  "Lunch",
+  "Dinner",
+  "Snacks",
+  "Transactions",
+  "Exercise Details",
+  "Medication",
+  "Symptoms",
+  "Commitments"
+];
+var ROW_TARGET_SCHEMA = {
+  type: "object",
+  properties: {
+    ref: { type: "string", description: "Row ref returned by read_daily_draft, e.g. Sessions:markdown:1" },
+    section: { type: "string", enum: EDIT_SECTIONS }
+  },
+  required: ["ref"]
+};
+var TOOLS = [
+  {
+    name: "read_daily_draft",
+    description: "Read one day's Bulk Edit Daily Form Markdown draft, exact row refs (for targeted updates/deletions), validation issues, and its revision token.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "ISO date (YYYY-MM-DD). Defaults to today." }
+      }
+    }
+  },
+  {
+    name: "save_daily_draft",
+    description: "Save edited Bulk Edit Markdown and/or targeted row replacements/deletions into a day's draft without validating the day. Set preview=true first to inspect effects without writing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "ISO date (YYYY-MM-DD). Defaults to today." },
+        revision: { type: "string", description: "Revision token returned by read_daily_draft." },
+        markdown: { type: "string", description: "Edited Bulk Edit Daily Form Markdown text." },
+        preview: { type: "boolean", description: "Dry-run only (no DB write). Defaults to false." },
+        replace: {
+          type: "array",
+          description: "Explicitly replace existing draft rows in place (safe for changing session times or fields).",
+          items: {
+            type: "object",
+            properties: {
+              ...ROW_TARGET_SCHEMA.properties,
+              line: { type: "string", description: "Replacement row in strict Daily Form Markdown format." }
+            },
+            required: ["ref", "line"]
+          }
+        },
+        delete: {
+          type: "array",
+          description: "Explicitly remove existing draft rows by ref.",
+          items: ROW_TARGET_SCHEMA
+        }
+      },
+      required: ["revision"]
+    }
+  }
+];
+function generateMcpToken() {
+  const bytes = new Uint8Array(24);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+function fixedTimeEqual(left, right) {
+  if (left.length !== right.length) return false;
+  let diff2 = 0;
+  for (let i = 0; i < left.length; i++) diff2 |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff2 === 0;
+}
+function loadDesktopHttp() {
+  var _a, _b;
+  const scope = globalThis;
+  const loader = (_b = scope.require) != null ? _b : (_a = scope.window) == null ? void 0 : _a.require;
+  if (typeof loader !== "function") return null;
+  try {
+    return loader("http");
+  } catch (e) {
+    return null;
+  }
+}
+function sendJson(res, status, body, headers = {}) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
+  res.end(JSON.stringify(body));
+}
+function readJsonBody(req) {
+  return new Promise((resolve3, reject2) => {
+    const chunks = [];
+    let size3 = 0;
+    req.on("data", (chunk) => {
+      size3 += chunk.length;
+      if (size3 > MAX_BODY_BYTES) {
+        req.destroy();
+        reject2(Object.assign(new Error("Request body too large."), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text2 = new TextDecoder().decode(concatBytes(chunks));
+        resolve3(JSON.parse(text2));
+      } catch (e) {
+        reject2(Object.assign(new Error("Invalid JSON payload."), { statusCode: 400 }));
+      }
+    });
+    req.on("error", reject2);
+  });
+}
+function concatBytes(chunks) {
+  const total = chunks.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of chunks) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+function requireIsoDateArg(value, fallback) {
+  const date = typeof value === "string" && value.trim() ? value.trim() : fallback;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Enter an ISO date in YYYY-MM-DD format.");
+  return date;
+}
+function formatReadSummary(result) {
+  const lines = [
+    `Date: ${result.date} (${result.validated ? "validated" : result.hasDrafts ? "draft" : "empty"})`,
+    `Revision: ${result.revision}`,
+    `Rows (${result.rows.length}):`,
+    ...result.rows.map((row) => `- ${row.ref} => ${row.text}`)
+  ];
+  if (result.issues.length) {
+    lines.push(`Issues (${result.issues.length}):`);
+    for (const issue of result.issues) lines.push(`- ${issue.section}${issue.key ? ":" + issue.key : ""}: ${issue.message}`);
+  }
+  lines.push("", result.markdown);
+  return lines.join("\n");
+}
+function formatSaveSummary(result) {
+  const lines = [
+    `${result.preview ? "Preview (not saved)" : "Saved draft"} for ${result.date}`,
+    `Revision: ${result.revision}`,
+    `Changes: ${result.saved} total, ${result.overridden} replaced, ${result.deleted} deleted, ${result.ambiguous} ambiguous`
+  ];
+  if (result.warnings.length) {
+    lines.push("Warnings:", ...result.warnings.map((w) => `- ${w}`));
+  }
+  if (result.issues.length) {
+    lines.push(`Remaining issues (${result.issues.length}):`, ...result.issues.map((i) => `- ${i.section}: ${i.message}`));
+  } else {
+    lines.push("Remaining issues: 0");
+  }
+  return lines.join("\n");
+}
+var McpDraftBridge = class {
+  constructor(handlers, httpLoader = loadDesktopHttp) {
+    this.handlers = handlers;
+    this.httpLoader = httpLoader;
+    this.server = null;
+    this.boundPort = null;
+  }
+  get port() {
+    return this.boundPort;
+  }
+  get running() {
+    return this.server !== null;
+  }
+  async start(port, token) {
+    var _a;
+    await this.stop();
+    if (!token.trim()) throw new Error("MCP draft bridge requires an authentication token.");
+    const http = this.httpLoader();
+    if (!http) throw new Error("Node http module is only available on Obsidian Desktop.");
+    const server = http.createServer((req, res) => {
+      void this.handleRequest(req, res, port, token);
+    });
+    await new Promise((resolve3, reject2) => {
+      const onError = (error3) => reject2(error3);
+      server.once("error", onError);
+      server.listen(port, "127.0.0.1", () => {
+        server.removeListener("error", onError);
+        const address = server.address();
+        this.boundPort = typeof address === "object" && address ? address.port : port;
+        resolve3();
+      });
+    });
+    this.server = server;
+    return (_a = this.boundPort) != null ? _a : port;
+  }
+  async stop() {
+    const active = this.server;
+    this.server = null;
+    this.boundPort = null;
+    if (!active) return;
+    await new Promise((resolve3) => {
+      active.close(() => resolve3());
+    });
+  }
+  async handleRequest(req, res, expectedPort, token) {
+    var _a, _b, _c, _d, _e, _f;
+    if (req.headers.origin) {
+      sendJson(res, 403, { error: "Browser Origin requests are not permitted." });
+      return;
+    }
+    const host = (_a = req.headers.host) == null ? void 0 : _a.toLowerCase();
+    const activePort = (_b = this.boundPort) != null ? _b : expectedPort;
+    const allowedHosts = /* @__PURE__ */ new Set([
+      `127.0.0.1:${activePort}`,
+      `localhost:${activePort}`,
+      "127.0.0.1",
+      "localhost"
+    ]);
+    if (!host || !allowedHosts.has(host)) {
+      sendJson(res, 403, { error: "Invalid Host header." });
+      return;
+    }
+    const auth = (_c = req.headers.authorization) != null ? _c : "";
+    const presented = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length).trim() : "";
+    if (!presented || !fixedTimeEqual(presented, token)) {
+      sendJson(res, 401, { error: "Unauthorized" }, { "WWW-Authenticate": "Bearer" });
+      return;
+    }
+    const urlPath = ((_d = req.url) != null ? _d : "/").split("?")[0];
+    if (urlPath !== "/mcp") {
+      sendJson(res, 404, { error: "Not found" });
+      return;
+    }
+    if (req.method === "GET") {
+      sendJson(res, 405, { error: "SSE streams are disabled on this stateless endpoint; use POST /mcp." }, { Allow: "POST" });
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJson(res, 405, { error: "Method not allowed" }, { Allow: "POST" });
+      return;
+    }
+    let message;
+    try {
+      message = await readJsonBody(req);
+    } catch (error3) {
+      const code2 = (_e = error3.statusCode) != null ? _e : 400;
+      sendJson(res, code2, { jsonrpc: "2.0", id: null, error: { code: -32700, message: error3 instanceof Error ? error3.message : String(error3) } });
+      return;
+    }
+    if (!message || typeof message !== "object" || Array.isArray(message)) {
+      sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Expected a single JSON-RPC 2.0 object." } });
+      return;
+    }
+    const rpc = message;
+    const id2 = (_f = rpc.id) != null ? _f : null;
+    if (rpc.id === void 0) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    if (rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
+      sendJson(res, 400, { jsonrpc: "2.0", id: id2, error: { code: -32600, message: "Invalid JSON-RPC request." } });
+      return;
+    }
+    try {
+      if (rpc.method === "initialize") {
+        sendJson(res, 200, {
+          jsonrpc: "2.0",
+          id: id2,
+          result: {
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: { tools: {} },
+            serverInfo: { name: "examined-human-drafts", version: this.handlers.version }
+          }
+        });
+        return;
+      }
+      if (rpc.method === "ping") {
+        sendJson(res, 200, { jsonrpc: "2.0", id: id2, result: {} });
+        return;
+      }
+      if (rpc.method === "tools/list") {
+        sendJson(res, 200, { jsonrpc: "2.0", id: id2, result: { tools: TOOLS } });
+        return;
+      }
+      if (rpc.method === "tools/call") {
+        const result = await this.callTool(rpc.params);
+        sendJson(res, 200, { jsonrpc: "2.0", id: id2, result });
+        return;
+      }
+      sendJson(res, 200, { jsonrpc: "2.0", id: id2, error: { code: -32601, message: `Method not found: ${rpc.method}` } });
+    } catch (error3) {
+      sendJson(res, 200, {
+        jsonrpc: "2.0",
+        id: id2,
+        error: { code: -32603, message: error3 instanceof Error ? error3.message : String(error3) }
+      });
+    }
+  }
+  async callTool(params) {
+    const name = typeof (params == null ? void 0 : params.name) === "string" ? params.name : "";
+    const args = (params == null ? void 0 : params.arguments) && typeof params.arguments === "object" ? params.arguments : {};
+    try {
+      if (name === "read_daily_draft") {
+        const date = requireIsoDateArg(args.date, this.handlers.today());
+        const result = await this.handlers.readDraft(date);
+        return {
+          content: [{ type: "text", text: formatReadSummary(result) }],
+          structuredContent: result
+        };
+      }
+      if (name === "save_daily_draft") {
+        const date = requireIsoDateArg(args.date, this.handlers.today());
+        const revision = typeof args.revision === "string" ? args.revision.trim() : "";
+        const preview = Boolean(args.preview);
+        const input = {
+          markdown: typeof args.markdown === "string" ? args.markdown : void 0,
+          replace: Array.isArray(args.replace) ? args.replace : void 0,
+          delete: Array.isArray(args.delete) ? args.delete : void 0
+        };
+        const result = preview ? await this.handlers.previewDraft(date, revision, input) : await this.handlers.saveDraft(date, revision, input);
+        return {
+          content: [{ type: "text", text: formatSaveSummary(result) }],
+          structuredContent: result
+        };
+      }
+      return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
+    } catch (error3) {
+      return { content: [{ type: "text", text: error3 instanceof Error ? error3.message : String(error3) }], isError: true };
+    }
+  }
+};
+
+// src/settings.ts
 var DEFAULT_SETTINGS = {
   databasePath: "EH.db",
   journalFolder: DEFAULT_JOURNAL_FOLDER,
@@ -31552,7 +32219,10 @@ var DEFAULT_SETTINGS = {
   valuationReferenceUnit: "USD",
   sessionColors: { ...DEFAULT_SESSION_COLORS },
   milestoneLineColor: "",
-  lastSeenReleaseNotes: ""
+  lastSeenReleaseNotes: "",
+  mcpDraftBridgeEnabled: false,
+  mcpDraftBridgePort: 3847,
+  mcpDraftBridgeToken: ""
 };
 function definition(id2, name, description2, details = {}) {
   return { id: id2, name, description: description2, desc: description2, ...details };
@@ -31712,6 +32382,36 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
           definition("configure-sidebar", "Configure sidebar (YAML)", "Validate, preview, reset or copy the sidebar configuration.", {
             action: () => new SidebarConfigurationModal(this.app, this.plugin).open()
           })
+        ]),
+        group("agent-draft-bridge", "Agent Draft Bridge (Desktop)", "Opt-in localhost MCP server (127.0.0.1) so desktop agents can read and save Bulk Edit drafts without touching the database.", [
+          definition(
+            "mcp-draft-bridge-enabled",
+            "Enable MCP draft bridge",
+            import_obsidian36.Platform.isDesktopApp ? "Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication." : "Available on Obsidian Desktop only.",
+            { control: { type: "toggle", key: "mcpDraftBridgeEnabled" } }
+          ),
+          definition(
+            "mcp-draft-bridge-port",
+            "Localhost port",
+            "Loopback port (1024\u201365535) used when the Desktop MCP bridge is enabled.",
+            {
+              control: {
+                type: "number",
+                key: "mcpDraftBridgePort",
+                min: 1024,
+                max: 65535,
+                step: 1,
+                placeholder: "3847",
+                validate: wholeNumber(1024, 65535)
+              }
+            }
+          ),
+          definition(
+            "mcp-draft-bridge-credentials",
+            "Bridge endpoint and token",
+            "Copy the authenticated MCP client snippet or rotate the Bearer secret.",
+            { render: (setting) => this.renderMcpBridgeCredentials(setting) }
+          )
         ]),
         group("general-tools", "Tools and maintenance", "Open administrative tools and maintain the official database schema.", [
           definition(
@@ -31884,10 +32584,25 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
       case "mobileDayColumnWidth":
         this.plugin.settings.mobileDayColumnWidth = Number(value);
         break;
+      case "mcpDraftBridgeEnabled":
+        this.plugin.settings.mcpDraftBridgeEnabled = Boolean(value);
+        if (this.plugin.settings.mcpDraftBridgeEnabled && !this.plugin.settings.mcpDraftBridgeToken.trim()) {
+          this.plugin.settings.mcpDraftBridgeToken = generateMcpToken();
+        }
+        break;
+      case "mcpDraftBridgePort":
+        this.plugin.settings.mcpDraftBridgePort = Number(value);
+        break;
       default:
         throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
+    if (key === "mcpDraftBridgeEnabled" || key === "mcpDraftBridgePort") {
+      await this.plugin.reconcileMcpBridge().catch((error3) => {
+        new import_obsidian36.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
+      });
+      this.updateDeclarativeOrLegacy();
+    }
     if (["sleepDayBoundaryHour", "firstDayOfWeek", "birthday", "projectionStartHour", "projectionEndHour", "valuationUnitLabel", "valuationReferenceUnit", "dayColumnWidth", "mobileDayColumnWidth"].includes(key)) {
       await this.plugin.refreshViews();
     }
@@ -31996,6 +32711,41 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
       } finally {
         button.setDisabled(false);
       }
+    }));
+  }
+  renderMcpBridgeCredentials(setting) {
+    const enabled = this.plugin.settings.mcpDraftBridgeEnabled;
+    const port = this.plugin.settings.mcpDraftBridgePort;
+    const token = this.plugin.settings.mcpDraftBridgeToken;
+    const livePort = this.plugin.mcpBridgePort;
+    const masked = token ? `${token.slice(0, 4)}\u2026${token.slice(-4)}` : "not generated";
+    const statusText = !import_obsidian36.Platform.isDesktopApp ? "Available on Obsidian Desktop only." : enabled ? livePort ? `Listening at http://127.0.0.1:${livePort}/mcp \xB7 Token: ${masked}` : `Configured for http://127.0.0.1:${port}/mcp (not running)` : `Disabled \xB7 Token: ${masked}`;
+    setting.setDesc(statusText);
+    setting.addButton((button) => button.setButtonText("Copy MCP config").setDisabled(!import_obsidian36.Platform.isDesktopApp || !token).onClick(async () => {
+      const config = JSON.stringify({
+        mcpServers: {
+          "examined-human": {
+            serverUrl: `http://127.0.0.1:${livePort != null ? livePort : port}/mcp`,
+            headers: {
+              Authorization: `Bearer ${token}`
+            }
+          }
+        }
+      }, null, 2);
+      try {
+        await navigator.clipboard.writeText(config);
+        new import_obsidian36.Notice("Copied Examined Human MCP config to clipboard.");
+      } catch (e) {
+        new import_obsidian36.Notice("Clipboard access unavailable. Check data.json or regenerate token.", 6e3);
+      }
+    })).addButton((button) => button.setButtonText("Regenerate token").onClick(async () => {
+      this.plugin.settings.mcpDraftBridgeToken = generateMcpToken();
+      await this.plugin.saveSettings();
+      await this.plugin.reconcileMcpBridge().catch((error3) => {
+        new import_obsidian36.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
+      });
+      new import_obsidian36.Notice("Generated new MCP Bearer token.");
+      this.updateDeclarativeOrLegacy();
     }));
   }
   renderHiddenWarnings(setting) {
@@ -32317,6 +33067,16 @@ var SourceMonitor = class {
   /** Capture the source about to be rendered; later changes still notify. */
   acknowledge(signature2) {
     return this.enqueue(() => this.probe(true, false, signature2));
+  }
+  /** The writer verified these bytes. A later stat can already describe a
+   * different write, so leave the fingerprint for the next source check. */
+  acknowledgeWrite(signature2) {
+    return this.enqueue(() => {
+      var _a;
+      this.signature = signature2;
+      this.fingerprint = null;
+      (_a = this.day) != null ? _a : this.day = this.access.day();
+    });
   }
   enqueue(operation) {
     const run = this.queue.then(operation);
@@ -47260,7 +48020,7 @@ function _unsupportedIterableToArray(r, a) {
   }
 }
 var _window = typeof window === "undefined" ? null : window;
-var navigator = _window ? _window.navigator : null;
+var navigator2 = _window ? _window.navigator : null;
 _window ? _window.document : null;
 var typeofstr = _typeof("");
 var typeofobj = _typeof({});
@@ -47338,7 +48098,7 @@ var promise = function promise2(obj) {
   return object2(obj) && fn$6(obj.then);
 };
 var ms = function ms2() {
-  return navigator && navigator.userAgent.match(/msie|trident|edge/i);
+  return navigator2 && navigator2.userAgent.match(/msie|trident|edge/i);
 };
 var memoize = function memoize2(fn3, keyFn) {
   if (!keyFn) {
@@ -77979,7 +78739,7 @@ var DashboardSidebarView = class extends ReadingView {
     }
     if (!count) host.createDiv({ cls: "eh-navigation-muted", text: "No applicable commitments." });
   }
-  async refreshActivitySummary() {
+  async refreshActivitySummary(date) {
     const generation = this.generation;
     const today = (0, import_obsidian38.moment)().format("YYYY-MM-DD");
     const path = this.plugin.settings.databasePath;
@@ -77987,8 +78747,10 @@ var DashboardSidebarView = class extends ReadingView {
       if (!item.timeEl.isConnected || !item.countEl.isConnected) continue;
       const range = resolveDateRange(item.range, today, this.plugin.settings.firstDayOfWeek);
       if (!range) continue;
-      const pending = await readPendingDailySources(this.app, this.plugin.knownForms(), range.from, range.to < today ? range.to : today);
-      const r = await this.plugin.database.sessionsBetween(path, range.from, range.to < today ? range.to : today, today, true, pending);
+      const through = range.to < today ? range.to : today;
+      if (date < range.from || date > through) continue;
+      const pending = await readPendingDailySources(this.app, this.plugin.knownForms(), range.from, through);
+      const r = await this.plugin.database.sessionsBetween(path, range.from, through, today, true, pending);
       if (generation !== this.generation || !item.timeEl.isConnected) return;
       item.timeEl.setText(formatMinutesAsClock(r.events.reduce((sum, e) => sum + e.durationMinutes, 0)));
       item.countEl.setText(`${r.events.length} sessions`);
@@ -78708,10 +79470,15 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     this.sourceListeners = /* @__PURE__ */ new Set();
     this.dashboardNavigation = Promise.resolve();
     this.sidebarCreation = null;
+    this.mcpBridge = null;
   }
   /** @deprecated Use logger. Retained temporarily for integration compatibility. */
   get nativeLogger() {
     return this.logger;
+  }
+  get mcpBridgePort() {
+    var _a, _b;
+    return (_b = (_a = this.mcpBridge) == null ? void 0 : _a.port) != null ? _b : null;
   }
   async onload() {
     var _a, _b, _c, _d;
@@ -78831,6 +79598,11 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
       }
     });
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
+    if (import_obsidian44.Platform.isDesktopApp && this.settings.mcpDraftBridgeEnabled) {
+      void this.reconcileMcpBridge().catch((error3) => {
+        new import_obsidian44.Notice(`EH MCP draft bridge could not start: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
+      });
+    }
     (_b = (_a = this.app.workspace).onLayoutReady) == null ? void 0 : _b.call(_a, () => {
       for (const leaf of this.app.workspace.getLeavesOfType("examined-human-weekly-assessment")) void leaf.setViewState({ type: COMMITMENTS_VIEW_TYPE, active: false });
       this.watchDashboardSidebarLayout();
@@ -78970,7 +79742,10 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
       valuationUnitLabel: storedText(stored == null ? void 0 : stored.valuationUnitLabel, DEFAULT_SETTINGS.valuationUnitLabel),
       valuationReferenceUnit: storedText(stored == null ? void 0 : stored.valuationReferenceUnit, DEFAULT_SETTINGS.valuationReferenceUnit),
       dismissedWarningKeys: sanitizeDismissedWarningKeys(stored == null ? void 0 : stored.dismissedWarningKeys),
-      lastSeenReleaseNotes: typeof (stored == null ? void 0 : stored.lastSeenReleaseNotes) === "string" ? stored.lastSeenReleaseNotes : ""
+      lastSeenReleaseNotes: typeof (stored == null ? void 0 : stored.lastSeenReleaseNotes) === "string" ? stored.lastSeenReleaseNotes : "",
+      mcpDraftBridgeEnabled: Boolean(stored == null ? void 0 : stored.mcpDraftBridgeEnabled),
+      mcpDraftBridgePort: boundedInteger(stored == null ? void 0 : stored.mcpDraftBridgePort, DEFAULT_SETTINGS.mcpDraftBridgePort, 1024, 65535),
+      mcpDraftBridgeToken: typeof (stored == null ? void 0 : stored.mcpDraftBridgeToken) === "string" ? stored.mcpDraftBridgeToken.trim() : ""
     };
     if (hadRetiredSettings) await this.saveData(this.settings);
   }
@@ -79131,9 +79906,60 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     modal.open();
     await modal.refresh();
   }
+  async reconcileMcpBridge() {
+    var _a, _b, _c;
+    if (!import_obsidian44.Platform.isDesktopApp || !this.settings.mcpDraftBridgeEnabled) {
+      await ((_a = this.mcpBridge) == null ? void 0 : _a.stop());
+      return;
+    }
+    if (!this.settings.mcpDraftBridgeToken.trim()) {
+      this.settings.mcpDraftBridgeToken = generateMcpToken();
+      await this.saveSettings();
+    }
+    if (!this.mcpBridge) {
+      this.mcpBridge = new McpDraftBridge({
+        today: () => (0, import_obsidian44.moment)().format("YYYY-MM-DD"),
+        version: (_c = (_b = this.manifest) == null ? void 0 : _b.version) != null ? _c : "0.10.3",
+        readDraft: (date) => this.logger.readMcpDailyDraft(
+          this.settings.databasePath,
+          date,
+          (0, import_obsidian44.moment)().format("YYYY-MM-DD"),
+          dailyNutritionThresholds(this.settings),
+          this.settings.valuationReferenceUnit,
+          this.settings.sleepDayBoundaryHour
+        ),
+        previewDraft: (date, revision, input) => this.logger.previewMcpDailyDraft(
+          this.settings.databasePath,
+          revision,
+          date,
+          (0, import_obsidian44.moment)().format("YYYY-MM-DD"),
+          input,
+          dailyNutritionThresholds(this.settings),
+          this.settings.valuationReferenceUnit,
+          this.settings.sleepDayBoundaryHour
+        ),
+        saveDraft: async (date, revision, input) => {
+          const result = await this.logger.saveMcpDailyDraft(
+            this.settings.databasePath,
+            revision,
+            date,
+            (0, import_obsidian44.moment)().format("YYYY-MM-DD"),
+            input,
+            dailyNutritionThresholds(this.settings),
+            this.settings.valuationReferenceUnit,
+            this.settings.sleepDayBoundaryHour
+          );
+          await this.refreshDraftViews({ date, databaseChecksum: result.revision });
+          return result;
+        }
+      });
+    }
+    await this.mcpBridge.start(this.settings.mcpDraftBridgePort, this.settings.mcpDraftBridgeToken);
+  }
   onunload() {
-    var _a;
-    (_a = this.dailyLogModal) == null ? void 0 : _a.close();
+    var _a, _b;
+    void ((_a = this.mcpBridge) == null ? void 0 : _a.stop());
+    (_b = this.dailyLogModal) == null ? void 0 : _b.close();
     this.analytics.invalidate();
     this.inlineRefreshers.clear();
   }
@@ -79225,11 +80051,6 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     }
   }
   async acknowledgeOwnDatabaseWrite(databasePath, checksum) {
-    if (this.sourceCheckTimer != null) {
-      window.clearTimeout(this.sourceCheckTimer);
-      this.sourceCheckTimer = null;
-    }
-    this.pendingDatabaseCheck = false;
     this.database = new ExaminedHumanDatabase(this.app);
     this.analytics.invalidate();
     if (!this.sourceMonitor) return;
@@ -79238,7 +80059,7 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
       normalized = this.database.normalizeVaultPath(databasePath);
     } catch (e) {
     }
-    await this.sourceMonitor.acknowledge(async () => `${normalized}:${checksum}`);
+    await this.sourceMonitor.acknowledgeWrite(`${normalized}:${checksum}`);
   }
   /** Refresh the affected draft controls without rebuilding open views or
    * triggering Calendar's planning synchronization or false Refresh notices. */
@@ -79272,7 +80093,7 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
           }
           if (view instanceof DashboardSidebarView) {
             if (records) patchRenderedCommitments(view.contentEl, records);
-            if (change.section === "Sessions" || change.section === void 0) await view.refreshActivitySummary().catch(() => {
+            if (change.section === "Sessions" || change.section === void 0) await view.refreshActivitySummary(change.date).catch(() => {
             });
             continue;
           }
@@ -79301,12 +80122,8 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
           }
         }
         if (this.dailyLogModal) {
-          if (change.sourcePath === void 0 && change.section === "Commitments") {
-            if (records) patchRenderedCommitments(this.dailyLogModal.contentEl, records);
-          } else if (change.sourcePath === void 0) {
-            const before = captureCommitmentFeedback(this.dailyLogModal.contentEl);
-            await this.dailyLogModal.refresh(true);
-            restoreCommitmentFeedback(this.dailyLogModal.contentEl, before);
+          if (change.sourcePath === void 0) {
+            await this.dailyLogModal.refreshSavedDraft(change.date, change.section === "Commitments" ? records : void 0);
           } else {
             if (records) patchRenderedCommitments(this.dailyLogModal.contentEl, records);
             this.dailyLogModal.draftSourceChanged(change.sourcePath);
@@ -79319,6 +80136,7 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     await (typeof db.withReadSnapshot === "function" ? db.withReadSnapshot(path, run) : run());
   }
   async refreshManualDraftViews(date, commitmentId) {
+    var _a;
     try {
       const database = new ExaminedHumanDatabase(this.app);
       const today = (0, import_obsidian44.moment)().format("YYYY-MM-DD");
@@ -79338,7 +80156,7 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
         else if (view instanceof DashboardSidebarView || view instanceof CommitmentsView || view instanceof EngagementDashboardView)
           patchRenderedCommitments(view.contentEl, records);
       }
-      if (this.dailyLogModal) patchRenderedCommitments(this.dailyLogModal.contentEl, records);
+      await ((_a = this.dailyLogModal) == null ? void 0 : _a.refreshSavedDraft(date, records));
     } catch (error3) {
       new import_obsidian44.Notice("The draft was saved, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
     }

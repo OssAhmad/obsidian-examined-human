@@ -1,0 +1,168 @@
+import '../../test-support/plugin-module-hooks.mjs';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { SQL } from '../../test-support/database.mjs';
+import { persistenceVault } from '../../test-support/persistence-vault.mjs';
+import { replacementDatabase } from '../../test-support/daily-reimport.mjs';
+import { applyDailyRowEdit, minimalDailyForm } from '../logger/daily-row-edit.ts';
+import { saveDailyMarkdownDraft } from '../logger/daily-direct.ts';
+const { LoggerService } = await import('../logger/service.ts');
+const { McpDraftBridge, generateMcpToken } = await import('./draft-bridge.ts');
+const { moment } = await import('../../test-support/obsidian-stub.mjs');
+
+const thresholds = { mealCalorieLimitKcal: 0, dailyCalorieLimitKcal: 0, minimumProteinG: 0 };
+
+async function postJson(port, path, headers, body) {
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null };
+}
+
+test('MCP draft bridge enforces loopback Origin/Host/Bearer auth and performs read, preview, targeted replace/delete, and Bulk save', async () => {
+  const date = moment().format('YYYY-MM-DD');
+  const db = replacementDatabase();
+  db.run("INSERT OR IGNORE INTO accounts(name, currency) VALUES('Cash', 'USD')");
+  const initialDraft = applyDailyRowEdit(
+    applyDailyRowEdit(minimalDailyForm(date), date, { section: 'Sessions', line: '09:00-10:00 | Practice | original call' }),
+    date,
+    { section: 'Lunch', line: 'Missing Food | 150' },
+  );
+  saveDailyMarkdownDraft(db, date, initialDraft);
+  const original = db.export();
+  db.close();
+
+  const { app, state } = persistenceVault({ original, filePath: 'unused.md', text: '' });
+  const logger = new LoggerService(app, 'test');
+  const token = generateMcpToken();
+  assert.equal(token.length, 48);
+
+  const refreshes = [];
+  const bridge = new McpDraftBridge({
+    today: () => date,
+    version: '0.10.3',
+    readDraft: targetDate => logger.readMcpDailyDraft('EH.db', targetDate, date, thresholds),
+    previewDraft: (targetDate, rev, input) => logger.previewMcpDailyDraft('EH.db', rev, targetDate, date, input, thresholds),
+    saveDraft: async (targetDate, rev, input) => {
+      const saved = await logger.saveMcpDailyDraft('EH.db', rev, targetDate, date, input, thresholds);
+      refreshes.push({ targetDate, revision: saved.revision });
+      return saved;
+    },
+  }, () => http);
+
+  const port = await bridge.start(0, token);
+  try {
+    // 1. Auth & transport security checks
+    const noAuth = await postJson(port, '/mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.equal(noAuth.status, 401);
+
+    const badAuth = await postJson(port, '/mcp', { Authorization: 'Bearer wrong' }, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.equal(badAuth.status, 401);
+
+    const browserOrigin = await postJson(port, '/mcp', { Authorization: `Bearer ${token}`, Origin: 'https://evil.example' }, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.equal(browserOrigin.status, 403);
+
+    const getRes = await fetch(`http://127.0.0.1:${port}/mcp`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(getRes.status, 405);
+
+    const authHeaders = { Authorization: `Bearer ${token}` };
+
+    // 2. initialize + tools/list
+    const init = await postJson(port, '/mcp', authHeaders, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    assert.equal(init.status, 200);
+    assert.equal(init.json.result.serverInfo.name, 'examined-human-drafts');
+
+    const listed = await postJson(port, '/mcp', authHeaders, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    assert.deepEqual(listed.json.result.tools.map(t => t.name), ['read_daily_draft', 'save_daily_draft']);
+
+    // 3. read_daily_draft
+    const readRes = await postJson(port, '/mcp', authHeaders, {
+      jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'read_daily_draft', arguments: { date } },
+    });
+    assert.equal(readRes.json.result.isError, undefined);
+    const readData = readRes.json.result.structuredContent;
+    assert.equal(readData.issues.length, 1);
+    const sessionRef = readData.rows.find(r => r.section === 'Sessions').ref;
+    const foodRef = readData.rows.find(r => r.section === 'Lunch').ref;
+
+    // 4. Preview adding 7 transactions + moving session + deleting unresolved food
+    const sevenTx = Array.from({ length: 7 }, (_, i) => `-${10 + i} | Cash | Practice | Test tx ${i + 1}`).join('\n');
+    const editedMarkdown = readData.markdown
+      .replace('09:00-10:00 | Practice | original call', '09:30-10:30 | Practice | moved call')
+      .replace('Missing Food | 150\n', '')
+      .replace('###### Transactions\nENTRIES:\n', `###### Transactions\nENTRIES:\n${sevenTx}\n`);
+
+    const previewRes = await postJson(port, '/mcp', authHeaders, {
+      jsonrpc: '2.0', id: 4, method: 'tools/call',
+      params: {
+        name: 'save_daily_draft',
+        arguments: {
+          date,
+          revision: readData.revision,
+          preview: true,
+          markdown: editedMarkdown,
+          replace: [{ ref: sessionRef, line: '09:30-10:30 | Practice | moved call' }],
+          delete: [{ ref: foodRef }],
+        },
+      },
+    });
+    const previewData = previewRes.json.result.structuredContent;
+    assert.equal(previewData.preview, true);
+    assert.equal(state.writes, 0);
+    assert.equal(previewData.issues.length, 0);
+    assert.equal(previewData.rows.filter(r => r.section === 'Transactions').length, 7);
+
+    // 5. Commit with preview=false
+    const saveRes = await postJson(port, '/mcp', authHeaders, {
+      jsonrpc: '2.0', id: 5, method: 'tools/call',
+      params: {
+        name: 'save_daily_draft',
+        arguments: {
+          date,
+          revision: readData.revision,
+          preview: false,
+          markdown: editedMarkdown,
+          replace: [{ ref: sessionRef, line: '09:30-10:30 | Practice | moved call' }],
+          delete: [{ ref: foodRef }],
+        },
+      },
+    });
+    const saveData = saveRes.json.result.structuredContent;
+    assert.equal(saveData.preview, false);
+    assert.equal(state.writes, 1);
+    assert.equal(refreshes.length, 1);
+    assert.equal(saveData.rows.filter(r => r.section === 'Sessions').length, 1);
+    assert.equal(saveData.rows.filter(r => r.section === 'Transactions').length, 7);
+
+    // 6. Stale revision conflict rejects without mutating DB
+    const conflictRes = await postJson(port, '/mcp', authHeaders, {
+      jsonrpc: '2.0', id: 6, method: 'tools/call',
+      params: { name: 'save_daily_draft', arguments: { date, revision: readData.revision, markdown: editedMarkdown } },
+    });
+    assert.equal(conflictRes.json.result.isError, true);
+    assert.match(conflictRes.json.result.content[0].text, /changed since reading the draft/);
+    assert.equal(state.writes, 1);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test('MCP draft bridge rejects start cleanly when Node http is unavailable (mobile runtime)', async () => {
+  const bridge = new McpDraftBridge({
+    today: () => '2026-12-10',
+    version: '0.10.3',
+    readDraft: async () => { throw new Error('unused'); },
+    previewDraft: async () => { throw new Error('unused'); },
+    saveDraft: async () => { throw new Error('unused'); },
+  }, () => null);
+  await assert.rejects(bridge.start(3847, 'abc'), /Obsidian Desktop/);
+  assert.equal(bridge.running, false);
+
+  const source = readFileSync(new URL('./draft-bridge.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /import\s+(?!type\b).*from\s+['"]node:http['"]\s*;/, 'must only type-import node:http so runtime bundle stays mobile-safe');
+});
