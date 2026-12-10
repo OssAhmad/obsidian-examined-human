@@ -20,8 +20,7 @@ function formFor(source:string,date:string){
   if(dates.length!==1||dates[0][1]!==date)throw new Error('The Daily Form date changed or is ambiguous.');
   return form;
 }
-function selectedSection(body:string,name:DailyEditSection):FormSection|undefined{
-  const sections=dailyFormSections(body);
+function selectedSection(sections:ReadonlyMap<string,FormSection>,name:DailyEditSection):FormSection|undefined{
   if(!meals.has(name))return sections.get(name.toLowerCase());
   const parent=sections.get('meals');
   if(!parent)return;
@@ -31,11 +30,23 @@ function selectedSection(body:string,name:DailyEditSection):FormSection|undefine
   return child?{...child,headingStart:child.headingStart+parent.contentStart,contentStart:child.contentStart+parent.contentStart,contentEnd:child.contentEnd+parent.contentStart}:undefined;
 }
 export function stagedDailyRows(source:string,date:string,section:DailyEditSection):StagedDailyRow[]{
-  const form=formFor(source,date),selected=selectedSection(form.body,section);
+  const form=formFor(source,date);
+  return rowsForSection(form.bodyStart,selectedSection(dailyFormSections(form.body),section),section);
+}
+
+export function allStagedDailyRows(source:string,date:string):Map<DailyEditSection,StagedDailyRow[]>{
+  const form=formFor(source,date);
+  const sections=dailyFormSections(form.body);
+  return new Map(DAILY_EDIT_SECTIONS.map(section=>[
+    section,rowsForSection(form.bodyStart,selectedSection(sections,section),section),
+  ]));
+}
+
+function rowsForSection(bodyStart:number,selected:FormSection|undefined,section:DailyEditSection):StagedDailyRow[]{
   if(!selected)return [];
   const marker=findEntriesMarker(selected.content);
   if(!marker)return [];
-  let offset=form.bodyStart+selected.contentStart+marker.end,ordinal=0;
+  let offset=bodyStart+selected.contentStart+marker.end,ordinal=0;
   const rows:StagedDailyRow[]=[];
   for(const part of selected.content.slice(marker.end).matchAll(/[^\r\n]*(?:\r\n|\n|$)/g)){
     const text=part[0].replace(/\r?\n$/,'');
@@ -126,7 +137,7 @@ export function applyDailyRowEdit(source:string,date:string,edit:DailyRowEdit):s
     throw new Error('This confirmation is already staged.');
   if((edit.section==='Medication'||edit.section==='Symptoms')&&rows.length===1&&rows[0].text.trim().toLowerCase()==='none')
     return applyDailyRowEdit(source,date,{...edit,row:rows[0]});
-  const section=selectedSection(form.body,edit.section);
+  const section=selectedSection(dailyFormSections(form.body),edit.section);
   if(section){
     const marker=findEntriesMarker(section.content);
     if(marker&&rows.length){

@@ -5,7 +5,7 @@ import { dailyFormSections, entryLines, findEhForm } from '../forms/form-documen
 import { deleteDailyRecords, previewDailyReplacement } from './daily-replacement.ts';
 import { dailyFormBody, parseDaily } from './daily/parse.ts';
 import { sessionDeletionBlocked, validateFacts } from './daily/resolve.ts';
-import { minimalDailyForm, appendDailyRows, applyDailyRowEdit, applyDailyMetricsEdit, DAILY_METRIC_KEYS, DAILY_EDIT_SECTIONS, remapExerciseOwner, stagedDailyRows, readStagedDailyMetrics, type DailyEditSection, type DailyMetricValues } from './daily-row-edit.ts';
+import { minimalDailyForm, allStagedDailyRows, appendDailyRows, applyDailyRowEdit, applyDailyMetricsEdit, DAILY_METRIC_KEYS, DAILY_EDIT_SECTIONS, remapExerciseOwner, stagedDailyRows, readStagedDailyMetrics, type DailyEditSection, type DailyMetricValues } from './daily-row-edit.ts';
 import { inspectDailyHealth } from './daily-health.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
@@ -44,6 +44,19 @@ function addRow(rows: DirectDailyRow[], key: SqlValue, text: string) { rows.push
 export function readDirectDaily(db:Database,date:string,includeDrafts=true):DirectDailyContext {
   requireIsoDate(date,'Date'); assertSchemaV1(db);
   const sections: DirectDailyContext['sections']={Sessions:[],Transactions:[],Breakfast:[],Lunch:[],Dinner:[],Snacks:[],'Exercise Details':[],Medication:[],Symptoms:[],Commitments:[]};
+  const review=readReview(db,date);
+  const validated=review?review.validated===1:
+    queryRows(db,'SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1',[date]).length>0;
+  const markdown=typeof review?.draft_markdown==='string'?review.draft_markdown:null;
+  const hasMarkdownDraft=markdown!==null;
+  if(includeDrafts&&markdown!==null){
+    for(const [section,rows] of allStagedDailyRows(markdown,date))sections[section]=rows
+      .map(row=>({key:'markdown:'+row.ordinal,text:row.text,draft:true}));
+    const sessions=sections.Sessions.map((row,index)=>({id:-(index+1),label:row.text,
+      isExercise:parseSessionRowFields(row.text)?.type.trim().toLowerCase()==='exercise'}));
+    return {sections,metrics:readStagedDailyMetrics(markdown,date),sessions,validated,hasDrafts:true,hasMarkdownDraft};
+  }
+
   const source=queryRows(db,'SELECT mood,energy,stress,weight_kg,notes FROM daily_metrics WHERE date=?',[date])[0];
   let metrics={mood:str(source?.mood),energy:str(source?.energy),stress:str(source?.stress),weight_kg:str(source?.weight_kg),notes:str(source?.notes)};
   let sessions=queryRows(db,`SELECT s.id,s.start_time,s.end_time,s.notes,t.code,e.name FROM sessions s JOIN engagements e ON e.id=s.engagement_id
@@ -80,22 +93,12 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
   if(hasTableColumns(db,'commitment_confirmations',['date']))for(const c of queryRows(db,`SELECT c.id,c.name,r.time FROM commitment_confirmations r
     JOIN commitments c ON c.id=r.commitment_id WHERE r.date=? ORDER BY r.time,c.id`,[date]))
     addRow(sections.Commitments,str(c.id)+':'+str(c.time),[JSON.stringify(c.name),str(c.time)].join(' | '));
-  const review = readReview(db,date);
-  const validated=review?review.validated===1:
-    queryRows(db,'SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1',[date]).length>0;
   let hasDrafts=false;
-  const hasMarkdownDraft=typeof review?.draft_markdown==='string';
   if(includeDrafts){
-    const markdown=typeof review?.draft_markdown==='string'?review.draft_markdown:null;
-    const drafts=markdown?[]:stagedRows(db,date);
+    const drafts=stagedRows(db,date);
     const draftMetrics=decodeDraftMetrics(review?.draft_metrics);
-    hasDrafts=Boolean(markdown||drafts.length>0||draftMetrics);
-    if(markdown){
-      for(const section of DAILY_EDIT_SECTIONS)sections[section]=stagedDailyRows(markdown,date,section)
-        .map(row=>({key:'markdown:'+row.ordinal,text:row.text,draft:true}));
-      metrics=readStagedDailyMetrics(markdown,date);
-    }
-    else if(draftMetrics)metrics=draftMetrics;
+    hasDrafts=Boolean(drafts.length>0||draftMetrics);
+    if(draftMetrics)metrics=draftMetrics;
     for(const entry of drafts){
       const section=sections[entry.section], index=section.findIndex(r=>r.key===entry.baseKey);
       if(entry.line===null){if(index>=0)section.splice(index,1);continue;}
@@ -109,7 +112,7 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
         return !row.draft&&canonical?canonical:{id:canonical?.id??-(index+1),label:row.text,
           isExercise:row.text.split('|')[1]?.trim().toLowerCase()==='exercise'};
       });
-      if(!markdown)sections['Exercise Details']=sections['Exercise Details'].map(row=>{
+      sections['Exercise Details']=sections['Exercise Details'].map(row=>{
         if(row.draft)return row;
         return {...row,text:remapExerciseOwner(row.text,ordinal=>{
           const id=original[ordinal-1]?.id;
@@ -277,8 +280,8 @@ export function readDailyMarkdownDraft(db:Database,date:string):string|null {
   return typeof value==='string'?value:null;
 }
 function isDailyFormBlank(sourceText: string, date: string): boolean {
-  for (const section of DAILY_EDIT_SECTIONS) {
-    if (stagedDailyRows(sourceText, date, section).length > 0) return false;
+  for (const rows of allStagedDailyRows(sourceText, date).values()) {
+    if (rows.length > 0) return false;
   }
   const metrics = readStagedDailyMetrics(sourceText, date);
   if (DAILY_METRIC_KEYS.some(key => Boolean(metrics[key].trim()))) return false;
@@ -495,8 +498,8 @@ export function readDailyEditorState(
   request?:DailyDraftPreviewRequest,
   pluginVersion='read',
   inspectStrict?:(input:DailyNoteInput)=>DailyInspection,
+  editor=readDirectDaily(db,date),
 ):DirectDailyContext & {display?:DailyDraftDisplay} {
-  const editor=readDirectDaily(db,date);
   let display:DailyDraftDisplay|undefined;
   if(request&&editor.hasDrafts){
     const sourceText=readDailyMarkdownDraft(db,date);
@@ -510,9 +513,19 @@ export function readDailyEditorState(
         replaceExisting:true,activeMarkdownOnly:true,validationDraft:true};
       const strict=inspectStrict?inspectStrict(input):inspectDailyNote(db,input,false);
       const invalid=invalidRowsFromErrors(strict.errors);
-      const rowLocations=new Map(DAILY_EDIT_SECTIONS.flatMap(section=>
-        stagedDailyRows(sourceText,date,section).map(row=>[sourceText.slice(0,row.start).split('\n').length,
-          {section,key:'markdown:'+row.ordinal,text:row.text}] as const)));
+      const rowLocations=new Map<number,Omit<DailyDraftIssue,'message'>>();
+      if(invalid.length){
+        const rows=[...allStagedDailyRows(sourceText,date).values()].flat().sort((a,b)=>a.start-b.start);
+        let line=1;
+        let newline=sourceText.indexOf('\n');
+        for(const row of rows){
+          while(newline!==-1&&newline<row.start){
+            line++;
+            newline=sourceText.indexOf('\n',newline+1);
+          }
+          rowLocations.set(line,{section:row.section,key:'markdown:'+row.ordinal,text:row.text});
+        }
+      }
       const issues=invalid.flatMap<DailyDraftIssue>(row=>{
         const match=rowLocations.get(row.line);
         if(match)return [{...match,message:row.errors.join(' ')}];

@@ -233,7 +233,7 @@ export class ExaminedHumanDatabase {
       const scratch = new SQL.Database(bytes);
       try {
         scratch.run('PRAGMA foreign_keys = ON');
-        const state = readDailyEditorState(scratch, date, request, pluginVersion, (input: DailyNoteInput) => inspectDailyNote(scratch, input, false));
+        const state = readDailyEditorState(scratch, date, request, pluginVersion, (input: DailyNoteInput) => inspectDailyNote(scratch, input, false), editor);
         return { ...state, checksum };
       } finally {
         scratch.close();

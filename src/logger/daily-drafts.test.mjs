@@ -168,6 +168,20 @@ test('a saved Markdown draft displays only valid sessions and links each bad row
   assert.deepEqual(state.bytes,bytes);
 });
 
+test('opening a stored Markdown draft skips the canonical editor queries',()=>{
+  const db=makeDatabase();
+  try{
+    writeDirectDaily(db,{date:today,today,section:'Sessions',line:'07:00-08:00 | Example | original',thresholds});
+    const key=readDirectDaily(db,today).sections.Sessions[0].key;
+    stage(db,'Sessions','07:00-08:10 | Example | draft',key);
+    const queries=[];
+    const prepare=db.prepare.bind(db);
+    db.prepare=(sql,...args)=>{queries.push(sql);return prepare(sql,...args);};
+    assert.match(readDirectDaily(db,today).sections.Sessions[0].text,/draft$/);
+    assert.doesNotMatch(queries.join('\n'),/\bFROM (sessions|transactions|daily_metrics|daily_meals)\b/i);
+  }finally{db.close();}
+});
+
 test('row-by-row import revises matched entries, keeps omitted entries, and can be repeated without duplicates',()=>{
   const db=makeDatabase();
   try{
