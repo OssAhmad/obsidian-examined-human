@@ -17,6 +17,7 @@ export class DashboardSidebarView extends ReadingView {
   private generation = 0;
   private dashboardButtons = new Map<string, HTMLButtonElement>();
   private disposers: DisposeRenderer[] = [];
+  private activityHosts: Array<{ range: string; timeEl: HTMLElement; countEl: HTMLElement }> = [];
   constructor(leaf: WorkspaceLeaf, private plugin: DashboardNavigationServices) { super(leaf, plugin); }
   getViewType(): string { return DASHBOARD_SIDEBAR_VIEW_TYPE; }
   getDisplayText(): string { return 'Examined Human'; }
@@ -37,6 +38,7 @@ export class DashboardSidebarView extends ReadingView {
   }
   protected async refreshContent(): Promise<void> {
     const generation=++this.generation;
+    this.activityHosts=[];
     for(const dispose of this.disposers.splice(0))dispose();
     this.contentEl.empty();
     this.contentEl.addClass('examined-human-dashboard-sidebar');
@@ -119,8 +121,10 @@ export class DashboardSidebarView extends ReadingView {
       const pending=await readPendingDailySources(this.app,this.plugin.knownForms(),range.from,range.to<today?range.to:today);
       const r=await this.plugin.database.sessionsBetween(path,range.from,range.to<today?range.to:today,today,true,pending);
       if(generation!==this.generation)return;
-      host.createEl('strong',{cls:'eh-navigation-time',text:formatMinutesAsClock(r.events.reduce((sum,e)=>sum+e.durationMinutes,0))});
-      host.createDiv({cls:'eh-navigation-muted',text:`${r.events.length} sessions`});return;
+      const timeEl=host.createEl('strong',{cls:'eh-navigation-time',text:formatMinutesAsClock(r.events.reduce((sum,e)=>sum+e.durationMinutes,0))});
+      const countEl=host.createDiv({cls:'eh-navigation-muted',text:`${r.events.length} sessions`});
+      this.activityHosts.push({range:block.range,timeEl,countEl});
+      return;
     }
     const records=await loadCommitmentPortfolio(this.app,this.plugin,range.from,range.to,today);
     let selectedScope: Set<number> | undefined;
@@ -154,6 +158,22 @@ export class DashboardSidebarView extends ReadingView {
     }
     if(!count)host.createDiv({cls:'eh-navigation-muted',text:'No applicable commitments.'});
   }
+  async refreshActivitySummary():Promise<void>{
+    const generation=this.generation;
+    const today=moment().format('YYYY-MM-DD');
+    const path=this.plugin.settings.databasePath;
+    for(const item of this.activityHosts){
+      if(!item.timeEl.isConnected||!item.countEl.isConnected)continue;
+      const range=resolveDateRange(item.range,today,this.plugin.settings.firstDayOfWeek);
+      if(!range)continue;
+      const pending=await readPendingDailySources(this.app,this.plugin.knownForms(),range.from,range.to<today?range.to:today);
+      const r=await this.plugin.database.sessionsBetween(path,range.from,range.to<today?range.to:today,today,true,pending);
+      if(generation!==this.generation||!item.timeEl.isConnected)return;
+      item.timeEl.setText(formatMinutesAsClock(r.events.reduce((sum,e)=>sum+e.durationMinutes,0)));
+      item.countEl.setText(`${r.events.length} sessions`);
+    }
+  }
+
   private renderNavigation(nav:HTMLElement):void{
     nav.addClass('eh-navigation-list');
     for(const dashboard of DASHBOARDS){

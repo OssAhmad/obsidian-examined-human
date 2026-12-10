@@ -19,7 +19,7 @@ import { renderSnippetDateControls } from './snippet-ui.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import { matchingConfirmationRows } from '../commitments/manual-interaction.ts';
-import { patchRenderedCommitments } from '../commitments/presentation.ts';
+import { captureCommitmentFeedback, patchRenderedCommitments, restoreCommitmentFeedback } from '../commitments/presentation.ts';
 import {
   effectiveDayColumnWidth,
   renderDailyAssessmentReport,
@@ -263,6 +263,64 @@ export class DailyAssessmentView extends ReadingView {
     restoreScrollState(this.contentEl, scroll);
     window.requestAnimationFrame(() => { if (current()) restoreScrollState(this.contentEl, scroll); });
     this.acknowledgeStagedNote(version);
+    return true;
+  }
+
+  /** Re-read the selected DB draft without tearing down the header, sidebar, or scroll. */
+  async refreshDirectDraft(date:string,records:CommitmentRecord[]):Promise<boolean>{
+    if(this.readOnly)return false;
+    const generation=this.renderGeneration;
+    const today=moment().format('YYYY-MM-DD');
+    const settings=this.plugin.settings;
+    const sidebarReader=typeof (this.plugin.database as Partial<{readDailySidebarDates:unknown}>).readDailySidebarDates==='function'
+      ? this.plugin.database : this.plugin.logger;
+    const sidebarDates=sidebarReader
+      ? await sidebarReader.readDailySidebarDates(settings.databasePath,today).catch(()=>null)
+      : null;
+    if(generation!==this.renderGeneration)return false;
+    if(sidebarDates){
+      this.validatedDates=new Set(sidebarDates.validated);
+      this.futureDraftDates=sidebarDates.futureDrafts;
+      for(const button of Array.from(this.contentEl.querySelectorAll<HTMLButtonElement>('.examined-human-daily-date-button'))){
+        const btnDate=/^(\d{4}-\d{2}-\d{2})/.exec(button.getAttribute('aria-label')??'')?.[1];
+        if(btnDate)this.styleDateButton(button,btnDate,today,this.validatedDates.has(btnDate),btnDate>today&&this.futureDraftDates.includes(btnDate));
+      }
+    }
+    const main=this.reportMain;
+    if(!main?.isConnected||this.selectedDate!==date)return true;
+    const draftReader=typeof (this.plugin.database as Partial<{readDailyEditor:unknown}>).readDailyEditor==='function'
+      ? this.plugin.database : this.plugin.logger;
+    const request=dailyRequest(settings,{noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date});
+    const [editor,assessment]=await Promise.all([
+      draftReader.readDailyEditor(settings.databasePath,date,request).catch(()=>null),
+      this.plugin.database.dailyAssessment(settings.databasePath,date,today,
+        {label:settings.valuationUnitLabel,referenceUnit:settings.valuationReferenceUnit},settings.sleepDayBoundaryHour),
+    ]);
+    if(generation!==this.renderGeneration||this.selectedDate!==date||!main.isConnected)return false;
+    this.editor=editor;
+    this.assessment=assessment;
+    if(this.selectedItem){
+      this.selectedItem={
+        ...this.selectedItem,
+        status:assessment.imported?'imported':'needs-import',
+        temporalState:assessment.imported?'imported':date<today?'overdue':date===today?'current':'future',
+      };
+    }
+    this.commitments=records;
+    const scroll=captureScrollState(this.contentEl);
+    const before=captureCommitmentFeedback(main);
+    main.empty();
+    this.renderReport(main);
+    restoreCommitmentFeedback(main,before);
+    const validate=this.contentEl.querySelector<HTMLButtonElement>('.eh-daily-validate-button');
+    if(validate)validate.disabled=(!editor||editor.validated||date>today);
+    if(this.selectedItem)this.contentEl.querySelector<HTMLElement>('.examined-human-toolbar-status')
+      ?.setText(`${moment(date,'YYYY-MM-DD').format('ddd, MMM D, YYYY')} · ${this.statusLabel(this.selectedItem)}`);
+    for(const button of Array.from(this.contentEl.querySelectorAll<HTMLButtonElement>('.examined-human-daily-date-button'))){
+      if(button.getAttribute('aria-current')==='date'&&editor)this.styleDateButton(button,date,today,editor.validated,date>today&&editor.hasDrafts);
+    }
+    restoreScrollState(this.contentEl,scroll);
+    window.requestAnimationFrame(()=>{if(generation===this.renderGeneration)restoreScrollState(this.contentEl,scroll);});
     return true;
   }
 

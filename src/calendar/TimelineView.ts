@@ -257,7 +257,7 @@ export class TimelineView extends ReadingView {
     const { nextRange } = options;
     let viewport = options.viewport ?? this.captureViewport();
     let loading: HTMLElement | undefined;
-    if (!nextRange) {
+    if (!nextRange && !options.freshDraftDate) {
       loading = this.resetCalendarContent().createDiv({
         cls: 'examined-human-loading', text: 'Loading Examined Human sessions…',
       });
@@ -293,14 +293,16 @@ export class TimelineView extends ReadingView {
     }
     if (generation !== this.renderGeneration) return;
     this.shifting = false;
-    if (nextRange) {
+    if (nextRange || options.freshDraftDate) {
       viewport = this.captureViewport() ?? viewport;
-      if (viewport && (viewport.centerDate < start || viewport.centerDate > end)) {
+      if (nextRange && viewport && (viewport.centerDate < start || viewport.centerDate > end)) {
         this.scheduleEdgeCheck();
         return;
       }
-      this.rangeStart = nextRange.start;
-      this.rangeEnd = nextRange.end;
+      if (nextRange) {
+        this.rangeStart = nextRange.start;
+        this.rangeEnd = nextRange.end;
+      }
       this.resetCalendarContent();
     }
     loading?.remove();

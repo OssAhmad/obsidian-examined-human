@@ -99,9 +99,9 @@ test('manual time windows are half-open and mixed conditions do not change them'
   assert.equal(manualTimeAllowed(parseCondition('manual'),'12:00'),true);
 });
 
-test('ordinary row editor writes a single database entry without opening or editing a Markdown note', async () => {
+test('ordinary row editor writes a single database entry cleanly with seamless draft refresh', async () => {
   const date = '2026-08-22';
-  let edit, done = 0, globalRefreshes = 0;
+  let edit, done = 0, draftRefreshes = 0;
   const plugin = {
     app: { vault: { read() { assert.fail('must not read or write a source note'); } } },
     settings: { databasePath: 'EH.db' },
@@ -113,10 +113,14 @@ test('ordinary row editor writes a single database entry without opening or edit
       },
       async saveDailyEntry(path, checksum, value) {
         assert.equal(path, 'EH.db'); assert.equal(checksum, 'checked'); edit = value;
+        return { databaseChecksum: 'after-save' };
       },
     },
-    async refreshDraftViews() { assert.fail('no draft to refresh'); },
-    async refreshViews() { globalRefreshes++; },
+    async refreshDraftViews(change) {
+      assert.deepEqual(change, { date, section: 'Transactions', commitmentId: undefined, databaseChecksum: 'after-save' });
+      draftRefreshes++;
+    },
+    async refreshViews() { assert.fail('ordinary draft save must use seamless refreshDraftViews instead of full refreshViews'); },
   };
   await openDailyEntryEditor(plugin, date, 'Transactions', {
     prefill: ['-12', 'Cash', 'Demo', 'Item'], onSaved: () => { done++; },
@@ -125,7 +129,7 @@ test('ordinary row editor writes a single database entry without opening or edit
   assert.equal(edit, undefined, 'opening a prefilled editor must not write');
   modal.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Save').trigger('click');
   for (let attempt = 0; !done && attempt < 20; attempt++) await new Promise(setImmediate);
-  assert.equal(done, 1); assert.equal(globalRefreshes, 1);
+  assert.equal(done, 1); assert.equal(draftRefreshes, 1);
   assert.equal(edit.date, date); assert.equal(edit.section, 'Transactions');
   assert.equal(edit.line, '-12 | Cash | Demo | Item');
 });
@@ -353,5 +357,52 @@ test('EH-0181 & EH-0174: mobile day column width applies consistently and Daily 
   for(const [, , declarations] of importantRules){
     for(const override of declarations.split(';').filter(part=>part.includes('!important')))
       assert.match(override.trim(),/^(?:min-)?height\s*:/);
+  }
+});
+
+test('refreshDraftViews acknowledges own DB write checksum so SourceMonitor emits no spurious refresh notice', async () => {
+  const { default: ExaminedHumanPlugin } = await import('../main.ts');
+  const { SourceMonitor } = await import('../refresh/source-monitor.ts');
+  const prevWindow = globalThis.window;
+  globalThis.window = { clearTimeout: () => {}, setTimeout: () => 0, requestAnimationFrame: fn => fn() };
+  try {
+    let currentFp = 'fp-before';
+    let currentSig = 'EH.db:sig-before';
+    const app = {
+      vault: {
+        adapter: {
+          readBinary: async () => new Uint8Array(),
+          stat: async () => ({ size: 1, mtime: 1 }),
+        },
+      },
+      workspace: { getLeavesOfType: () => [] },
+    };
+    const plugin = new ExaminedHumanPlugin(app);
+    plugin.settings = { ...plugin.settings, databasePath: 'EH.db' };
+    plugin.knownForms = () => [];
+    const notices = [];
+    const monitor = new SourceMonitor({
+      fingerprint: async () => currentFp,
+      signature: async () => currentSig,
+      day: () => '2026-08-22',
+      changed: (msg) => notices.push(msg),
+    });
+    await monitor.acknowledge();
+    assert.equal(notices.length, 0);
+    plugin.sourceMonitor = monitor;
+
+    currentFp = 'fp-after';
+    currentSig = 'EH.db:sig-after';
+    await plugin.refreshDraftViews({
+      date: '2026-08-22',
+      section: 'Commitments',
+      commitmentId: 1,
+      databaseChecksum: 'sig-after',
+    });
+    await monitor.check(false);
+    await monitor.check(true);
+    assert.equal(notices.length, 0, 'no false refresh banner after acknowledging own DB write');
+  } finally {
+    if (prevWindow) globalThis.window = prevWindow; else delete globalThis.window;
   }
 });

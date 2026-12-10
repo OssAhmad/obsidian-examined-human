@@ -549,6 +549,10 @@ export default class ExaminedHumanPlugin extends Plugin {
   async refreshViews(): Promise<void> {
     if (this.refreshPromise) return this.refreshPromise;
     if (this.logger.isRunning) return;
+    if (this.sourceCheckTimer != null) {
+      window.clearTimeout(this.sourceCheckTimer);
+      this.sourceCheckTimer = null;
+    }
     this.pendingDatabaseCheck = false;
     this.refreshPromise = this.performAuthoritativeRefresh();
     try {
@@ -562,48 +566,97 @@ export default class ExaminedHumanPlugin extends Plugin {
     }
   }
 
+  private async acknowledgeOwnDatabaseWrite(databasePath: string, checksum: string): Promise<void> {
+    if (this.sourceCheckTimer != null) {
+      window.clearTimeout(this.sourceCheckTimer);
+      this.sourceCheckTimer = null;
+    }
+    this.pendingDatabaseCheck = false;
+    this.database = new ExaminedHumanDatabase(this.app);
+    this.analytics.invalidate();
+    if (!this.sourceMonitor) return;
+    let normalized = databasePath;
+    try { normalized = this.database.normalizeVaultPath(databasePath); } catch { /* Keep raw setting. */ }
+    await this.sourceMonitor.acknowledge(async () => `${normalized}:${checksum}`);
+  }
+
   /** Refresh the affected draft controls without rebuilding open views or
-   * triggering Calendar's planning synchronization. */
+   * triggering Calendar's planning synchronization or false Refresh notices. */
   async refreshDraftViews(change:DraftCommitmentChange):Promise<void>{
-    if(change.sourcePath===undefined){
+    if(change.databaseChecksum)await this.acknowledgeOwnDatabaseWrite(this.settings.databasePath,change.databaseChecksum);
+    if(change.sourcePath===undefined&&change.section==='Commitments'&&!change.databaseChecksum){
       await this.refreshManualDraftViews(change.date,change.commitmentId);
       return;
     }
-    // Vault modify events can be suppressed while LoggerService writes. Mark
-    // other affected readers stale without forcing their view to redraw.
-    if(change.section) this.notifySourceUpdates('Source note updated', change.sourcePath);
-    let records:Awaited<ReturnType<typeof loadCommitmentPortfolio>>|undefined;
-    try{
-      const today=moment().format('YYYY-MM-DD');
-      records=await loadCommitmentPortfolio(this.app,this,change.date,change.date,today,false,change.section?undefined:change.commitmentId,change);
-    }catch{/* A missing commitment schema must not prevent a Daily row preview. */}
-    try{
-      const types=[DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE,EXAMINED_HUMAN_CALENDAR_VIEW_TYPE];
-      for(const leaf of types.flatMap(type=>this.app.workspace.getLeavesOfType(type))){
-        const view=leaf.view;
-        if(view instanceof TimelineView){
-          if(change.section==='Sessions')await view.refreshStagedCalendar(change.date).catch(()=>false);
-          continue;
-        }
-        if(view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof DailyAssessmentView||view instanceof EngagementDashboardView){
-          if(view instanceof DailyAssessmentView&&change.section){
-            const before=captureCommitmentFeedback(view.contentEl);
-            if(await view.refreshStagedReport(change,records).catch(()=>false)){
-              restoreCommitmentFeedback(view.contentEl,before);
+    if(change.sourcePath!==undefined){
+      // Vault modify events can be suppressed while LoggerService writes. Mark
+      // other affected readers stale without forcing their view to redraw.
+      if(change.section) this.notifySourceUpdates('Source note updated', change.sourcePath);
+    }
+    const db = this.database;
+    const path = this.settings.databasePath;
+    const run = async () => {
+      let records:Awaited<ReturnType<typeof loadCommitmentPortfolio>>|undefined;
+      try{
+        const today=moment().format('YYYY-MM-DD');
+        const targetedId = change.section==='Commitments'||change.section===undefined ? change.commitmentId : undefined;
+        const fresh = change.sourcePath !== undefined ? { date: change.date, sourcePath: change.sourcePath } : undefined;
+        records=await loadCommitmentPortfolio(this.app,this,change.date,change.date,today,false,targetedId,fresh);
+      }catch{/* A missing commitment schema must not prevent a Daily row preview. */}
+      try{
+        const types=[DASHBOARD_SIDEBAR_VIEW_TYPE,COMMITMENTS_VIEW_TYPE,EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE,DAILY_LOG_VIEW_TYPE,EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE,EXAMINED_HUMAN_CALENDAR_VIEW_TYPE];
+        for(const leaf of types.flatMap(type=>this.app.workspace.getLeavesOfType(type))){
+          const view=leaf.view;
+          if(view instanceof TimelineView){
+            if(change.section==='Sessions'||change.section===undefined)await view.refreshStagedCalendar(change.date).catch(()=>false);
+            continue;
+          }
+          if(view instanceof DashboardSidebarView){
+            if(records)patchRenderedCommitments(view.contentEl,records);
+            if(change.section==='Sessions'||change.section===undefined)await view.refreshActivitySummary().catch(()=>{});
+            continue;
+          }
+          if(view instanceof CommitmentsView||view instanceof EngagementDashboardView){
+            if(records)patchRenderedCommitments(view.contentEl,records);
+            continue;
+          }
+          if(view instanceof DailyAssessmentView){
+            if(change.sourcePath===undefined&&change.section==='Commitments'){
+              await view.refreshManualDraft(change.date,records??[]);
               continue;
             }
+            if(change.sourcePath===undefined){
+              await view.refreshDirectDraft(change.date,records??[]).catch(()=>false);
+              continue;
+            }
+            if(change.section){
+              const before=captureCommitmentFeedback(view.contentEl);
+              if(await view.refreshStagedReport(change,records).catch(()=>false)){
+                restoreCommitmentFeedback(view.contentEl,before);
+                continue;
+              }
+            }
+            if(records)patchRenderedCommitments(view.contentEl,records);
+            view.draftSourceChanged(change.sourcePath);
           }
-          if(records)patchRenderedCommitments(view.contentEl,records);
-          if(view instanceof DailyAssessmentView)view.draftSourceChanged(change.sourcePath);
         }
+        if(this.dailyLogModal){
+          if(change.sourcePath===undefined&&change.section==='Commitments'){
+            if(records)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
+          }else if(change.sourcePath===undefined){
+            const before=captureCommitmentFeedback(this.dailyLogModal.contentEl);
+            await this.dailyLogModal.refresh(true);
+            restoreCommitmentFeedback(this.dailyLogModal.contentEl,before);
+          }else{
+            if(records)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
+            this.dailyLogModal.draftSourceChanged(change.sourcePath);
+          }
+        }
+      }catch(error){
+        new Notice('The row was staged, but its display could not be updated. Refresh the report. '+String(error),6000);
       }
-      if(this.dailyLogModal){
-        if(records)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
-        this.dailyLogModal.draftSourceChanged(change.sourcePath);
-      }
-    }catch(error){
-      new Notice('The row was staged, but its display could not be updated. Refresh the report. '+String(error),6000);
-    }
+    };
+    await (typeof db.withReadSnapshot==='function'?db.withReadSnapshot(path,run):run());
   }
 
   private async refreshManualDraftViews(date:string,commitmentId?:number):Promise<void>{

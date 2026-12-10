@@ -424,7 +424,7 @@ test('Calendar adds and edits canonical sessions without a note, keeping project
   app.vault.read = async () => assert.fail('Calendar edits must not read a source note');
   services.knownForms = () => [];
   services.syncTodayPlanningFromDailyForm = async () => {};
-  services.refreshDraftViews = async () => assert.fail('Calendar uses direct saves');
+  services.refreshViews = async () => assert.fail('Calendar direct draft save must use refreshDraftViews instead of full refreshViews');
   services.logger = {
     async readDailyEditor(path, date) {
       assert.equal(path, services.settings.databasePath);
@@ -456,7 +456,12 @@ test('Calendar adds and edits canonical sessions without a note, keeping project
   });
   const view = new TimelineView({ app, containerEl: new TestElement() }, services);
   view.app = app; view.contentEl = new TestElement(); view.containerEl = new TestElement(); view.registerDomEvent = () => {};
-  services.refreshViews = async () => { refreshes++; await view.refresh(true); };
+  services.refreshDraftViews = async (change) => {
+    refreshes++;
+    assert.equal(change.sourcePath, undefined);
+    assert.equal(change.section, 'Sessions');
+    await view.refreshStagedCalendar(change.date);
+  };
   await view.onOpen();
   const card = notes => view.contentEl.all().find(el => el.className.includes('examined-human-event') && ((el.attributes['aria-label'] ?? '').includes(notes) || el.text().includes(notes)));
   const addButton = date => view.contentEl.all().find(el => el.tag === 'button' && el.attributes['aria-label'] === 'Add session for ' + date);

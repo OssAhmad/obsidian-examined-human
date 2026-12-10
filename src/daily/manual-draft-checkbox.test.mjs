@@ -25,7 +25,7 @@ test('manual checkbox saves, displays after reopen, toggles, and records the res
   const {app,state}=persistenceVault({original,filePath:'unused.md',text:''});
   const logger=new LoggerService(app,'test');
   const thresholds={mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0};
-  const plugin={app,logger,settings:{databasePath:'EH.db',...thresholds},async refreshViews(){assert.fail('manual draft must not rebuild views');},async refreshDraftViews(change){assert.deepEqual(change,{date,section:'Commitments',commitmentId:id});}};
+  const plugin={app,logger,settings:{databasePath:'EH.db',...thresholds},async refreshViews(){assert.fail('manual draft must not rebuild views');},async refreshDraftViews(change){assert.equal(change.date,date);assert.equal(change.section,'Commitments');assert.equal(change.commitmentId,id);assert.ok(typeof change.databaseChecksum==='string'&&change.databaseChecksum.length>0);}};
   const read=fn=>{
     const snapshot=new SQL.Database(state.bytes);
     try{return fn(snapshot);}finally{snapshot.close();}

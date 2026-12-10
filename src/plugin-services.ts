@@ -9,8 +9,8 @@ import type { DashboardViewType } from './sidebar/dashboard-navigation.ts';
 import type { AnalysisQuery, AnalysisResult } from './analytics/types.ts';
 import type { DailyEditSection } from './logger/daily-row-edit.ts';
 export type DraftCommitmentChange =
-  | { date:string; sourcePath:string; commitmentId?:number; section?:DailyEditSection | 'Daily Metrics' }
-  | { date:string; sourcePath?:undefined; commitmentId?:number; section:'Commitments' };
+  | { date:string; sourcePath:string; commitmentId?:number; section?:DailyEditSection | 'Daily Metrics'; databaseChecksum?:string }
+  | { date:string; sourcePath?:undefined; commitmentId?:number; section?:DailyEditSection | 'Daily Metrics'; databaseChecksum?:string };
 
 /**
  * Stable service boundary supplied to views and staging workflows.
