@@ -1,6 +1,6 @@
 import { App, Modal, Notice, moment } from 'obsidian';
 import type { FormWorkflowServices } from '../plugin-services.ts';
-import { effectiveDayColumnWidth, renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
+import { effectiveDayColumnWidth, renderDailyAssessmentReport, renderDraftConfirmations } from './DailyAssessmentReport.ts';
 import { loadDailyReport } from '../reports/assessment-loaders.ts';
 import type { DailyTimeGrouping } from './daily-time.ts';
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
@@ -9,8 +9,12 @@ import { makeDailyEntryActions } from './daily-entry-ui.ts';
 import { ApplySnippetModal, renderSnippetPicker } from './snippet-ui.ts';
 import { BulkDailyEditModal } from './BulkDailyEditModal.ts';
 import { draftManualStatus } from '../commitments/manual-interaction.ts';
+import { captureCommitmentFeedback, patchRenderedCommitments, restoreCommitmentFeedback } from '../commitments/presentation.ts';
+import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
+import type { LoggerService } from '../logger/service.ts';
+import { dailyRequest } from './request.ts';
 
-/** The calendar's read-only day report, presented over the unchanged calendar. */
+/** The calendar's date-scoped report and draft controls. */
 export class DailyLogModal extends Modal {
   private closed = false;
   private generation = 0;
@@ -25,6 +29,8 @@ export class DailyLogModal extends Modal {
   private noticeEl: HTMLElement | null = null;
   private headingEl: HTMLElement | null = null;
   private bodyEl: HTMLElement | null = null;
+  private editor: Awaited<ReturnType<LoggerService['readDailyEditor']>> | null = null;
+  private draftGeneration = 0;
 
   constructor(app: App, private plugin: FormWorkflowServices, private date: string, private dismissed?: () => void) {
     super(app);
@@ -44,6 +50,7 @@ export class DailyLogModal extends Modal {
     if (date === this.date) return this.refreshing ?? Promise.resolve();
     this.date = date;
     this.sourcePath = null;
+    this.editor = null;
     this.generation++;
     this.headingEl?.setText(`Daily Log — ${moment(this.date, 'YYYY-MM-DD').format('ddd, MMM D, YYYY')}`);
     if (this.bodyEl) {
@@ -74,6 +81,34 @@ export class DailyLogModal extends Modal {
     this.markDataUpdated('Daily Form changed');
   }
 
+  async refreshSavedDraft(date: string, manualRecords?: CommitmentRecord[]): Promise<void> {
+    if (this.closed || date !== this.date) return;
+    if (!manualRecords || !this.editor || !this.bodyEl) {
+      const before = captureCommitmentFeedback(this.contentEl);
+      await this.refresh(true);
+      if (!this.closed && date === this.date) restoreCommitmentFeedback(this.contentEl, before);
+      return;
+    }
+
+    const body = this.bodyEl;
+    const generation = this.generation;
+    const revision = ++this.draftGeneration;
+    const today = moment().format('YYYY-MM-DD');
+    const { settings, database, logger } = this.plugin;
+    const reader = typeof database.readDailyEditor === 'function' ? database : logger;
+    const editor = await reader.readDailyEditor(settings.databasePath, date, dailyRequest(settings, {
+      noteDate: date, todayDate: today, fileName: date, filePath: '@eh/days/' + date,
+    }));
+    if (this.closed || date !== this.date || generation !== this.generation || revision !== this.draftGeneration) return;
+    this.editor = editor;
+    const confirmations = body.querySelector<HTMLElement>('.eh-daily-draft-confirmations');
+    if (confirmations) renderDraftConfirmations(confirmations, editor.display?.confirmations, manualRecords,
+      makeDailyEntryActions(this.plugin, date));
+    patchRenderedCommitments(body, manualRecords);
+    const validate = body.querySelector<HTMLButtonElement>('.eh-daily-validate-button');
+    if (validate) validate.disabled = editor.validated || date > today;
+  }
+
   private markDataUpdated(message: string): void {
     this.updateVersion++;
     const isNoteUpdate = (value: string) => value === 'Source note updated' || value === 'Daily Form changed';
@@ -93,20 +128,29 @@ export class DailyLogModal extends Modal {
       const { report, sourcePath, displayedSource, parsedPreview, editor } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
       this.sourcePath = sourcePath;
+      this.editor = editor;
       const body = this.ensureBody();
       body.empty();
       const canEditDirect = Boolean(this.plugin.logger && 'saveDailyEntry' in (this.plugin.logger as object));
-      const editing = canEditDirect
-        ? makeDailyEntryActions(this.plugin, requestedDate, !report.imported && sourcePath && parsedPreview ? sourcePath : undefined, () => this.refresh(true), displayedSource, () => {})
-        : (!report.imported && sourcePath && parsedPreview ? makeDailyEntryActions(this.plugin, requestedDate, sourcePath, () => this.refresh(true), displayedSource, () => {}) : undefined);
+      const notePath = !report.imported && parsedPreview ? sourcePath ?? undefined : undefined;
+      const editing = canEditDirect || notePath
+        ? makeDailyEntryActions(this.plugin, requestedDate, notePath,
+          notePath ? () => this.refreshSavedDraft(requestedDate) : undefined, displayedSource)
+        : undefined;
       if (canEditDirect && editing) {
+        const databasePath = settings.databasePath;
         const draftBar = body.createDiv({ cls: 'eh-daily-log-draft-actions' });
         const validate = draftBar.createEl('button', { text: 'Validate Day', cls: 'examined-human-toolbar-button eh-daily-validate-button', attr: { type: 'button' } });
         validate.disabled = !editor || editor.validated || requestedDate > today;
         validate.addEventListener('click', () => {
-          if (!editor) return;
+          const current = this.editor;
+          if (!current || validate.disabled || requestedDate !== this.date) return;
+          if (databasePath !== this.plugin.settings.databasePath) {
+            new Notice('The database changed. Refresh the Daily Log before validating.');
+            return;
+          }
           validate.disabled = true;
-          void this.plugin.logger.validateDailyDay(settings.databasePath, editor.checksum, requestedDate, moment().format('YYYY-MM-DD'), {
+          void this.plugin.logger.validateDailyDay(databasePath, current.checksum, requestedDate, moment().format('YYYY-MM-DD'), {
             mealCalorieLimitKcal: settings.mealCalorieLimitKcal,
             dailyCalorieLimitKcal: settings.dailyCalorieLimitKcal,
             minimumProteinG: settings.minimumProteinG,
@@ -140,12 +184,13 @@ export class DailyLogModal extends Modal {
         initialScrollHour: settings.initialScrollHour, valuationLabel: settings.valuationUnitLabel,
         timeGrouping: this.timeGrouping, onTimeGroupingChange: grouping => { this.timeGrouping = grouping; },
         entryActions: canEditDirect || (sourcePath && parsedPreview) ? editing : undefined,
-        manualStatus: canEditDirect && editor && !parsedPreview ? (record => draftManualStatus(editor, record)) : undefined,
+        manualStatus: canEditDirect && !parsedPreview ? (record => draftManualStatus(this.editor, record)) : undefined,
         draftKeys: editor?.display?.keys,
         inspectionOrdinals: Boolean(editor?.display?.inspection),
       });
     } catch (error) {
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
+      this.editor = null;
       const body = this.ensureBody();
       body.empty();
       body.createEl('p', { text: error instanceof Error ? error.message : String(error) });
@@ -192,6 +237,7 @@ export class DailyLogModal extends Modal {
     this.noticeEl = null;
     this.headingEl = null;
     this.bodyEl = null;
+    this.editor = null;
     this.contentEl.empty();
     this.dismissed?.();
   }

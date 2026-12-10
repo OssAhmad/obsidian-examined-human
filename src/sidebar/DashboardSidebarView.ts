@@ -161,7 +161,7 @@ export class DashboardSidebarView extends ReadingView {
     }
     if(!count)host.createDiv({cls:'eh-navigation-muted',text:'No applicable commitments.'});
   }
-  async refreshActivitySummary():Promise<void>{
+  async refreshActivitySummary(date:string):Promise<void>{
     const generation=this.generation;
     const today=moment().format('YYYY-MM-DD');
     const path=this.plugin.settings.databasePath;
@@ -169,8 +169,10 @@ export class DashboardSidebarView extends ReadingView {
       if(!item.timeEl.isConnected||!item.countEl.isConnected)continue;
       const range=resolveDateRange(item.range,today,this.plugin.settings.firstDayOfWeek);
       if(!range)continue;
-      const pending=await readPendingDailySources(this.app,this.plugin.knownForms(),range.from,range.to<today?range.to:today);
-      const r=await this.plugin.database.sessionsBetween(path,range.from,range.to<today?range.to:today,today,true,pending);
+      const through=range.to<today?range.to:today;
+      if(date<range.from||date>through)continue;
+      const pending=await readPendingDailySources(this.app,this.plugin.knownForms(),range.from,through);
+      const r=await this.plugin.database.sessionsBetween(path,range.from,through,today,true,pending);
       if(generation!==this.generation||!item.timeEl.isConnected)return;
       item.timeEl.setText(formatMinutesAsClock(r.events.reduce((sum,e)=>sum+e.durationMinutes,0)));
       item.countEl.setText(`${r.events.length} sessions`);

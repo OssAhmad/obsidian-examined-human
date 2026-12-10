@@ -48,7 +48,6 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   plugin.settings.sidebarConfiguration='version: 1\nsections:\n  - id: today\n    title: Today\n    collapsed: false\n    blocks:\n      - type: commitments\n        range: today\n';
   app.workspace={on:()=>({}),getMostRecentLeaf:()=>null,getLeavesOfType:type=>
     [view,sidebar].filter(item=>item.getViewType()===type).map(item=>({view:item}))};
-  const find=name=>view.contentEl.all().find(el=>el.getAttribute('aria-label')===name);
   const row=(host=view,name='Live practice')=>host.contentEl.querySelectorAll('.eh-commitment-row').find(el=>el.text().includes(name));
   const count=table=>{
     const snapshot=new SQL.Database(state.bytes);
@@ -60,9 +59,12 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   const dailyLog=new DailyLogModal(app,plugin,date);
   dailyLog.open(); await dailyLog.refresh();
   plugin.dailyLogModal=dailyLog;
+  const refreshLog=dailyLog.refresh.bind(dailyLog);
+  let logReads=0;
+  dailyLog.refresh=(...args)=>{logReads++;return refreshLog(...args);};
   Modal.opened=null;
   for(const host of [view,sidebar,dailyLog])assert.match(row(host).className,/is-open/);
-  find('Add session').click();
+  dailyLog.contentEl.all().find(el=>el.getAttribute('aria-label')==='Add session').click();
   await awaitUi(()=>Modal.opened,'Session editor did not open');
   const modal=Modal.opened;
   const field=label=>modal.contentEl.all().find(el=>el.getAttribute('aria-label')===label);
@@ -76,6 +78,8 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
     assert.match(row(host).text(),/00:45 \/ 00:30/);
     assert.match(row(host).text(),/Draft/);
   }
+  await plugin.refreshDraftViews({date:moment().subtract(1,'day').format('YYYY-MM-DD'),section:'Sessions'});
+  assert.equal(logReads,1,'saving from the log reloads it once, and unrelated dates leave it alone');
   view.contentEl.all().find(el=>el.tag==='button'&&el.textContent.includes('Breakfast')).click();
   await awaitUi(()=>Modal.opened!==modal,'Food editor did not open');
   const food=Modal.opened;
@@ -89,16 +93,17 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   }
   const sidebarButton=row(sidebar,'Manual check').querySelector('.eh-check-toggle');
   const dailyButton=row(view,'Manual check').querySelector('.eh-check-toggle');
+  const logButton=row(dailyLog,'Manual check').querySelector('.eh-check-toggle');
   sidebarButton.click();
-  await awaitUi(()=>[sidebarButton,dailyButton].every(el=>el.getAttribute('aria-pressed')==='true'),'Manual check did not update both views');
-  for(const [host,button] of [[sidebar,sidebarButton],[view,dailyButton]]){
+  await awaitUi(()=>[sidebarButton,dailyButton,logButton].every(el=>el.getAttribute('aria-pressed')==='true'),'Manual check did not update all visible reports');
+  for(const [host,button] of [[sidebar,sidebarButton],[view,dailyButton],[dailyLog,logButton]]){
     assert.equal(row(host,'Manual check').querySelector('.eh-check-toggle'),button);
     assert.match(button.className,/eh-check-animated/);
     assert.match(row(host,'Manual check').text(),/Draft/);
   }
   assert.equal(count('sessions'),0);
   assert.equal(count('commitment_results'),0);
-  view.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Validate Day').click();
+  dailyLog.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Validate Day').click();
   await awaitUi(()=>Notice.messages.includes('Day validated.'),'Validate Day did not finish');
   assert.equal(count('sessions'),1);
   assert.equal(count('commitment_results'),3);

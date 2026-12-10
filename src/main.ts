@@ -608,7 +608,7 @@ export default class ExaminedHumanPlugin extends Plugin {
           }
           if(view instanceof DashboardSidebarView){
             if(records)patchRenderedCommitments(view.contentEl,records);
-            if(change.section==='Sessions'||change.section===undefined)await view.refreshActivitySummary().catch(()=>{});
+            if(change.section==='Sessions'||change.section===undefined)await view.refreshActivitySummary(change.date).catch(()=>{});
             continue;
           }
           if(view instanceof CommitmentsView||view instanceof EngagementDashboardView){
@@ -636,12 +636,8 @@ export default class ExaminedHumanPlugin extends Plugin {
           }
         }
         if(this.dailyLogModal){
-          if(change.sourcePath===undefined&&change.section==='Commitments'){
-            if(records)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
-          }else if(change.sourcePath===undefined){
-            const before=captureCommitmentFeedback(this.dailyLogModal.contentEl);
-            await this.dailyLogModal.refresh(true);
-            restoreCommitmentFeedback(this.dailyLogModal.contentEl,before);
+          if(change.sourcePath===undefined){
+            await this.dailyLogModal.refreshSavedDraft(change.date, change.section==='Commitments'?records:undefined);
           }else{
             if(records)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
             this.dailyLogModal.draftSourceChanged(change.sourcePath);
@@ -668,7 +664,7 @@ export default class ExaminedHumanPlugin extends Plugin {
         else if(view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof EngagementDashboardView)
           patchRenderedCommitments(view.contentEl,records);
       }
-      if(this.dailyLogModal)patchRenderedCommitments(this.dailyLogModal.contentEl,records);
+      await this.dailyLogModal?.refreshSavedDraft(date,records);
     }catch(error){
       new Notice('The draft was saved, but its display could not be updated. Refresh the report. '+String(error),6000);
     }
