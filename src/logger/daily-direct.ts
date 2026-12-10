@@ -5,7 +5,7 @@ import { dailyFormSections, entryLines, findEhForm } from '../forms/form-documen
 import { deleteDailyRecords, previewDailyReplacement } from './daily-replacement.ts';
 import { dailyFormBody, parseDaily } from './daily/parse.ts';
 import { sessionDeletionBlocked, validateFacts } from './daily/resolve.ts';
-import { minimalDailyForm, applyDailyRowEdit, applyDailyMetricsEdit, DAILY_METRIC_KEYS, DAILY_EDIT_SECTIONS, remapExerciseOwner, stagedDailyRows, readStagedDailyMetrics, type DailyEditSection, type DailyMetricValues } from './daily-row-edit.ts';
+import { minimalDailyForm, appendDailyRows, applyDailyRowEdit, applyDailyMetricsEdit, DAILY_METRIC_KEYS, DAILY_EDIT_SECTIONS, remapExerciseOwner, stagedDailyRows, readStagedDailyMetrics, type DailyEditSection, type DailyMetricValues } from './daily-row-edit.ts';
 import { inspectDailyHealth } from './daily-health.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
@@ -15,6 +15,7 @@ import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
 import { queryDailyAssessment, type DailyAssessmentQueryResult } from '../read-models/daily.ts';
 import { queryDailyHealth } from '../read-models/medical.ts';
 import { previewSessionEvents } from '../read-models/daily-preview-events.ts';
+import { parseSessionRowFields } from '../forms/session-row.ts';
 import type { DailyDraftPreviewRequest, DailyDraftDisplay } from './service.ts';
 
 export interface DirectDailyRow { key: string; text: string; draft?: true }
@@ -146,7 +147,7 @@ export function exportDirectDailyBody(db:Database,date:string,context?:DirectDai
     if(value)result=result.replace(new RegExp('^'+key+':$','m'),()=>key+': '+value);
   }
   for(const section of Object.keys(snapshot.sections) as DailyEditSection[])
-    for(const entry of snapshot.sections[section])result=applyDailyRowEdit(result,date,{section,line:entry.text});
+    result=appendDailyRows(result,date,section,snapshot.sections[section].map(entry=>entry.text));
   for(const rate of queryRows(db,'SELECT r.unit_label,r.value FROM valuation_rates r JOIN valuation_rate_sets s ON s.id=r.rate_set_id WHERE s.rate_date=? ORDER BY r.source_ordinal DESC',[date])){
     result=result.replace('###### Valuation Rates\nENTRIES:\n','###### Valuation Rates\nENTRIES:\n'+rowText(rate.unit_label,rate.value)+'\n');
   }
@@ -380,38 +381,43 @@ export function saveDailyDraftRows(
     for(const edit of targets)writeLegacyDraftRow(db,date,edit);
     return;
   }
+  const additions=new Map<DailyEditSection,string[]>();
   for(const {section,line,index} of targets){
-    const row=index===undefined?undefined:stagedDailyRows(markdown,date,section)[index];
-    if(index!==undefined&&!row)throw new Error('The saved entry is no longer available.');
-    markdown=applyDailyRowEdit(markdown,date,{section,line,row});
+    if(index===undefined){
+      const lines=additions.get(section)??[];
+      lines.push(line);
+      additions.set(section,lines);
+    }else{
+      const row=stagedDailyRows(markdown,date,section)[index];
+      if(!row)throw new Error('The saved entry is no longer available.');
+      markdown=applyDailyRowEdit(markdown,date,{section,line,row});
+    }
   }
+  for(const [section,lines] of additions)markdown=appendDailyRows(markdown,date,section,lines);
   saveDailyMarkdownDraft(db,date,markdown);
 }
-export function saveDailySnippetBatch(db:Database,date:string,today:string,entries:readonly {section:DailyEditSection;lines:readonly string[]}[],thresholds:NutritionThresholds):number {
-  requireIsoDate(date,'Date'); requireIsoDate(today,'Today');
-  const validatedEntries=entries.map(entry=>{
-    if(!DAILY_EDIT_SECTIONS.includes(entry.section))throw new Error('Unsupported Daily Assessment section.');
-    const lines=entry.lines.map(line=>line.trim()).filter(Boolean);
-    for(const line of lines){
-      if(/[\r\n]/.test(line)||/^\s*#+(?:\s|$)/.test(line))throw new Error('Each entry row must be a single nonempty Markdown row.');
-    }
-    return {section:entry.section,lines};
-  }).filter(entry=>entry.lines.length>0);
-  const total=validatedEntries.reduce((sum,entry)=>sum+entry.lines.length,0);
-  if(!total)throw new Error('Enter at least one entry row.');
-  const markdown=tryMaterializeDailyMarkdown(db,date);
-  if(markdown!==null){
-    let next=markdown;
-    for(const entry of validatedEntries){
-      for(const line of entry.lines)next=applyDailyRowEdit(next,date,{section:entry.section,line});
-    }
-    saveDailyMarkdownDraft(db,date,next);
-    return total;
+export function saveDailySnippetBatch(db:Database,date:string,today:string,entries:readonly {section:DailyEditSection;lines:readonly string[]}[]):number {
+  const edits=entries.flatMap(({section,lines})=>lines.map(line=>line.trim()).filter(Boolean).map(line=>({section,line})));
+  if(!edits.length)throw new Error('Enter at least one entry row.');
+  const sessions=edits.filter(edit=>edit.section==='Sessions');
+  const exercises=edits.filter(edit=>edit.section==='Exercise Details');
+  const working=sessions.length&&exercises.length?readDirectDaily(db,date):undefined;
+  const base=working?.sections.Sessions.length??0;
+  const typed=sessions.flatMap(({line},index)=>parseSessionRowFields(line)?.type.trim().toLowerCase()==='exercise'?[index+1]:[]);
+  for(const edit of exercises){
+    const delimiter=edit.line.includes('|')?'|':';';
+    if(edit.line.split(delimiter).length===2)edit.line+=' '+delimiter;
+    if(!working)continue;
+    let explicit=false;
+    edit.line=remapExerciseOwner(edit.line,ordinal=>{
+      explicit=true;
+      if(ordinal>sessions.length)throw new Error('The exercise owner must refer to a session row in this snippet.');
+      return base+ordinal;
+    });
+    if(!explicit&&typed.length===1)edit.line+=' '+delimiter+' session: #'+(base+typed[0]);
   }
-  for(const entry of validatedEntries){
-    for(const line of entry.lines)saveDailyDraft(db,{date,today,section:entry.section,line,thresholds});
-  }
-  return total;
+  saveDailyDraftRows(db,date,today,edits,working);
+  return edits.length;
 }
 export function saveDailyMetricsDraft(db:Database,date:string,today:string,values:DailyMetricValues,allowInvalid=false):void {
   requireIsoDate(date,'Date'); requireIsoDate(today,'Today');

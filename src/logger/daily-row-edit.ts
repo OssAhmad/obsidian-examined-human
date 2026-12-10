@@ -61,6 +61,33 @@ export function remapExerciseOwner(line:string,remap:(ordinal:number)=>number):s
   return line;
 }
 
+export function appendDailyRows(source:string,date:string,section:DailyEditSection,lines:readonly string[]):string{
+  if(!lines.length)return source;
+  for(const line of lines){
+    if(!line.trim()||/[\r\n]/.test(line)||/^\s*#+(?:\s|$)/.test(line))
+      throw new Error('Enter exactly one nonempty observation row.');
+  }
+  if((section==='Medication'||section==='Symptoms')&&lines.some(line=>line.trim().toLowerCase()==='none')){
+    return lines.reduce((text,line)=>applyDailyRowEdit(text,date,{section,line}),source);
+  }
+  const [first,...rest]=lines;
+  const updated=applyDailyRowEdit(source,date,{section,line:first});
+  if(!rest.length)return updated;
+  const rows=stagedDailyRows(updated,date,section);
+  if(section==='Commitments'){
+    const confirmations=new Set(rows.map(row=>row.text.trim()));
+    for(const line of rest){
+      const value=line.trim();
+      if(confirmations.has(value))throw new Error('This confirmation is already staged.');
+      confirmations.add(value);
+    }
+  }
+  const end=rows.at(-1)?.end;
+  if(end===undefined)throw new Error('The saved entry is no longer available.');
+  const nl=lineEndingFor(updated);
+  return updated.slice(0,end)+(updated.slice(0,end).endsWith(nl)?'':nl)+rest.join(nl)+nl+updated.slice(end);
+}
+
 function deleteSessionRow(source:string,date:string,session:StagedDailyRow,rows:StagedDailyRow[],nl:string):string{
   const typed=rows.filter(row=>parseSessionRowFields(row.text)?.type.trim().toLowerCase()==='exercise');
   const implicitOwner=typed.length===1&&typed[0].ordinal===session.ordinal;

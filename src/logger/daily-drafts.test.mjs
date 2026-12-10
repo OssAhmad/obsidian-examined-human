@@ -7,7 +7,7 @@ import { minimalDailyForm,applyDailyRowEdit } from './daily-row-edit.ts';
 import { inspectDailyNote,writeHistoricalDailyNote } from './daily-note.ts';
 import {
   exportDirectDaily, readDailyEditorState, readDirectDaily, readValidatedDailyDates, saveDailyDraft, saveDailyMarkdownDraft,
-  validateDailyDraft, writeDirectDaily, readFutureDraftDates, inspectDirectDailyDraft,
+  saveDailySnippetBatch, validateDailyDraft, writeDirectDaily, readFutureDraftDates, inspectDirectDailyDraft,
 } from './daily-direct.ts';
 
 import { queryDailyAssessment } from '../read-models/daily.ts';
@@ -264,6 +264,26 @@ test('deleting a draft session preserves the exercise owner through preview and 
     assert.equal(preview[1].exerciseDetails[0].name,'Test squat');
     validateDailyDraft(db,today,today,thresholds);
     assert.deepEqual(queryRows(db,'SELECT s.start_time FROM session_exercises se JOIN sessions s ON s.id=se.session_id'),[{start_time:'09:00'}]);
+  }finally{db.close();}
+});
+
+test('a snippet links exercises to its own session rows when the day already has sessions',()=>{
+  const db=makeDatabase();
+  try{
+    stage(db,'Sessions','07:00-08:00 | exercise | Example | earlier workout');
+    const snippets=[
+      {section:'Exercise Details',lines:['Test squat | [40x10] | | session: #2','Test squat | [45x8]']},
+      {section:'Sessions',lines:['08:00-09:00 | Example | meeting','09:00-10:00 | exercise | Example | snippet workout']},
+    ];
+    assert.throws(()=>saveDailySnippetBatch(db,today,today,[
+      {...snippets[0],lines:['Test squat | [40x10] | | session: #3']},snippets[1],
+    ]),/session row in this snippet/);
+    assert.equal(readDirectDaily(db,today).sections.Sessions.length,1);
+    assert.equal(saveDailySnippetBatch(db,today,today,snippets),4);
+    assert.ok(readDirectDaily(db,today).sections['Exercise Details'].every(row=>row.text.endsWith('session: #3')));
+    validateDailyDraft(db,today,today,thresholds);
+    assert.deepEqual(queryRows(db,'SELECT s.start_time FROM session_exercises se JOIN sessions s ON s.id=se.session_id ORDER BY se.order_index'),
+      [{start_time:'09:00'},{start_time:'09:00'}]);
   }finally{db.close();}
 });
 

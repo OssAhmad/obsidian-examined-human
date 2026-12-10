@@ -1,7 +1,6 @@
 import { Modal, Notice, moment, setIcon, type App } from 'obsidian';
 import { isIsoDate } from '../domain/date.ts';
 import type { FormWorkflowServices } from '../plugin-services.ts';
-import { dailyNutritionThresholds } from './request.ts';
 import { DAILY_EDIT_SECTIONS, type DailyEditSection } from '../logger/daily-row-edit.ts';
 import {
   isMultiEntrySnippet,
@@ -155,17 +154,23 @@ export class SnippetSettingsModal extends Modal {
 
 export class ApplySnippetModal extends Modal {
   private closed = false;
+  private readonly databasePath: string;
   constructor(app: App, private plugin: FormWorkflowServices, private date: string, private snippet: DailySnippet) {
     super(app);
+    this.databasePath = plugin.settings.databasePath;
   }
 
   override onOpen(): void {
     this.closed = false;
     this.contentEl.empty();
     this.setTitle(`${this.snippet.name} · ${this.date}`);
+    const entries = snippetEntries(this.snippet);
+    if (entries.some(item => item.section === 'Sessions') && entries.some(item => item.section === 'Exercise Details')) {
+      this.contentEl.createEl('p', { text: 'Exercise session numbers refer to the Sessions rows in this snippet.' });
+    }
     const readBlocks = renderSnippetEntryBlocks(
       this.contentEl,
-      snippetEntries(this.snippet).map(item => ({ ...item })),
+      entries.map(item => ({ ...item })),
       '4',
       false,
     );
@@ -177,6 +182,10 @@ export class ApplySnippetModal extends Modal {
     cancel.addEventListener('click', () => this.close());
     save.addEventListener('click', () => {
       if (save.disabled) return;
+      if (this.databasePath !== this.plugin.settings.databasePath) {
+        error.setText('The database changed. Reopen this snippet to apply it.');
+        return;
+      }
       const batch = readBlocks().map(entry => ({
         section: entry.section,
         lines: entry.template.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
@@ -188,20 +197,21 @@ export class ApplySnippetModal extends Modal {
       const reader = typeof (this.plugin.database as Partial<{ readDailyEditor: unknown }>)?.readDailyEditor === 'function'
         ? this.plugin.database
         : this.plugin.logger;
-      void reader.readDailyEditor(this.plugin.settings.databasePath, this.date)
-        .then(editor => this.plugin.logger.saveDailySnippetEntries(
-          this.plugin.settings.databasePath,
-          editor.checksum,
-          this.date,
-          moment().format('YYYY-MM-DD'),
-          batch,
-          dailyNutritionThresholds(this.plugin.settings),
-        ))
+      void reader.readDailyEditor(this.databasePath, this.date)
+        .then(editor => {
+          if (this.databasePath !== this.plugin.settings.databasePath) throw new Error('The database changed. Reopen this snippet to apply it.');
+          return this.plugin.logger.saveDailySnippetEntries(this.databasePath, editor.checksum, this.date,
+            moment().format('YYYY-MM-DD'), batch);
+        })
         .then(async result => {
           this.close();
-          const count = batch.reduce((sum, item) => sum + item.lines.length, 0);
+          const count = result.value;
           new Notice(`Added ${count} snippet ${count === 1 ? 'row' : 'rows'} to draft.`);
-          await this.plugin.refreshDraftViews({ date: this.date, databaseChecksum: result.databaseChecksum });
+          if (this.databasePath === this.plugin.settings.databasePath) {
+            await this.plugin.refreshDraftViews({ date: this.date, databaseChecksum: result.databaseChecksum }).catch(() => {
+              new Notice('Snippet saved. Refresh Daily Assessment to see it.');
+            });
+          }
         })
         .catch((caught: unknown) => {
           if (this.closed) return;

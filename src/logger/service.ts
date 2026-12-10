@@ -351,8 +351,11 @@ export class LoggerService {
     return this.enqueue(()=>this.mutateDatabase(databasePath,db=>saveDailyDraft(db,edit),{expectedDatabaseChecksum:checksum}));
   }
 
-  saveDailySnippetEntries(databasePath: string, checksum: string, date: string, today: string, entries: readonly { section: DailyEditSection; lines: readonly string[] }[], thresholds: NutritionThresholds) {
-    return this.enqueue(() => this.mutateDatabase(databasePath, db => saveDailySnippetBatch(db, date, today, entries, thresholds), { expectedDatabaseChecksum: checksum }));
+  saveDailySnippetEntries(databasePath: string, checksum: string, date: string, today: string, entries: readonly { section: DailyEditSection; lines: readonly string[] }[]) {
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error('Open the working draft before adding a snippet.');
+      return this.mutateDatabase(databasePath, db => saveDailySnippetBatch(db, date, today, entries), { expectedDatabaseChecksum: checksum });
+    });
   }
 
   saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues, _reference='USD') {

@@ -190,7 +190,7 @@ On Obsidian 1.13 and later, Examined Human preferences are organized into search
 
 ## How information moves from a note into the plugin
 
-Most days do not need a form. Add or edit entries in **Daily Assessment** and choose **Save**, or use the editor's delete action. These changes remain drafts until you select **Validate Day**. Calendar, Finance, Nutrition, Exercise, and Medical use the same editors where they offer entry controls. **Add Snippet** lets you search your saved templates by partial name or initials and open a prefilled editor.
+Most days do not need a form. Add or edit entries in **Daily Assessment** and choose **Save**, or use the editor's delete action. These changes remain drafts until you select **Validate Day**. Calendar, Finance, Nutrition, Exercise, and Medical use the same editors where they offer entry controls. **Add Snippet** lets you search your saved templates by partial name or initials and open a prefilled editor. In a snippet with both Sessions and Exercise Details, `session: #N` refers to the Nth session in the snippet itself.
 
 ### Bulk Edit and AI-assisted logging
 
