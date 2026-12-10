@@ -379,14 +379,16 @@ function writeLegacyDraftRow(db:Database,date:string,{section,key,line}:Pick<Dir
 /** Import replacements keep their original row keys until the entire batch
  * has been applied. First conversion to Markdown must not change later targets. */
 export function saveDailyDraftRows(
-  db:Database,date:string,today:string,edits:ReadonlyArray<{section:DailyEditSection;key?:string;line:string}>,
+  db:Database,date:string,today:string,edits:ReadonlyArray<Pick<DirectDailyEdit,'section'|'key'|'line'>>,
   context?:DirectDailyContext,
 ):void {
   requireIsoDate(date,'Date'); requireIsoDate(today,'Today');
   if(!edits.length)return;
-  for(const {section,line} of edits){
+  for(const {section,key,line} of edits){
     if(!DAILY_EDIT_SECTIONS.includes(section))throw new Error('Unsupported Daily Assessment section.');
-    if(!line.trim()||/[\r\n]/.test(line)||/^\s*#+(?:\s|$)/.test(line))throw new Error('Enter exactly one nonempty observation row.');
+    if(line===null){
+      if(key===undefined)throw new Error('Select an entry first.');
+    }else if(!line.trim()||/[\r\n]/.test(line)||/^\s*#+(?:\s|$)/.test(line))throw new Error('Enter exactly one nonempty observation row.');
   }
   const visible=context??(edits.some(edit=>edit.key!==undefined)?readDirectDaily(db,date):undefined);
   const targets=edits.map(edit=>{
@@ -394,25 +396,37 @@ export function saveDailyDraftRows(
     if(edit.key!==undefined&&(index===undefined||index<0))throw new Error('The saved entry is no longer available.');
     return {...edit,index};
   });
-  let markdown=tryMaterializeDailyMarkdown(db,date,visible);
-  if(markdown===null){
+  const initial=tryMaterializeDailyMarkdown(db,date,visible);
+  if(initial===null){
     markDraft(db,date);
     for(const edit of targets)writeLegacyDraftRow(db,date,edit);
     return;
   }
+  let markdown=initial;
   const additions=new Map<DailyEditSection,string[]>();
+  const removals:Array<{section:DailyEditSection;index:number}>=[];
+  const editRow=(section:DailyEditSection,index:number,line:string|null)=>{
+    const row=stagedDailyRows(markdown,date,section)[index];
+    if(!row)throw new Error('The saved entry is no longer available.');
+    markdown=applyDailyRowEdit(markdown,date,{section,line,row});
+  };
   for(const {section,line,index} of targets){
-    if(index===undefined){
+    if(line===null&&index!==undefined){
+      removals.push({section,index});
+    }else if(line!==null&&index===undefined){
       const lines=additions.get(section)??[];
       lines.push(line);
       additions.set(section,lines);
-    }else{
-      const row=stagedDailyRows(markdown,date,section)[index];
-      if(!row)throw new Error('The saved entry is no longer available.');
-      markdown=applyDailyRowEdit(markdown,date,{section,line,row});
+    }else if(index!==undefined){
+      editRow(section,index,line);
     }
   }
+  // Keep the original session ordinals until all exercise edits are present.
+  // Session removals then remap the surviving exercise owners in the form.
+  removals.sort((left,right)=>right.index-left.index);
+  for(const {section,index} of removals)if(section!=='Sessions')editRow(section,index,null);
   for(const [section,lines] of additions)markdown=appendDailyRows(markdown,date,section,lines);
+  for(const {section,index} of removals)if(section==='Sessions')editRow(section,index,null);
   saveDailyMarkdownDraft(db,date,markdown);
 }
 export function saveDailySnippetBatch(db:Database,date:string,today:string,entries:readonly {section:DailyEditSection;lines:readonly string[]}[]):number {

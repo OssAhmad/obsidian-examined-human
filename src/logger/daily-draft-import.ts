@@ -16,12 +16,12 @@ import {
   exportDirectDaily,
   readDailyEditorState,
   readDirectDaily,
-  saveDailyDraft,
   saveDailyDraftRows,
   saveDailyMarkdownDraft,
   saveDailyMetricsDraft,
   type DailyDraftIssue,
   type DirectDailyContext,
+  type DirectDailyEdit,
   type DirectDailyRow,
 } from './daily-direct.ts';
 import type { DailyInspection, DailyNoteInput } from './daily-note.ts';
@@ -43,6 +43,12 @@ export interface DraftImportPlan {
   wholeNewDraft: boolean;
 }
 export type DraftImportChoices = Record<string, string>;
+type TargetedDraftEdit = Pick<DirectDailyEdit, 'section' | 'line'> & { key: string; previousLine: string };
+interface DraftPlanOptions {
+  context?: DirectDailyContext;
+  targeted?: readonly TargetedDraftEdit[];
+}
+
 const ADD='@add';
 export const addDraftImportRow=ADD;
 const normalize=(value:string)=>value.trim().toLowerCase();
@@ -121,8 +127,10 @@ function unsupportedSections(source:string,date:string):string[]{
 
 /** Pair identical rows one-for-one before proposing edits, so a change cannot
  * claim a row that this same form also explicitly keeps. */
-export function planDailyDraftImport(db:Database,source:string,date:string,choices:DraftImportChoices={},bulk=false):DraftImportPlan{
-  const ctx=readDirectDaily(db,date);
+export function planDailyDraftImport(
+  db:Database,source:string,date:string,choices:DraftImportChoices={},bulk=false,{context,targeted=[]}:DraftPlanOptions={},
+):DraftImportPlan{
+  const ctx=context??readDirectDaily(db,date);
   const rows:DraftImportRow[]=[];
   const extra=unsupportedSections(source,date);
   const wholeNewDraft=!bulk&&extra.length>0&&!ctx.hasDrafts&&Object.values(previewDailyReplacement(db,date).records).every(count=>count===0);
@@ -142,10 +150,20 @@ export function planDailyDraftImport(db:Database,source:string,date:string,choic
       if(match)reserved.add(match.key);
       return match?.key;
     });
+    const replacements=targeted.flatMap(edit=>edit.section===section&&edit.line!==null
+      ?[{key:edit.key,exact:rowIdentity(db,section,edit.line,existingOwners).exact}]
+      :[]);
+    const matchedReplacements=new Set<string>();
     const planned=imported.map((row,index)=>{
+      // The full form can include an explicit replacement under its new identity.
+      const replacement=unchanged[index]===undefined
+        ?replacements.find(edit=>edit.exact===newIds[index].exact&&!matchedReplacements.has(edit.key))
+        :undefined;
+      if(replacement)matchedReplacements.add(replacement.key);
+      const unchangedKey=unchanged[index]??replacement?.key;
       const ident=newIds[index].key;
-      const candidates=!unchanged[index]&&ident?existing.filter((old,i)=>!reserved.has(old.key)&&oldIds[i].key===ident):[];
-      return {id:section+':'+row.ordinal,section,line:row.text,unchangedKey:unchanged[index],candidates};
+      const candidates=unchangedKey===undefined&&ident?existing.filter((old,i)=>!reserved.has(old.key)&&oldIds[i].key===ident):[];
+      return {id:section+':'+row.ordinal,section,line:row.text,unchangedKey,candidates};
     });
     if(section==='Sessions'){
       const exerciseRows=imported.filter(row=>normalize(parseSessionRowFields(row.text)?.type??'')==='exercise');
@@ -178,26 +196,54 @@ function automaticDraftChoice(row:DraftImportRow,rows:readonly DraftImportRow[])
 }
 
 export function saveBulkDailyDraft(db:Database,source:string,date:string,today:string,_thresholds:NutritionThresholds) {
-  const plan=planDailyDraftImport(db,source,date,{},true);
+  const { saved, overridden, ambiguous, unchangedSections } = mergeBulkDailyDraft(db,source,date,today);
+  return {saved,overridden,ambiguous,unchangedSections};
+}
+
+function mergeBulkDailyDraft(
+  db: Database, source: string, date: string, today: string,
+  { context = readDirectDaily(db,date), targeted = [], warnSessionAdditions = false }: DraftPlanOptions & { warnSessionAdditions?: boolean } = {},
+) {
+  const plan=planDailyDraftImport(db,source,date,{},true,{context,targeted});
   const pending=plan.rows.filter(row=>!row.unchangedKey);
   const choices=Object.fromEntries(pending.map(row=>[row.id,automaticDraftChoice(row,pending)]));
-  const overridden=pending.filter(row=>choices[row.id]!==ADD).length+plan.metrics.filter(metric=>metric.before).length;
   const ambiguous=pending.filter(row=>row.candidates.length&&choices[row.id]===ADD).length;
   const before=plan.unchangedOnMerge.length?dailyFormSections(dailyFormBody(exportDirectDaily(db,date),date)):null;
   const after=before?dailyFormSections(dailyFormBody(source,date)):null;
   const unchangedSections=plan.unchangedOnMerge.filter(name=>
     before?.get(normalize(name))?.content.trim()!==after?.get(normalize(name))?.content.trim());
-  const saved=applyDraftPlan(db,source,date,today,choices,plan,true);
-  return {saved,overridden,ambiguous,unchangedSections};
+  const warnings:string[]=[];
+  if(warnSessionAdditions){
+    const sessionEdits=new Map(targeted.filter(edit=>edit.section==='Sessions').map(edit=>[edit.key,edit]));
+    const existingSessions=new Map<string,string>();
+    for(const row of context.sections.Sessions){
+      const edit=sessionEdits.get(row.key);
+      const line=edit?edit.line:row.text;
+      if(line===null)continue;
+      const parsed=parseSessionRowFields(line);
+      if(parsed)existingSessions.set(entity(db,parsed.engagement,'engagements'),line);
+    }
+    for(const row of pending){
+      if(row.section!=='Sessions'||choices[row.id]!==ADD)continue;
+      const parsed=parseSessionRowFields(row.line);
+      const sibling=parsed&&existingSessions.get(entity(db,parsed.engagement,'engagements'));
+      if(sibling)warnings.push(`Session "${row.line}" will be added alongside "${sibling}". To move or remove an existing session, use its row ref from read_daily_draft.`);
+    }
+  }
+  const { saved, overridden }=applyDraftPlan(db,source,date,today,choices,plan,{bulk:true,context,targeted});
+  return {saved,overridden,ambiguous,unchangedSections,warnings};
 }
 
 export function applyDailyDraftImport(db:Database,source:string,date:string,today:string,_thresholds:NutritionThresholds,choices:DraftImportChoices):number{
-  return applyDraftPlan(db,source,date,today,choices,planDailyDraftImport(db,source,date,choices));
+  return applyDraftPlan(db,source,date,today,choices,planDailyDraftImport(db,source,date,choices)).saved;
 }
 
-function applyDraftPlan(db:Database,source:string,date:string,today:string,choices:DraftImportChoices,plan:DraftImportPlan,bulk=false):number{
+function applyDraftPlan(
+  db:Database,source:string,date:string,today:string,choices:DraftImportChoices,plan:DraftImportPlan,
+  {bulk=false,context,targeted=[]}:DraftPlanOptions & {bulk?:boolean}={},
+){
   if(plan.blockers.length)throw new Error(plan.blockers.join('\n'));
-  if(plan.wholeNewDraft){saveDailyMarkdownDraft(db,date,source);return plan.rows.length+plan.metrics.length;}
+  if(plan.wholeNewDraft){saveDailyMarkdownDraft(db,date,source);return {saved:plan.rows.length+plan.metrics.length,overridden:0};}
   const commands=plan.rows.filter(row=>!row.unchangedKey).map(row=>{
     const chosen=choices[row.id]??(row.candidates.length===1?row.candidates[0].key:row.candidates.length===0?ADD:'');
     if(!chosen||(chosen!==ADD&&!row.candidates.some(old=>old.key===chosen)))throw new Error('Review the matching row for '+row.id+'.');
@@ -205,7 +251,7 @@ function applyDraftPlan(db:Database,source:string,date:string,today:string,choic
   });
   const targets=commands.flatMap(row=>row.key===undefined?[]:[row.section+':'+row.key]);
   if(new Set(targets).size!==targets.length)throw new Error('Two incoming rows target the same record. Choose a separate target or add one as a new row.');
-  const ctx=readDirectDaily(db,date);
+  const ctx=context??readDirectDaily(db,date);
   const owners=ctx.sections.Sessions.map(row=>row.key);
   const byId=new Map(commands.map(row=>[row.id,row]));
   const ownerOrdinals=new Map<number,number>();
@@ -215,19 +261,24 @@ function applyDraftPlan(db:Database,source:string,date:string,today:string,choic
     if(key===undefined)owners.push(row.id);
     ownerOrdinals.set(Number(row.id.split(':')[1]),owners.indexOf(key??row.id)+1);
   }
-  const edits=commands.map(row=>{
+  const targetedKeys=new Set(targeted.map(row=>row.section+':'+row.key));
+  const edits=commands.filter(row=>row.key===undefined||!targetedKeys.has(row.section+':'+row.key)).map(row=>{
     const line=row.section==='Exercise Details'
       ? remapExerciseOwner(row.line, ordinal=>ownerOrdinals.get(ordinal)??0)
       : row.line;
     return {section:row.section,line,key:row.key};
   });
-  saveDailyDraftRows(db,date,today,edits,ctx);
+  const targetedChanges=targeted.filter(row=>row.line!==row.previousLine);
+  saveDailyDraftRows(db,date,today,[...targetedChanges,...edits],ctx);
   if(plan.metrics.length){
     const values={...ctx.metrics};
     for(const change of plan.metrics)values[change.field]=change.after;
     saveDailyMetricsDraft(db,date,today,values,bulk);
   }
-  return commands.length+plan.metrics.length;
+  const overridden=edits.filter(row=>row.key!==undefined).length
+    +targetedChanges.filter(row=>row.line!==null).length
+    +plan.metrics.filter(metric=>metric.before).length;
+  return {saved:edits.length+targetedChanges.length+plan.metrics.length,overridden};
 }
 
 export interface McpDraftRowRef {
@@ -276,18 +327,13 @@ function listEditableDraftRows(ctx: DirectDailyContext): McpDraftRowRef[] {
 
 function resolveTargetRow(
   rows: readonly McpDraftRowRef[],
-  ctx: DirectDailyContext,
   ref: string,
   sectionHint?: DailyEditSection,
-): McpDraftRowRef & { index: number } {
+): McpDraftRowRef {
   const candidates = rows.filter(row =>
     (!sectionHint || row.section === sectionHint) && (row.ref === ref || row.key === ref),
   );
-  if (candidates.length === 1) {
-    const match = candidates[0];
-    const index = ctx.sections[match.section].findIndex(item => item.key === match.key);
-    return { ...match, index };
-  }
+  if (candidates.length === 1) return candidates[0];
   if (candidates.length > 1) {
     throw new Error(`Target ref "${ref}" matches multiple sections (${candidates.map(c => c.ref).join(', ')}). Use the full <Section>:<key> ref.`);
   }
@@ -317,7 +363,6 @@ export function applyMcpDraftMutation(
   db: Database,
   date: string,
   today: string,
-  thresholds: NutritionThresholds,
   input: McpDraftMutationInput,
   request: DailyDraftPreviewRequest,
   pluginVersion: string,
@@ -327,74 +372,35 @@ export function applyMcpDraftMutation(
   const ctx = readDirectDaily(db, date);
   const existingRows = listEditableDraftRows(ctx);
   const seenRefs = new Set<string>();
-  const resolvedOps: Array<{ ref: string; section: DailyEditSection; key: string; index: number; line: string | null }> = [];
-  for (const item of input.replace ?? []) {
-    const match = resolveTargetRow(existingRows, ctx, item.ref, item.section);
+  const targeted: TargetedDraftEdit[] = [];
+  const targets = [
+    ...(input.replace ?? []),
+    ...(input.delete ?? []).map(item => ({ ...item, line: null })),
+  ];
+  for (const item of targets) {
+    const match = resolveTargetRow(existingRows, item.ref, item.section);
     if (seenRefs.has(match.ref)) throw new Error(`Duplicate target ref "${match.ref}" in replace/delete.`);
     seenRefs.add(match.ref);
-    resolvedOps.push({ ref: match.ref, section: match.section, key: match.key, index: match.index, line: item.line });
-  }
-  for (const item of input.delete ?? []) {
-    const match = resolveTargetRow(existingRows, ctx, item.ref, item.section);
-    if (seenRefs.has(match.ref)) throw new Error(`Duplicate target ref "${match.ref}" in replace/delete.`);
-    seenRefs.add(match.ref);
-    resolvedOps.push({ ref: match.ref, section: match.section, key: match.key, index: match.index, line: null });
+    targeted.push({ section: match.section, key: match.key, previousLine: match.text, line: item.line });
   }
 
-  // Apply explicit deletes/replacements in descending index order per section so
-  // Markdown row ordinals never shift under subsequent targeted operations.
-  resolvedOps.sort((left, right) => right.index - left.index);
-  for (const op of resolvedOps) {
-    saveDailyDraft(db, { date, today, section: op.section, key: op.key, line: op.line, thresholds });
-  }
-
-  let bulkSaved = 0;
-  let overridden = input.replace?.length ?? 0;
+  const changes = targeted.filter(edit => edit.line !== edit.previousLine);
+  const deleted = changes.filter(edit => edit.line === null).length;
+  let saved = changes.length;
+  let overridden = saved - deleted;
   let ambiguous = 0;
   let unchangedSections: string[] = [];
-  const warnings: string[] = [];
-
-  if (input.markdown !== undefined) {
-    const prePlan = planDailyDraftImport(db, input.markdown, date, {}, true);
-    const currentAfterOps = readDirectDaily(db, date);
-    const pendingAdditions = prePlan.rows.filter(row => !row.unchangedKey && automaticDraftChoice(row, prePlan.rows) === ADD);
-    for (const addedRow of pendingAdditions) {
-      if (addedRow.section !== 'Sessions') continue;
-      const incoming = parseSessionRowFields(addedRow.line);
-      if (!incoming) continue;
-      const incomingEngagement = entity(db, incoming.engagement, 'engagements');
-      const sibling = currentAfterOps.sections.Sessions.find(old => {
-        const parsed = parseSessionRowFields(old.text);
-        return parsed && entity(db, parsed.engagement, 'engagements') === incomingEngagement;
-      });
-      if (sibling) {
-        warnings.push(
-          `Session "${addedRow.line}" will be added alongside "${sibling.text}". To move or remove an existing session, use its row ref from read_daily_draft.`,
-        );
-      }
-    }
-    const bulkResult = saveBulkDailyDraft(db, input.markdown, date, today, thresholds);
-    bulkSaved = bulkResult.saved;
-    overridden += bulkResult.overridden;
-    ambiguous += bulkResult.ambiguous;
-    unchangedSections = bulkResult.unchangedSections;
-    if (bulkResult.ambiguous > 0) {
-      warnings.push(`${bulkResult.ambiguous} ambiguous row match(es) were added separately.`);
-    }
-    if (bulkResult.unchangedSections.length > 0) {
-      warnings.push(`Ignored edits in non-draft sections: ${bulkResult.unchangedSections.join(', ')}.`);
-    }
+  let warnings: string[] = [];
+  if (input.markdown === undefined) {
+    saveDailyDraftRows(db, date, today, changes, ctx);
+  } else {
+    ({ saved, overridden, ambiguous, unchangedSections, warnings } = mergeBulkDailyDraft(db, input.markdown, date, today, {
+      context: ctx, targeted, warnSessionAdditions: true,
+    }));
+    if (ambiguous > 0) warnings.push(`${ambiguous} ambiguous row match(es) were added separately.`);
+    if (unchangedSections.length > 0) warnings.push(`Ignored edits in non-draft sections: ${unchangedSections.join(', ')}.`);
   }
 
   const snapshot = readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect);
-  return {
-    ...snapshot,
-    preview,
-    saved: bulkSaved + resolvedOps.length,
-    overridden,
-    deleted: input.delete?.length ?? 0,
-    ambiguous,
-    unchangedSections,
-    warnings,
-  };
+  return { ...snapshot, preview, saved, overridden, deleted, ambiguous, unchangedSections, warnings };
 }

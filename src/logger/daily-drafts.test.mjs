@@ -474,13 +474,11 @@ test('MCP read, preview, targeted replace/delete, and stale revision conflict de
   assert.equal(state.writes, 0, 'preview must not mutate database');
   assert.ok(warnPreview.warnings.some(w => w.includes('original slot')), 'preview warns when moving session time adds a second row');
 
-  // Preview explicit replace + delete + adding a transaction through markdown without writing.
-  const cleanMarkdown = firstRead.markdown
-    .replace('09:00-10:00 | study | Example | original slot', '09:30-10:30 | study | Example | moved slot')
-    .replace('Missing Food | 200\n', '')
+  // Keep the old lines in the form while targeting them separately.
+  const editedMarkdown = firstRead.markdown
     .replace('###### Transactions\nENTRIES:\n', '###### Transactions\nENTRIES:\n-25 | Wallet | Example | bus ticket\n');
   const cleanPreview = await logger.previewMcpDailyDraft('EH.db', firstRead.revision, today, today, {
-    markdown: cleanMarkdown,
+    markdown: editedMarkdown,
     replace: [{ ref: sessionRef, line: '09:30-10:30 | study | Example | moved slot' }],
     delete: [{ ref: foodRef }],
   }, thresholds);
@@ -491,10 +489,11 @@ test('MCP read, preview, targeted replace/delete, and stale revision conflict de
   assert.equal(cleanPreview.issues.length, 0);
   assert.equal(cleanPreview.rows.filter(r => r.section === 'Sessions').length, 1);
   assert.equal(cleanPreview.rows.filter(r => r.section === 'Transactions').length, 1);
+  assert.equal(cleanPreview.rows.some(r => r.section === 'Lunch'), false);
 
   // Save with the reviewed revision writes once, deduplicating replaced row cleanly.
   const saved = await logger.saveMcpDailyDraft('EH.db', firstRead.revision, today, today, {
-    markdown: cleanMarkdown,
+    markdown: editedMarkdown,
     replace: [{ ref: sessionRef, line: '09:30-10:30 | study | Example | moved slot' }],
     delete: [{ ref: foodRef }],
   }, thresholds);
@@ -504,6 +503,7 @@ test('MCP read, preview, targeted replace/delete, and stale revision conflict de
   assert.equal(saved.issues.length, 0);
   assert.deepEqual(saved.rows.filter(r => r.section === 'Sessions').map(r => r.text), ['09:30-10:30 | study | Example | moved slot']);
   assert.deepEqual(saved.rows.filter(r => r.section === 'Transactions').map(r => r.text), ['-25 | Wallet | Example | bus ticket']);
+  assert.equal(saved.rows.some(r => r.section === 'Lunch'), false);
 
   // Stale revision rejects without overwriting.
   await assert.rejects(
@@ -547,4 +547,43 @@ test('MCP revisions identify the date and database and hypothetical rows are nev
   assert.deepEqual(preview.rows, [{ section: 'Sessions', text: originalDraft.rows[1].text }]);
   assert.equal(preview.revision, originalDraft.revision);
   assert.equal(state.writes, 0);
+});
+
+test('MCP targets survive first draft creation and linked exercise removals run with session edits', async () => {
+  const { persistenceVault } = await import('../../test-support/persistence-vault.mjs');
+  const { LoggerService } = await import('./service.ts');
+  const db = makeDatabase();
+  for (const line of ['07:00-08:00 | Example | study', '08:00-09:00 | exercise | Example | remove', '09:00-10:00 | exercise | Example | keep']) {
+    writeDirectDaily(db, { date: today, today, section: 'Sessions', line, thresholds });
+  }
+  for (const line of ['Test squat | [40x10] | removed workout | session: #2', 'Test squat | [50x10] | retained workout | session: #3']) {
+    writeDirectDaily(db, { date: today, today, section: 'Exercise Details', line, thresholds });
+  }
+  const original = db.export();
+  db.close();
+  const { app, state } = persistenceVault({ original, filePath: 'unused.md', text: '' });
+  const logger = new LoggerService(app, 'test');
+  const before = await logger.readMcpDailyDraft('EH.db', today, today, thresholds);
+  assert.equal(before.hasDrafts, false);
+  const sessions = before.rows.filter(row => row.section === 'Sessions');
+  const exercise = before.rows.find(row => row.section === 'Exercise Details' && row.text.includes('removed workout'));
+  const input = {
+    replace: [{ ref: sessions[0].ref, line: '07:30-08:15 | Example | retimed study' }],
+    delete: [{ ref: sessions[1].ref }, { ref: exercise.ref }],
+  };
+  const preview = await logger.previewMcpDailyDraft('EH.db', before.revision, today, today, input, thresholds);
+  assert.equal(preview.saved, 3);
+  assert.deepEqual(preview.issues, []);
+  assert.equal(state.writes, 0);
+  const saved = await logger.saveMcpDailyDraft('EH.db', before.revision, today, today, input, thresholds);
+  assert.equal(saved.deleted, 2);
+  assert.equal(saved.overridden, 1);
+  assert.equal(state.writes, 1);
+  assert.deepEqual(saved.rows.map(({ section, text }) => ({ section, text })), preview.rows);
+  assert.match(saved.rows.find(row => row.section === 'Exercise Details').text, /retained workout.*session: #2$/);
+  const persisted = new SQL.Database(state.bytes);
+  try {
+    assert.equal(count(persisted, 'sessions'), 3, 'canonical rows are left for Validate Day');
+    assert.equal(count(persisted, 'session_exercises'), 2);
+  } finally { persisted.close(); }
 });

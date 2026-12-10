@@ -375,7 +375,7 @@ export class LoggerService {
       if (await this.mcpDraftRevision(databasePath, date, checksum) !== revision) {
         throw new Error(STALE_MCP_DRAFT);
       }
-      const { rows, issues, ...result } = applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), true);
+      const { rows, issues, ...result } = applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), true);
       return {
         ...result,
         // Hypothetical edits can renumber rows. Only the base snapshot has usable targets.
@@ -393,7 +393,7 @@ export class LoggerService {
       const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
       const { value, databaseChecksum } = await this.mutateDatabase(
         databasePath,
-        db => applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), false),
+        db => applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false)),
         {
           expectedDatabaseChecksum: async checksum => await this.mcpDraftRevision(databasePath, date, checksum) === revision,
           staleMessage: STALE_MCP_DRAFT,
