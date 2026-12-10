@@ -2,8 +2,10 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { McpDraftMutationInput, McpDraftMutationResult, McpDraftSnapshot } from '../logger/daily-draft-import.ts';
 import { requireIsoDate } from '../domain/date.ts';
 
+type DesktopServer = Server & { closeAllConnections?(): void };
+
 export interface DesktopHttpModule {
-  createServer(handler: (req: IncomingMessage, res: ServerResponse) => void): Server;
+  createServer(handler: (req: IncomingMessage, res: ServerResponse) => void): DesktopServer;
 }
 
 export interface McpDraftReadResult extends McpDraftSnapshot {
@@ -192,8 +194,10 @@ function formatSaveSummary(result: McpDraftSaveResult | McpDraftPreviewResult): 
 }
 
 export class McpDraftBridge {
-  private server: Server | null = null;
+  private server: DesktopServer | null = null;
   private boundPort: number | null = null;
+  private lifecycle: Promise<unknown> = Promise.resolve();
+  private generation = 0;
 
   constructor(
     private handlers: McpDraftBridgeHandlers,
@@ -205,45 +209,74 @@ export class McpDraftBridge {
   }
 
   get running(): boolean {
-    return this.server !== null;
+    return this.boundPort !== null;
   }
 
-  async start(port: number, token: string): Promise<number> {
-    await this.stop();
-    if (!token.trim()) throw new Error('MCP draft bridge requires an authentication token.');
-    const http = this.httpLoader();
-    if (!http) throw new Error('Node http module is only available on Obsidian Desktop.');
+  start(port: number, token: string): Promise<number | null> {
+    const generation = ++this.generation;
+    const isCurrent = () => generation === this.generation;
+    this.boundPort = null;
+    return this.transition(async () => {
+      await this.closeListener();
+      if (!isCurrent()) return null;
+      if (!token.trim()) throw new Error('MCP draft bridge requires an authentication token.');
+      const http = this.httpLoader();
+      if (!http) throw new Error('Node http module is only available on Obsidian Desktop.');
 
-    const server = http.createServer((req, res) => {
-      void this.handleRequest(req, res, port, token);
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      const onError = (error: Error) => reject(error);
-      server.once('error', onError);
-      server.listen(port, '127.0.0.1', () => {
-        server.removeListener('error', onError);
-        const address = server.address();
-        this.boundPort = typeof address === 'object' && address ? address.port : port;
-        resolve();
+      const server = http.createServer((req, res) => {
+        void this.handleRequest(req, res, port, token, isCurrent);
       });
-    });
 
-    this.server = server;
-    return this.boundPort ?? port;
+      const actualPort = await new Promise<number>((resolve, reject) => {
+        const onError = (error: Error) => reject(error);
+        server.once('error', onError);
+        server.listen(port, '127.0.0.1', () => {
+          server.removeListener('error', onError);
+          const address = server.address();
+          resolve(typeof address === 'object' && address ? address.port : port);
+        });
+      }).catch((error: unknown) => {
+        if (isCurrent()) throw error;
+        return null;
+      });
+      if (actualPort === null) return null;
+      this.server = server;
+      if (!isCurrent()) {
+        await this.closeListener();
+        return null;
+      }
+      this.boundPort = actualPort;
+      return actualPort;
+    });
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    this.generation++;
+    this.boundPort = null;
+    return this.transition(() => this.closeListener());
+  }
+
+  private transition<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.lifecycle.then(operation);
+    this.lifecycle = result.catch(() => undefined);
+    return result;
+  }
+
+  private async closeListener(): Promise<void> {
     const active = this.server;
     this.server = null;
-    this.boundPort = null;
     if (!active) return;
     await new Promise<void>(resolve => {
       active.close(() => resolve());
+      active.closeAllConnections?.();
     });
   }
 
-  private async handleRequest(req: IncomingMessage, res: ServerResponse, expectedPort: number, token: string): Promise<void> {
+  private async handleRequest(req: IncomingMessage, res: ServerResponse, expectedPort: number, token: string, isCurrent: () => boolean): Promise<void> {
+    if (!isCurrent()) {
+      sendJson(res, 503, { error: 'The MCP bridge configuration changed. Reconnect.' });
+      return;
+    }
     // Reject browser cross-origin requests cleanly per MCP transport security rules.
     if (req.headers.origin) {
       sendJson(res, 403, { error: 'Browser Origin requests are not permitted.' });
@@ -289,6 +322,10 @@ export class McpDraftBridge {
     } catch (error) {
       const code = (error as { statusCode?: number }).statusCode ?? 400;
       sendJson(res, code, { jsonrpc: '2.0', id: null, error: { code: -32700, message: error instanceof Error ? error.message : String(error) } });
+      return;
+    }
+    if (!isCurrent()) {
+      sendJson(res, 503, { error: 'The MCP bridge configuration changed. Reconnect.' });
       return;
     }
 

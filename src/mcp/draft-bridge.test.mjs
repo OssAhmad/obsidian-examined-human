@@ -1,5 +1,6 @@
 import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import http from 'node:http';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -165,4 +166,54 @@ test('MCP draft bridge rejects start cleanly when Node http is unavailable (mobi
 
   const source = readFileSync(new URL('./draft-bridge.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /import\s+(?!type\b).*from\s+['"]node:http['"]\s*;/, 'must only type-import node:http so runtime bundle stays mobile-safe');
+});
+
+test('disabling and changing ports during MCP startup always close superseded listeners', async () => {
+  const lifecycle = new EventEmitter();
+  const listeners = new Set();
+  class DelayedServer extends EventEmitter {
+    listen(port, _host, ready) {
+      this.port = port;
+      this.finish = () => {
+        listeners.add(port);
+        ready();
+      };
+      lifecycle.emit('starting', this);
+    }
+
+    address() { return { port: this.port }; }
+
+    close(closed) {
+      listeners.delete(this.port);
+      closed();
+    }
+  }
+  const unused = () => { throw new Error('No requests expected.'); };
+  const bridge = new McpDraftBridge({
+    today: () => '2026-12-10', version: 'test',
+    readDraft: unused, previewDraft: unused, saveDraft: unused,
+  }, () => ({ createServer: () => new DelayedServer() }));
+
+  const first = bridge.start(3847, generateMcpToken());
+  const [starting] = await once(lifecycle, 'starting');
+  const stop = bridge.stop();
+  starting.finish();
+  assert.equal(await first, null);
+  await stop;
+  assert.equal(bridge.running, false);
+  assert.deepEqual([...listeners], []);
+
+  const oldPort = bridge.start(3847, generateMcpToken());
+  const [oldServer] = await once(lifecycle, 'starting');
+  const newPort = bridge.start(3848, generateMcpToken());
+  const waitingForNewServer = once(lifecycle, 'starting');
+  oldServer.finish();
+  const [newServer] = await waitingForNewServer;
+  assert.equal(await oldPort, null);
+  assert.deepEqual([...listeners], []);
+  newServer.finish();
+  assert.equal(await newPort, 3848);
+  assert.deepEqual([...listeners], [3848]);
+  await bridge.stop();
+  assert.deepEqual([...listeners], []);
 });

@@ -82,12 +82,14 @@ export default class ExaminedHumanPlugin extends Plugin {
   private dashboardNavigation: Promise<void> = Promise.resolve();
   private sidebarCreation: Promise<WorkspaceLeaf | null> | null = null;
   private mcpBridge: McpDraftBridge | null = null;
+  private mcpBridgeDisposed = false;
 
   get mcpBridgePort(): number | null {
     return this.mcpBridge?.port ?? null;
   }
 
   async onload(): Promise<void> {
+    this.mcpBridgeDisposed = false;
     await this.loadSettings();
     addIcon(STOA_ICON, STOA_ICON_SVG);
     this.database = new ExaminedHumanDatabase(this.app);
@@ -485,13 +487,14 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   async reconcileMcpBridge(): Promise<void> {
-    if (!Platform.isDesktopApp || !this.settings.mcpDraftBridgeEnabled) {
+    if (this.mcpBridgeDisposed || !Platform.isDesktopApp || !this.settings.mcpDraftBridgeEnabled) {
       await this.mcpBridge?.stop();
       return;
     }
     if (!this.settings.mcpDraftBridgeToken.trim()) {
       this.settings.mcpDraftBridgeToken = generateMcpToken();
       await this.saveSettings();
+      if (this.mcpBridgeDisposed || !this.settings.mcpDraftBridgeEnabled) return;
     }
     if (!this.mcpBridge) {
       this.mcpBridge = new McpDraftBridge({
@@ -534,7 +537,13 @@ export default class ExaminedHumanPlugin extends Plugin {
     await this.mcpBridge.start(this.settings.mcpDraftBridgePort, this.settings.mcpDraftBridgeToken);
   }
 
-  onunload(): void { void this.mcpBridge?.stop(); this.dailyLogModal?.close(); this.analytics.invalidate(); this.inlineRefreshers.clear(); }
+  onunload(): void {
+    this.mcpBridgeDisposed = true;
+    void this.mcpBridge?.stop();
+    this.dailyLogModal?.close();
+    this.analytics.invalidate();
+    this.inlineRefreshers.clear();
+  }
 
   async activateCommandCenterView(): Promise<void> {
     await this.openDashboard(EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE, true);
