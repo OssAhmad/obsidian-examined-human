@@ -75,6 +75,8 @@ import { runDatabaseTransaction, verifyDatabaseIntegrity } from './persistence/s
 import { removeImportedFormBlock } from './form-removal.ts';
 import type { EhFormKind } from '../forms/form-document.ts';
 
+const STALE_MCP_DRAFT = 'The draft revision is for a different date or database, or the database changed since reading the draft. Read this date again.';
+
 export interface BackupMutationMetadata {
   backupPath: string | null;
   backupsPruned: number;
@@ -353,41 +355,51 @@ export class LoggerService {
     };
   }
 
+  private mcpDraftRevision(databasePath: string, date: string, checksum: string): Promise<string> {
+    return sha256Text(JSON.stringify([normalizeVaultDatabasePath(databasePath), date, checksum]));
+  }
+
   readMcpDailyDraft(databasePath: string, date: string, today: string, thresholds: NutritionThresholds, reference = 'USD', sleepBoundary = 21) {
     const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
-    return this.inspectDatabase(databasePath, (db, revision) => ({
+    return this.inspectDatabase(databasePath, async (db, checksum) => ({
       ...readMcpDailyDraftSnapshot(db, date, request, this.pluginVersion, input => inspectDailyNote(db, input, false)),
-      revision,
+      revision: await this.mcpDraftRevision(databasePath, date, checksum),
     }));
   }
 
   previewMcpDailyDraft(databasePath: string, revision: string, date: string, today: string, input: McpDraftMutationInput, thresholds: NutritionThresholds, reference = 'USD', sleepBoundary = 21) {
-    if (!revision) throw new Error('Pass the revision token returned by read_daily_draft.');
+    requireIsoDate(date, 'Date');
+    if (!revision) throw new Error('Pass the revision returned by read_daily_draft for this date.');
     const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
-    return this.inspectDatabase(databasePath, (db, currentRevision) => {
-      if (currentRevision !== revision) {
-        throw new Error('The database changed since reading the draft. Call read_daily_draft again and review before saving.');
+    return this.inspectDatabase(databasePath, async (db, checksum) => {
+      if (await this.mcpDraftRevision(databasePath, date, checksum) !== revision) {
+        throw new Error(STALE_MCP_DRAFT);
       }
+      const { rows, issues, ...result } = applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), true);
       return {
-        ...applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), true),
-        revision: currentRevision,
+        ...result,
+        // Hypothetical edits can renumber rows. Only the base snapshot has usable targets.
+        rows: rows.map(({ section, text }) => ({ section, text })),
+        issues: issues.map(({ section, text, message }) => ({ section, text, message })),
+        revision,
       };
     });
   }
 
   saveMcpDailyDraft(databasePath: string, revision: string, date: string, today: string, input: McpDraftMutationInput, thresholds: NutritionThresholds, reference = 'USD', sleepBoundary = 21) {
     return this.enqueue(async () => {
-      if (!revision) throw new Error('Pass the revision token returned by read_daily_draft.');
+      requireIsoDate(date, 'Date');
+      if (!revision) throw new Error('Pass the revision returned by read_daily_draft for this date.');
       const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
       const { value, databaseChecksum } = await this.mutateDatabase(
         databasePath,
         db => applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), false),
         {
-          expectedDatabaseChecksum: revision,
-          staleMessage: 'The database changed since reading the draft. Call read_daily_draft again and review before saving.',
+          expectedDatabaseChecksum: async checksum => await this.mcpDraftRevision(databasePath, date, checksum) === revision,
+          staleMessage: STALE_MCP_DRAFT,
         },
       );
-      return { ...value, revision: databaseChecksum };
+      return { ...value, databaseChecksum, revision: await this.mcpDraftRevision(databasePath, date, databaseChecksum) };
     });
   }
 
@@ -699,7 +711,7 @@ export class LoggerService {
 
   private async inspectDatabase<T>(
     databasePathSetting: string,
-    operation: (db: Database, databaseChecksum: string) => T,
+    operation: (db: Database, databaseChecksum: string) => T | Promise<T>,
   ): Promise<T> {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
     const file = this.requireFile(databasePath, 'Examined Human database');
@@ -709,7 +721,7 @@ export class LoggerService {
     const db = new SQL.Database(bytes);
     try {
       db.run('PRAGMA foreign_keys = ON');
-      return operation(db, databaseChecksum);
+      return await operation(db, databaseChecksum);
     } finally {
       db.close();
     }
@@ -721,7 +733,7 @@ export class LoggerService {
     { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction, staleMessage }: {
       createDailyBackup?: boolean;
       enforceForeignKeys?: boolean;
-      expectedDatabaseChecksum?: string;
+      expectedDatabaseChecksum?: string | ((actualChecksum: string) => Promise<boolean>);
       staleMessage?: string;
       beforePersist?: () => Promise<void>;
       afterTransaction?: (db: Database, value: T) => Promise<void>;
@@ -731,7 +743,10 @@ export class LoggerService {
     const databaseFile = this.requireFile(databasePath, 'Examined Human database');
     const originalBytes = await this.readDatabaseBytes(databasePath, databaseFile);
     const originalChecksum = await sha256Bytes(originalBytes);
-    if (expectedDatabaseChecksum && originalChecksum !== expectedDatabaseChecksum) {
+    const stale = typeof expectedDatabaseChecksum === 'function'
+      ? !await expectedDatabaseChecksum(originalChecksum)
+      : expectedDatabaseChecksum && originalChecksum !== expectedDatabaseChecksum;
+    if (stale) {
       throw new Error(staleMessage??'The database changed after preview. Review and confirm the action again; no data was written.');
     }
     const SQL = await getSqlJs();

@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { McpDraftMutationInput, McpDraftMutationResult, McpDraftSnapshot } from '../logger/daily-draft-import.ts';
+import { requireIsoDate } from '../domain/date.ts';
 
 export interface DesktopHttpModule {
   createServer(handler: (req: IncomingMessage, res: ServerResponse) => void): Server;
@@ -13,11 +14,15 @@ export interface McpDraftSaveResult extends McpDraftMutationResult {
   revision: string;
 }
 
+type McpDraftPreviewResult = Omit<McpDraftSaveResult, 'rows'> & {
+  rows: Array<Pick<McpDraftSnapshot['rows'][number], 'section' | 'text'>>;
+};
+
 export interface McpDraftBridgeHandlers {
   today: () => string;
   version: string;
   readDraft: (date: string) => Promise<McpDraftReadResult>;
-  previewDraft: (date: string, revision: string, input: McpDraftMutationInput) => Promise<McpDraftSaveResult>;
+  previewDraft: (date: string, revision: string, input: McpDraftMutationInput) => Promise<McpDraftPreviewResult>;
   saveDraft: (date: string, revision: string, input: McpDraftMutationInput) => Promise<McpDraftSaveResult>;
 }
 
@@ -56,7 +61,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        date: { type: 'string', description: 'ISO date (YYYY-MM-DD). Defaults to today.' },
+        date: { type: 'string', description: 'ISO date (YYYY-MM-DD) returned by read_daily_draft.' },
         revision: { type: 'string', description: 'Revision token returned by read_daily_draft.' },
         markdown: { type: 'string', description: 'Edited Bulk Edit Daily Form Markdown text.' },
         preview: { type: 'boolean', description: 'Dry-run only (no DB write). Defaults to false.' },
@@ -78,7 +83,7 @@ const TOOLS = [
           items: ROW_TARGET_SCHEMA,
         },
       },
-      required: ['revision'],
+      required: ['date', 'revision'],
     },
   },
 ];
@@ -148,10 +153,10 @@ function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
-function requireIsoDateArg(value: unknown, fallback: string): string {
-  const date = typeof value === 'string' && value.trim() ? value.trim() : fallback;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Enter an ISO date in YYYY-MM-DD format.');
-  return date;
+function requireIsoDateArg(value: unknown): string {
+  if (typeof value !== 'string') throw new Error('Pass the date in YYYY-MM-DD format.');
+  requireIsoDate(value, 'Date');
+  return value;
 }
 
 function formatReadSummary(result: McpDraftReadResult): string {
@@ -169,10 +174,10 @@ function formatReadSummary(result: McpDraftReadResult): string {
   return lines.join('\n');
 }
 
-function formatSaveSummary(result: McpDraftSaveResult): string {
+function formatSaveSummary(result: McpDraftSaveResult | McpDraftPreviewResult): string {
   const lines = [
     `${result.preview ? 'Preview (not saved)' : 'Saved draft'} for ${result.date}`,
-    `Revision: ${result.revision}`,
+    `${result.preview ? 'Base revision' : 'Revision'}: ${result.revision}`,
     `Changes: ${result.saved} total, ${result.overridden} replaced, ${result.deleted} deleted, ${result.ambiguous} ambiguous`,
   ];
   if (result.warnings.length) {
@@ -345,7 +350,7 @@ export class McpDraftBridge {
     const args = (params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
     try {
       if (name === 'read_daily_draft') {
-        const date = requireIsoDateArg(args.date, this.handlers.today());
+        const date = requireIsoDateArg(args.date === undefined ? this.handlers.today() : args.date);
         const result = await this.handlers.readDraft(date);
         return {
           content: [{ type: 'text', text: formatReadSummary(result) }],
@@ -353,7 +358,7 @@ export class McpDraftBridge {
         };
       }
       if (name === 'save_daily_draft') {
-        const date = requireIsoDateArg(args.date, this.handlers.today());
+        const date = requireIsoDateArg(args.date);
         const revision = typeof args.revision === 'string' ? args.revision.trim() : '';
         const preview = Boolean(args.preview);
         const input: McpDraftMutationInput = {

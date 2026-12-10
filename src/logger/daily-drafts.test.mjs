@@ -472,7 +472,7 @@ test('MCP read, preview, targeted replace/delete, and stale revision conflict de
   const warnPreview = await logger.previewMcpDailyDraft('EH.db', firstRead.revision, today, today, { markdown: movedMarkdown }, thresholds);
   assert.equal(warnPreview.preview, true);
   assert.equal(state.writes, 0, 'preview must not mutate database');
-  assert.ok(warnPreview.warnings.some(w => w.includes(sessionRef)), 'preview warns when moving session time adds a second row');
+  assert.ok(warnPreview.warnings.some(w => w.includes('original slot')), 'preview warns when moving session time adds a second row');
 
   // Preview explicit replace + delete + adding a transaction through markdown without writing.
   const cleanMarkdown = firstRead.markdown
@@ -511,4 +511,40 @@ test('MCP read, preview, targeted replace/delete, and stale revision conflict de
     /changed since reading the draft/,
   );
   assert.equal(state.writes, 1);
+});
+
+test('MCP revisions identify the date and database and hypothetical rows are never edit targets', async () => {
+  const { persistenceVault } = await import('../../test-support/persistence-vault.mjs');
+  const { TFile } = await import('../../test-support/obsidian-stub.mjs');
+  const { LoggerService } = await import('./service.ts');
+  const db = makeDatabase();
+  for (const date of [today, tomorrow]) {
+    let draft = minimalDailyForm(date);
+    for (const line of ['08:00-09:00 | Example | first', '09:00-10:00 | Example | second']) {
+      draft = applyDailyRowEdit(draft, date, { section: 'Sessions', line });
+    }
+    saveDailyMarkdownDraft(db, date, draft);
+  }
+  const original = db.export();
+  db.close();
+  const { app, state } = persistenceVault({ original, filePath: 'unused.md', text: '' });
+  const lookup = app.vault.getAbstractFileByPath;
+  const alternate = new TFile('Copy.db');
+  app.vault.getAbstractFileByPath = path => path === alternate.path ? alternate : lookup(path);
+  const logger = new LoggerService(app, 'test');
+  const originalDraft = await logger.readMcpDailyDraft('EH.db', today, today, thresholds);
+  const otherDate = await logger.readMcpDailyDraft('EH.db', tomorrow, today, thresholds);
+  const otherDatabase = await logger.readMcpDailyDraft('Copy.db', today, today, thresholds);
+  assert.equal(originalDraft.rows[0].ref, otherDate.rows[0].ref);
+  assert.notEqual(originalDraft.revision, otherDate.revision);
+  assert.notEqual(originalDraft.revision, otherDatabase.revision);
+  assert.equal((await logger.readMcpDailyDraft('./EH.db', today, today, thresholds)).revision, originalDraft.revision);
+
+  const input = { delete: [{ ref: originalDraft.rows[0].ref }] };
+  await assert.rejects(logger.previewMcpDailyDraft('EH.db', originalDraft.revision, tomorrow, today, input, thresholds), /different date or database/);
+  await assert.rejects(logger.saveMcpDailyDraft('Copy.db', originalDraft.revision, today, today, input, thresholds), /different date or database/);
+  const preview = await logger.previewMcpDailyDraft('EH.db', originalDraft.revision, today, today, input, thresholds);
+  assert.deepEqual(preview.rows, [{ section: 'Sessions', text: originalDraft.rows[1].text }]);
+  assert.equal(preview.revision, originalDraft.revision);
+  assert.equal(state.writes, 0);
 });

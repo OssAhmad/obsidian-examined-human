@@ -369,7 +369,7 @@ export function applyMcpDraftMutation(
       });
       if (sibling) {
         warnings.push(
-          `Session "${addedRow.line}" will be added alongside existing Sessions:${sibling.key} ("${sibling.text}"). Pass replace/delete with that ref to move or remove it.`,
+          `Session "${addedRow.line}" will be added alongside "${sibling.text}". To move or remove an existing session, use its row ref from read_daily_draft.`,
         );
       }
     }

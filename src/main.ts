@@ -516,7 +516,7 @@ export default class ExaminedHumanPlugin extends Plugin {
           this.settings.sleepDayBoundaryHour,
         ),
         saveDraft: async (date, revision, input) => {
-          const result = await this.logger.saveMcpDailyDraft(
+          const { databaseChecksum, ...result } = await this.logger.saveMcpDailyDraft(
             this.settings.databasePath,
             revision,
             date,
@@ -526,7 +526,7 @@ export default class ExaminedHumanPlugin extends Plugin {
             this.settings.valuationReferenceUnit,
             this.settings.sleepDayBoundaryHour,
           );
-          await this.refreshDraftViews({ date, databaseChecksum: result.revision });
+          await this.refreshDraftViews({ date, databaseChecksum });
           return result;
         },
       });
