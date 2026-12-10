@@ -30,6 +30,7 @@ export class DailyLogModal extends Modal {
   private headingEl: HTMLElement | null = null;
   private bodyEl: HTMLElement | null = null;
   private editor: Awaited<ReturnType<LoggerService['readDailyEditor']>> | null = null;
+  private commitmentRecords: CommitmentRecord[] = [];
   private draftGeneration = 0;
 
   constructor(app: App, private plugin: FormWorkflowServices, private date: string, private dismissed?: () => void) {
@@ -51,6 +52,7 @@ export class DailyLogModal extends Modal {
     this.date = date;
     this.sourcePath = null;
     this.editor = null;
+    this.commitmentRecords = [];
     this.generation++;
     this.headingEl?.setText(`Daily Log — ${moment(this.date, 'YYYY-MM-DD').format('ddd, MMM D, YYYY')}`);
     if (this.bodyEl) {
@@ -101,8 +103,11 @@ export class DailyLogModal extends Modal {
     }));
     if (this.closed || date !== this.date || generation !== this.generation || revision !== this.draftGeneration) return;
     this.editor = editor;
+    const recordsById = new Map(this.commitmentRecords.map(record => [record.id, record]));
+    for (const record of manualRecords) recordsById.set(record.id, record);
+    this.commitmentRecords = [...recordsById.values()];
     const confirmations = body.querySelector<HTMLElement>('.eh-daily-draft-confirmations');
-    if (confirmations) renderDraftConfirmations(confirmations, editor.display?.confirmations, manualRecords,
+    if (confirmations) renderDraftConfirmations(confirmations, editor.display?.confirmations, this.commitmentRecords,
       makeDailyEntryActions(this.plugin, date));
     patchRenderedCommitments(body, manualRecords);
     const validate = body.querySelector<HTMLButtonElement>('.eh-daily-validate-button');
@@ -129,6 +134,7 @@ export class DailyLogModal extends Modal {
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
       this.sourcePath = sourcePath;
       this.editor = editor;
+      this.commitmentRecords = report.commitmentRecords ?? [];
       const body = this.ensureBody();
       body.empty();
       const canEditDirect = Boolean(this.plugin.logger && 'saveDailyEntry' in (this.plugin.logger as object));
@@ -238,6 +244,7 @@ export class DailyLogModal extends Modal {
     this.headingEl = null;
     this.bodyEl = null;
     this.editor = null;
+    this.commitmentRecords = [];
     this.contentEl.empty();
     this.dismissed?.();
   }

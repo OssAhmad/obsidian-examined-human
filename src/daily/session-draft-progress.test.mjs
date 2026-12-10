@@ -34,6 +34,7 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   createCommitment(db,['Live practice',date+'..','Practice','daily','sessions.duration >= 30m']);
   createCommitment(db,['Live nutrition',date+'..','Practice','daily','nutrition.protein >= 10']);
   createCommitment(db,['Manual check',date+'..','Practice','daily','manual']);
+  createCommitment(db,['Other check',date+'..','Practice','daily','manual']);
   db.run("INSERT INTO foods(name,calories_kcal_per_100g,protein_g_per_100g,carbs_g_per_100g,fat_g_per_100g,salt_g_per_100g) VALUES('Oats',370,12,70,6,0)");
   const {app,state}=persistenceVault({original:db.export(),filePath:'unused.md',text:''});
   db.close();
@@ -94,6 +95,9 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   const sidebarButton=row(sidebar,'Manual check').querySelector('.eh-check-toggle');
   const dailyButton=row(view,'Manual check').querySelector('.eh-check-toggle');
   const logButton=row(dailyLog,'Manual check').querySelector('.eh-check-toggle');
+  const otherLogButton=row(dailyLog,'Other check').querySelector('.eh-check-toggle');
+  otherLogButton.click();
+  await awaitUi(()=>otherLogButton.getAttribute('aria-pressed')==='true','First check did not update the log');
   sidebarButton.click();
   await awaitUi(()=>[sidebarButton,dailyButton,logButton].every(el=>el.getAttribute('aria-pressed')==='true'),'Manual check did not update all visible reports');
   for(const [host,button] of [[sidebar,sidebarButton],[view,dailyButton],[dailyLog,logButton]]){
@@ -101,13 +105,14 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
     assert.match(button.className,/eh-check-animated/);
     assert.match(row(host,'Manual check').text(),/Draft/);
   }
+  assert.match(dailyLog.contentEl.querySelector('.eh-daily-draft-confirmations').text(),/Other check/);
   assert.equal(count('sessions'),0);
   assert.equal(count('commitment_results'),0);
   dailyLog.contentEl.all().find(el=>el.tag==='button'&&el.textContent==='Validate Day').click();
   await awaitUi(()=>Notice.messages.includes('Day validated.'),'Validate Day did not finish');
   assert.equal(count('sessions'),1);
-  assert.equal(count('commitment_results'),3);
-  assert.equal(count('commitment_confirmations'),1);
+  assert.equal(count('commitment_results'),4);
+  assert.equal(count('commitment_confirmations'),2);
   assert.equal(count('daily_meals'),1);
   const editor=await plugin.logger.readDailyEditor('EH.db',date);
   await plugin.logger.saveDailyEntry('EH.db',editor.checksum,{date,today:date,section:'Sessions',
@@ -120,7 +125,7 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
     assert.match(row(host).text(),/Draft/);
     assert.match(row(host).querySelector('.eh-commitment-progress').className,/is-progress/);
   }
-  assert.equal(count('commitment_results'),3,'a reopened draft does not overwrite prior official results');
+  assert.equal(count('commitment_results'),4,'a reopened draft does not overwrite prior official results');
   dailyLog.close();
   await sidebar.onClose();
   await view.onClose();

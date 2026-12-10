@@ -30,18 +30,24 @@ type ManualServices=Pick<EntryServices,'app'|'logger'|'database'|'settings'|'kno
 type Choice={name:string;aliases?:string[];unit?:string|null};
 interface Field {label:string;choices?:Choice[];placeholder?:string;value?:string}
 interface EditorOptions {rowKey?:string;recordId?:number;ownerSessionId?:number;prefill?:readonly string[];ordinal?:number;start?:number;end?:number;preferredPath?:string;name?:string;amount?:number;choose?:boolean;expectedSource?:string;onSaved?:()=>Promise<void>|void;commitmentId?:number}
-type Target={file:TFile;text:string;direct?:undefined}|{file?:undefined;text:string;direct:DirectDailyContext & {checksum:string}};
+type ReviewedDraft=DirectDailyContext & {checksum:string;databasePath:string};
+type Target={file:TFile;text:string;direct?:undefined}|{file?:undefined;text:string;direct:ReviewedDraft};
 type EditorRow=StagedDailyRow & {key?:string};
 function editorRows(target:Target,date:string,section:DailyEditSection):EditorRow[]{
   return target.direct ? target.direct.sections[section].map((row,ordinal)=>({...row,section,ordinal:ordinal+1,start:0,end:0})) : stagedDailyRows(target.text,date,section);
 }
 async function editorTarget(plugin:ManualServices,date:string,preferredPath?:string):Promise<Target>{
   if(preferredPath)return targetFor(plugin,date,preferredPath);
+  const databasePath=plugin.settings.databasePath;
   const db=plugin.database as Partial<Pick<ManualServices['logger'],'readDailyEditor'>>|undefined;
   const direct=db?.readDailyEditor
-    ? await db.readDailyEditor(plugin.settings.databasePath,date)
-    : await plugin.logger.readDailyEditor(plugin.settings.databasePath,date);
-  return {text:'',direct};
+    ? await db.readDailyEditor(databasePath,date)
+    : await plugin.logger.readDailyEditor(databasePath,date);
+  return {text:'',direct:{...direct,databasePath}};
+}
+function reviewedDraftPath(plugin:ManualServices, draft:ReviewedDraft):string{
+  if(plugin.settings.databasePath!==draft.databasePath)throw new Error('The database changed. Reopen this editor before saving.');
+  return draft.databasePath;
 }
 const clock=(n:number)=>formatMinutesAsClock(Math.min(1439,Math.max(0,Math.round(n))));
 async function targetFor(plugin:Pick<ManualServices,'app'|'knownForms'>,date:string,preferredPath?:string):Promise<Target>{
@@ -363,11 +369,12 @@ class DailyRowModal extends Modal {
     const actions=this.contentEl.createDiv({cls:'modal-button-container'});
     const save=actions.createEl('button',{text:this.target.direct?'Save':'Stage',cls:'mod-cta'});
     const run=async(line:string|null)=>{
+      if(save.disabled)return;
       save.disabled=true;
       try{
         const {file,direct}=this.target;
         if(direct){
-          const result=await this.plugin.logger.saveDailyEntry(this.plugin.settings.databasePath,direct.checksum,{date:this.date,today:moment().format('YYYY-MM-DD'),section:this.section,key:this.row?.key,line,thresholds:dailyNutritionThresholds(this.plugin.settings)}, this.plugin.settings.valuationReferenceUnit);
+          const result=await this.plugin.logger.saveDailyEntry(reviewedDraftPath(this.plugin,direct),direct.checksum,{date:this.date,today:moment().format('YYYY-MM-DD'),section:this.section,key:this.row?.key,line,thresholds:dailyNutritionThresholds(this.plugin.settings)}, this.plugin.settings.valuationReferenceUnit);
           this.close();
           await this.plugin.refreshDraftViews({date:this.date,section:this.section,commitmentId:this.options.commitmentId,databaseChecksum:result?.databaseChecksum});
         }else{
@@ -423,7 +430,8 @@ class DailyMetricsModal extends Modal {
       const {file,direct}=this.target;
       if(direct){
         save.disabled=true;
-        void this.plugin.logger.saveDailyMetrics(this.plugin.settings.databasePath,direct.checksum,this.date,moment().format('YYYY-MM-DD'),values,this.plugin.settings.valuationReferenceUnit)
+        void Promise.resolve().then(()=>this.plugin.logger.saveDailyMetrics(reviewedDraftPath(this.plugin,direct),
+          direct.checksum,this.date,moment().format('YYYY-MM-DD'),values,this.plugin.settings.valuationReferenceUnit))
           .then(async result=>{this.close();await this.plugin.refreshDraftViews({date:this.date,section:'Daily Metrics',databaseChecksum:result?.databaseChecksum});await this.options.onSaved?.();})
           .catch((caught:unknown)=>{error.setText(String(caught));save.disabled=false;});
         return;
@@ -527,7 +535,7 @@ async function performManualConfirmation(plugin:ManualServices|DashboardNavigati
     const matching=rows.filter(row=>matchingConfirmationRows([row],id,name).length>0);
     const today=moment().format('YYYY-MM-DD'),time=moment().format('HH:mm');
     if(target.direct&&date===today&&(matching.length===1||matching.length===0&&(!condition||manualTimeAllowed(condition,time)))){
-      const result=await plugin.logger.saveDailyEntry(plugin.settings.databasePath,target.direct.checksum,{date,today,section:'Commitments',key:matching[0]?.key,line:matching.length?null:'#'+id+' | '+time,thresholds:dailyNutritionThresholds(plugin.settings)},plugin.settings.valuationReferenceUnit);
+      const result=await plugin.logger.saveDailyEntry(reviewedDraftPath(plugin,target.direct),target.direct.checksum,{date,today,section:'Commitments',key:matching[0]?.key,line:matching.length?null:'#'+id+' | '+time,thresholds:dailyNutritionThresholds(plugin.settings)},plugin.settings.valuationReferenceUnit);
       await plugin.refreshDraftViews({date,section:'Commitments',commitmentId:id,databaseChecksum:result?.databaseChecksum});await onSaved?.();return;
     }
     if(target.file&&date===today&&matching.length===1){

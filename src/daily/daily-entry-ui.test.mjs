@@ -127,7 +127,13 @@ test('ordinary row editor writes a single database entry cleanly with seamless d
   });
   const modal = Modal.opened; assert.ok(modal); modal.onClose = () => {};
   assert.equal(edit, undefined, 'opening a prefilled editor must not write');
-  modal.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Save').trigger('click');
+  const save = modal.contentEl.all().find(el => el.tag === 'button' && el.textContent === 'Save');
+  plugin.settings.databasePath = 'Other.db';
+  save.trigger('click');
+  assert.equal(edit, undefined);
+  assert.match(modal.contentEl.text(), /database changed/);
+  plugin.settings.databasePath = 'EH.db';
+  save.trigger('click');
   for (let attempt = 0; !done && attempt < 20; attempt++) await new Promise(setImmediate);
   assert.equal(done, 1); assert.equal(draftRefreshes, 1);
   assert.equal(edit.date, date); assert.equal(edit.section, 'Transactions');
