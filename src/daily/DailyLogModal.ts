@@ -1,4 +1,4 @@
-import { App, Modal, moment } from 'obsidian';
+import { App, Modal, Notice, moment } from 'obsidian';
 import type { FormWorkflowServices } from '../plugin-services.ts';
 import { effectiveDayColumnWidth, renderDailyAssessmentReport } from './DailyAssessmentReport.ts';
 import { loadDailyReport } from '../reports/assessment-loaders.ts';
@@ -6,6 +6,9 @@ import type { DailyTimeGrouping } from './daily-time.ts';
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { makeDailyEntryActions } from './daily-entry-ui.ts';
+import { renderSnippetPicker } from './snippet-ui.ts';
+import { BulkDailyEditModal } from './BulkDailyEditModal.ts';
+import { draftManualStatus } from '../commitments/manual-interaction.ts';
 
 /** The calendar's read-only day report, presented over the unchanged calendar. */
 export class DailyLogModal extends Modal {
@@ -87,18 +90,57 @@ export class DailyLogModal extends Modal {
     try {
       const today = moment().format('YYYY-MM-DD');
       const settings = this.plugin.settings;
-      const { report, sourcePath, displayedSource, parsedPreview } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
+      const { report, sourcePath, displayedSource, parsedPreview, editor } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
       this.sourcePath = sourcePath;
       const body = this.ensureBody();
       body.empty();
-      const editing=!report.imported?makeDailyEntryActions(this.plugin,requestedDate,sourcePath??undefined,()=>this.refresh(true),displayedSource,()=>{}):undefined;
-      if(editing&&!sourcePath)body.createEl('button',{text:'Create Daily Form'}).addEventListener('click',editing.create);
+      const canEditDirect = Boolean(this.plugin.logger && 'saveDailyEntry' in (this.plugin.logger as object));
+      const editing = canEditDirect
+        ? makeDailyEntryActions(this.plugin, requestedDate, !report.imported && sourcePath && parsedPreview ? sourcePath : undefined, () => this.refresh(true), displayedSource, () => {})
+        : (!report.imported && sourcePath && parsedPreview ? makeDailyEntryActions(this.plugin, requestedDate, sourcePath, () => this.refresh(true), displayedSource, () => {}) : undefined);
+      if (canEditDirect && editing) {
+        const draftBar = body.createDiv({ cls: 'eh-daily-log-draft-actions' });
+        const validate = draftBar.createEl('button', { text: 'Validate Day', cls: 'examined-human-toolbar-button eh-daily-validate-button', attr: { type: 'button' } });
+        validate.disabled = !editor || editor.validated || requestedDate > today;
+        validate.addEventListener('click', () => {
+          if (!editor) return;
+          validate.disabled = true;
+          void this.plugin.logger.validateDailyDay(settings.databasePath, editor.checksum, requestedDate, moment().format('YYYY-MM-DD'), {
+            mealCalorieLimitKcal: settings.mealCalorieLimitKcal,
+            dailyCalorieLimitKcal: settings.dailyCalorieLimitKcal,
+            minimumProteinG: settings.minimumProteinG,
+          }, settings.valuationReferenceUnit, settings.sleepDayBoundaryHour).then(async () => {
+            await this.plugin.refreshViews();
+            new Notice('Day validated.');
+          }).catch((caught: unknown) => {
+            validate.disabled = false;
+            new Notice(caught instanceof Error ? caught.message : String(caught), 8000);
+          });
+        });
+        renderSnippetPicker(draftBar, () => settings.dailySnippets, (section, prefill) => {
+          editing.open(section, { prefill });
+        });
+        const bulk = draftBar.createEl('button', { text: 'Bulk Edit', cls: 'examined-human-toolbar-button', attr: { type: 'button' } });
+        bulk.addEventListener('click', () => {
+          if (bulk.disabled) return;
+          bulk.disabled = true;
+          void this.plugin.logger.readBulkDailyDraft(settings.databasePath, requestedDate)
+            .then(snapshot => {
+              if (!this.closed && requestedDate === this.date) new BulkDailyEditModal(this.app, this.plugin, requestedDate, settings.databasePath, snapshot).open();
+            })
+            .catch((caught: unknown) => new Notice(caught instanceof Error ? caught.message : String(caught), 8000))
+            .finally(() => { bulk.disabled = false; });
+        });
+      }
       renderDailyAssessmentReport(this.app, body, report, {
         dayColumnWidth: effectiveDayColumnWidth(settings), sessionColors: settings.sessionColors,
         initialScrollHour: settings.initialScrollHour, valuationLabel: settings.valuationUnitLabel,
         timeGrouping: this.timeGrouping, onTimeGroupingChange: grouping => { this.timeGrouping = grouping; },
-        entryActions:sourcePath&&parsedPreview?editing:undefined,
+        entryActions: canEditDirect || (sourcePath && parsedPreview) ? editing : undefined,
+        manualStatus: canEditDirect && editor && !parsedPreview ? (record => draftManualStatus(editor, record)) : undefined,
+        draftKeys: editor?.display?.keys,
+        inspectionOrdinals: Boolean(editor?.display?.inspection),
       });
     } catch (error) {
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
@@ -107,7 +149,9 @@ export class DailyLogModal extends Modal {
       body.createEl('p', { text: error instanceof Error ? error.message : String(error) });
     }
     if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
-    this.bodyEl?.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'Import is optional: use Import Daily Form from Current Note.' });
+    if (!(this.plugin.logger && 'saveDailyEntry' in (this.plugin.logger as object))) {
+      this.bodyEl?.createEl('p', { cls: 'examined-human-daily-import-guidance', text: 'Import is optional: use Import Daily Form from Current Note.' });
+    }
     if (!this.refreshAgain && version === this.updateVersion) this.pendingMessage = null;
     this.renderNotice();
     restoreScrollState(this.contentEl, scroll);

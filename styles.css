@@ -360,6 +360,9 @@
 }
 
 .examined-human-daily-log-modal .examined-human-daily-toolbar { flex-wrap: wrap; gap: 12px; }
+.eh-daily-log-draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.eh-sidebar-draft-link { margin-top: 6px; padding: 3px 8px; font-size: var(--font-ui-smaller); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); }
+.eh-sidebar-draft-link:hover { border-color: var(--interactive-accent); color: var(--text-accent); }
 .examined-human-daily-log-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 .examined-human-day-header--past {

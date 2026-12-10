@@ -123,6 +123,9 @@ export class DashboardSidebarView extends ReadingView {
       if(generation!==this.generation)return;
       const timeEl=host.createEl('strong',{cls:'eh-navigation-time',text:formatMinutesAsClock(r.events.reduce((sum,e)=>sum+e.durationMinutes,0))});
       const countEl=host.createDiv({cls:'eh-navigation-muted',text:`${r.events.length} sessions`});
+      const targetDate=range.to<=today?range.to:today;
+      host.createEl('button',{cls:'eh-text-control eh-sidebar-draft-link',text:targetDate===today?"+ Add to today's draft":`+ Add draft (${targetDate})`,attr:{type:'button'}})
+        .addEventListener('click',()=>{void this.plugin.openDailyLog(targetDate);});
       this.activityHosts.push({range:block.range,timeEl,countEl});
       return;
     }

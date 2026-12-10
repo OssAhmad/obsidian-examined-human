@@ -54,8 +54,33 @@ export async function loadDailyReport(app: App, plugin: FormWorkflowServices, da
         report = reportWithDailyDiagnostics(report, inspection, Boolean(preview && !inspection?.ready), failure);
       }
     }
+    type LoadedEditor = Awaited<ReturnType<import('../examined-human-database.ts').ExaminedHumanDatabase['readDailyEditor']>>;
+    const dbReader = (database as Partial<{ readDailyEditor: (path: string, d: string, request?: Parameters<import('../examined-human-database.ts').ExaminedHumanDatabase['readDailyEditor']>[2]) => Promise<LoadedEditor> }>).readDailyEditor;
+    const draftReq = dailyRequest(settings, { noteDate: date, todayDate: today, fileName: date, filePath: '@eh/days/' + date, sourceText: '' });
+    const editor = !parsedPreview && typeof dbReader === 'function'
+      ? await dbReader.call(database, settings.databasePath, date, draftReq).catch(() => null)
+      : null;
+    if (editor?.display) {
+      const renderedInspection = editor.display.inspection;
+      const overlaid = renderedInspection
+        ? reportFromInspection(renderedInspection)
+        : reportFromAssessment(date, editor.display.assessment ?? assessment);
+      report = {
+        ...overlaid,
+        errors: [],
+        warnings: [],
+        validationChecked: false,
+        imported: false,
+        commitmentResults: undefined,
+        draftConfirmations: editor.display.confirmations,
+      };
+      for (const event of report.events) {
+        const key = editor.display.keys.Sessions?.[event.id];
+        if (editor.display.inspection || key) event.pendingReview = true;
+      }
+    }
     report.commitmentRecords = await loadDailyCommitments(app, services, date, today);
-    return { report, sourcePath, displayedSource, parsedPreview };
+    return { report, sourcePath, displayedSource, parsedPreview, editor };
   };
   return typeof database.withReadSnapshot === 'function' ? database.withReadSnapshot(settings.databasePath, run) : run();
 }

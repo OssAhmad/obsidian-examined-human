@@ -18,7 +18,7 @@ import { dailyRequest } from './request.ts';
 import { renderSnippetDateControls } from './snippet-ui.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
-import { matchingConfirmationRows } from '../commitments/manual-interaction.ts';
+import { draftManualStatus } from '../commitments/manual-interaction.ts';
 import { captureCommitmentFeedback, patchRenderedCommitments, restoreCommitmentFeedback } from '../commitments/presentation.ts';
 import {
   effectiveDayColumnWidth,
@@ -437,13 +437,7 @@ export class DailyAssessmentView extends ReadingView {
       initialScrollHour: this.plugin.settings.initialScrollHour,
       valuationLabel: this.plugin.settings.valuationUnitLabel,
       entryActions:edit,
-      manualStatus:!preview&&edit?(record=>{
-        const editor=this.editor;
-        if(!editor)return undefined;
-        const matching=matchingConfirmationRows(editor.sections.Commitments,record.id,record.name);
-        const draft=matching.some(row=>row.draft&&editor.display?.confirmations.some(saved=>saved.key===row.key));
-        return {checked:draft||matching.some(row=>!row.draft),draft};
-      }):undefined,
+      manualStatus:!preview&&edit?(record=>draftManualStatus(this.editor,record)):undefined,
       draftKeys:draft?.keys,
       inspectionOrdinals: Boolean(draft?.inspection),
     });

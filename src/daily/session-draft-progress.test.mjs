@@ -120,3 +120,45 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   await sidebar.onClose();
   await view.onClose();
 });
+
+test('Sidebar activity block and Calendar DailyLogModal both expose adding-to-draft controls for a DB day', async () => {
+  globalThis.window = { requestAnimationFrame: fn => fn(), setTimeout: () => 1, clearTimeout: () => {} };
+  globalThis.createEl = (tag, options) => new TestElement(tag, options);
+  globalThis.createSpan = options => new TestElement('span', options);
+  const date = moment().format('YYYY-MM-DD');
+  const db = replacementDatabase();
+  const { app } = persistenceVault({ original: db.export(), filePath: 'unused.md', text: '' });
+  db.close();
+  const adapterRead = app.vault.adapter.readBinary;
+  app.vault.adapter.readBinary = path => path === 'EH.db' ? app.vault.readBinary() : adapterRead(path);
+  app.workspace = { on: () => ({}), getMostRecentLeaf: () => null };
+  const plugin = new ExaminedHumanPlugin(app);
+  const openedLogs = [];
+  Object.assign(plugin, {
+    settings: { ...plugin.settings, databasePath: 'EH.db' },
+    database: new ExaminedHumanDatabase(app),
+    logger: new LoggerService(app, 'test'),
+    knownForms: () => [],
+    openDailyLog: async (d) => { openedLogs.push(d); },
+  });
+  const sidebar = new DashboardSidebarView({ app }, plugin);
+  sidebar.registerEvent = () => {};
+  plugin.settings.sidebarConfiguration = 'version: 1\nsections:\n  - id: today\n    title: Today\n    collapsed: false\n    blocks:\n      - type: activity\n        range: today\n';
+  await sidebar.onOpen();
+  const draftBtn = sidebar.contentEl.all().find(el => el.tag === 'button' && el.textContent.includes("Add to today's draft"));
+  assert.ok(draftBtn, 'Sidebar activity block must expose Add to today draft control');
+  draftBtn.click();
+  assert.deepEqual(openedLogs, [date]);
+
+  const modal = new DailyLogModal(app, plugin, date);
+  modal.open();
+  await modal.refresh();
+  const buttons = modal.contentEl.all().filter(el => el.tag === 'button');
+  const buttonLabels = buttons.flatMap(el => [el.textContent, el.getAttribute('aria-label')].filter(Boolean));
+  for (const required of ['Validate Day', 'Add Snippet', 'Bulk Edit', 'Add session']) {
+    assert.ok(buttonLabels.includes(required), `DailyLogModal must expose ${required}`);
+  }
+  assert.ok(!buttonLabels.includes('Create Daily Form'), 'obsolete Create Daily Form button must not appear');
+  modal.close();
+  await sidebar.onClose();
+});

@@ -82,7 +82,7 @@ export class SnippetSettingsModal extends Modal {
 
 let snippetPickerId=0;
 
-function renderSnippetPicker(host:HTMLElement,getSnippets:()=>unknown,expand:(section:DailyEditSection,prefill:string[])=>void):void {
+export function renderSnippetPicker(host:HTMLElement,getSnippets:()=>unknown,expand:(section:DailyEditSection,prefill:string[])=>void):void {
   const box=host.createDiv({cls:'eh-snippet-picker'});
   const id='eh-snippet-list-'+(++snippetPickerId);
   const trigger=box.createEl('button',{cls:'examined-human-toolbar-button',text:'Add Snippet',

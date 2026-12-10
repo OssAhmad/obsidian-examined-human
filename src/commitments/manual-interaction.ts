@@ -20,3 +20,13 @@ export function matchingConfirmationRows<T extends {text:string}>(rows:readonly 
     }catch{return false;}
   });
 }
+
+export function draftManualStatus(
+  editor: { sections: { Commitments: readonly { key: string; text: string; draft?: boolean }[] }; display?: { confirmations: readonly { key: string }[] } } | null | undefined,
+  record: { id: number; name: string },
+): { checked: boolean; draft: boolean } | undefined {
+  if (!editor) return undefined;
+  const matching = matchingConfirmationRows(editor.sections.Commitments, record.id, record.name);
+  const draft = matching.some(row => row.draft && editor.display?.confirmations.some(saved => saved.key === row.key));
+  return { checked: draft || matching.some(row => !row.draft), draft };
+}
