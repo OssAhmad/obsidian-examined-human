@@ -1,7 +1,7 @@
 import { App, Modal } from 'obsidian';
 
 // Change this ID when publishing a new set of notes.
-export const RELEASE_NOTES_ID = 'post-0.10.3-daily-drafts';
+export const RELEASE_NOTES_ID = '0.10.4';
 export const RELEASE_NOTES = [
   'Log without a Markdown note. Daily Assessment, Calendar’s Daily Log, and the EH Sidebar share one saved draft. Valid entries appear in the report immediately; unfinished entries stay editable. Use Validate Day to finalize a past or current day.',
   'Open a date from Calendar to add entries, apply a snippet, use Bulk Edit, or validate the day. The Sidebar also has an Add Draft shortcut. Existing daily notes no longer hide a saved Calendar draft.',

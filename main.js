@@ -4475,7 +4475,7 @@ function hasMedicalFoundation(db) {
 function assertMedicalSchema(db) {
   if (!hasMedicalSchema(db)) throw new Error("Go to Settings \u2192 Examined Human \u2192 General \u2192 Tools and maintenance \u2192 Update to schema v1 before importing health entries.");
 }
-function queryMedicalDashboardPage(db, page2, from2, through) {
+function queryMedicalDashboardPage(db, page, from2, through) {
   if (!hasMedicalSchema(db)) return { needsMigration: true, total: 0, items: [] };
   const sources = `SELECT 'report:' || r.id AS key, 'report' AS kind, r.id AS report_id,
       COALESCE(i.reported, i.performed, NULLIF(r.report_timestamp, ''), '') AS date,
@@ -4485,7 +4485,7 @@ function queryMedicalDashboardPage(db, page2, from2, through) {
   const predicate = "WHERE (? IS NULL OR substr(date,1,10)>=?) AND (? IS NULL OR substr(date,1,10)<=?)";
   const params = [from2 != null ? from2 : null, from2 != null ? from2 : null, through != null ? through : null, through != null ? through : null];
   const total = Number(queryRows(db, `SELECT COUNT(*) AS n FROM (${sources}) ${predicate}`, params)[0].n);
-  const offset = Math.max(0, Math.floor(page2)) * 50;
+  const offset = Math.max(0, Math.floor(page)) * 50;
   const items = queryRows(db, `SELECT * FROM (${sources}) ${predicate} ORDER BY date DESC, kind, key LIMIT 50 OFFSET ?`, [...params, offset]).map((r) => ({
     key: String(r.key),
     kind: "report",
@@ -15600,24 +15600,16 @@ var MedicalDashboardView = class extends ReadingView {
 
 // src/ui/ReleaseNotesModal.ts
 var import_obsidian7 = require("obsidian");
-var RELEASE_NOTES_ID = "0.9.9";
+var RELEASE_NOTES_ID = "0.10.4";
 var RELEASE_NOTES = [
-  "Examined Human 0.9.9 retires Weekly Assessment and active Weekly/Budget Form imports. Your historical plans, notes and database tables are retained; use Commitments and read-only inline analytics instead.",
-  "Commitments now have a portfolio, foldable default sidebar agenda, provisional progress (with red crosses for unfulfilled non-manual rules, ticks when satisfied, and open/filled circles for checkable commitments), and stored closing-date outcomes. Annual anniversaries are distinct from annual aggregate targets.",
-  "The Calendar can display valid draft sessions (including future planned-session notes/instructions on cards, tooltips, and day logs) and optional dashed virtual commitment projections. Projections never become recorded sessions or evidence; infeasible workload is indicated explicitly.",
-  "Edit unimported daily sessions, foods, transactions, exercise details and health entries through the shared Daily assessment staging controls. These write reviewable Markdown only; historical imports still need explicit confirmation.",
-  "Finance and Nutrition show general recorded facts rather than prescribed budget and diet workflows. The Medical Dashboard adds a common period selector and recorded observation counts.",
-  "Use Settings to configure projection hours, the first weekday, or advanced YAML sidebar sections. Update the database to schema v1 only through the reviewed Settings action.",
-  "Click a Calendar date heading to open its Daily Log in a pop-up over the Calendar, including medication and symptoms, using the shared assessment report. Import controls stay in Daily Assessment.",
-  "Fixed medical updates for older report tables with a separate person_id foreign key. Reports and linked measurements are preserved.",
-  "Daily Assessment puts only the scrollable time summary beside the day timeline; food, finance, medical entries, and notes are full width below.",
-  "The Stoic portico icon opens the EH sidebar with simple Lucide icons, colored selection accents, and a compact activity summary. Select a dashboard to switch in place; Ctrl/Cmd-click or use \u2197 to open another tab, including on mobile.",
-  "Medical Dashboard now lists only imported EH Medical Forms in a left navigator with wrapping names and vertical-only scrolling. Entries retain their imported order.",
-  "Medical Forms support measurements, written findings, procedures, and confirmed report replacement.",
-  "Daily Forms now group Medication and Symptoms under Medical, and Transactions and Valuation Rates under Financial. Older flat forms remain supported.",
-  "All database updates, including medical updates, use Settings \u2192 Examined Human \u2192 General \u2192 Tools and maintenance \u2192 Update to schema v1. The button shows Already updated when no updates remain.",
-  "Command Center \u2192 Health lists measurements, symptoms, medications, procedures, units, value types, and aliases. Confirmed catalog changes save directly to the database.",
-  "Each vault represents one owner. Medical Forms no longer need a People catalog or a person field. Existing review databases use the same Settings schema update."
+  "Log without a Markdown note. Daily Assessment, Calendar\u2019s Daily Log, and the EH Sidebar share one saved draft. Valid entries appear in the report immediately; unfinished entries stay editable. Use Validate Day to finalize a past or current day.",
+  "Open a date from Calendar to add entries, apply a snippet, use Bulk Edit, or validate the day. The Sidebar also has an Add Draft shortcut. Existing daily notes no longer hide a saved Calendar draft.",
+  "Bulk Edit opens the current draft as editable Markdown. Apply keeps entries you leave out, reports replacements, and closes on success. Import Daily Form previews changes and merges into the draft without validating it.",
+  "One snippet can stage several lines across sections, such as a workout session and its sets. Exercise details stay attached to their intended session. The plugin blocks full-form conversions that would lose recorded details.",
+  "Manual checkoffs and valid draft progress update in place. Open commitments distinguish partial progress from failure; SQL rules do not count incomplete replacements as reliable evidence.",
+  "Daily draft editors are more compact on mobile. Draft views refresh without unnecessary redraws or false database-change banners, while real external changes are still detected.",
+  "On desktop, enable Agent Draft Bridge in Settings to let a local MCP client read, preview, or edit drafts. It is off by default, uses a device-local credential, and rejects stale edits. Validate Day remains a separate action in Obsidian.",
+  "Settings opens directly to Storage, Assessment defaults, and the other controls. Styling has its own section on the same screen. Open Medical Dashboard, Command Center, What\u2019s New, and the schema update under Tools and maintenance."
 ];
 var ReleaseNotesModal = class extends import_obsidian7.Modal {
   constructor(app, dismissed) {
@@ -15628,7 +15620,7 @@ var ReleaseNotesModal = class extends import_obsidian7.Modal {
     this.modalEl.addClass("examined-human-release-notes-modal");
     this.contentEl.empty();
     this.contentEl.createEl("h2", { text: "What\u2019s new in Examined Human" });
-    this.contentEl.createEl("p", { text: "0.9.9 development preview \u2014 native dashboards and commitments" });
+    this.contentEl.createEl("p", { text: "Daily drafts, faster editing, and desktop AI entry" });
     const list = this.contentEl.createEl("ul");
     RELEASE_NOTES.forEach((text2) => {
       list.createEl("li", { text: text2 });
@@ -20203,8 +20195,8 @@ var ExaminedHumanDatabase = class {
   healthCatalog(databasePath, kind) {
     return this.withDatabase(databasePath, (db) => queryHealthCatalog(db, kind));
   }
-  medicalDashboardPage(databasePath, page2, from2, through) {
-    return this.withDatabase(databasePath, (db) => queryMedicalDashboardPage(db, page2, from2, through));
+  medicalDashboardPage(databasePath, page, from2, through) {
+    return this.withDatabase(databasePath, (db) => queryMedicalDashboardPage(db, page, from2, through));
   }
   healthObservations(databasePath, from2, through) {
     return this.withDatabase(databasePath, (db) => queryHealthObservations(db, from2, through));
@@ -24793,9 +24785,9 @@ var DailyAssessmentView = class extends ReadingView {
     });
     const append = (from2) => {
       var _a2;
-      const page2 = dailySidebarPage(from2);
-      for (const date of page2) dateButton(dayRows, date);
-      oldest = (_a2 = page2[page2.length - 1]) != null ? _a2 : oldest;
+      const page = dailySidebarPage(from2);
+      for (const date of page) dateButton(dayRows, date);
+      oldest = (_a2 = page[page.length - 1]) != null ? _a2 : oldest;
       older.hidden = oldest <= FIRST_DATE;
     };
     newer.hidden = latest >= today;
@@ -32316,9 +32308,6 @@ function definition(id2, name, description2, details = {}) {
 function group(id2, heading, description2, items) {
   return definition(id2, heading, description2, { type: "group", heading, items });
 }
-function page(id2, name, description2, items) {
-  return definition(id2, name, description2, { type: "page", items });
-}
 function wholeNumber(minimum, maximum) {
   return (value) => {
     if (!Number.isSafeInteger(value) || value < minimum || maximum != null && value > maximum) {
@@ -32347,194 +32336,101 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
       `${String(hour).padStart(2, "0")}:00`
     ]));
     return [
-      page("general", "General", "Database, Journal, assessment, import, and maintenance preferences.", [
-        group("general-storage", "Storage", "Connect the plugin to its database.", [
-          definition(
-            "database-path",
-            "Database path",
-            "Vault-relative path, for example EH.db or data/EH.db. Absolute paths are not supported.",
-            { render: (setting) => this.renderDatabasePath(setting) }
-          ),
-          definition(
-            "journal-folder",
-            "Journal folder",
-            "Vault-relative destination for the legacy Create Daily Form action. Leave blank to use the vault root.",
-            {
-              control: {
-                type: "text",
-                key: "journalFolder",
-                placeholder: DEFAULT_JOURNAL_FOLDER,
-                validate: (value) => {
-                  try {
-                    normalizeJournalFolder(value);
-                  } catch (error3) {
-                    return error3 instanceof Error ? error3.message : String(error3);
-                  }
-                }
-              }
-            }
-          ),
-          definition(
-            "daily-note-name-format",
-            "Daily note naming convention",
-            `Pattern used when creating new Daily Forms inside the Journal folder (for example YYYY-MM-DD or YYYY/MM/YYYY-MM-DD). Today: ${formatDailyNoteRelativePath((_c = (_b = (_a = this.plugin) == null ? void 0 : _a.settings) == null ? void 0 : _b.journalFolder) != null ? _c : DEFAULT_JOURNAL_FOLDER, (_f = (_e = (_d = this.plugin) == null ? void 0 : _d.settings) == null ? void 0 : _e.dailyNoteNameFormat) != null ? _f : DEFAULT_DAILY_NOTE_NAME_FORMAT, (0, import_obsidian36.moment)().format("YYYY-MM-DD"))}.`,
-            {
-              control: {
-                type: "text",
-                key: "dailyNoteNameFormat",
-                placeholder: DEFAULT_DAILY_NOTE_NAME_FORMAT,
-                validate: (value) => {
-                  try {
-                    normalizeDailyNoteNameFormat(value);
-                  } catch (error3) {
-                    return error3 instanceof Error ? error3.message : String(error3);
-                  }
-                }
-              }
-            }
-          ),
-          definition("first-day-of-week", "First day of week", "Default for new weekly commitments and week navigation. Existing commitments retain their own setting.", {
-            control: { type: "dropdown", key: "firstDayOfWeek", defaultValue: "1", options: { "1": "Monday", "2": "Tuesday", "3": "Wednesday", "4": "Thursday", "5": "Friday", "6": "Saturday", "0": "Sunday" } }
-          }),
-          definition("birthday", "Birthday (optional)", "Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.", {
-            control: { type: "text", key: "birthday", placeholder: "YYYY-MM-DD", validate: (value) => !value.trim() || isIsoDate(value.trim()) && value.trim() <= (0, import_obsidian36.moment)().format("YYYY-MM-DD") ? void 0 : "Enter a valid past or current date." }
-          }),
-          definition("projection-start", "Earliest projected start", "Automatic commitment blocks will start no earlier than this hour.", {
-            control: { type: "number", key: "projectionStartHour", min: 0, max: 23, step: 1, validate: wholeNumber(0, 23) }
-          }),
-          definition("projection-end", "Latest projected end", "Automatic commitment blocks end by this hour; 24 means midnight.", {
-            control: { type: "number", key: "projectionEndHour", min: 1, max: 24, step: 1, validate: wholeNumber(1, 24) }
-          }),
-          definition(
-            "backup-retention-limit",
-            "Backup retention limit",
-            "Number of newest Daily import backups to keep. Use 0 to keep them all. Older backups from other actions are kept separately.",
-            {
-              control: {
-                type: "number",
-                key: "backupRetentionLimit",
-                min: 0,
-                step: 1,
-                placeholder: "0",
-                validate: wholeNumber(0)
-              }
-            }
-          )
-        ]),
-        group("general-assessment", "Assessment defaults", "Defaults shared by daily and domain dashboards.", [
-          definition(
-            "sleep-day-boundary",
-            "Sleep day boundary",
-            "Sleep from this hour on the previous date up to the same hour on the assessment date counts toward that day.",
-            { control: { type: "dropdown", key: "sleepDayBoundaryHour", options: sleepHours, defaultValue: "21" } }
-          ),
-          definition(
-            "default-dashboard-period",
-            "Default dashboard period",
-            "Inclusive days shown when analytical dashboards open. Each dashboard can still switch to all time.",
-            {
-              control: {
-                type: "number",
-                key: "defaultDashboardDays",
-                min: 1,
-                max: 3650,
-                step: 1,
-                validate: wholeNumber(1, 3650)
-              }
-            }
-          ),
-          definition(
-            "hidden-dashboard-warnings",
-            "Hidden dashboard warnings",
-            "Restore non-blocking warning types hidden with \u201CDon\u2019t show again.\u201D Import blockers and confirmations are never hidden.",
-            { render: (setting) => this.renderHiddenWarnings(setting) }
-          )
-        ]),
-        group("daily-snippet-tools", "Daily snippets", "Reusable entry templates for Daily Assessment.", [
-          definition("daily-snippets", "Manage daily snippets", "Create named Markdown-row templates for Add Snippet in Daily Assessment.", {
-            action: () => new SnippetSettingsModal(this.app, this.plugin.settings.dailySnippets, async (next) => {
-              const previous = this.plugin.settings.dailySnippets;
-              this.plugin.settings.dailySnippets = next;
-              try {
-                await this.plugin.saveSettings();
-              } catch (error3) {
-                this.plugin.settings.dailySnippets = previous;
-                throw error3;
-              }
-            }).open()
-          })
-        ]),
-        group("sidebar-configuration", "Sidebar", "Customize the sidebar only if you want advanced controls.", [
-          definition("configure-sidebar", "Configure sidebar (YAML)", "Validate, preview, reset or copy the sidebar configuration.", {
-            action: () => new SidebarConfigurationModal(this.app, this.plugin).open()
-          })
-        ]),
-        ...import_obsidian36.Platform.isDesktopApp ? [group("agent-draft-bridge", "Agent Draft Bridge", "Let local desktop agents read and save Bulk Edit drafts. This setting applies to this device.", [
-          definition(
-            "mcp-draft-bridge-enabled",
-            "Enable MCP draft bridge",
-            "Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication.",
-            { control: { type: "toggle", key: "mcpDraftBridgeEnabled" } }
-          ),
-          definition(
-            "mcp-draft-bridge-port",
-            "Localhost port",
-            "Loopback port (1024\u201365535) used when the Desktop MCP bridge is enabled.",
-            {
-              control: {
-                type: "number",
-                key: "mcpDraftBridgePort",
-                min: 1024,
-                max: 65535,
-                step: 1,
-                placeholder: "3847",
-                validate: wholeNumber(1024, 65535)
-              }
-            }
-          ),
-          definition(
-            "mcp-draft-bridge-credentials",
-            "Bridge endpoint and token",
-            "Copy the authenticated MCP client snippet or rotate the Bearer secret.",
-            { render: (setting) => this.renderMcpBridgeCredentials(setting) }
-          )
-        ])] : [],
-        group("general-tools", "Tools and maintenance", "Open administrative tools and maintain the official database schema.", [
-          definition(
-            "medical-dashboard",
-            "Open Medical Dashboard",
-            "Browse imported EH Medical Forms.",
-            { action: () => this.plugin.activateMedicalDashboardView() }
-          ),
-          definition(
-            "release-notes",
-            "What\u2019s new",
-            "Read the notes for this build.",
-            { action: () => new ReleaseNotesModal(this.app).open() }
-          ),
-          definition(
-            "command-center",
-            "Open Command Center",
-            "Audit canonical data and stage corrections into eligible EH Forms.",
-            { action: () => this.plugin.activateCommandCenterView() }
-          ),
-          definition(
-            "schema-upgrade",
-            "Update to schema v1",
-            "Apply all missing Schema v1 updates, including Medical Forms, with one reviewed database update.",
-            { render: (setting) => this.renderSchemaUpgrade(setting) }
-          )
-        ])
-      ]),
-      page("nutrition", "Nutrition", "Review recorded nutrition observations.", [
+      group("general-storage", "Storage", "Connect the plugin to its database.", [
         definition(
-          "open-nutrition-dashboard",
-          "Open Nutrition Dashboard",
-          "Review neutral nutritional observations and trends.",
-          { action: () => this.plugin.activateNutritionDashboardView() }
+          "database-path",
+          "Database path",
+          "Vault-relative path, for example EH.db or data/EH.db. Absolute paths are not supported.",
+          { render: (setting) => this.renderDatabasePath(setting) }
+        ),
+        definition(
+          "journal-folder",
+          "Journal folder",
+          "Vault-relative destination for the legacy Create Daily Form action. Leave blank to use the vault root.",
+          {
+            control: {
+              type: "text",
+              key: "journalFolder",
+              placeholder: DEFAULT_JOURNAL_FOLDER,
+              validate: (value) => {
+                try {
+                  normalizeJournalFolder(value);
+                } catch (error3) {
+                  return error3 instanceof Error ? error3.message : String(error3);
+                }
+              }
+            }
+          }
+        ),
+        definition(
+          "daily-note-name-format",
+          "Daily note naming convention",
+          `Pattern used when creating new Daily Forms inside the Journal folder (for example YYYY-MM-DD or YYYY/MM/YYYY-MM-DD). Today: ${formatDailyNoteRelativePath((_c = (_b = (_a = this.plugin) == null ? void 0 : _a.settings) == null ? void 0 : _b.journalFolder) != null ? _c : DEFAULT_JOURNAL_FOLDER, (_f = (_e = (_d = this.plugin) == null ? void 0 : _d.settings) == null ? void 0 : _e.dailyNoteNameFormat) != null ? _f : DEFAULT_DAILY_NOTE_NAME_FORMAT, (0, import_obsidian36.moment)().format("YYYY-MM-DD"))}.`,
+          {
+            control: {
+              type: "text",
+              key: "dailyNoteNameFormat",
+              placeholder: DEFAULT_DAILY_NOTE_NAME_FORMAT,
+              validate: (value) => {
+                try {
+                  normalizeDailyNoteNameFormat(value);
+                } catch (error3) {
+                  return error3 instanceof Error ? error3.message : String(error3);
+                }
+              }
+            }
+          }
+        ),
+        definition("first-day-of-week", "First day of week", "Default for new weekly commitments and week navigation. Existing commitments retain their own setting.", {
+          control: { type: "dropdown", key: "firstDayOfWeek", defaultValue: "1", options: { "1": "Monday", "2": "Tuesday", "3": "Wednesday", "4": "Thursday", "5": "Friday", "6": "Saturday", "0": "Sunday" } }
+        }),
+        definition("birthday", "Birthday (optional)", "Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.", {
+          control: { type: "text", key: "birthday", placeholder: "YYYY-MM-DD", validate: (value) => !value.trim() || isIsoDate(value.trim()) && value.trim() <= (0, import_obsidian36.moment)().format("YYYY-MM-DD") ? void 0 : "Enter a valid past or current date." }
+        }),
+        definition("projection-start", "Earliest projected start", "Automatic commitment blocks will start no earlier than this hour.", {
+          control: { type: "number", key: "projectionStartHour", min: 0, max: 23, step: 1, validate: wholeNumber(0, 23) }
+        }),
+        definition("projection-end", "Latest projected end", "Automatic commitment blocks end by this hour; 24 means midnight.", {
+          control: { type: "number", key: "projectionEndHour", min: 1, max: 24, step: 1, validate: wholeNumber(1, 24) }
+        }),
+        definition(
+          "backup-retention-limit",
+          "Backup retention limit",
+          "Number of newest Daily import backups to keep. Use 0 to keep them all. Older backups from other actions are kept separately.",
+          {
+            control: {
+              type: "number",
+              key: "backupRetentionLimit",
+              min: 0,
+              step: 1,
+              placeholder: "0",
+              validate: wholeNumber(0)
+            }
+          }
         )
       ]),
-      page("financial", "Financial", "Configure valuation display and open the financial dashboard.", [
+      group("general-assessment", "Assessment defaults", "Defaults shared by daily and domain dashboards.", [
+        definition(
+          "sleep-day-boundary",
+          "Sleep day boundary",
+          "Sleep from this hour on the previous date up to the same hour on the assessment date counts toward that day.",
+          { control: { type: "dropdown", key: "sleepDayBoundaryHour", options: sleepHours, defaultValue: "21" } }
+        ),
+        definition(
+          "default-dashboard-period",
+          "Default dashboard period",
+          "Inclusive days shown when analytical dashboards open. Each dashboard can still switch to all time.",
+          {
+            control: {
+              type: "number",
+              key: "defaultDashboardDays",
+              min: 1,
+              max: 3650,
+              step: 1,
+              validate: wholeNumber(1, 3650)
+            }
+          }
+        ),
         definition(
           "valuation-display-label",
           "Valuation display label",
@@ -32548,60 +32444,106 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
           { control: { type: "text", key: "valuationReferenceUnit", placeholder: "USD" } }
         ),
         definition(
-          "open-financial-dashboard",
-          "Open Financial Dashboard",
-          "Review accounts, transactions, valuations, and net flow.",
-          { action: () => this.plugin.activateFinancialDashboardView() }
+          "hidden-dashboard-warnings",
+          "Hidden dashboard warnings",
+          "Restore non-blocking warning types hidden with \u201CDon\u2019t show again.\u201D Import blockers and confirmations are never hidden.",
+          { render: (setting) => this.renderHiddenWarnings(setting) }
         )
       ]),
-      page("styling", "Styling", "Configure calendar layout and session colors.", [
+      group("daily-snippet-tools", "Daily snippets", "Reusable entry templates for Daily Assessment.", [
+        definition("daily-snippets", "Manage daily snippets", "Create named Markdown-row templates for Add Snippet in Daily Assessment.", {
+          action: () => new SnippetSettingsModal(this.app, this.plugin.settings.dailySnippets, async (next) => {
+            const previous = this.plugin.settings.dailySnippets;
+            this.plugin.settings.dailySnippets = next;
+            try {
+              await this.plugin.saveSettings();
+            } catch (error3) {
+              this.plugin.settings.dailySnippets = previous;
+              throw error3;
+            }
+          }).open()
+        })
+      ]),
+      group("sidebar-configuration", "Sidebar", "Customize the sidebar only if you want advanced controls.", [
+        definition("configure-sidebar", "Configure sidebar (YAML)", "Validate, preview, reset or copy the sidebar configuration.", {
+          action: () => new SidebarConfigurationModal(this.app, this.plugin).open()
+        })
+      ]),
+      ...import_obsidian36.Platform.isDesktopApp ? [group("agent-draft-bridge", "Agent Draft Bridge", "Let local desktop agents read and save Bulk Edit drafts. This setting applies to this device.", [
+        definition(
+          "mcp-draft-bridge-enabled",
+          "Enable MCP draft bridge",
+          "Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication.",
+          { control: { type: "toggle", key: "mcpDraftBridgeEnabled" } }
+        ),
+        definition(
+          "mcp-draft-bridge-port",
+          "Localhost port",
+          "Loopback port (1024\u201365535) used when the Desktop MCP bridge is enabled.",
+          {
+            control: {
+              type: "number",
+              key: "mcpDraftBridgePort",
+              min: 1024,
+              max: 65535,
+              step: 1,
+              placeholder: "3847",
+              validate: wholeNumber(1024, 65535)
+            }
+          }
+        ),
+        definition(
+          "mcp-draft-bridge-credentials",
+          "Bridge endpoint and token",
+          "Copy the authenticated MCP client snippet or rotate the Bearer secret.",
+          { render: (setting) => this.renderMcpBridgeCredentials(setting) }
+        )
+      ])] : [],
+      group("general-tools", "Tools and maintenance", "Open administrative tools and maintain the official database schema.", [
+        definition(
+          "medical-dashboard",
+          "Open Medical Dashboard",
+          "Browse imported EH Medical Forms.",
+          { action: () => this.plugin.activateMedicalDashboardView() }
+        ),
+        definition(
+          "release-notes",
+          "What\u2019s new",
+          "Read the notes for this build.",
+          { action: () => new ReleaseNotesModal(this.app).open() }
+        ),
+        definition(
+          "command-center",
+          "Open Command Center",
+          "Audit canonical data and stage corrections into eligible EH Forms.",
+          { action: () => this.plugin.activateCommandCenterView() }
+        ),
+        definition(
+          "schema-upgrade",
+          "Update to schema v1",
+          "Apply all missing Schema v1 updates, including Medical Forms, with one reviewed database update.",
+          { render: (setting) => this.renderSchemaUpgrade(setting) }
+        )
+      ]),
+      group("styling", "Styling", "Configure calendar layout and session colors.", [
         definition("milestone-line-color", "Milestone timeline color", "Color for milestone lines, connectors and date markers. Reset to follow your Obsidian theme.", {
           render: (setting) => this.renderMilestoneColor(setting)
         }),
-        group("styling-calendar", "Calendar layout", "Choose the opening position and day-column widths.", [
-          definition(
-            "initial-calendar-hour",
-            "Initial hour",
-            "Vertical position used when the calendar opens or jumps to today.",
-            { control: { type: "slider", key: "initialScrollHour", min: 0, max: 23, step: 1 } }
-          ),
-          definition(
-            "desktop-day-width",
-            "Desktop day width",
-            "Width of each calendar day while scrolling horizontally on desktop.",
-            { control: { type: "slider", key: "dayColumnWidth", min: 120, max: 280, step: 10 } }
-          ),
-          definition(
-            "mobile-day-width",
-            "Mobile day width",
-            "Width of each calendar day while scrolling horizontally on mobile.",
-            { control: { type: "slider", key: "mobileDayColumnWidth", min: 120, max: 280, step: 10 } }
-          )
-        ]),
-        group(
-          "styling-colors",
-          "Calendar type colors",
-          "A session type controls color when present; otherwise the engagement type is used.",
-          COLOR_TYPES.map((type) => definition(
-            `color-${type}`,
-            `${type} color`,
-            `Calendar color for ${type} sessions or engagements.`,
-            { render: (setting) => this.renderSessionColor(setting, type) }
-          ))
-        )
-      ]),
-      page("exercise", "Exercise", "Exercise data is resolved from canonical exercise sessions and structured sets.", [
-        definition(
-          "exercise-session-recognition",
-          "Exercise session recognition",
-          "Exercise Details attach to the chosen same-day session. If the choice is ambiguous, add | session: #N to the exercise row."
-        ),
-        definition(
-          "open-exercise-dashboard",
-          "Open Exercise Dashboard",
-          "Review sessions, exercises, sets, volume, distance, and duration.",
-          { action: () => this.plugin.activateExerciseDashboardView() }
-        )
+        definition("initial-calendar-hour", "Initial calendar hour", "Vertical position used when the calendar opens or jumps to today.", {
+          control: { type: "slider", key: "initialScrollHour", min: 0, max: 23, step: 1 }
+        }),
+        definition("desktop-day-width", "Desktop calendar day width", "Width of each calendar day while scrolling horizontally on desktop.", {
+          control: { type: "slider", key: "dayColumnWidth", min: 120, max: 280, step: 10 }
+        }),
+        definition("mobile-day-width", "Mobile calendar day width", "Width of each calendar day while scrolling horizontally on mobile.", {
+          control: { type: "slider", key: "mobileDayColumnWidth", min: 120, max: 280, step: 10 }
+        }),
+        ...COLOR_TYPES.map((type) => definition(
+          `color-${type}`,
+          `${type} color`,
+          `Calendar color for ${type} sessions or engagements. A session type controls color when present.`,
+          { render: (setting) => this.renderSessionColor(setting, type) }
+        ))
       ])
     ];
   }
@@ -32694,7 +32636,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
   }
   renderLegacyDefinition(item) {
     var _a;
-    if (item.type === "page" || item.type === "group") {
+    if (item.type === "group") {
       new import_obsidian36.Setting(this.containerEl).setName(item.name).setHeading();
       if (item.description) this.containerEl.createEl("p", { text: item.description, cls: "setting-item-description" });
       for (const child of (_a = item.items) != null ? _a : []) this.renderLegacyDefinition(child);
@@ -78363,7 +78305,7 @@ function formatValue(value, spec) {
 function table(parent4, result, spec) {
   const rowColor = rowColorResolver(result, spec);
   const pageSize = 100;
-  let page2 = 0;
+  let page = 0;
   const controls = parent4.createDiv({ cls: "eh-analysis-table-controls" });
   const previous = controls.createEl("button", { text: "Previous" });
   const status = controls.createSpan();
@@ -78375,7 +78317,7 @@ function table(parent4, result, spec) {
     const head = tableEl.createEl("thead").createEl("tr");
     for (const col of result.columns) head.createEl("th", { text: col, attr: { scope: "col" } });
     const body = tableEl.createEl("tbody");
-    for (const row of result.rows.slice(page2 * pageSize, (page2 + 1) * pageSize)) {
+    for (const row of result.rows.slice(page * pageSize, (page + 1) * pageSize)) {
       const tr = body.createEl("tr");
       const color2 = rowColor(row, colorKeys(row, result, spec));
       if (color2) {
@@ -78384,20 +78326,20 @@ function table(parent4, result, spec) {
       }
       for (const value of row) tr.createEl("td", { text: formatValue(value, spec) });
     }
-    status.setText(`${Math.min(result.rows.length, page2 * pageSize + 1)}\u2013${Math.min(result.rows.length, (page2 + 1) * pageSize)} of ${result.rows.length}`);
-    previous.disabled = page2 === 0;
-    next.disabled = (page2 + 1) * pageSize >= result.rows.length;
+    status.setText(`${Math.min(result.rows.length, page * pageSize + 1)}\u2013${Math.min(result.rows.length, (page + 1) * pageSize)} of ${result.rows.length}`);
+    previous.disabled = page === 0;
+    next.disabled = (page + 1) * pageSize >= result.rows.length;
     controls.hidden = result.rows.length <= pageSize;
   };
   previous.addEventListener("click", () => {
-    if (page2 > 0) {
-      page2--;
+    if (page > 0) {
+      page--;
       draw2();
     }
   });
   next.addEventListener("click", () => {
-    if ((page2 + 1) * pageSize < result.rows.length) {
-      page2++;
+    if ((page + 1) * pageSize < result.rows.length) {
+      page++;
       draw2();
     }
   });
@@ -79435,24 +79377,24 @@ var InlineAssessment = class extends InlineReading {
             const caption = controls.createSpan();
             const next = controls.createEl("button", { text: "Next" });
             const list = details.createDiv({ cls: "eh-analysis-table-scroll" });
-            let page2 = 0;
+            let page = 0;
             const draw2 = () => {
               list.empty();
-              const first2 = 100 * page2, end = Math.min(first2 + 100, record.outcomes.length);
+              const first2 = 100 * page, end = Math.min(first2 + 100, record.outcomes.length);
               for (const outcome of record.outcomes.slice(first2, end)) list.createDiv({ text: `${outcome.start === outcome.end ? outcome.end : `${outcome.start} \u2013 ${outcome.end}`} \xB7 ${outcome.state}${outcome.recorded ? "" : " (not recorded)"}` });
               caption.setText(`${first2 + 1}\u2013${end} of ${record.outcomes.length}`);
-              previous.disabled = page2 === 0;
+              previous.disabled = page === 0;
               next.disabled = end >= record.outcomes.length;
             };
             previous.addEventListener("click", () => {
-              if (page2 > 0) {
-                page2--;
+              if (page > 0) {
+                page--;
                 draw2();
               }
             });
             next.addEventListener("click", () => {
-              if ((page2 + 1) * 100 < record.outcomes.length) {
-                page2++;
+              if ((page + 1) * 100 < record.outcomes.length) {
+                page++;
                 draw2();
               }
             });
