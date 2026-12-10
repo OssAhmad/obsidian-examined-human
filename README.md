@@ -213,6 +213,8 @@ Edit individual entries in Daily Assessment and validate again. For several chan
 
 Some legacy sections, including Valuation Rates and Milestones, do not merge into an existing day. The review names the sections it will leave untouched. An empty day can accept a complete legacy form into its draft; review any full-form replacement warning in Daily Assessment before validating.
 
+If a day contains details Bulk Edit cannot represent, such as a saved milestone note, use the individual entry editors. Those edits preserve related records.
+
 ### Historical Weekly and Budget Forms
 
 The native import commands and planning dashboards have been retired. Existing Weekly and Budget tables, notes and templates are preserved. Use commitments to plan ahead, or read the old records through SQL and historical weekly inline reports.

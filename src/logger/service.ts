@@ -12,7 +12,7 @@ import { queryDailyHealth } from '../read-models/medical.ts';
 import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
-import { exportDirectDaily, readDailyEditorState, readValidatedDailyDates, readFutureDraftDates, readDailyMarkdownDraft, saveDailyDraft, saveDailySnippetBatch, saveDailyMetricsDraft, saveDailyMarkdownDraft, recordDailyValidation, validateDailyDraft, type DailyDraftIssue, type DraftPreviewKeys, type DirectDailyEdit } from './daily-direct.ts';
+import { assertDailyDraftPreservesDetails, exportDirectDaily, readDailyEditorState, readValidatedDailyDates, readFutureDraftDates, readDailyMarkdownDraft, saveDailyDraft, saveDailySnippetBatch, saveDailyMetricsDraft, saveDailyMarkdownDraft, recordDailyValidation, validateDailyDraft, type DailyDraftIssue, type DraftPreviewKeys, type DirectDailyEdit } from './daily-direct.ts';
 import type { NutritionThresholds } from './meals.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
@@ -348,7 +348,10 @@ export class LoggerService {
   }
 
   saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit, _reference='USD') {
-    return this.enqueue(()=>this.mutateDatabase(databasePath,db=>saveDailyDraft(db,edit),{expectedDatabaseChecksum:checksum}));
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error('Open the working draft before saving an entry.');
+      return this.mutateDatabase(databasePath,db=>saveDailyDraft(db,edit),{expectedDatabaseChecksum:checksum});
+    });
   }
 
   saveDailySnippetEntries(databasePath: string, checksum: string, date: string, today: string, entries: readonly { section: DailyEditSection; lines: readonly string[] }[]) {
@@ -359,7 +362,10 @@ export class LoggerService {
   }
 
   saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues, _reference='USD') {
-    return this.enqueue(()=>this.mutateDatabase(databasePath,db=>saveDailyMetricsDraft(db,date,today,values),{expectedDatabaseChecksum:checksum}));
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error('Open the working draft before saving Daily Metrics.');
+      return this.mutateDatabase(databasePath,db=>saveDailyMetricsDraft(db,date,today,values),{expectedDatabaseChecksum:checksum});
+    });
   }
 
   async inspectDailyDraftImport(request:DailyRequest) {
@@ -416,8 +422,7 @@ export class LoggerService {
       });
       return this.mutateDatabase(databasePath,db=>{
         if(input){
-          const preview=inspectDailyNote(db,input,false);
-          if(!preview.ready)throw new Error(preview.errors.join('\n'));
+          assertDailyDraftPreservesDetails(db,date);
           writeHistoricalDailyNote(db,input);
           recordDailyValidation(db,date);
         }else{

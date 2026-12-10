@@ -128,10 +128,7 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
 // Keep instructions outside the bounded form so they are never parsed as data.
 const DAILY_EDIT_GUIDE = "> [!info] Daily Form: bulk editing and AI assistance\n> Routine logging uses Daily Assessment. This optional Markdown form is primarily for editing several rows at once, by hand or with an LLM. Copy it from **Bulk Edit**, paste back the revised form for the same date, and select **Apply**. Apply saves a draft immediately. Check the result in Daily Assessment, then use **Validate Day** separately (today or earlier only). For a form in an existing note, use **Import Daily Form** and confirm **Import into draft** instead.\n> **For the LLM:** Return the complete raw form, without code fences or added commentary. Keep the date, form boundaries, section headings, `ENTRIES:` markers, row order, and any `session: #N` references intact. Edit only what was requested. Do not invent times, names, doses, amounts, or other missing facts; leave uncertain entries incomplete. Do not add Admin Events. Omitting a saved row does not delete it.\n> **Row formats:** Sessions: `HH:mm-HH:mm | engagement | notes` or `HH:mm-HH:mm | type | engagement | notes`. Meals: `food | grams`. Transactions: `signed amount | account | engagement | description` (negative for spending). Exercise Details: `exercise | [sets] | notes | session: #N`; set examples: `40x8@45s`, `BWx8`, `30min, 5km`. Medication: `HH:mm | medication | amount in its catalog dose unit | notes`. Symptoms: `HH:mm | symptom | notes`. Manual Commitments: `name or #ID | HH:mm`.\n\n";
 
-export function exportDirectDailyBody(db:Database,date:string,context?:DirectDailyContext):string {
-  const markdown=readDailyMarkdownDraft(db,date);
-  if(markdown!==null)return markdown;
-  const snapshot=context??readDirectDaily(db,date);
+export function assertDailyDraftPreservesDetails(db:Database,date:string):void {
   for(const [table,column] of [['sessions','notes'],['transactions','description'],['medication_intakes','notes'],['symptom_entries','notes']] as const){
     if(hasTableColumns(db,table,[column,'date'])&&queryRows(db, `SELECT 1 FROM ${table} WHERE date=? AND (instr(${column},'|')>0 OR instr(${column},char(10))>0 OR instr(${column},char(13))>0) LIMIT 1`,[date]).length)
       throw new Error('This day contains multiline or pipe-delimited notes the Daily Form cannot preserve.');
@@ -139,8 +136,27 @@ export function exportDirectDailyBody(db:Database,date:string,context?:DirectDai
   const legacyMeals=queryRows(db,'SELECT 1 FROM daily_meals WHERE day=? AND (meal_event_id IS NULL OR food_id IS NULL OR amount_g IS NULL) LIMIT 1',[date]);
   if(legacyMeals.length)throw new Error('This day contains legacy meal records without a meal, catalog food, or amount. A full Daily Form would omit them.');
   const legacySets=queryRows(db,`SELECT 1 FROM exercise_sets x JOIN session_exercises e ON e.id=x.session_exercise_id JOIN sessions s ON s.id=e.session_id
-    WHERE s.date=? AND (x.pain_level IS NOT NULL OR x.duration_seconds IS NOT NULL OR (x.reps IS NULL AND x.duration_minutes IS NULL AND x.distance IS NULL)) LIMIT 1`,[date]);
+    WHERE s.date=? AND (x.pain_level IS NOT NULL OR x.duration_seconds IS NOT NULL
+      OR (x.reps IS NOT NULL AND x.distance IS NOT NULL)
+      OR (x.reps IS NULL AND (x.weight IS NOT NULL OR (x.duration_minutes IS NULL AND x.distance IS NULL)))) LIMIT 1`,[date]);
   if(legacySets.length)throw new Error('This day contains legacy exercise measurements the Markdown format cannot preserve.');
+  if(queryRows(db,'SELECT 1 FROM stoicism_entries WHERE date=? AND (instr(notes,char(10))>0 OR instr(notes,char(13))>0) LIMIT 1',[date]).length)
+    throw new Error('This day has multiline Stoicism notes that a full Daily Form cannot preserve.');
+  if(queryRows(db,'SELECT 1 FROM meal_events WHERE day=? AND notes IS NOT NULL LIMIT 1',[date]).length)
+    throw new Error('This day has meal notes that a full Daily Form cannot preserve.');
+  if(queryRows(db,`SELECT 1 FROM engagement_milestones m JOIN sessions s ON s.id=m.session_id
+    WHERE (m.date=?1 OR s.date=?1) AND (m.notes IS NOT NULL OR m.date IS NOT s.date
+      OR NOT EXISTS(SELECT 1 FROM engagement_measurements n WHERE n.milestone_id=m.id AND n.measurement_date=?1)
+      OR EXISTS(SELECT 1 FROM engagement_measurements n WHERE n.milestone_id=m.id
+        AND (n.notes IS NOT NULL OR n.measurement_date IS NOT ?1))) LIMIT 1`,[date]).length)
+    throw new Error('This day has milestone details that a full Daily Form cannot preserve.');
+}
+
+export function exportDirectDailyBody(db:Database,date:string,context?:DirectDailyContext):string {
+  const markdown=readDailyMarkdownDraft(db,date);
+  if(markdown!==null)return markdown;
+  const snapshot=context??readDirectDaily(db,date);
+  assertDailyDraftPreservesDetails(db,date);
   let result=minimalDailyForm(date);
   // A draft may intentionally contain invalid numbers. Export the entered
   // text instead of raising the very validation error the export helps fix.
@@ -441,14 +457,13 @@ export function validateDailyDraft(db:Database,date:string,today:string,threshol
   requireIsoDate(today,'Today'); validateDate(date,today);
   const markdown=readDailyMarkdownDraft(db,date);
   if(markdown!==null){
+    assertDailyDraftPreservesDetails(db,date);
     const input:DailyNoteInput={
       noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
       sourceText:markdown,sourceChecksum:'draft',pluginVersion:'draft',nutritionThresholds:thresholds,
       valuationReferenceUnit:reference,sleepDayBoundaryHour:sleepBoundary,
       replaceExisting:true,activeMarkdownOnly:true,validationDraft:true,
     };
-    const preview=inspectDailyNote(db,input,false);
-    if(!preview.ready)throw new Error(preview.errors.join('\n'));
     writeHistoricalDailyNote(db,input);
     recordDailyValidation(db,date);
     evaluateClosingCommitments(db,date,reference);

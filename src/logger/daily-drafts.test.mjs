@@ -301,6 +301,28 @@ test('a snippet links exercises to its own session rows when the day already has
   }finally{db.close();}
 });
 
+test('ordinary drafts preserve milestone notes and reject a lossy Markdown draft from an earlier version',()=>{
+  const db=makeDatabase();
+  try{
+    writeDirectDaily(db,{date:today,today,section:'Sessions',line:'07:00-08:00 | Example | owner',thresholds});
+    const [{id}]=queryRows(db,'SELECT id FROM sessions');
+    db.run('INSERT INTO engagement_milestones(engagement_id,name,date,notes,session_id) VALUES(900,?, ?, ?, ?)',
+      ['Milestone',today,'Keep this note',id]);
+    assert.throws(()=>exportDirectDaily(db,today),/milestone details/);
+    stage(db,'Transactions','-5 | Wallet | Example | unrelated edit');
+    assert.equal(readDirectDaily(db,today).hasMarkdownDraft,false);
+    validateDailyDraft(db,today,today,thresholds);
+    assert.equal(count(db,'transactions'),1);
+    assert.deepEqual(queryRows(db,'SELECT session_id,notes FROM engagement_milestones'),[{session_id:id,notes:'Keep this note'}]);
+
+    const older=applyDailyRowEdit(minimalDailyForm(today),today,{section:'Sessions',line:'07:00-08:00 | Example | owner'});
+    saveDailyMarkdownDraft(db,today,older);
+    assert.throws(()=>validateDailyDraft(db,today,today,thresholds),/milestone details/);
+    assert.equal(count(db,'transactions'),1);
+    assert.deepEqual(queryRows(db,'SELECT session_id,notes FROM engagement_milestones'),[{session_id:id,notes:'Keep this note'}]);
+  }finally{db.close();}
+});
+
 test('reviewed merge rejects ambiguous replacements and stale inputs without touching canonical rows',async()=>{
   const { persistenceVault }=await import('../../test-support/persistence-vault.mjs');
   const { LoggerService }=await import('./service.ts');

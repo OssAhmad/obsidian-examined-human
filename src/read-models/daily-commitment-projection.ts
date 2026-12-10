@@ -1,5 +1,5 @@
 import type { Database } from 'sql.js';
-import { projectDirectDailyDraft } from '../logger/daily-direct.ts';
+import { assertDailyDraftPreservesDetails, projectDirectDailyDraft } from '../logger/daily-direct.ts';
 import type { NutritionThresholds } from '../logger/meals.ts';
 import { hasTableColumns, queryRows } from './sql.ts';
 import { queryDailyAssessment } from './daily.ts';
@@ -78,6 +78,7 @@ export function captureSqlDraftProjection(projection:Database|null, markdown:Rea
         if(!form||entryLines(dailyFormSections(form.body,[]).get('admin events')?.content??'').length)throw new Error('Pending Admin Events');
         scratch.run('SAVEPOINT eh_sql_draft');
         try{
+          assertDailyDraftPreservesDetails(scratch,date);
           writeHistoricalDailyNote(scratch,{noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
             sourceText,sourceChecksum:'preview',pluginVersion:'preview',nutritionThresholds:options.thresholds,
             valuationReferenceUnit:reference,sleepDayBoundaryHour:options.sleepBoundary,
