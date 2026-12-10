@@ -665,21 +665,23 @@ export function renderDailyAssessmentReport(
       if(!group.items.length)continue;
       panel.createEl('h4',{text:group.label});
       for(const result of group.items){
+      const definition=report.commitmentRecords?.find(record=>record.id===result.commitmentId);
       const row=panel.createDiv({cls:`eh-commitment-row is-${result.passed?'passed':'failed'}`});
-      row.createEl('strong',{text:`${result.passed?'✓':'✕'} ${result.name} · ${result.period.start}–${result.period.end}`});
+      if(definition?.color)row.style.setProperty('--eh-commitment-color',definition.color);
+      const head=row.createDiv({cls:'eh-check-heading'});
+      head.createEl('strong',{text:`${result.passed?'✓':'✕'} ${result.name} · ${result.period.start}–${result.period.end}`});
+      if(edit&&definition&&report.date>=definition.start&&hasManualCondition(definition.condition)){
+        const manualDone=result.evidence.some(item=>item.predicate.kind==='manual'&&item.passed);
+        head.createEl('button',{cls:'eh-check-toggle eh-text-control',text:result.passed?'✓':manualDone?'◉':'○',attr:{type:'button','aria-pressed':String(manualDone),'aria-label':'Record or edit manual confirmation'}}).addEventListener('click',()=>{void edit.manual(definition.id,definition.name,definition.condition);});
+      }
       if(result.previousPassed!==undefined)row.createDiv({text:`Previous: ${result.previousPassed?'passed':'failed'} → Proposed: ${result.passed?'passed':'failed'}`});
       row.createDiv({cls:'eh-commitment-muted',text:`${result.importedDays}/${result.expectedDays} imported days`});
       for(const e of result.evidence){const p=e.predicate;const display=(value:number)=>p.kind==='duration'?formatMinutesAsClock(value):String(value);
         row.createDiv({text:`${p.kind}: ${display(e.value)}${'target' in p?' / '+display(p.target):''}`});}
-      const definition=report.commitmentRecords?.find(record=>record.id===result.commitmentId);
-      if(edit&&definition&&report.date>=definition.start&&hasManualCondition(definition.condition)){
-        const manualDone=result.evidence.some(item=>item.predicate.kind==='manual'&&item.passed);
-        row.createEl('button',{cls:'eh-check-toggle eh-text-control',text:result.passed?'✓':manualDone?'◉':'○',attr:{'aria-label':'Record or edit manual confirmation'}}).addEventListener('click',()=>{void edit.manual(definition.id,definition.name,definition.condition);});
-      }
       }
     }
     for(const record of report.commitmentRecords??[])for(const outcome of record.outcomes){
-      if(report.imported&&outcome.end!==report.date)continue;
+      if(report.imported&&outcome.end!==report.date&&outcome.state!=='open')continue;
       if(results.some(r=>r.commitmentId===record.id&&r.period.end===outcome.end))continue;
       renderOutcome(panel,record,outcome,{manualDate:report.date,manualStatus:options.manualStatus,onManual:edit&&report.date>=record.start&&hasManualCondition(record.condition)?()=>edit.manual(record.id,record.name,record.condition):undefined});
     }

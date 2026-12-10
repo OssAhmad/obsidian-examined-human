@@ -4089,15 +4089,24 @@ button.examined-human-event.examined-human-event--segmented {
   overflow-wrap: anywhere;
 }
 .eh-commitment-row.is-passed .eh-check-heading:first-child { color: var(--color-green); }
+.eh-commitment-row.is-open.is-in-progress .eh-check-heading:first-child { color: var(--color-blue); }
 .eh-commitment-row.is-failed .eh-check-heading:first-child { color: var(--text-error); }
+.eh-commitment-row.is-upcoming .eh-check-heading:first-child { color: var(--text-muted); }
+.eh-draft-pill { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: var(--font-ui-smaller); font-weight: var(--font-medium); background: color-mix(in srgb, var(--color-blue) 16%, transparent); color: var(--color-blue); border: 1px solid color-mix(in srgb, var(--color-blue) 35%, transparent); }
 .eh-check-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
-.eh-commitment-progress { margin-top: 5px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--color-red) 60%, var(--background-modifier-border)); overflow: hidden; }
-.eh-commitment-progress-fill { background: var(--color-red); height: 100%; border-radius: 3px; }
+.eh-commitment-progress { margin-top: 5px; height: 5px; border-radius: 3px; background: var(--background-modifier-border); overflow: hidden; }
+.eh-commitment-progress-fill { background: var(--color-blue); height: 100%; border-radius: 3px; }
+.eh-commitment-progress.is-progress { background: color-mix(in srgb, var(--color-blue) 24%, var(--background-modifier-border)); }
+.eh-commitment-progress.is-progress .eh-commitment-progress-fill { background: var(--color-blue); }
 .eh-commitment-progress.is-met { background: color-mix(in srgb, var(--color-green) 28%, var(--background-modifier-border)); }
 .eh-commitment-progress.is-met .eh-commitment-progress-fill { background: var(--color-green); }
+.eh-commitment-progress.is-unmet { background: color-mix(in srgb, var(--color-red) 28%, var(--background-modifier-border)); }
+.eh-commitment-progress.is-unmet .eh-commitment-progress-fill { background: var(--color-red); }
 .eh-commitment-progress.is-pending { background: var(--background-modifier-border); }
-.eh-calorie-limit-progress.is-met { background: var(--background-modifier-border); }
-.eh-calorie-limit-progress.is-met .eh-commitment-progress-fill { background: var(--color-red); }
+.eh-calorie-limit-progress.is-met { background: color-mix(in srgb, var(--color-blue) 22%, var(--background-modifier-border)); }
+.eh-calorie-limit-progress.is-met .eh-commitment-progress-fill { background: var(--color-blue); }
+.eh-calorie-limit-progress.is-unmet { background: color-mix(in srgb, var(--color-red) 28%, var(--background-modifier-border)); }
+.eh-calorie-limit-progress.is-unmet .eh-commitment-progress-fill { background: var(--color-red); }
 .eh-evidence-breakdown { flex-basis: 100%; }
 .eh-evidence-category { padding: 5px 10px; }
 .eh-portfolio-list { display: grid; gap: 8px; }

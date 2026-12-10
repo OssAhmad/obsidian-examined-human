@@ -61,7 +61,7 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   dailyLog.open(); await dailyLog.refresh();
   plugin.dailyLogModal=dailyLog;
   Modal.opened=null;
-  for(const host of [view,sidebar,dailyLog])assert.match(row(host).className,/is-failed/);
+  for(const host of [view,sidebar,dailyLog])assert.match(row(host).className,/is-open/);
   find('Add session').click();
   await awaitUi(()=>Modal.opened,'Session editor did not open');
   const modal=Modal.opened;
@@ -110,9 +110,10 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
     thresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0}});
   await plugin.refreshViews();
   for(const host of [view,sidebar,dailyLog]){
-    assert.match(row(host).className,/is-failed/);
+    assert.match(row(host).className,/is-open.*is-in-progress/);
     assert.match(row(host).text(),/00:10 \/ 00:30/);
     assert.match(row(host).text(),/Draft/);
+    assert.match(row(host).querySelector('.eh-commitment-progress').className,/is-progress/);
   }
   assert.equal(count('commitment_results'),3,'a reopened draft does not overwrite prior official results');
   dailyLog.close();

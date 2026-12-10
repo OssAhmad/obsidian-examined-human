@@ -115,20 +115,32 @@ export function patchRenderedCommitments(root:HTMLElement,records:CommitmentReco
   }
   return patched;
 }
+function hasPartialProgress(value:CommitmentOutcome):boolean{
+  const evidence=outcomeEvidence(value);
+  return evidence.some(item=>{
+    const p=item.predicate;
+    if(p.kind==='manual'||p.kind==='sql')return item.passed;
+    if('compare' in p&&(p.compare==='<'||p.compare==='<='))return item.value>0&&item.passed;
+    return item.value>0;
+  });
+}
 function outcomePresentation(record:CommitmentRecord,value:CommitmentOutcome,manualDate?:string,hasToggle=false):{
   visualState:'passed'|'failed'|'open'|'upcoming';
   symbol:string;
   checked:boolean;
+  inProgress:boolean;
 }{
   const passed=value.state==='passed'||value.state==='open'&&Boolean(value.progress?.passed);
   const checkable=hasToggle||(record.condition!=null&&hasManualCondition(record.condition));
   const checked=Boolean(manualDate&&value.progress?.manualDates?.includes(manualDate));
   const manualVerified=checked||Boolean(value.progress?.evidence.some(item=>item.predicate.kind==='manual'&&item.passed));
-  if(passed)return {visualState:'passed',symbol:'✓',checked};
-  if(value.state==='unevaluated'||(record.condition?.kind==='sql'&&!value.recorded&&value.state==='open'&&!value.progress?.evidence.length))return {visualState:'open',symbol:'○',checked};
-  if(value.state==='upcoming')return {visualState:'upcoming',symbol:'◷',checked};
-  if(value.state==='failed'||!checkable)return {visualState:'failed',symbol:'✕',checked};
-  return {visualState:'open',symbol:manualVerified?'◉':'○',checked};
+  const partial=!passed&&(value.state==='open'||value.state==='unevaluated')&&(manualVerified||hasPartialProgress(value));
+  if(passed)return {visualState:'passed',symbol:'✓',checked,inProgress:false};
+  if(value.state==='upcoming')return {visualState:'upcoming',symbol:'◷',checked,inProgress:false};
+  if(value.state==='failed')return {visualState:'failed',symbol:'✕',checked,inProgress:false};
+  if(checkable)return {visualState:'open',symbol:manualVerified?'◉':'○',checked,inProgress:partial};
+  // Open non-manual commitments show blue partial progress (◔) or neutral open (◌), never ○ (reserved for manual toggles) or ✕.
+  return {visualState:'open',symbol:partial?'◔':'◌',checked,inProgress:partial};
 }
 export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome:CommitmentOutcome,
   options:{compact?:boolean;onManual?:()=>Promise<void>|void;manualDate?:string;manualStatus?:(record:CommitmentRecord)=>{checked:boolean;draft:boolean}|undefined}={}):void{
@@ -179,12 +191,14 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     const base=outcomePresentation(current,value,options.manualDate,Boolean(options.onManual));
     const local=options.onManual?options.manualStatus?.(current):undefined;
     const checked=local?.checked??base.checked;
-    const {visualState}=base;
+    const {visualState,inProgress}=base;
     // The checkbox shows the selected day's saved confirmation independently
     // of the occurrence's official result (including past and future dates).
     const symbol=local ? (checked?'✓':'○') : base.symbol;
     if(current.color)row.style.setProperty('--eh-commitment-color',current.color);
     if(previousState!==visualState){if(previousState)row.removeClass('is-'+previousState);row.addClass('is-'+visualState);previousState=visualState;}
+    if(inProgress||(local?.checked&&visualState==='open'))row.addClass('is-in-progress');
+    else row.removeClass('is-in-progress');
     if(symbol!==previousSymbol)glyph.setText(symbol);
     previousSymbol=symbol;
     if(options.onManual){
@@ -194,7 +208,7 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
     title.setText(`${current.emoji?current.emoji+' ':''}${current.name}`);
     title.setAttribute('aria-label',current.name+' · '+current.scopeNames.join(', '));
     metadata.empty();
-    if(local?.draft||value.progress?.draft)metadata.createSpan({cls:'eh-commitment-muted',text:'Draft'});
+    if(local?.draft||value.progress?.draft)metadata.createSpan({cls:'eh-draft-pill',text:'Draft'});
     if(value.state==='upcoming'||value.end!==value.start)metadata.createSpan({cls:'eh-commitment-muted',text:value.end});
     evidenceHost.empty();
     const before=visual;
@@ -210,11 +224,21 @@ export function renderOutcome(parent:HTMLElement,record:CommitmentRecord,outcome
         text:p.kind==='money'?p.direction+' '+p.currency:p.kind==='exercise'?EXERCISE_METRICS[p.metric].label+(p.exercise?': '+p.exercise:''):p.kind==='fact'?(CONDITION_FACT_META[p.field]?.label ?? p.field):p.kind==='medication'||p.kind==='milestone'?p.name:p.kind,
       });
       line.createSpan({text:item?displayEvidence(item):'Not evaluated'});
+      const limitPredicate = 'compare' in p && (p.compare === '<' || p.compare === '<=');
       const calorieLimit = p.kind === 'fact' && p.field === 'nutrition.calories' && (p.compare === '<' || p.compare === '<=');
       if ('target' in p) {
-        const status = !item ? 'pending' : item.passed ? 'met' : 'unmet';
-        const track=evidenceHost.createDiv({cls:'eh-commitment-progress is-'+status+(calorieLimit ? ' eh-calorie-limit-progress' : ''),
-          attr: { role:'img', 'aria-label':!item?'Not evaluated':item.passed?'Target satisfied':'Target not satisfied' } });
+        const exceededLimit = Boolean(item && limitPredicate && !item.passed);
+        const status = !item
+          ? 'pending'
+          : item.passed
+            ? 'met'
+            : value.state === 'failed' || exceededLimit
+              ? 'unmet'
+              : item.value > 0
+                ? 'progress'
+                : 'pending';
+        const track=evidenceHost.createDiv({cls:'eh-commitment-progress'+(calorieLimit ? ' eh-calorie-limit-progress' : '')+' is-'+status,
+          attr: { role:'img', 'aria-label':!item?'Not evaluated':item.passed?'Target satisfied':status==='progress'?'In progress':'Target not satisfied' } });
         const fill=track.createDiv({cls:'eh-commitment-progress-fill'});
         fill.style.width=numericWidth(p,item);
         bars.push(fill);

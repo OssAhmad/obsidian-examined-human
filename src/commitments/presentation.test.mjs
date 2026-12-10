@@ -28,7 +28,7 @@ test('manual draft changes patch existing card and glyph without redrawing unrel
   }finally{globalThis.window=previousWindow;}
 });
 
-test('non-checkable unfulfilled open commitments show red cross until passed; compound checks use filled circle',()=>{
+test('open non-manual commitments show neutral open until partial progress turns blue, then green when passed and red only if failed',()=>{
   const root=new TestElement(), date='2026-11-29';
   const previousWindow=globalThis.window;
   globalThis.window={setTimeout:()=>1,clearTimeout:()=>{}};
@@ -39,12 +39,19 @@ test('non-checkable unfulfilled open commitments show red cross until passed; co
   renderOutcome(root,studyRecord,openUnfulfilled,{manualDate:date});
   const studyRow=root.children[0];
   const studyGlyph=studyRow.all().find(e=>e.className.includes('eh-check-symbol'));
-  assert.equal(studyGlyph.textContent,'✕');
-  assert.match(studyRow.className,/is-failed/);
-  const studyPassed={...openUnfulfilled,progress:{evidence:[],passed:true,draft:true,manualDates:[]}};
+  assert.equal(studyGlyph.textContent,'◌');
+  assert.match(studyRow.className,/is-open/);
+  assert.doesNotMatch(studyRow.className,/is-in-progress|is-failed/);
+  const studyPartial={...openUnfulfilled,progress:{evidence:[{predicate:{kind:'duration',compare:'>=',target:20},value:15,passed:false}],passed:false,draft:true,manualDates:[]}};
+  assert.equal(patchRenderedCommitments(root,[{...studyRecord,outcomes:[studyPartial]}]),1);
+  assert.equal(studyGlyph.textContent,'◔');
+  assert.match(studyRow.className,/is-open.*is-in-progress/);
+  assert.match(studyRow.all().find(e=>e.className.includes('eh-commitment-progress')).className,/is-progress/);
+  const studyPassed={...openUnfulfilled,progress:{evidence:[{predicate:{kind:'duration',compare:'>=',target:20},value:25,passed:true}],passed:true,draft:true,manualDates:[]}};
   assert.equal(patchRenderedCommitments(root,[{...studyRecord,outcomes:[studyPassed]}]),1);
   assert.equal(studyGlyph.textContent,'✓');
   assert.match(studyRow.className,/is-passed/);
+  assert.doesNotMatch(studyRow.className,/is-in-progress/);
 
   const compoundRecord={id:11,name:'Check+Study',scopeNames:['Math'],color:'#223344',
     condition:{kind:'and',left:{kind:'manual'},right:{kind:'duration',compare:'>=',target:20}},outcomes:[openUnfulfilled]};
@@ -55,7 +62,7 @@ test('non-checkable unfulfilled open commitments show red cross until passed; co
   const checkedOnly={...openUnfulfilled,progress:{evidence:[{predicate:{kind:'manual'},value:1,passed:true},{predicate:{kind:'duration',compare:'>=',target:20},value:0,passed:false}],passed:false,draft:true,manualDates:[date]}};
   assert.equal(patchRenderedCommitments(root,[{...compoundRecord,outcomes:[checkedOnly]}]),1);
   assert.equal(compoundGlyph.textContent,'◉');
-  assert.match(compoundRow.className,/is-open/);
+  assert.match(compoundRow.className,/is-open.*is-in-progress/);
   const bothDone={...openUnfulfilled,progress:{...checkedOnly.progress,passed:true}};
   assert.equal(patchRenderedCommitments(root,[{...compoundRecord,outcomes:[bothDone]}]),1);
   assert.equal(compoundGlyph.textContent,'✓');
@@ -105,7 +112,7 @@ test('finance and exercise bars show the result of each numeric rule including z
     const tracks = root.all().filter(e => e.className.split(' ').includes('eh-commitment-progress'));
     assert.equal(tracks.length, 6);
     assert.deepEqual(tracks.map(e => e.children[0].style.width), ['60%','100%','100%','100%','100%','100%']);
-    assert.deepEqual(tracks.map(e => e.className.endsWith('is-met')), [false,true,true,false,true,false]);
+    assert.deepEqual(tracks.map(e => e.className.split(' ').pop()), ['is-progress','is-met','is-met','is-unmet','is-met','is-pending']);
     assert.match(root.text(), /Draft/);
   }
 });
