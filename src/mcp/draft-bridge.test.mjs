@@ -217,3 +217,41 @@ test('disabling and changing ports during MCP startup always close superseded li
   await bridge.stop();
   assert.deepEqual([...listeners], []);
 });
+
+test('malformed MCP arguments never reach draft handlers', async () => {
+  let handlerCalls = 0;
+  const unexpected = () => {
+    handlerCalls++;
+    throw new Error('Invalid inputs must be rejected before reaching a handler.');
+  };
+  const date = '2026-12-10';
+  const bridge = new McpDraftBridge({
+    today: () => date, version: 'test',
+    readDraft: unexpected, previewDraft: unexpected, saveDraft: unexpected,
+  }, () => http);
+  const token = generateMcpToken();
+  const port = await bridge.start(0, token);
+  try {
+    const revision = 'test-revision';
+    const invalid = [
+      ['read_daily_draft', { date: '2026-02-30' }, /valid calendar date/],
+      ['read_daily_draft', { date: null }, /Pass the date/],
+      ['save_daily_draft', { revision }, /Pass the date/],
+      ['save_daily_draft', { date }, /Revision must be/],
+      ['save_daily_draft', { date, revision, preview: 'false' }, /Preview must be a boolean/],
+      ['save_daily_draft', { date, revision, markdown: false }, /Markdown must be a string/],
+      ['save_daily_draft', { date, revision, replace: [{ ref: 'Sessions:markdown:1', line: null }] }, /line must be a nonempty string/],
+      ['save_daily_draft', { date, revision, delete: [{ ref: '1', section: 'Unsupported' }] }, /section must name a supported Daily section/],
+      ['save_daily_draft', { date, revision, delete: [{ ref: '1', unexpected: true }] }, /Unknown field/],
+      ['save_daily_draft', { date, revision, delete: '1' }, /delete must be an array/],
+    ];
+    for (const [name, args, expected] of invalid) {
+      const { json } = await postJson(port, '/mcp', { Authorization: `Bearer ${token}` }, {
+        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+      });
+      assert.equal(json.result.isError, true);
+      assert.match(json.result.content[0].text, expected);
+    }
+    assert.equal(handlerCalls, 0);
+  } finally { await bridge.stop(); }
+});

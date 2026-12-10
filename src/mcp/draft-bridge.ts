@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import type { McpDraftMutationInput, McpDraftMutationResult, McpDraftSnapshot } from '../logger/daily-draft-import.ts';
+import type { McpDraftMutationInput, McpDraftMutationResult, McpDraftSnapshot, McpRowDeletion } from '../logger/daily-draft-import.ts';
+import { DAILY_EDIT_SECTIONS } from '../logger/daily-row-edit.ts';
 import { requireIsoDate } from '../domain/date.ts';
 
 type DesktopServer = Server & { closeAllConnections?(): void };
@@ -30,16 +31,12 @@ export interface McpDraftBridgeHandlers {
 
 const PROTOCOL_VERSION = '2025-11-25';
 const MAX_BODY_BYTES = 512 * 1024;
-const EDIT_SECTIONS = [
-  'Sessions', 'Breakfast', 'Lunch', 'Dinner', 'Snacks',
-  'Transactions', 'Exercise Details', 'Medication', 'Symptoms', 'Commitments',
-] as const;
-
 const ROW_TARGET_SCHEMA = {
   type: 'object',
+  additionalProperties: false,
   properties: {
     ref: { type: 'string', description: 'Row ref returned by read_daily_draft, e.g. Sessions:markdown:1' },
-    section: { type: 'string', enum: EDIT_SECTIONS },
+    section: { type: 'string', enum: DAILY_EDIT_SECTIONS },
   },
   required: ['ref'],
 };
@@ -51,6 +48,7 @@ const TOOLS = [
       'Read one day\'s Bulk Edit Daily Form Markdown draft, exact row refs (for targeted updates/deletions), validation issues, and its revision token.',
     inputSchema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         date: { type: 'string', description: 'ISO date (YYYY-MM-DD). Defaults to today.' },
       },
@@ -62,6 +60,7 @@ const TOOLS = [
       'Save edited Bulk Edit Markdown and/or targeted row replacements/deletions into a day\'s draft without validating the day. Set preview=true first to inspect effects without writing.',
     inputSchema: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         date: { type: 'string', description: 'ISO date (YYYY-MM-DD) returned by read_daily_draft.' },
         revision: { type: 'string', description: 'Revision token returned by read_daily_draft.' },
@@ -72,6 +71,7 @@ const TOOLS = [
           description: 'Explicitly replace existing draft rows in place (safe for changing session times or fields).',
           items: {
             type: 'object',
+            additionalProperties: false,
             properties: {
               ...ROW_TARGET_SCHEMA.properties,
               line: { type: 'string', description: 'Replacement row in strict Daily Form Markdown format.' },
@@ -159,6 +159,37 @@ function requireIsoDateArg(value: unknown): string {
   if (typeof value !== 'string') throw new Error('Pass the date in YYYY-MM-DD format.');
   requireIsoDate(value, 'Date');
   return value;
+}
+
+function requireObject(value: unknown, label: string, fields: readonly string[]): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object.`);
+  const unexpected = Object.keys(value).find(key => !fields.includes(key));
+  if (unexpected !== undefined) throw new Error(`Unknown field "${unexpected}" in ${label}.`);
+  return value as Record<string, unknown>;
+}
+
+function requireText(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} must be a nonempty string.`);
+  return value;
+}
+
+function parseTargets<T>(
+  value: unknown, label: string, fields: readonly string[], parse: (row: Record<string, unknown>, label: string) => T,
+): T[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array.`);
+  return value.map((item, index) => {
+    const itemLabel = `${label}[${index}]`;
+    return parse(requireObject(item, itemLabel, fields), itemLabel);
+  });
+}
+
+function parseRowTarget(row: Record<string, unknown>, label: string): McpRowDeletion {
+  const ref = requireText(row.ref, label + '.ref');
+  if (row.section === undefined) return { ref };
+  const section = DAILY_EDIT_SECTIONS.find(section => section === row.section);
+  if (!section) throw new Error(`${label}.section must name a supported Daily section.`);
+  return { ref, section };
 }
 
 function formatReadSummary(result: McpDraftReadResult): string {
@@ -334,7 +365,7 @@ export class McpDraftBridge {
       return;
     }
 
-    const rpc = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: Record<string, unknown> };
+    const rpc = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
     const id = rpc.id ?? null;
     if (rpc.id === undefined) {
       res.writeHead(202);
@@ -382,11 +413,12 @@ export class McpDraftBridge {
     }
   }
 
-  private async callTool(params: Record<string, unknown> | undefined) {
-    const name = typeof params?.name === 'string' ? params.name : '';
-    const args = (params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
+  private async callTool(params: unknown) {
     try {
+      const request = requireObject(params, 'Tool parameters', ['name', 'arguments', '_meta']);
+      const name = requireText(request.name, 'Tool name');
       if (name === 'read_daily_draft') {
+        const args = requireObject(request.arguments === undefined ? {} : request.arguments, 'Read arguments', ['date']);
         const date = requireIsoDateArg(args.date === undefined ? this.handlers.today() : args.date);
         const result = await this.handlers.readDraft(date);
         return {
@@ -395,13 +427,19 @@ export class McpDraftBridge {
         };
       }
       if (name === 'save_daily_draft') {
+        const args = requireObject(request.arguments, 'Save arguments', ['date', 'revision', 'markdown', 'preview', 'replace', 'delete']);
         const date = requireIsoDateArg(args.date);
-        const revision = typeof args.revision === 'string' ? args.revision.trim() : '';
-        const preview = Boolean(args.preview);
+        const revision = requireText(args.revision, 'Revision');
+        const { markdown, preview } = args;
+        if (markdown !== undefined && typeof markdown !== 'string') throw new Error('Markdown must be a string.');
+        if (preview !== undefined && typeof preview !== 'boolean') throw new Error('Preview must be a boolean.');
         const input: McpDraftMutationInput = {
-          markdown: typeof args.markdown === 'string' ? args.markdown : undefined,
-          replace: Array.isArray(args.replace) ? (args.replace as McpDraftMutationInput['replace']) : undefined,
-          delete: Array.isArray(args.delete) ? (args.delete as McpDraftMutationInput['delete']) : undefined,
+          markdown,
+          replace: parseTargets(args.replace, 'replace', ['ref', 'section', 'line'], (row, label) => ({
+            ...parseRowTarget(row, label),
+            line: requireText(row.line, label + '.line'),
+          })),
+          delete: parseTargets(args.delete, 'delete', ['ref', 'section'], parseRowTarget),
         };
         const result = preview
           ? await this.handlers.previewDraft(date, revision, input)
