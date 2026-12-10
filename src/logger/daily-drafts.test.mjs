@@ -442,3 +442,73 @@ test('LoggerService saves direct drafts without a note, then guards whole Markdo
   assert.equal(final.sections.Sessions.length,1);
   assert.equal(final.sections.Sessions[0].draft,undefined);
 });
+
+test('MCP read, preview, targeted replace/delete, and stale revision conflict detection guard draft edits', async () => {
+  const { persistenceVault } = await import('../../test-support/persistence-vault.mjs');
+  const { LoggerService } = await import('./service.ts');
+  const db = makeDatabase();
+  const initialDraft = applyDailyRowEdit(
+    applyDailyRowEdit(minimalDailyForm(today), today, { section: 'Sessions', line: '09:00-10:00 | study | Example | original slot' }),
+    today,
+    { section: 'Lunch', line: 'Missing Food | 200' },
+  );
+  saveDailyMarkdownDraft(db, today, initialDraft);
+  const original = db.export();
+  db.close();
+
+  const { app, state } = persistenceVault({ original, filePath: 'unused.md', text: '' });
+  const logger = new LoggerService(app, 'test');
+
+  const firstRead = await logger.readMcpDailyDraft('EH.db', today, today, thresholds);
+  assert.match(firstRead.markdown, /09:00-10:00 \| study \| Example/);
+  assert.equal(firstRead.rows.length, 2);
+  assert.equal(firstRead.issues.length, 1);
+  assert.match(firstRead.issues[0].message, /Missing Food/);
+  const sessionRef = firstRead.rows.find(r => r.section === 'Sessions').ref;
+  const foodRef = firstRead.rows.find(r => r.section === 'Lunch').ref;
+
+  // Moving a session time in raw markdown warns on preview without writing to DB.
+  const movedMarkdown = firstRead.markdown.replace('09:00-10:00', '09:30-10:30');
+  const warnPreview = await logger.previewMcpDailyDraft('EH.db', firstRead.revision, today, today, { markdown: movedMarkdown }, thresholds);
+  assert.equal(warnPreview.preview, true);
+  assert.equal(state.writes, 0, 'preview must not mutate database');
+  assert.ok(warnPreview.warnings.some(w => w.includes(sessionRef)), 'preview warns when moving session time adds a second row');
+
+  // Preview explicit replace + delete + adding a transaction through markdown without writing.
+  const cleanMarkdown = firstRead.markdown
+    .replace('09:00-10:00 | study | Example | original slot', '09:30-10:30 | study | Example | moved slot')
+    .replace('Missing Food | 200\n', '')
+    .replace('###### Transactions\nENTRIES:\n', '###### Transactions\nENTRIES:\n-25 | Wallet | Example | bus ticket\n');
+  const cleanPreview = await logger.previewMcpDailyDraft('EH.db', firstRead.revision, today, today, {
+    markdown: cleanMarkdown,
+    replace: [{ ref: sessionRef, line: '09:30-10:30 | study | Example | moved slot' }],
+    delete: [{ ref: foodRef }],
+  }, thresholds);
+  assert.equal(cleanPreview.preview, true);
+  assert.equal(state.writes, 0);
+  assert.equal(cleanPreview.overridden, 1);
+  assert.equal(cleanPreview.deleted, 1);
+  assert.equal(cleanPreview.issues.length, 0);
+  assert.equal(cleanPreview.rows.filter(r => r.section === 'Sessions').length, 1);
+  assert.equal(cleanPreview.rows.filter(r => r.section === 'Transactions').length, 1);
+
+  // Save with the reviewed revision writes once, deduplicating replaced row cleanly.
+  const saved = await logger.saveMcpDailyDraft('EH.db', firstRead.revision, today, today, {
+    markdown: cleanMarkdown,
+    replace: [{ ref: sessionRef, line: '09:30-10:30 | study | Example | moved slot' }],
+    delete: [{ ref: foodRef }],
+  }, thresholds);
+  assert.equal(saved.preview, false);
+  assert.equal(state.writes, 1);
+  assert.notEqual(saved.revision, firstRead.revision);
+  assert.equal(saved.issues.length, 0);
+  assert.deepEqual(saved.rows.filter(r => r.section === 'Sessions').map(r => r.text), ['09:30-10:30 | study | Example | moved slot']);
+  assert.deepEqual(saved.rows.filter(r => r.section === 'Transactions').map(r => r.text), ['-25 | Wallet | Example | bus ticket']);
+
+  // Stale revision rejects without overwriting.
+  await assert.rejects(
+    logger.saveMcpDailyDraft('EH.db', firstRead.revision, today, today, { markdown: firstRead.markdown }, thresholds),
+    /changed since reading the draft/,
+  );
+  assert.equal(state.writes, 1);
+});

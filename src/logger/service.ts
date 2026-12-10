@@ -5,7 +5,15 @@ import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
 import { applyDailyMetricsEdit, applyDailyRowEdit, DAILY_EDIT_SECTIONS, type DailyEditSection, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
-import { applyDailyDraftImport, planDailyDraftImport, saveBulkDailyDraft, type DraftImportChoices } from './daily-draft-import.ts';
+import {
+  applyDailyDraftImport,
+  applyMcpDraftMutation,
+  planDailyDraftImport,
+  readMcpDailyDraftSnapshot,
+  saveBulkDailyDraft,
+  type DraftImportChoices,
+  type McpDraftMutationInput,
+} from './daily-draft-import.ts';
 import { updateInferredCommitmentSleep } from '../read-models/daily-commitment-projection.ts';
 import { queryDailyAssessment, type DailyAssessmentQueryResult } from '../read-models/daily.ts';
 import { queryDailyHealth } from '../read-models/medical.ts';
@@ -328,6 +336,59 @@ export class LoggerService {
 
   readBulkDailyDraft(databasePath:string,date:string) {
     return this.inspectDatabase(databasePath,(db,checksum)=>({text:exportDirectDaily(db,date),checksum}));
+  }
+
+  private mcpDraftRequest(databasePath: string, date: string, today: string, thresholds: NutritionThresholds, reference = 'USD', sleepBoundary = 21) {
+    return {
+      databasePath,
+      noteDate: date,
+      todayDate: today,
+      fileName: date,
+      filePath: '@eh/days/' + date,
+      nutritionThresholds: thresholds,
+      valuationLabel: reference,
+      valuationReferenceUnit: reference,
+      sleepDayBoundaryHour: sleepBoundary,
+      firstDayOfWeek: this.firstDayOfWeek(),
+    };
+  }
+
+  readMcpDailyDraft(databasePath: string, date: string, today: string, thresholds: NutritionThresholds, reference = 'USD', sleepBoundary = 21) {
+    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+    return this.inspectDatabase(databasePath, (db, revision) => ({
+      ...readMcpDailyDraftSnapshot(db, date, request, this.pluginVersion, input => inspectDailyNote(db, input, false)),
+      revision,
+    }));
+  }
+
+  previewMcpDailyDraft(databasePath: string, revision: string, date: string, today: string, input: McpDraftMutationInput, thresholds: NutritionThresholds, reference = 'USD', sleepBoundary = 21) {
+    if (!revision) throw new Error('Pass the revision token returned by read_daily_draft.');
+    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+    return this.inspectDatabase(databasePath, (db, currentRevision) => {
+      if (currentRevision !== revision) {
+        throw new Error('The database changed since reading the draft. Call read_daily_draft again and review before saving.');
+      }
+      return {
+        ...applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), true),
+        revision: currentRevision,
+      };
+    });
+  }
+
+  saveMcpDailyDraft(databasePath: string, revision: string, date: string, today: string, input: McpDraftMutationInput, thresholds: NutritionThresholds, reference = 'USD', sleepBoundary = 21) {
+    return this.enqueue(async () => {
+      if (!revision) throw new Error('Pass the revision token returned by read_daily_draft.');
+      const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+      const { value, databaseChecksum } = await this.mutateDatabase(
+        databasePath,
+        db => applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, note => inspectDailyNote(db, note, false), false),
+        {
+          expectedDatabaseChecksum: revision,
+          staleMessage: 'The database changed since reading the draft. Call read_daily_draft again and review before saving.',
+        },
+      );
+      return { ...value, revision: databaseChecksum };
+    });
   }
 
   saveBulkDailyDraft(databasePath:string,checksum:string,date:string,today:string,source:string,thresholds:NutritionThresholds) {
