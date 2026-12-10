@@ -1,11 +1,13 @@
 import type { Database } from 'sql.js';
-import { projectDirectDailyDraft } from '../logger/daily-direct.ts';
+import { projectDirectDailyDraft, writeDirectDaily, writeDirectDailyMetrics } from '../logger/daily-direct.ts';
 import type { NutritionThresholds } from '../logger/meals.ts';
 import { hasTableColumns, queryRows } from './sql.ts';
 import { queryDailyAssessment } from './daily.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { writeHistoricalDailyNote } from '../logger/daily-note.ts';
 import { dailyFormSections, entryLines, findEhForm } from '../forms/form-document.ts';
+import { DAILY_EDIT_SECTIONS, readStagedDailyMetrics, stagedDailyRows } from '../logger/daily-row-edit.ts';
+import { deleteDailyRecords } from '../logger/daily-replacement.ts';
 
 export interface CommitmentSqlDraftSnapshot {
   bytes:Uint8Array;
@@ -75,10 +77,34 @@ export function captureSqlDraftProjection(projection:Database|null, markdown:Rea
       try{
         const form=findEhForm(sourceText,'daily');
         if(!form||entryLines(dailyFormSections(form.body,[]).get('admin events')?.content??'').length)throw new Error('Pending Admin Events');
-        writeHistoricalDailyNote(scratch,{noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
-          sourceText,sourceChecksum:'preview',pluginVersion:'preview',nutritionThresholds:options.thresholds,
-          valuationReferenceUnit:reference,sleepDayBoundaryHour:options.sleepBoundary,
-          replaceExisting:true,activeMarkdownOnly:true,validationDraft:true});
+        scratch.run('SAVEPOINT eh_sql_draft');
+        try{
+          writeHistoricalDailyNote(scratch,{noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
+            sourceText,sourceChecksum:'preview',pluginVersion:'preview',nutritionThresholds:options.thresholds,
+            valuationReferenceUnit:reference,sleepDayBoundaryHour:options.sleepBoundary,
+            replaceExisting:true,activeMarkdownOnly:true,validationDraft:true});
+          scratch.run('RELEASE eh_sql_draft');
+        }catch{
+          scratch.run('ROLLBACK TO eh_sql_draft');
+          scratch.run('RELEASE eh_sql_draft');
+          deleteDailyRecords(scratch,date);
+          try{writeDirectDailyMetrics(scratch,date,today,readStagedDailyMetrics(sourceText,date));}catch{/* Ignore partial metrics */}
+          const sessionIds:number[]=[];
+          for(const row of stagedDailyRows(sourceText,date,'Sessions')){
+            try{
+              writeDirectDaily(scratch,{date,today,section:'Sessions',line:row.text,thresholds:options.thresholds});
+              const created=queryRows(scratch,'SELECT last_insert_rowid() AS id')[0]?.id;
+              if(typeof created==='number')sessionIds.push(created);
+            }catch{/* Skip incomplete draft session */}
+          }
+          for(const section of DAILY_EDIT_SECTIONS){
+            if(section==='Sessions')continue;
+            for(const row of stagedDailyRows(sourceText,date,section)){
+              try{writeDirectDaily(scratch,{date,today,section,line:row.text,thresholds:options.thresholds},section==='Exercise Details'?sessionIds:undefined);}
+              catch{/* Skip incomplete draft row */}
+            }
+          }
+        }
       }catch{incomplete.add(date);}
     }
     // Queries see projected observations, not the unparsed or future draft rows.

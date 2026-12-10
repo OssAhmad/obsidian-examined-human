@@ -14,7 +14,7 @@ import {
   GUTTER_WIDTH,
   MOBILE_GUTTER_WIDTH,
   renderCalendarGrid,
-  canonicalSessionId,
+  editableSessionTarget,
   suggestAvailableSessionSlot,
 } from './calendar-grid.ts';
 import { DASHBOARD_WARNING_KEYS } from '../dashboards/warning-preferences.ts';
@@ -428,9 +428,9 @@ export class TimelineView extends ReadingView {
         await openDailyEntryEditor(editorServices, date, 'Sessions', { start: slot.start, end: slot.end });
       },
       onEditSession: async (event) => {
-        const recordId = canonicalSessionId(event);
-        if (recordId === undefined || event.date > today) return;
-        await openDailyEntryEditor(editorServices, event.date, 'Sessions', { recordId });
+        const target = editableSessionTarget(event);
+        if (!target || (event.date > today && !target.rowKey)) return;
+        await openDailyEntryEditor(editorServices, event.date, 'Sessions', target);
       },
     } : undefined;
     const grid = renderCalendarGrid(this.contentEl, this.app, this.rangeStart, this.rangeEnd, eventsByDate, dayStates,

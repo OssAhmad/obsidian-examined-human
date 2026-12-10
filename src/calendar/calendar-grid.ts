@@ -38,6 +38,17 @@ export function canonicalSessionId(event: CalendarEvent): number | undefined {
   return event.sourceKind === 'actual' && /^[1-9]\d*$/.test(event.id) && Number.isSafeInteger(id) ? id : undefined;
 }
 
+export function editableSessionTarget(event: CalendarEvent): { recordId?: number; rowKey?: string } | undefined {
+  const recordId = canonicalSessionId(event);
+  if (recordId !== undefined) return { recordId };
+  if (event.planningSource === 'commitment' || !event.pendingReview) return undefined;
+  const pending = /^pending:\d{4}-\d{2}-\d{2}:([1-9]\d*)$/.exec(event.id);
+  if (pending) return { rowKey: `markdown:${pending[1]}` };
+  const draft = /^draft:\d{4}-\d{2}-\d{2}:([1-9]\d*)$/.exec(event.id);
+  if (draft) return { rowKey: `draft:${draft[1]}` };
+  return undefined;
+}
+
 export function suggestAvailableSessionSlot(
   dayEvents: ReadonlyArray<Pick<CalendarEvent, 'startMinutes' | 'endMinutes' | 'planningSource'>>,
   todayDate: string,
@@ -195,7 +206,7 @@ export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: mo
     const columns = new Map<Element, DayCards>();
     const recent = new Set<DayCards>();
     const openSession = (event: CalendarEvent) => {
-      const onEditSession = stageActions?.onEditSession && canonicalSessionId(event) !== undefined
+      const onEditSession = stageActions?.onEditSession && editableSessionTarget(event) !== undefined
         ? () => stageActions.onEditSession?.(event)
         : undefined;
       new SessionDetailsModal(app, event, () => openDailyLog(event.date), onEditSession).open();

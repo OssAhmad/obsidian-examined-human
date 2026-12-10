@@ -50,7 +50,7 @@ export class SessionDetailsModal extends Modal {
     let source = 'Imported Examined Human data';
     if (this.event.sourceKind === 'planned') {
       source = this.event.planningSource === 'commitment' ? 'Virtual commitment projection — not a recorded session'
-        : this.event.pendingReview ? 'Unimported Daily Form'
+        : this.event.pendingReview ? 'Unsaved daily draft'
         : 'Planned journal note';
     }
     this.addDetail(details, 'Source', source);
@@ -67,7 +67,7 @@ export class SessionDetailsModal extends Modal {
     contentEl.createDiv({ cls: 'examined-human-session-notes', text: this.event.notes?.trim() || 'No notes recorded.' });
 
     const showDayLogAction = this.event.sourceKind === 'planned' && this.event.planningSource === 'daily-note' && Boolean(this.onOpenDailyLog);
-    const showEditAction = this.event.sourceKind === 'actual' && Boolean(this.onEditSession);
+    const showEditAction = (this.event.sourceKind === 'actual' || Boolean(this.event.pendingReview)) && Boolean(this.onEditSession);
     if (showEditAction || showDayLogAction) {
       const actions = contentEl.createDiv({ cls: 'examined-human-daily-log-actions' });
       if (showEditAction) {

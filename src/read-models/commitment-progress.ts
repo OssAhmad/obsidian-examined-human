@@ -47,18 +47,28 @@ export function planCommitmentPortfolioDraftDates(
   commitmentId?: number,
 ): CommitmentPortfolioDraftPlan {
   const historyFrom = addIsoDays(through, -384);
-  const reopenedToday=from<=today&&today<=through&&hasTableColumns(db,'eh_daily_review',['date','validated','draft_metrics','draft_markdown'])&&
-    hasTableColumns(db,'eh_daily_draft_rows',['date','id'])&&queryRows(db,`
-      SELECT 1 FROM eh_daily_review r WHERE r.date=? AND r.validated=0 AND
-        (r.draft_metrics IS NOT NULL OR r.draft_markdown IS NOT NULL OR
-        EXISTS(SELECT 1 FROM eh_daily_draft_rows d WHERE d.date=r.date))`,[today]).length>0;
-  const records = queryCommitmentOccurrences(db, includeHistory && historyFrom < from ? historyFrom : from, through, today, undefined, commitmentId)
+  const scanStart = includeHistory && historyFrom < from ? historyFrom : from;
+  const scanEnd = through < today ? through : today;
+  const reopenedDates = scanStart <= scanEnd &&
+    hasTableColumns(db, 'eh_daily_review', ['date', 'validated', 'draft_metrics', 'draft_markdown'])
+    ? (() => {
+      const hasDraftRows = hasTableColumns(db, 'eh_daily_draft_rows', ['date', 'id']);
+      const rowsClause = hasDraftRows ? ' OR EXISTS(SELECT 1 FROM eh_daily_draft_rows d WHERE d.date=r.date)' : '';
+      return queryRows(db, `
+        SELECT r.date FROM eh_daily_review r
+        WHERE r.date BETWEEN ? AND ? AND r.validated=0 AND
+          (r.draft_metrics IS NOT NULL OR r.draft_markdown IS NOT NULL${rowsClause})`, [scanStart, scanEnd])
+        .map(row => String(row.date));
+    })()
+    : [];
+  const hasReopened = (start: string, end: string) => reopenedDates.some(date => start <= date && date <= end);
+  const records = queryCommitmentOccurrences(db, scanStart, through, today, undefined, commitmentId)
     .map(record => ({
       ...record,
       heatmapOutcomes: includeHistory ? record.outcomes.filter(o => o.end >= historyFrom).map(o => ({ ...o, selected: o.start <= through && o.end >= from })) : undefined,
-      outcomes: record.outcomes.filter(o=>o.start<=through&&o.end>=from).map(o=>reopenedToday&&o.recorded&&o.end===today
-        ? {...o,state:'open' as const,reopened:true,recorded:false,evidence:null}
-        : {...o,reopened:false}),
+      outcomes: record.outcomes.filter(o => o.start <= through && o.end >= from).map(o => o.recorded && hasReopened(o.start, o.end)
+        ? { ...o, state: 'open' as const, reopened: true, recorded: false, evidence: null }
+        : { ...o, reopened: false }),
     }));
   const open = records.flatMap(r => r.outcomes.filter(o => o.state === 'open'));
   if (!open.length) {
@@ -213,7 +223,6 @@ export function queryCommitmentPortfolio(
         }else for(const [date,entry] of draft){
           if(date<outcome.start||date>outcome.end)continue;
           const review=entry.review?.preview;
-          if(markdown.has(date))hasDraft=true;
           if(p.kind==='milestone'&&review){
             const matched=(review.milestones??[]).filter(m=>record.scopeIds.includes(m.engagementId)&&m.name.toLowerCase()===p.name.toLowerCase());
             value+=new Set(matched.map(m=>m.engagementId)).size;
@@ -254,12 +263,17 @@ export function queryCommitmentPortfolio(
                 meal: row.meal_type, grams: row.amount_g, value: amount };
               servings.push(serving);
             });
-            if(p.field.startsWith('nutrition.')&&!['nutrition.calories','nutrition.protein'].includes(p.field)){
+            if(p.kind==='fact'&&review&&p.field.startsWith('nutrition.')&&!['nutrition.calories','nutrition.protein'].includes(p.field)){
               const values=review.meals.map(row=>(row as unknown as Record<string,unknown>)[column]).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
               value+=values.reduce((s,v)=>s+v,0);hasDraft||=values.length>0;
-            }else{
+            }else if(p.kind==='fact'&&review){
               const observed=review.daily_metrics[column];
-              if(typeof observed==='number'&&Number.isFinite(observed)){value+=observed;hasDraft=true;}
+              const recordedNutrition=p.field.startsWith('nutrition.')&&review.meals.length>0;
+              const explicitMetric=!p.field.startsWith('nutrition.')&&typeof observed==='number'&&Number.isFinite(observed);
+              if(typeof observed==='number'&&Number.isFinite(observed)&&(observed!==0||recordedNutrition||explicitMetric)){
+                value+=observed;
+                hasDraft=true;
+              }
             }
           }
         }

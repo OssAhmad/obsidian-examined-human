@@ -33,7 +33,7 @@ test('incomplete drafts persist across database reopen, report all errors, and p
   let db=makeDatabase();
   try{
     stage(db,'Sessions',' | study | Unknown engagement | Remember notes');
-    stage(db,'Transactions','bad | Unknown account | Example');
+    stage(db,'Transactions','bad | Unknown account | Example | ');
     stage(db,'Sessions','09:00-10:00 | exercise | Example | Lift');
     stage(db,'Exercise Details','Test squat | [40x10] | session: #2');
     const bytes=db.export();db.close();db=new SQL.Database(bytes);
@@ -47,7 +47,7 @@ test('incomplete drafts persist across database reopen, report all errors, and p
     assert.ok(draft.sections.Sessions.every(r=>r.draft));
     assert.match(exportDirectDaily(db,today),/Remember notes/);
     assert.throws(()=>validateDailyDraft(db,today,today,thresholds),error=>{
-      for(const token of ['Sessions row 1','Unknown engagement','Transactions row 1','Unknown account'])
+      for(const token of ['Session #1','Unknown engagement','Transaction #1','Unknown account'])
         assert.ok(error.message.includes(token),error.message);
       return true;
     });
@@ -113,7 +113,7 @@ test('future dates accept only draft rows, and edits preserve canonical rows unt
     assert.deepEqual(readValidatedDailyDates(db),[]);
     assert.equal(queryRows(db,'SELECT notes FROM sessions WHERE id=?',[Number(row.key)])[0].notes,'Original');
     validateDailyDraft(db,yesterday,today,thresholds);
-    assert.equal(queryRows(db,'SELECT notes FROM sessions WHERE id=?',[Number(row.key)])[0].notes,'Update');
+    assert.deepEqual(queryRows(db,'SELECT notes FROM sessions'),[{notes:'Update'}]);
     assert.equal(count(db,'sessions'),1);
   }finally{db.close();}
 });
@@ -196,7 +196,7 @@ test('row-by-row import revises matched entries, keeps omitted entries, and can 
     validateDailyDraft(db,today,today,thresholds);
     assert.equal(count(db,'sessions'),4);
     assert.equal(count(db,'exercise_sets'),1);
-    assert.equal(queryRows(db,'SELECT id FROM sessions WHERE notes=?',['updated'])[0].id,Number(before.sections.Sessions[0].key));
+    assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM sessions WHERE notes=?',['updated'])[0].n,1);
   }finally{db.close();}
 });
 
@@ -254,7 +254,8 @@ test('reviewed merge rejects ambiguous replacements and stale inputs without tou
   assert.equal(state.text,text);
   const after=await logger.readDailyEditor('EH.db',today);
   assert.equal(after.validated,false);
-  assert.deepEqual(after.sections.Sessions.map(row=>Boolean(row.draft)),[false,true]);
+  assert.equal(after.hasMarkdownDraft,true);
+  assert.deepEqual(after.sections.Sessions.map(row=>row.text.split('|').at(-1).trim()),['first','new notes']);
   const canonical=new SQL.Database(state.bytes);
   try{
     assert.deepEqual(queryRows(canonical,'SELECT notes FROM sessions ORDER BY id').map(row=>row.notes),['first','second']);

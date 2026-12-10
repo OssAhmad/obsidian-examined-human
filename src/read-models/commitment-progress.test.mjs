@@ -4,6 +4,7 @@ import {createSchemaV1Database,SQL} from '../../test-support/database.mjs';
 import {createCommitment,evaluateClosingCommitments} from '../commitments/domain.ts';
 import {minimalDailyForm,applyDailyRowEdit} from '../logger/daily-row-edit.ts';
 import {queryCommitmentPortfolio} from './commitment-progress.ts';
+import {querySessions} from './calendar.ts';
 import {readDirectDaily,saveDailyDraft,saveDailyMarkdownDraft,projectDirectDailyDraft,validateDailyDraft} from '../logger/daily-direct.ts';
 import {queryRows} from './sql.ts';
 const today='2026-11-29', yesterday='2026-11-28';
@@ -56,7 +57,7 @@ test('SQLite session drafts replace rather than duplicate stored and legacy sess
     assert.equal(queryRows(db,'SELECT COUNT(*) AS n FROM commitment_results')[0].n,0);
     assert.deepEqual(queryRows(db,'SELECT duration_minutes FROM sessions').map(r=>r.duration_minutes),[30]);
     db.run('PRAGMA query_only=OFF');
-    save(null,'5');
+    save(null,readDirectDaily(db,today).sections.Sessions[0].key);
     assert.equal(read(id).evidence[0].value,35);
     assert.equal(read(id).passed,false);
     assert.equal(read(id).draft,true);
@@ -285,4 +286,44 @@ test('EH-0103 stores the exact serving contributions at close and does not rerea
     assert.equal(result.progress,undefined);
     assert.deepEqual(result.evidence.predicates, saved.evidence);
   } finally { db.close(); }
+});
+
+test('Calendar and Commitment progress read unified Markdown drafts across reopened past, today, and future days', () => {
+  const future = '2026-11-30';
+  const db = createSchemaV1Database();
+  const thresholds = { mealCalorieLimitKcal: 0, dailyCalorieLimitKcal: 0, minimumProteinG: 0 };
+  try {
+    db.run("INSERT INTO engagements(id,name,type_id) SELECT 1,'Math',id FROM engagement_types WHERE code='course'");
+    const id = createCommitment(db, ['Daily study', yesterday + '..', 'Math', 'daily', 'sessions.duration >= 30m']);
+    saveDailyDraft(db, { date: yesterday, today, section: 'Sessions', line: '08:00-08:45 | study | Math | Yesterday draft', thresholds });
+    validateDailyDraft(db, yesterday, today, thresholds);
+    assert.equal(queryCommitmentPortfolio(db, yesterday, today, today, undefined, 'USD', false, id)[0].outcomes[0].state, 'passed');
+
+    const yKey = readDirectDaily(db, yesterday).sections.Sessions[0].key;
+    saveDailyDraft(db, { date: yesterday, today, section: 'Sessions', key: yKey, line: '08:00-08:15 | study | Math | Shortened draft', thresholds });
+    saveDailyDraft(db, { date: today, today, section: 'Sessions', line: '09:00-09:40 | study | Math | Today draft', thresholds });
+    saveDailyDraft(db, { date: future, today, section: 'Sessions', line: '10:00-11:00 | study | Math | Future draft', thresholds });
+
+    assert.equal(queryRows(db, 'SELECT COUNT(*) AS n FROM eh_daily_draft_rows')[0].n, 0, 'all drafts store as Markdown in eh_daily_review');
+
+    const cal = querySessions(db, yesterday, future, today, true);
+    assert.deepEqual(cal.events.map(e => [e.date, e.notes, Boolean(e.pendingReview)]), [
+      [yesterday, 'Shortened draft', true],
+      [today, 'Today draft', true],
+      [future, 'Future draft', true],
+    ]);
+    assert.equal(cal.issues.length, 0);
+
+    const portfolio = queryCommitmentPortfolio(db, yesterday, today, today, undefined, 'USD', false, id)[0];
+    assert.equal(portfolio.outcomes[0].state, 'open');
+    assert.equal(portfolio.outcomes[0].progress?.evidence[0].value, 15);
+    assert.equal(portfolio.outcomes[0].progress?.passed, false);
+    assert.equal(portfolio.outcomes[0].progress?.draft, true);
+    assert.equal(portfolio.outcomes[1].state, 'open');
+    assert.equal(portfolio.outcomes[1].progress?.evidence[0].value, 40);
+    assert.equal(portfolio.outcomes[1].progress?.passed, true);
+    assert.equal(portfolio.outcomes[1].progress?.draft, true);
+  } finally {
+    db.close();
+  }
 });

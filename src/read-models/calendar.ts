@@ -6,6 +6,7 @@ import type { PendingDailySources } from '../forms/pending-daily-sources.ts';
 import { reviewDailySessions } from '../logger/daily/resolve.ts';
 import { parseDatabaseTime, titleForEngagement } from '../events.ts';
 import { attachExerciseDetails, attachMilestoneDetails } from './session-details.ts';
+import { sessionDraftOverlays } from './session-draft-evidence.ts';
 
 import type { CalendarDayState, CalendarEvent, DataIssue } from '../events.ts';
 import type { ProjectionResult } from '../commitments/projection.ts';
@@ -157,6 +158,26 @@ export function querySessions(
   const { dayStates, unfinalizedDates } = includePlanning
     ? queryPlanningState(db, startDate, endDate, todayDate, importedDates)
     : { dayStates: {}, unfinalizedDates: new Set<string>() };
+  const draftMarkdownByDate = new Map<string, string>();
+  const legacyDraftDates = new Set<string>();
+  if (includePlanning && hasColumns(db, 'eh_daily_review', ['date', 'validated', 'draft_markdown', 'draft_metrics'])) {
+    const hasDraftRows = hasColumns(db, 'eh_daily_draft_rows', ['date', 'section']);
+    const legacySql = hasDraftRows
+      ? `EXISTS(SELECT 1 FROM eh_daily_draft_rows d WHERE d.date = r.date AND d.section = 'Sessions')`
+      : '0';
+    for (const draft of rows(db, `
+      SELECT r.date, r.draft_markdown, ${legacySql} AS has_legacy_sessions
+      FROM eh_daily_review r
+      WHERE r.date >= ? AND r.date <= ?
+        AND r.validated = 0
+        AND (r.draft_markdown IS NOT NULL OR ${legacySql})
+    `, [startDate, endDate])) {
+      const date = String(draft.date);
+      if (pendingSources?.has(date)) continue;
+      if (typeof draft.draft_markdown === 'string') draftMarkdownByDate.set(date, draft.draft_markdown);
+      else if (Number(draft.has_legacy_sessions) === 1) legacyDraftDates.add(date);
+    }
+  }
   const sourceRows = rows(db, `
     SELECT s.id,
            s.date,
@@ -176,10 +197,12 @@ export function querySessions(
 
   const events: CalendarEvent[] = [];
   const issues: DataIssue[] = [];
+  const canonicalByDateId = new Map<string, CalendarEvent>();
   for (const row of sourceRows) {
     const date = String(row.date);
-    if (includePlanning && date > todayDate) continue;
-    if (unfinalizedDates.has(date) && !pendingSources?.has(date)) continue;
+    if (draftMarkdownByDate.has(date)) continue;
+    if (includePlanning && date > todayDate && !legacyDraftDates.has(date)) continue;
+    if (unfinalizedDates.has(date) && !pendingSources?.has(date) && !legacyDraftDates.has(date)) continue;
     const id = String(row.id);
     const start = parseDatabaseTime(String(row.start_time ?? ''));
     const end = parseDatabaseTime(String(row.end_time ?? ''));
@@ -214,7 +237,47 @@ export function querySessions(
       event.dataWarning = `Session ${id} uses the invalid type "chor". Correct it in EH.db.`;
       issues.push({ sessionId: id, message: event.dataWarning });
     }
-    events.push(event);
+    if (legacyDraftDates.has(date)) canonicalByDateId.set(`stored:${id}`, event);
+    else events.push(event);
+  }
+
+  if (legacyDraftDates.size > 0) {
+    const overlays = sessionDraftOverlays(db, startDate, endDate, [...canonicalByDateId.values()].map(event => ({
+      id: `stored:${event.id}`, date: event.date, engagement: 0, engagementName: event.engagementName,
+      start: event.startMinutes, end: event.endMinutes, sessionType: event.sessionType || null,
+    })));
+    for (const date of legacyDraftDates) {
+      const overlay = overlays.get(date);
+      if (!overlay) continue;
+      for(const item of overlay.rows){
+        const itemId = item.id ?? '';
+        if(itemId.startsWith('stored:')){
+          const original = canonicalByDateId.get(itemId);
+          if(original) events.push(original);
+        } else {
+          events.push({
+            id: itemId,
+            date: item.date,
+            sessionType: item.sessionType ?? '',
+            engagementName: item.engagementName ?? '',
+            engagementType: '',
+            title: titleForEngagement(item.engagementName ?? ''),
+            kind: 'timed',
+            startMinutes: item.start,
+            endMinutes: item.end,
+            durationMinutes: item.end - item.start,
+            notes: null,
+            sourceKind: 'planned',
+            planningSource: 'daily-note',
+            pendingReview: true,
+          });
+        }
+      }
+      dayStates[date] = {
+        source: 'planned', lifecycleState: 'draft', overdue: false,
+        pendingReview: true, message: 'Unsaved daily draft.',
+      };
+    }
   }
 
   if (includeDetails) {
@@ -222,6 +285,14 @@ export function querySessions(
     attachMilestoneDetails(db, startDate, endDate, events);
   }
   if (includePlanning) {
+    for (const [date, text] of draftMarkdownByDate) {
+      if (date < startDate || date > endDate) continue;
+      events.push(...reviewDailySessions(db, date, text));
+      dayStates[date] = {
+        source: 'planned', lifecycleState: 'draft', overdue: false,
+        pendingReview: true, message: 'Unsaved daily draft.',
+      };
+    }
     const storedDates = new Set(sourceRows.map(row => String(row.date)));
     for (const [date, text] of pendingSources ?? []) {
       if (date < startDate || date > endDate || importedDates.has(date)) continue;
@@ -232,10 +303,9 @@ export function querySessions(
       };
       else delete dayStates[date];
     }
-    if (!pendingSources?.has(todayDate)) {
+    if (!pendingSources?.has(todayDate) && !draftMarkdownByDate.has(todayDate) && !legacyDraftDates.has(todayDate)) {
       events.push(...queryPlannedEvents(db, startDate, endDate, importedDates, todayDate, issues));
     }
-
   }
   for (const [date, state] of Object.entries(dayStates)) {
     if (state.pendingReview) continue;

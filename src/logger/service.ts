@@ -4,15 +4,15 @@ import { App, normalizePath, TFile, TFolder } from 'obsidian';
 import type { Database } from 'sql.js';
 import { hasEngagementHierarchy } from '../domain/engagement-hierarchy.ts';
 import { queryRows } from '../read-models/sql.ts';
-import { applyDailyMetricsEdit, applyDailyRowEdit, DAILY_EDIT_SECTIONS, stagedDailyRows, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
+import { applyDailyMetricsEdit, applyDailyRowEdit, DAILY_EDIT_SECTIONS, type DailyEditSection, type DailyMetricValues, type DailyRowEdit } from './daily-row-edit.ts';
 import { applyDailyDraftImport, planDailyDraftImport, saveBulkDailyDraft, type DraftImportChoices } from './daily-draft-import.ts';
 import { updateInferredCommitmentSleep } from '../read-models/daily-commitment-projection.ts';
-import { queryDailyAssessment } from '../read-models/daily.ts';
+import { queryDailyAssessment, type DailyAssessmentQueryResult } from '../read-models/daily.ts';
 import { queryDailyHealth } from '../read-models/medical.ts';
 import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
-import { exportDirectDaily, readDirectDaily, readValidatedDailyDates, readFutureDraftDates, readDailyMarkdownDraft, saveDailyDraft, saveDailyMetricsDraft, saveDailyMarkdownDraft, recordDailyValidation, validateDailyDraft, inspectDirectDailyDraft, type DailyDraftIssue, type DraftPreviewKeys, type DirectDailyEdit } from './daily-direct.ts';
+import { exportDirectDaily, readDailyEditorState, readValidatedDailyDates, readFutureDraftDates, readDailyMarkdownDraft, saveDailyDraft, saveDailySnippetBatch, saveDailyMetricsDraft, saveDailyMarkdownDraft, recordDailyValidation, validateDailyDraft, type DailyDraftIssue, type DraftPreviewKeys, type DirectDailyEdit } from './daily-direct.ts';
 import type { NutritionThresholds } from './meals.ts';
 import { normalizeVaultDatabasePath } from '../database-path.ts';
 import { hasUncheckpointedWal, UNCHECKPOINTED_WAL_MESSAGE } from '../database-source.ts';
@@ -102,7 +102,7 @@ export interface DailyRequest extends Omit<DailyNoteInput, 'sourceChecksum' | 'p
 
 export type DailyDraftPreviewRequest = Omit<DailyRequest, 'sourceText'>;
 export interface DailyDraftDisplay {
-  assessment?: ReturnType<typeof queryDailyAssessment>;
+  assessment?: DailyAssessmentQueryResult;
   inspection?: DailyInspection | null;
   issues: DailyDraftIssue[];
   keys: DraftPreviewKeys;
@@ -320,42 +320,10 @@ export class LoggerService {
   }
 
   readDailyEditor(databasePath: string, date: string, request?: DailyDraftPreviewRequest) {
-    return this.inspectDatabase(databasePath, (db, checksum) => {
-      const editor=readDirectDaily(db,date);
-      let display:DailyDraftDisplay|undefined;
-      if(request&&editor.hasDrafts){
-        const sourceText=readDailyMarkdownDraft(db,date);
-        const confirmations=(issues:DailyDraftIssue[])=>editor.sections.Commitments.flatMap(row=>{
-          if(!row.draft||issues.some(issue=>issue.section==='Commitments'&&issue.key===row.key))return [];
-          try{return parseConfirmations(db,[row.text],date).map(value=>({...value,key:row.key}));}
-          catch{return [];}
-        });
-        if(sourceText!==null){
-          const input={...request,sourceText,sourceChecksum:'',pluginVersion:this.pluginVersion,
-            replaceExisting:true,activeMarkdownOnly:true,validationDraft:true};
-          const strict=inspectDailyNote(db,input,false);
-          const invalid=invalidRowsFromErrors(strict.errors);
-          const rowLocations=new Map(DAILY_EDIT_SECTIONS.flatMap(section=>
-            stagedDailyRows(sourceText,date,section).map(row=>[sourceText.slice(0,row.start).split('\n').length,
-              {section,key:'markdown:'+row.ordinal,text:row.text}] as const)));
-          const issues=invalid.flatMap<DailyDraftIssue>(row=>{
-            const match=rowLocations.get(row.line);
-            if(match)return [{...match,message:row.errors.join(' ')}];
-            return row.section.toLowerCase()==='daily metrics'
-              ? [{section:'Daily Metrics' as const,text:row.text,message:row.errors.join(' ')}] : [];
-          });
-          display={inspection:strict.ready?strict:reviewDailyNote(db,input),issues,keys:{},confirmations:confirmations(issues)};
-        }else{
-          display=inspectDirectDailyDraft(db,date,request.todayDate,request.nutritionThresholds,(issues,keys)=>({
-            assessment:{...queryDailyAssessment(db,date,request.todayDate,
-              {label:request.valuationLabel??'EHM',referenceUnit:request.valuationReferenceUnit??'USD'},
-              request.sleepDayBoundaryHour,false), health:queryDailyHealth(db,date)},
-            issues,keys,confirmations:confirmations(issues),
-          }));
-        }
-      }
-      return {...editor,checksum,display};
-    });
+    return this.inspectDatabase(databasePath, (db, checksum) => ({
+      ...readDailyEditorState(db, date, request, this.pluginVersion, input => inspectDailyNote(db, input, false)),
+      checksum,
+    }));
   }
 
   readBulkDailyDraft(databasePath:string,date:string) {
@@ -381,6 +349,10 @@ export class LoggerService {
 
   saveDailyEntry(databasePath: string, checksum: string, edit: DirectDailyEdit, _reference='USD') {
     return this.enqueue(()=>this.mutateDatabase(databasePath,db=>saveDailyDraft(db,edit),{expectedDatabaseChecksum:checksum}));
+  }
+
+  saveDailySnippetEntries(databasePath: string, checksum: string, date: string, today: string, entries: readonly { section: DailyEditSection; lines: readonly string[] }[], thresholds: NutritionThresholds) {
+    return this.enqueue(() => this.mutateDatabase(databasePath, db => saveDailySnippetBatch(db, date, today, entries, thresholds), { expectedDatabaseChecksum: checksum }));
   }
 
   saveDailyMetrics(databasePath: string, checksum:string, date:string, today:string, values: DailyMetricValues, _reference='USD') {
@@ -700,10 +672,6 @@ export class LoggerService {
       await afterTransaction?.(db, value);
       const stagedBytes = db.export();
       const stagedChecksum = await sha256Bytes(stagedBytes);
-      const currentBytes = await this.readDatabaseBytes(databasePath, databaseFile);
-      if (await sha256Bytes(currentBytes) !== originalChecksum) {
-        throw new Error('EH.db changed during validation. Refresh and retry; no data was written.');
-      }
       const backupPath = createDailyBackup
         ? await this.createBackup(databasePath, originalBytes, originalChecksum)
         : null;

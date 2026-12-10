@@ -34,6 +34,15 @@ import {
 } from './read-models/weekly.ts';
 import { getSqlJs } from './sql-runtime.ts';
 import type { CommitmentDraftProjectionOptions, CommitmentSqlDraftSnapshot } from './read-models/daily-commitment-projection.ts';
+import {
+  readDailyEditorState,
+  readDirectDaily,
+  readFutureDraftDates,
+  readValidatedDailyDates,
+  exportDirectDaily,
+} from './logger/daily-direct.ts';
+import { inspectDailyNote, type DailyNoteInput } from './logger/daily-note.ts';
+import type { DailyDraftPreviewRequest } from './logger/service.ts';
 import type { SqlRuleResult } from './commitments/sql-rules.ts';
 import { queryDashboardOverview, type DashboardOverview } from './read-models/dashboard-overview.ts';
 import { ANALYSIS_LIMITS } from './analytics/types.ts';
@@ -49,6 +58,7 @@ import type { CommitmentDefinition } from './commitments/definitions.ts';
 interface RefreshSnapshot {
   owners: number;
   bytes?: Promise<Uint8Array<ArrayBuffer>>;
+  checksum?: Promise<string>;
   database?: Promise<Database>;
   operations: Set<Promise<unknown>>;
 }
@@ -169,22 +179,80 @@ export class ExaminedHumanDatabase {
     commitmentId?: number,
     draftConfig?: Pick<CommitmentDraftProjectionOptions,'thresholds'|'sleepBoundary'>,
   ) {
-    return this.withReadSnapshot(databasePath,()=>this.withDatabase(databasePath, async db => {
-      const [SQL, bytes]=await Promise.all([getSqlJs(),this.sourceBytes(this.normalizeVaultPath(databasePath))]);
-      let sqlDraft:CommitmentSqlDraftSnapshot|undefined;
-      const projection:CommitmentDraftProjectionOptions={
-        thresholds:draftConfig?.thresholds??{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0},
-        sleepBoundary:draftConfig?.sleepBoundary??21,openProjection:()=>new SQL.Database(bytes),
-        captureSqlDraft:snapshot=>{sqlDraft=snapshot;},
-      };
+    return this.withReadSnapshot(databasePath, () => this.withDatabase(databasePath, async db => {
       const plan = planCommitmentPortfolioDraftDates(db, from, through, today, includeHistory, commitmentId);
-      const resolved = typeof pending==='function'
-        ? plan.neededDates.size>0 ? await pending(plan.neededDates) : new Map<string,string|null>()
+      const resolved = typeof pending === 'function'
+        ? plan.neededDates.size > 0 ? await pending(plan.neededDates) : new Map<string, string | null>()
         : pending;
-      const records=queryCommitmentPortfolio(db,from,through,today,resolved,reference,includeHistory,commitmentId,plan,projection);
-      if(sqlDraft)await this.attachLiveSqlProgress(bytes,sqlDraft,today,records);
+      const needsSqlOrLegacyProjection = plan.hasOpen && plan.records.some(record =>
+        (record.condition.kind === 'sql' || record.domains.some(domain => ['daily', 'nutrition', 'finance', 'exercise', 'health', 'milestones'].includes(domain)))
+        && record.outcomes.some(outcome => outcome.state === 'open'));
+      const [SQL, bytes] = needsSqlOrLegacyProjection
+        ? await Promise.all([getSqlJs(), this.sourceBytes(this.normalizeVaultPath(databasePath))])
+        : [null, null];
+      let sqlDraft: CommitmentSqlDraftSnapshot | undefined;
+      const projection: CommitmentDraftProjectionOptions = {
+        thresholds: draftConfig?.thresholds ?? { mealCalorieLimitKcal: 0, dailyCalorieLimitKcal: 0, minimumProteinG: 0 },
+        sleepBoundary: draftConfig?.sleepBoundary ?? 21,
+        openProjection: () => {
+          if (!SQL || !bytes) throw new Error('Snapshot bytes unavailable for draft projection.');
+          return new SQL.Database(bytes);
+        },
+        captureSqlDraft: snapshot => { sqlDraft = snapshot; },
+      };
+      const records = queryCommitmentPortfolio(db, from, through, today, resolved, reference, includeHistory, commitmentId, plan, projection);
+      if (sqlDraft && bytes) await this.attachLiveSqlProgress(bytes, sqlDraft, today, records);
       return records;
     }));
+  }
+
+  readDailySidebarDates(databasePath: string, today: string) {
+    return this.withDatabase(databasePath, db => ({
+      validated: readValidatedDailyDates(db),
+      futureDrafts: readFutureDraftDates(db, today),
+    }));
+  }
+
+  readBulkDailyDraft(databasePath: string, date: string) {
+    return this.withReadSnapshot(databasePath, async () => {
+      const checksum = await this.snapshotChecksum(databasePath);
+      const text = await this.withDatabase(databasePath, db => exportDirectDaily(db, date));
+      return { text, checksum };
+    });
+  }
+
+  readDailyEditor(databasePath: string, date: string, request?: DailyDraftPreviewRequest, pluginVersion = 'read') {
+    return this.withReadSnapshot(databasePath, async () => {
+      const path = this.normalizeVaultPath(databasePath);
+      const [checksum, editor] = await Promise.all([
+        this.snapshotChecksum(databasePath),
+        this.withDatabase(databasePath, db => readDirectDaily(db, date)),
+      ]);
+      if (!request || !editor.hasDrafts) return { ...editor, checksum };
+      const [SQL, bytes] = await Promise.all([getSqlJs(), this.sourceBytes(path)]);
+      const scratch = new SQL.Database(bytes);
+      try {
+        scratch.run('PRAGMA foreign_keys = ON');
+        const state = readDailyEditorState(scratch, date, request, pluginVersion, (input: DailyNoteInput) => inspectDailyNote(scratch, input, false));
+        return { ...state, checksum };
+      } finally {
+        scratch.close();
+      }
+    });
+  }
+
+  private async snapshotChecksum(databasePath: string): Promise<string> {
+    const path = this.normalizeVaultPath(databasePath);
+    const snapshot = this.snapshots.get(path);
+    if (snapshot?.checksum) return snapshot.checksum;
+    const compute = async () => {
+      const bytes = await this.sourceBytes(path);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+    };
+    const promise = compute();
+    if (snapshot) snapshot.checksum = promise;
+    return promise;
   }
   private async runLiveSql(bytes:Uint8Array,rules:readonly {sql:string;date:string}[]):Promise<SqlRuleResult[]>{
     const {executeSqlRules}=await import('./commitments/sql-runner.ts');
@@ -324,10 +392,13 @@ export class ExaminedHumanDatabase {
 
   async contentSignature(databasePath: string, useRefreshSnapshot = false): Promise<string> {
     const path = this.normalizeVaultPath(databasePath);
-    const bytes = await (useRefreshSnapshot ? this.sourceBytes(path) : this.readBytes(path));
+    if (useRefreshSnapshot) {
+      return `${path}:${await this.snapshotChecksum(databasePath)}`;
+    }
+    const bytes = await this.readBytes(path);
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const checksum = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
-    return `${this.normalizeVaultPath(databasePath)}:${checksum}`;
+    return `${path}:${checksum}`;
   }
 
   private sourceBytes(path: string): Promise<Uint8Array<ArrayBuffer>> {

@@ -182,20 +182,27 @@ export class DailyAssessmentView extends ReadingView {
       }
       let draftDisplayFailure:string|null=null;
       const date=this.selectedDate;
-      const editor = !this.readOnly && date && (!this.selectedItem?.filePath||this.selectedItem.status==='imported') && this.plugin.logger
-        ? await this.plugin.logger.readDailyEditor(this.plugin.settings.databasePath,date,dailyRequest(this.plugin.settings,{
-          noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
-        })).catch(async(error:unknown)=>{
+      const draftReader = typeof (this.plugin.database as Partial<{ readDailyEditor: unknown }>).readDailyEditor === 'function'
+        ? this.plugin.database
+        : this.plugin.logger;
+      const draftRequest = date ? dailyRequest(this.plugin.settings,{
+        noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
+      }) : null;
+      const editor = !this.readOnly && date && draftRequest && (!this.selectedItem?.filePath||this.selectedItem.status==='imported') && draftReader
+        ? await draftReader.readDailyEditor(this.plugin.settings.databasePath,date,draftRequest).catch(async(error:unknown)=>{
           draftDisplayFailure=error instanceof Error?error.message:String(error);
-          return this.plugin.logger.readDailyEditor(this.plugin.settings.databasePath,date).catch(()=>null);
+          return draftReader.readDailyEditor(this.plugin.settings.databasePath,date).catch(()=>null);
         })
         : null;
       if(generation!==this.renderGeneration)return;
       this.editor=editor;
       this.draftDisplayFailure=draftDisplayFailure;
       // The pinned dates belong to the database, not to the selected note.
-      const sidebarDates = !this.readOnly && this.plugin.logger
-        ? await this.plugin.logger.readDailySidebarDates(this.plugin.settings.databasePath,today).catch(() => null)
+      const sidebarReader = typeof (this.plugin.database as Partial<{ readDailySidebarDates: unknown }>).readDailySidebarDates === 'function'
+        ? this.plugin.database
+        : this.plugin.logger;
+      const sidebarDates = !this.readOnly && sidebarReader
+        ? await sidebarReader.readDailySidebarDates(this.plugin.settings.databasePath,today).catch(() => null)
         : null;
       this.validatedDates = sidebarDates ? new Set(sidebarDates.validated) : undefined;
       this.futureDraftDates = sidebarDates?.futureDrafts ?? [];
@@ -266,7 +273,10 @@ export class DailyAssessmentView extends ReadingView {
     const generation=this.renderGeneration;
     const today=moment().format('YYYY-MM-DD');
     const settings=this.plugin.settings;
-    const editor=await this.plugin.logger.readDailyEditor(settings.databasePath,date,dailyRequest(settings,{
+    const draftReader = typeof (this.plugin.database as Partial<{ readDailyEditor: unknown }>).readDailyEditor === 'function'
+      ? this.plugin.database
+      : this.plugin.logger;
+    const editor=await draftReader.readDailyEditor(settings.databasePath,date,dailyRequest(settings,{
       noteDate:date,todayDate:today,fileName:date,filePath:'@eh/days/'+date,
     }));
     if(generation!==this.renderGeneration||this.selectedDate!==date||!main.isConnected)return;
@@ -425,7 +435,7 @@ export class DailyAssessmentView extends ReadingView {
       });
     };
     validate.addEventListener('click',()=>{
-      if(!this.editor?.hasMarkdownDraft) {validateNow();return;}
+      if(!this.editor?.hasMarkdownDraft || !this.assessment?.imported) {validateNow();return;}
       if(actions.querySelector('.eh-validate-replacement'))return;
       const warning=actions.createDiv({cls:'eh-validate-replacement examined-human-daily-validation-callout is-warning',attr:{role:'alert'}});
       warning.createEl('p',{text:'This Markdown draft will replace finalized entries for '+date+'. Entries omitted from the draft will be removed. Review before continuing.'});
