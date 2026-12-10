@@ -18616,8 +18616,8 @@ function exportDirectDailyBody(db, date, context) {
   }
   return result.replace(/^---\nEH form: unimported\n---\n\n/, "");
 }
-function exportDirectDaily(db, date) {
-  return DAILY_EDIT_GUIDE + exportDirectDailyBody(db, date);
+function exportDirectDaily(db, date, context) {
+  return DAILY_EDIT_GUIDE + exportDirectDailyBody(db, date, context);
 }
 function tryMaterializeDailyMarkdown(db, date, context) {
   const existing = readDailyMarkdownDraft(db, date);
@@ -18770,9 +18770,11 @@ function saveDailyDraftRows(db, date, today, edits, context) {
   requireIsoDate(date, "Date");
   requireIsoDate(today, "Today");
   if (!edits.length) return;
-  for (const { section, line } of edits) {
+  for (const { section, key, line } of edits) {
     if (!DAILY_EDIT_SECTIONS.includes(section)) throw new Error("Unsupported Daily Assessment section.");
-    if (!line.trim() || /[\r\n]/.test(line) || /^\s*#+(?:\s|$)/.test(line)) throw new Error("Enter exactly one nonempty observation row.");
+    if (line === null) {
+      if (key === void 0) throw new Error("Select an entry first.");
+    } else if (!line.trim() || /[\r\n]/.test(line) || /^\s*#+(?:\s|$)/.test(line)) throw new Error("Enter exactly one nonempty observation row.");
   }
   const visible = context != null ? context : edits.some((edit) => edit.key !== void 0) ? readDirectDaily(db, date) : void 0;
   const targets = edits.map((edit) => {
@@ -18780,25 +18782,35 @@ function saveDailyDraftRows(db, date, today, edits, context) {
     if (edit.key !== void 0 && (index2 === void 0 || index2 < 0)) throw new Error("The saved entry is no longer available.");
     return { ...edit, index: index2 };
   });
-  let markdown = tryMaterializeDailyMarkdown(db, date, visible);
-  if (markdown === null) {
+  const initial = tryMaterializeDailyMarkdown(db, date, visible);
+  if (initial === null) {
     markDraft(db, date);
     for (const edit of targets) writeLegacyDraftRow(db, date, edit);
     return;
   }
+  let markdown = initial;
   const additions = /* @__PURE__ */ new Map();
+  const removals = [];
+  const editRow = (section, index2, line) => {
+    const row = stagedDailyRows(markdown, date, section)[index2];
+    if (!row) throw new Error("The saved entry is no longer available.");
+    markdown = applyDailyRowEdit(markdown, date, { section, line, row });
+  };
   for (const { section, line, index: index2 } of targets) {
-    if (index2 === void 0) {
+    if (line === null && index2 !== void 0) {
+      removals.push({ section, index: index2 });
+    } else if (line !== null && index2 === void 0) {
       const lines = (_a = additions.get(section)) != null ? _a : [];
       lines.push(line);
       additions.set(section, lines);
-    } else {
-      const row = stagedDailyRows(markdown, date, section)[index2];
-      if (!row) throw new Error("The saved entry is no longer available.");
-      markdown = applyDailyRowEdit(markdown, date, { section, line, row });
+    } else if (index2 !== void 0) {
+      editRow(section, index2, line);
     }
   }
+  removals.sort((left, right) => right.index - left.index);
+  for (const { section, index: index2 } of removals) if (section !== "Sessions") editRow(section, index2, null);
   for (const [section, lines] of additions) markdown = appendDailyRows(markdown, date, section, lines);
+  for (const { section, index: index2 } of removals) if (section === "Sessions") editRow(section, index2, null);
   saveDailyMarkdownDraft(db, date, markdown);
 }
 function saveDailySnippetBatch(db, date, today, entries2) {
@@ -29272,8 +29284,8 @@ function unsupportedSections(source, date) {
   }
   return blockers;
 }
-function planDailyDraftImport(db, source, date, choices = {}, bulk = false) {
-  const ctx = readDirectDaily(db, date);
+function planDailyDraftImport(db, source, date, choices = {}, bulk = false, { context, targeted = [] } = {}) {
+  const ctx = context != null ? context : readDirectDaily(db, date);
   const rows = [];
   const extra = unsupportedSections(source, date);
   const wholeNewDraft = !bulk && extra.length > 0 && !ctx.hasDrafts && Object.values(previewDailyReplacement(db, date).records).every((count) => count === 0);
@@ -29292,10 +29304,16 @@ function planDailyDraftImport(db, source, date, choices = {}, bulk = false) {
       if (match2) reserved.add(match2.key);
       return match2 == null ? void 0 : match2.key;
     });
+    const replacements = targeted.flatMap((edit) => edit.section === section && edit.line !== null ? [{ key: edit.key, exact: rowIdentity(db, section, edit.line, existingOwners).exact }] : []);
+    const matchedReplacements = /* @__PURE__ */ new Set();
     const planned = imported.map((row, index2) => {
+      var _a;
+      const replacement = unchanged[index2] === void 0 ? replacements.find((edit) => edit.exact === newIds[index2].exact && !matchedReplacements.has(edit.key)) : void 0;
+      if (replacement) matchedReplacements.add(replacement.key);
+      const unchangedKey = (_a = unchanged[index2]) != null ? _a : replacement == null ? void 0 : replacement.key;
       const ident = newIds[index2].key;
-      const candidates = !unchanged[index2] && ident ? existing.filter((old, i) => !reserved.has(old.key) && oldIds[i].key === ident) : [];
-      return { id: section + ":" + row.ordinal, section, line: row.text, unchangedKey: unchanged[index2], candidates };
+      const candidates = unchangedKey === void 0 && ident ? existing.filter((old, i) => !reserved.has(old.key) && oldIds[i].key === ident) : [];
+      return { id: section + ":" + row.ordinal, section, line: row.text, unchangedKey, candidates };
     });
     if (section === "Sessions") {
       const exerciseRows = imported.filter((row) => {
@@ -29327,29 +29345,50 @@ function automaticDraftChoice(row, rows) {
   return match2 && !rows.some((other) => other !== row && other.section === row.section && other.candidates.some((candidate) => candidate.key === match2.key)) ? match2.key : ADD;
 }
 function saveBulkDailyDraft(db, source, date, today, _thresholds) {
-  const plan = planDailyDraftImport(db, source, date, {}, true);
+  const { saved, overridden, ambiguous, unchangedSections } = mergeBulkDailyDraft(db, source, date, today);
+  return { saved, overridden, ambiguous, unchangedSections };
+}
+function mergeBulkDailyDraft(db, source, date, today, { context = readDirectDaily(db, date), targeted = [], warnSessionAdditions = false } = {}) {
+  const plan = planDailyDraftImport(db, source, date, {}, true, { context, targeted });
   const pending = plan.rows.filter((row) => !row.unchangedKey);
   const choices = Object.fromEntries(pending.map((row) => [row.id, automaticDraftChoice(row, pending)]));
-  const overridden = pending.filter((row) => choices[row.id] !== ADD).length + plan.metrics.filter((metric) => metric.before).length;
   const ambiguous = pending.filter((row) => row.candidates.length && choices[row.id] === ADD).length;
-  const before = plan.unchangedOnMerge.length ? dailyFormSections(dailyFormBody(exportDirectDaily(db, date), date)) : null;
+  const before = plan.unchangedOnMerge.length ? dailyFormSections(dailyFormBody(exportDirectDaily(db, date, context), date)) : null;
   const after = before ? dailyFormSections(dailyFormBody(source, date)) : null;
   const unchangedSections = plan.unchangedOnMerge.filter((name) => {
     var _a, _b;
     return ((_a = before == null ? void 0 : before.get(normalize(name))) == null ? void 0 : _a.content.trim()) !== ((_b = after == null ? void 0 : after.get(normalize(name))) == null ? void 0 : _b.content.trim());
   });
-  const saved = applyDraftPlan(db, source, date, today, choices, plan, true);
-  return { saved, overridden, ambiguous, unchangedSections };
+  const warnings3 = [];
+  if (warnSessionAdditions) {
+    const sessionEdits = new Map(targeted.filter((edit) => edit.section === "Sessions").map((edit) => [edit.key, edit]));
+    const existingSessions = /* @__PURE__ */ new Map();
+    for (const row of context.sections.Sessions) {
+      const edit = sessionEdits.get(row.key);
+      const line = edit ? edit.line : row.text;
+      if (line === null) continue;
+      const parsed = parseSessionRowFields(line);
+      if (parsed) existingSessions.set(entity(db, parsed.engagement, "engagements"), line);
+    }
+    for (const row of pending) {
+      if (row.section !== "Sessions" || choices[row.id] !== ADD) continue;
+      const parsed = parseSessionRowFields(row.line);
+      const sibling = parsed && existingSessions.get(entity(db, parsed.engagement, "engagements"));
+      if (sibling) warnings3.push(`Session "${row.line}" will be added alongside "${sibling}". To move or remove an existing session, use its row ref from read_daily_draft.`);
+    }
+  }
+  const { saved, overridden } = applyDraftPlan(db, source, date, today, choices, plan, { bulk: true, context, targeted });
+  return { saved, overridden, ambiguous, unchangedSections, warnings: warnings3 };
 }
 function applyDailyDraftImport(db, source, date, today, _thresholds, choices) {
-  return applyDraftPlan(db, source, date, today, choices, planDailyDraftImport(db, source, date, choices));
+  return applyDraftPlan(db, source, date, today, choices, planDailyDraftImport(db, source, date, choices)).saved;
 }
-function applyDraftPlan(db, source, date, today, choices, plan, bulk = false) {
+function applyDraftPlan(db, source, date, today, choices, plan, { bulk = false, context, targeted = [] } = {}) {
   var _a;
   if (plan.blockers.length) throw new Error(plan.blockers.join("\n"));
   if (plan.wholeNewDraft) {
     saveDailyMarkdownDraft(db, date, source);
-    return plan.rows.length + plan.metrics.length;
+    return { saved: plan.rows.length + plan.metrics.length, overridden: 0 };
   }
   const commands = plan.rows.filter((row) => !row.unchangedKey).map((row) => {
     var _a2;
@@ -29359,7 +29398,7 @@ function applyDraftPlan(db, source, date, today, choices, plan, bulk = false) {
   });
   const targets = commands.flatMap((row) => row.key === void 0 ? [] : [row.section + ":" + row.key]);
   if (new Set(targets).size !== targets.length) throw new Error("Two incoming rows target the same record. Choose a separate target or add one as a new row.");
-  const ctx = readDirectDaily(db, date);
+  const ctx = context != null ? context : readDirectDaily(db, date);
   const owners = ctx.sections.Sessions.map((row) => row.key);
   const byId = new Map(commands.map((row) => [row.id, row]));
   const ownerOrdinals = /* @__PURE__ */ new Map();
@@ -29369,122 +29408,87 @@ function applyDraftPlan(db, source, date, today, choices, plan, bulk = false) {
     if (key === void 0) owners.push(row.id);
     ownerOrdinals.set(Number(row.id.split(":")[1]), owners.indexOf(key != null ? key : row.id) + 1);
   }
-  const edits = commands.map((row) => {
+  const targetedKeys = new Set(targeted.map((row) => row.section + ":" + row.key));
+  const edits = commands.filter((row) => row.key === void 0 || !targetedKeys.has(row.section + ":" + row.key)).map((row) => {
     const line = row.section === "Exercise Details" ? remapExerciseOwner(row.line, (ordinal) => {
       var _a2;
       return (_a2 = ownerOrdinals.get(ordinal)) != null ? _a2 : 0;
     }) : row.line;
     return { section: row.section, line, key: row.key };
   });
-  saveDailyDraftRows(db, date, today, edits, ctx);
+  const targetedChanges = targeted.filter((row) => row.line !== row.previousLine);
+  saveDailyDraftRows(db, date, today, [...targetedChanges, ...edits], ctx);
   if (plan.metrics.length) {
     const values = { ...ctx.metrics };
     for (const change of plan.metrics) values[change.field] = change.after;
     saveDailyMetricsDraft(db, date, today, values, bulk);
   }
-  return commands.length + plan.metrics.length;
+  const overridden = edits.filter((row) => row.key !== void 0).length + targetedChanges.filter((row) => row.line !== null).length + plan.metrics.filter((metric) => metric.before).length;
+  return { saved: edits.length + targetedChanges.length + plan.metrics.length, overridden };
 }
 function listEditableDraftRows(ctx) {
   return DAILY_EDIT_SECTIONS.flatMap(
     (section) => ctx.sections[section].map((row) => ({ ref: `${section}:${row.key}`, section, key: row.key, text: row.text }))
   );
 }
-function resolveTargetRow(rows, ctx, ref, sectionHint) {
+function resolveTargetRow(rows, ref, sectionHint) {
   const candidates = rows.filter(
     (row) => (!sectionHint || row.section === sectionHint) && (row.ref === ref || row.key === ref)
   );
-  if (candidates.length === 1) {
-    const match2 = candidates[0];
-    const index2 = ctx.sections[match2.section].findIndex((item) => item.key === match2.key);
-    return { ...match2, index: index2 };
-  }
+  if (candidates.length === 1) return candidates[0];
   if (candidates.length > 1) {
     throw new Error(`Target ref "${ref}" matches multiple sections (${candidates.map((c) => c.ref).join(", ")}). Use the full <Section>:<key> ref.`);
   }
   throw new Error(`Target row "${ref}" was not found in the current draft.`);
 }
-function readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect) {
+function readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect, ctx = readDirectDaily(db, date)) {
   var _a, _b;
-  const ctx = readDirectDaily(db, date);
-  const state = readDailyEditorState(db, date, request, pluginVersion, inspect);
+  const state = readDailyEditorState(db, date, request, pluginVersion, inspect, ctx);
   return {
     date,
     validated: state.validated,
     hasDrafts: state.hasDrafts,
-    markdown: exportDirectDaily(db, date),
+    markdown: exportDirectDaily(db, date, ctx),
     rows: listEditableDraftRows(ctx),
     issues: (_b = (_a = state.display) == null ? void 0 : _a.issues) != null ? _b : []
   };
 }
-function applyMcpDraftMutation(db, date, today, thresholds, input, request, pluginVersion, inspect, preview = false) {
-  var _a, _b, _c, _d, _e, _f;
+function applyMcpDraftMutation(db, date, today, input, request, pluginVersion, inspect, preview = false) {
+  var _a, _b;
   const ctx = readDirectDaily(db, date);
   const existingRows = listEditableDraftRows(ctx);
   const seenRefs = /* @__PURE__ */ new Set();
-  const resolvedOps = [];
-  for (const item of (_a = input.replace) != null ? _a : []) {
-    const match2 = resolveTargetRow(existingRows, ctx, item.ref, item.section);
+  const targeted = [];
+  const targets = [
+    ...(_a = input.replace) != null ? _a : [],
+    ...((_b = input.delete) != null ? _b : []).map((item) => ({ ...item, line: null }))
+  ];
+  for (const item of targets) {
+    const match2 = resolveTargetRow(existingRows, item.ref, item.section);
     if (seenRefs.has(match2.ref)) throw new Error(`Duplicate target ref "${match2.ref}" in replace/delete.`);
     seenRefs.add(match2.ref);
-    resolvedOps.push({ ref: match2.ref, section: match2.section, key: match2.key, index: match2.index, line: item.line });
+    targeted.push({ section: match2.section, key: match2.key, previousLine: match2.text, line: item.line });
   }
-  for (const item of (_b = input.delete) != null ? _b : []) {
-    const match2 = resolveTargetRow(existingRows, ctx, item.ref, item.section);
-    if (seenRefs.has(match2.ref)) throw new Error(`Duplicate target ref "${match2.ref}" in replace/delete.`);
-    seenRefs.add(match2.ref);
-    resolvedOps.push({ ref: match2.ref, section: match2.section, key: match2.key, index: match2.index, line: null });
-  }
-  resolvedOps.sort((left, right) => right.index - left.index);
-  for (const op of resolvedOps) {
-    saveDailyDraft(db, { date, today, section: op.section, key: op.key, line: op.line, thresholds });
-  }
-  let bulkSaved = 0;
-  let overridden = (_d = (_c = input.replace) == null ? void 0 : _c.length) != null ? _d : 0;
+  const changes = targeted.filter((edit) => edit.line !== edit.previousLine);
+  const deleted = changes.filter((edit) => edit.line === null).length;
+  let saved = changes.length;
+  let overridden = saved - deleted;
   let ambiguous = 0;
   let unchangedSections = [];
-  const warnings3 = [];
-  if (input.markdown !== void 0) {
-    const prePlan = planDailyDraftImport(db, input.markdown, date, {}, true);
-    const currentAfterOps = readDirectDaily(db, date);
-    const pendingAdditions = prePlan.rows.filter((row) => !row.unchangedKey && automaticDraftChoice(row, prePlan.rows) === ADD);
-    for (const addedRow of pendingAdditions) {
-      if (addedRow.section !== "Sessions") continue;
-      const incoming = parseSessionRowFields(addedRow.line);
-      if (!incoming) continue;
-      const incomingEngagement = entity(db, incoming.engagement, "engagements");
-      const sibling = currentAfterOps.sections.Sessions.find((old) => {
-        const parsed = parseSessionRowFields(old.text);
-        return parsed && entity(db, parsed.engagement, "engagements") === incomingEngagement;
-      });
-      if (sibling) {
-        warnings3.push(
-          `Session "${addedRow.line}" will be added alongside existing Sessions:${sibling.key} ("${sibling.text}"). Pass replace/delete with that ref to move or remove it.`
-        );
-      }
-    }
-    const bulkResult = saveBulkDailyDraft(db, input.markdown, date, today, thresholds);
-    bulkSaved = bulkResult.saved;
-    overridden += bulkResult.overridden;
-    ambiguous += bulkResult.ambiguous;
-    unchangedSections = bulkResult.unchangedSections;
-    if (bulkResult.ambiguous > 0) {
-      warnings3.push(`${bulkResult.ambiguous} ambiguous row match(es) were added separately.`);
-    }
-    if (bulkResult.unchangedSections.length > 0) {
-      warnings3.push(`Ignored edits in non-draft sections: ${bulkResult.unchangedSections.join(", ")}.`);
-    }
+  let warnings3 = [];
+  if (input.markdown === void 0) {
+    saveDailyDraftRows(db, date, today, changes, ctx);
+  } else {
+    ({ saved, overridden, ambiguous, unchangedSections, warnings: warnings3 } = mergeBulkDailyDraft(db, input.markdown, date, today, {
+      context: ctx,
+      targeted,
+      warnSessionAdditions: true
+    }));
+    if (ambiguous > 0) warnings3.push(`${ambiguous} ambiguous row match(es) were added separately.`);
+    if (unchangedSections.length > 0) warnings3.push(`Ignored edits in non-draft sections: ${unchangedSections.join(", ")}.`);
   }
-  const snapshot = readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect);
-  return {
-    ...snapshot,
-    preview,
-    saved: bulkSaved + resolvedOps.length,
-    overridden,
-    deleted: (_f = (_e = input.delete) == null ? void 0 : _e.length) != null ? _f : 0,
-    ambiguous,
-    unchangedSections,
-    warnings: warnings3
-  };
+  const snapshot = readMcpDailyDraftSnapshot(db, date, request, pluginVersion, inspect, saved === 0 ? ctx : void 0);
+  return { ...snapshot, preview, saved, overridden, deleted, ambiguous, unchangedSections, warnings: warnings3 };
 }
 
 // migrations/000_create_schema_v1.sql
@@ -29500,11 +29504,16 @@ function verifyDatabaseIntegrity(db) {
     throw new Error(`SQLite foreign_key_check reported ${violations.length} violation(s).`);
   }
 }
-function runDatabaseTransaction(db, operation, enforceForeignKeys = true) {
+function runDatabaseTransaction(db, operation, enforceForeignKeys = true, shouldCommit) {
   db.run(`PRAGMA foreign_keys = ${enforceForeignKeys ? "ON" : "OFF"}`);
   db.run("BEGIN IMMEDIATE");
   try {
     const value = operation(db);
+    if (shouldCommit && !shouldCommit(value)) {
+      db.run("ROLLBACK");
+      if (!enforceForeignKeys) db.run("PRAGMA foreign_keys = ON");
+      return value;
+    }
     verifyDatabaseIntegrity(db);
     db.run("COMMIT");
     if (!enforceForeignKeys) db.run("PRAGMA foreign_keys = ON");
@@ -30175,6 +30184,7 @@ function removeImportedFormBlock(input) {
 }
 
 // src/logger/service.ts
+var STALE_MCP_DRAFT = "The draft revision is for a different date or database, or the database changed since reading the draft. Read this date again.";
 function executeAdminCommands(db, commands, date, firstDayOfWeek) {
   assertSchemaV1(db);
   requireIsoDate(date, "Command date");
@@ -30356,39 +30366,49 @@ var LoggerService = class {
       firstDayOfWeek: this.firstDayOfWeek()
     };
   }
+  mcpDraftRevision(databasePath, date, checksum) {
+    return sha256Text(JSON.stringify([normalizeVaultDatabasePath(databasePath), date, checksum]));
+  }
   readMcpDailyDraft(databasePath, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
     const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
-    return this.inspectDatabase(databasePath, (db, revision) => ({
+    return this.inspectDatabase(databasePath, async (db, checksum) => ({
       ...readMcpDailyDraftSnapshot(db, date, request, this.pluginVersion, (input) => inspectDailyNote(db, input, false)),
-      revision
+      revision: await this.mcpDraftRevision(databasePath, date, checksum)
     }));
   }
   previewMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
-    if (!revision) throw new Error("Pass the revision token returned by read_daily_draft.");
+    requireIsoDate(date, "Date");
+    if (!revision) throw new Error("Pass the revision returned by read_daily_draft for this date.");
     const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
-    return this.inspectDatabase(databasePath, (db, currentRevision) => {
-      if (currentRevision !== revision) {
-        throw new Error("The database changed since reading the draft. Call read_daily_draft again and review before saving.");
+    return this.inspectDatabase(databasePath, async (db, checksum) => {
+      if (await this.mcpDraftRevision(databasePath, date, checksum) !== revision) {
+        throw new Error(STALE_MCP_DRAFT);
       }
+      const { rows, issues, ...result } = applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false), true);
       return {
-        ...applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false), true),
-        revision: currentRevision
+        ...result,
+        // Hypothetical edits can renumber rows. Only the base snapshot has usable targets.
+        rows: rows.map(({ section, text: text2 }) => ({ section, text: text2 })),
+        issues: issues.map(({ section, text: text2, message }) => ({ section, text: text2, message })),
+        revision
       };
     });
   }
   saveMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
     return this.enqueue(async () => {
-      if (!revision) throw new Error("Pass the revision token returned by read_daily_draft.");
+      requireIsoDate(date, "Date");
+      if (!revision) throw new Error("Pass the revision returned by read_daily_draft for this date.");
       const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
       const { value, databaseChecksum } = await this.mutateDatabase(
         databasePath,
-        (db) => applyMcpDraftMutation(db, date, today, thresholds, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false), false),
+        (db) => applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false)),
         {
-          expectedDatabaseChecksum: revision,
-          staleMessage: "The database changed since reading the draft. Call read_daily_draft again and review before saving."
+          expectedDatabaseChecksum: async (checksum) => await this.mcpDraftRevision(databasePath, date, checksum) === revision,
+          staleMessage: STALE_MCP_DRAFT,
+          shouldPersist: (result) => result.saved > 0
         }
       );
-      return { ...value, revision: databaseChecksum };
+      return { ...value, databaseChecksum, revision: await this.mcpDraftRevision(databasePath, date, databaseChecksum) };
     });
   }
   saveBulkDailyDraft(databasePath, checksum, date, today, source, thresholds) {
@@ -30687,23 +30707,32 @@ var LoggerService = class {
     const db = new SQL.Database(bytes);
     try {
       db.run("PRAGMA foreign_keys = ON");
-      return operation(db, databaseChecksum);
+      return await operation(db, databaseChecksum);
     } finally {
       db.close();
     }
   }
-  async mutateDatabase(databasePathSetting, operation, { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction, staleMessage } = {}) {
+  async mutateDatabase(databasePathSetting, operation, { createDailyBackup = false, enforceForeignKeys = true, expectedDatabaseChecksum, beforePersist, afterTransaction, staleMessage, shouldPersist } = {}) {
     const databasePath = normalizeVaultDatabasePath(databasePathSetting);
     const databaseFile = this.requireFile(databasePath, "Examined Human database");
     const originalBytes = await this.readDatabaseBytes(databasePath, databaseFile);
     const originalChecksum = await sha256Bytes(originalBytes);
-    if (expectedDatabaseChecksum && originalChecksum !== expectedDatabaseChecksum) {
+    const stale = typeof expectedDatabaseChecksum === "function" ? !await expectedDatabaseChecksum(originalChecksum) : expectedDatabaseChecksum && originalChecksum !== expectedDatabaseChecksum;
+    if (stale) {
       throw new Error(staleMessage != null ? staleMessage : "The database changed after preview. Review and confirm the action again; no data was written.");
     }
     const SQL = await getSqlJs();
     const db = new SQL.Database(originalBytes);
     try {
-      const value = runDatabaseTransaction(db, operation, enforceForeignKeys);
+      let persist = true;
+      const shouldCommit = shouldPersist && ((value2) => {
+        persist = shouldPersist(value2);
+        return persist;
+      });
+      const value = runDatabaseTransaction(db, operation, enforceForeignKeys, shouldCommit);
+      if (!persist) {
+        return { value, databasePath, databaseChecksum: originalChecksum, backupPath: null, backupsPruned: 0, backupRetentionWarning: null };
+      }
       await (afterTransaction == null ? void 0 : afterTransaction(db, value));
       const stagedBytes = db.export();
       const stagedChecksum = await sha256Bytes(stagedBytes);
@@ -31861,25 +31890,15 @@ var SidebarConfigurationModal = class extends import_obsidian35.Modal {
 init_date();
 
 // src/mcp/draft-bridge.ts
+init_date();
 var PROTOCOL_VERSION = "2025-11-25";
 var MAX_BODY_BYTES = 512 * 1024;
-var EDIT_SECTIONS = [
-  "Sessions",
-  "Breakfast",
-  "Lunch",
-  "Dinner",
-  "Snacks",
-  "Transactions",
-  "Exercise Details",
-  "Medication",
-  "Symptoms",
-  "Commitments"
-];
 var ROW_TARGET_SCHEMA = {
   type: "object",
+  additionalProperties: false,
   properties: {
     ref: { type: "string", description: "Row ref returned by read_daily_draft, e.g. Sessions:markdown:1" },
-    section: { type: "string", enum: EDIT_SECTIONS }
+    section: { type: "string", enum: DAILY_EDIT_SECTIONS }
   },
   required: ["ref"]
 };
@@ -31889,6 +31908,7 @@ var TOOLS = [
     description: "Read one day's Bulk Edit Daily Form Markdown draft, exact row refs (for targeted updates/deletions), validation issues, and its revision token.",
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
         date: { type: "string", description: "ISO date (YYYY-MM-DD). Defaults to today." }
       }
@@ -31899,8 +31919,9 @@ var TOOLS = [
     description: "Save edited Bulk Edit Markdown and/or targeted row replacements/deletions into a day's draft without validating the day. Set preview=true first to inspect effects without writing.",
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        date: { type: "string", description: "ISO date (YYYY-MM-DD). Defaults to today." },
+        date: { type: "string", description: "ISO date (YYYY-MM-DD) returned by read_daily_draft." },
         revision: { type: "string", description: "Revision token returned by read_daily_draft." },
         markdown: { type: "string", description: "Edited Bulk Edit Daily Form Markdown text." },
         preview: { type: "boolean", description: "Dry-run only (no DB write). Defaults to false." },
@@ -31909,6 +31930,7 @@ var TOOLS = [
           description: "Explicitly replace existing draft rows in place (safe for changing session times or fields).",
           items: {
             type: "object",
+            additionalProperties: false,
             properties: {
               ...ROW_TARGET_SCHEMA.properties,
               line: { type: "string", description: "Replacement row in strict Daily Form Markdown format." }
@@ -31922,7 +31944,7 @@ var TOOLS = [
           items: ROW_TARGET_SCHEMA
         }
       },
-      required: ["revision"]
+      required: ["date", "revision"]
     }
   }
 ];
@@ -31986,10 +32008,35 @@ function concatBytes(chunks) {
   }
   return out;
 }
-function requireIsoDateArg(value, fallback) {
-  const date = typeof value === "string" && value.trim() ? value.trim() : fallback;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Enter an ISO date in YYYY-MM-DD format.");
-  return date;
+function requireIsoDateArg(value) {
+  if (typeof value !== "string") throw new Error("Pass the date in YYYY-MM-DD format.");
+  requireIsoDate(value, "Date");
+  return value;
+}
+function requireObject(value, label, fields) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label} must be an object.`);
+  const unexpected = Object.keys(value).find((key) => !fields.includes(key));
+  if (unexpected !== void 0) throw new Error(`Unknown field "${unexpected}" in ${label}.`);
+  return value;
+}
+function requireText(value, label) {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${label} must be a nonempty string.`);
+  return value;
+}
+function parseTargets(value, label, fields, parse5) {
+  if (value === void 0) return void 0;
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array.`);
+  return value.map((item, index2) => {
+    const itemLabel = `${label}[${index2}]`;
+    return parse5(requireObject(item, itemLabel, fields), itemLabel);
+  });
+}
+function parseRowTarget(row, label) {
+  const ref = requireText(row.ref, label + ".ref");
+  if (row.section === void 0) return { ref };
+  const section = DAILY_EDIT_SECTIONS.find((section2) => section2 === row.section);
+  if (!section) throw new Error(`${label}.section must name a supported Daily section.`);
+  return { ref, section };
 }
 function formatReadSummary(result) {
   const lines = [
@@ -32006,9 +32053,10 @@ function formatReadSummary(result) {
   return lines.join("\n");
 }
 function formatSaveSummary(result) {
+  const status = result.preview ? "Preview (not saved)" : result.saved > 0 ? "Saved draft" : "No draft changes";
   const lines = [
-    `${result.preview ? "Preview (not saved)" : "Saved draft"} for ${result.date}`,
-    `Revision: ${result.revision}`,
+    `${status} for ${result.date}`,
+    `${result.preview ? "Base revision" : "Revision"}: ${result.revision}`,
     `Changes: ${result.saved} total, ${result.overridden} replaced, ${result.deleted} deleted, ${result.ambiguous} ambiguous`
   ];
   if (result.warnings.length) {
@@ -32027,46 +32075,76 @@ var McpDraftBridge = class {
     this.httpLoader = httpLoader;
     this.server = null;
     this.boundPort = null;
+    this.lifecycle = Promise.resolve();
+    this.generation = 0;
   }
   get port() {
     return this.boundPort;
   }
   get running() {
-    return this.server !== null;
+    return this.boundPort !== null;
   }
-  async start(port, token) {
-    var _a;
-    await this.stop();
-    if (!token.trim()) throw new Error("MCP draft bridge requires an authentication token.");
-    const http = this.httpLoader();
-    if (!http) throw new Error("Node http module is only available on Obsidian Desktop.");
-    const server = http.createServer((req, res) => {
-      void this.handleRequest(req, res, port, token);
-    });
-    await new Promise((resolve3, reject2) => {
-      const onError = (error3) => reject2(error3);
-      server.once("error", onError);
-      server.listen(port, "127.0.0.1", () => {
-        server.removeListener("error", onError);
-        const address = server.address();
-        this.boundPort = typeof address === "object" && address ? address.port : port;
-        resolve3();
+  start(port, token) {
+    const generation = ++this.generation;
+    const isCurrent = () => generation === this.generation;
+    this.boundPort = null;
+    return this.transition(async () => {
+      await this.closeListener();
+      if (!isCurrent()) return null;
+      if (!token.trim()) throw new Error("MCP draft bridge requires an authentication token.");
+      const http = this.httpLoader();
+      if (!http) throw new Error("Node http module is only available on Obsidian Desktop.");
+      const server = http.createServer((req, res) => {
+        void this.handleRequest(req, res, port, token, isCurrent);
       });
+      const actualPort = await new Promise((resolve3, reject2) => {
+        const onError = (error3) => reject2(error3);
+        server.once("error", onError);
+        server.listen(port, "127.0.0.1", () => {
+          server.removeListener("error", onError);
+          const address = server.address();
+          resolve3(typeof address === "object" && address ? address.port : port);
+        });
+      }).catch((error3) => {
+        if (isCurrent()) throw error3;
+        return null;
+      });
+      if (actualPort === null) return null;
+      this.server = server;
+      if (!isCurrent()) {
+        await this.closeListener();
+        return null;
+      }
+      this.boundPort = actualPort;
+      return actualPort;
     });
-    this.server = server;
-    return (_a = this.boundPort) != null ? _a : port;
   }
-  async stop() {
+  stop() {
+    this.generation++;
+    this.boundPort = null;
+    return this.transition(() => this.closeListener());
+  }
+  transition(operation) {
+    const result = this.lifecycle.then(operation);
+    this.lifecycle = result.catch(() => void 0);
+    return result;
+  }
+  async closeListener() {
     const active = this.server;
     this.server = null;
-    this.boundPort = null;
     if (!active) return;
     await new Promise((resolve3) => {
+      var _a;
       active.close(() => resolve3());
+      (_a = active.closeAllConnections) == null ? void 0 : _a.call(active);
     });
   }
-  async handleRequest(req, res, expectedPort, token) {
+  async handleRequest(req, res, expectedPort, token, isCurrent) {
     var _a, _b, _c, _d, _e, _f;
+    if (!isCurrent()) {
+      sendJson(res, 503, { error: "The MCP bridge configuration changed. Reconnect." });
+      return;
+    }
     if (req.headers.origin) {
       sendJson(res, 403, { error: "Browser Origin requests are not permitted." });
       return;
@@ -32108,6 +32186,10 @@ var McpDraftBridge = class {
     } catch (error3) {
       const code2 = (_e = error3.statusCode) != null ? _e : 400;
       sendJson(res, code2, { jsonrpc: "2.0", id: null, error: { code: -32700, message: error3 instanceof Error ? error3.message : String(error3) } });
+      return;
+    }
+    if (!isCurrent()) {
+      sendJson(res, 503, { error: "The MCP bridge configuration changed. Reconnect." });
       return;
     }
     if (!message || typeof message !== "object" || Array.isArray(message)) {
@@ -32161,11 +32243,12 @@ var McpDraftBridge = class {
     }
   }
   async callTool(params) {
-    const name = typeof (params == null ? void 0 : params.name) === "string" ? params.name : "";
-    const args = (params == null ? void 0 : params.arguments) && typeof params.arguments === "object" ? params.arguments : {};
     try {
+      const request = requireObject(params, "Tool parameters", ["name", "arguments", "_meta"]);
+      const name = requireText(request.name, "Tool name");
       if (name === "read_daily_draft") {
-        const date = requireIsoDateArg(args.date, this.handlers.today());
+        const args = requireObject(request.arguments === void 0 ? {} : request.arguments, "Read arguments", ["date"]);
+        const date = requireIsoDateArg(args.date === void 0 ? this.handlers.today() : args.date);
         const result = await this.handlers.readDraft(date);
         return {
           content: [{ type: "text", text: formatReadSummary(result) }],
@@ -32173,13 +32256,19 @@ var McpDraftBridge = class {
         };
       }
       if (name === "save_daily_draft") {
-        const date = requireIsoDateArg(args.date, this.handlers.today());
-        const revision = typeof args.revision === "string" ? args.revision.trim() : "";
-        const preview = Boolean(args.preview);
+        const args = requireObject(request.arguments, "Save arguments", ["date", "revision", "markdown", "preview", "replace", "delete"]);
+        const date = requireIsoDateArg(args.date);
+        const revision = requireText(args.revision, "Revision");
+        const { markdown, preview } = args;
+        if (markdown !== void 0 && typeof markdown !== "string") throw new Error("Markdown must be a string.");
+        if (preview !== void 0 && typeof preview !== "boolean") throw new Error("Preview must be a boolean.");
         const input = {
-          markdown: typeof args.markdown === "string" ? args.markdown : void 0,
-          replace: Array.isArray(args.replace) ? args.replace : void 0,
-          delete: Array.isArray(args.delete) ? args.delete : void 0
+          markdown,
+          replace: parseTargets(args.replace, "replace", ["ref", "section", "line"], (row, label) => ({
+            ...parseRowTarget(row, label),
+            line: requireText(row.line, label + ".line")
+          })),
+          delete: parseTargets(args.delete, "delete", ["ref", "section"], parseRowTarget)
         };
         const result = preview ? await this.handlers.previewDraft(date, revision, input) : await this.handlers.saveDraft(date, revision, input);
         return {
@@ -32219,10 +32308,7 @@ var DEFAULT_SETTINGS = {
   valuationReferenceUnit: "USD",
   sessionColors: { ...DEFAULT_SESSION_COLORS },
   milestoneLineColor: "",
-  lastSeenReleaseNotes: "",
-  mcpDraftBridgeEnabled: false,
-  mcpDraftBridgePort: 3847,
-  mcpDraftBridgeToken: ""
+  lastSeenReleaseNotes: ""
 };
 function definition(id2, name, description2, details = {}) {
   return { id: id2, name, description: description2, desc: description2, ...details };
@@ -32383,11 +32469,11 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
             action: () => new SidebarConfigurationModal(this.app, this.plugin).open()
           })
         ]),
-        group("agent-draft-bridge", "Agent Draft Bridge (Desktop)", "Opt-in localhost MCP server (127.0.0.1) so desktop agents can read and save Bulk Edit drafts without touching the database.", [
+        ...import_obsidian36.Platform.isDesktopApp ? [group("agent-draft-bridge", "Agent Draft Bridge", "Let local desktop agents read and save Bulk Edit drafts. This setting applies to this device.", [
           definition(
             "mcp-draft-bridge-enabled",
             "Enable MCP draft bridge",
-            import_obsidian36.Platform.isDesktopApp ? "Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication." : "Available on Obsidian Desktop only.",
+            "Expose read_daily_draft and save_daily_draft on 127.0.0.1 with Bearer authentication.",
             { control: { type: "toggle", key: "mcpDraftBridgeEnabled" } }
           ),
           definition(
@@ -32412,7 +32498,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
             "Copy the authenticated MCP client snippet or rotate the Bearer secret.",
             { render: (setting) => this.renderMcpBridgeCredentials(setting) }
           )
-        ]),
+        ])] : [],
         group("general-tools", "Tools and maintenance", "Open administrative tools and maintain the official database schema.", [
           definition(
             "medical-dashboard",
@@ -32521,9 +32607,19 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
   }
   getControlValue(key) {
     if (key === "sleepDayBoundaryHour" || key === "firstDayOfWeek") return String(this.plugin.settings[key]);
+    if (key === "mcpDraftBridgeEnabled") return this.plugin.mcpBridgeSettings.enabled;
+    if (key === "mcpDraftBridgePort") return this.plugin.mcpBridgeSettings.port;
     return this.plugin.settings[key];
   }
   async setControlValue(key, value) {
+    if (key === "mcpDraftBridgeEnabled" || key === "mcpDraftBridgePort") {
+      const change = key === "mcpDraftBridgeEnabled" ? { enabled: Boolean(value) } : { port: Number(value) };
+      await this.plugin.configureMcpBridge(change).catch((error3) => {
+        new import_obsidian36.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
+      });
+      this.updateDeclarativeOrLegacy();
+      return;
+    }
     switch (key) {
       case "databasePath":
         this.plugin.settings.databasePath = String(value).trim();
@@ -32584,25 +32680,10 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
       case "mobileDayColumnWidth":
         this.plugin.settings.mobileDayColumnWidth = Number(value);
         break;
-      case "mcpDraftBridgeEnabled":
-        this.plugin.settings.mcpDraftBridgeEnabled = Boolean(value);
-        if (this.plugin.settings.mcpDraftBridgeEnabled && !this.plugin.settings.mcpDraftBridgeToken.trim()) {
-          this.plugin.settings.mcpDraftBridgeToken = generateMcpToken();
-        }
-        break;
-      case "mcpDraftBridgePort":
-        this.plugin.settings.mcpDraftBridgePort = Number(value);
-        break;
       default:
         throw new Error(`Unsupported declarative setting key: ${key}`);
     }
     await this.plugin.saveSettings();
-    if (key === "mcpDraftBridgeEnabled" || key === "mcpDraftBridgePort") {
-      await this.plugin.reconcileMcpBridge().catch((error3) => {
-        new import_obsidian36.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
-      });
-      this.updateDeclarativeOrLegacy();
-    }
     if (["sleepDayBoundaryHour", "firstDayOfWeek", "birthday", "projectionStartHour", "projectionEndHour", "valuationUnitLabel", "valuationReferenceUnit", "dayColumnWidth", "mobileDayColumnWidth"].includes(key)) {
       await this.plugin.refreshViews();
     }
@@ -32714,14 +32795,12 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
     }));
   }
   renderMcpBridgeCredentials(setting) {
-    const enabled = this.plugin.settings.mcpDraftBridgeEnabled;
-    const port = this.plugin.settings.mcpDraftBridgePort;
-    const token = this.plugin.settings.mcpDraftBridgeToken;
+    const { enabled, port, token } = this.plugin.mcpBridgeSettings;
     const livePort = this.plugin.mcpBridgePort;
     const masked = token ? `${token.slice(0, 4)}\u2026${token.slice(-4)}` : "not generated";
-    const statusText = !import_obsidian36.Platform.isDesktopApp ? "Available on Obsidian Desktop only." : enabled ? livePort ? `Listening at http://127.0.0.1:${livePort}/mcp \xB7 Token: ${masked}` : `Configured for http://127.0.0.1:${port}/mcp (not running)` : `Disabled \xB7 Token: ${masked}`;
+    const statusText = enabled ? livePort ? `Listening at http://127.0.0.1:${livePort}/mcp \xB7 Token: ${masked}` : `Configured for http://127.0.0.1:${port}/mcp (not running)` : `Disabled \xB7 Token: ${masked}`;
     setting.setDesc(statusText);
-    setting.addButton((button) => button.setButtonText("Copy MCP config").setDisabled(!import_obsidian36.Platform.isDesktopApp || !token).onClick(async () => {
+    setting.addButton((button) => button.setButtonText("Copy MCP config").setDisabled(!token).onClick(async () => {
       const config = JSON.stringify({
         mcpServers: {
           "examined-human": {
@@ -32736,15 +32815,15 @@ var ExaminedHumanSettingTab = class extends import_obsidian36.PluginSettingTab {
         await navigator.clipboard.writeText(config);
         new import_obsidian36.Notice("Copied Examined Human MCP config to clipboard.");
       } catch (e) {
-        new import_obsidian36.Notice("Clipboard access unavailable. Check data.json or regenerate token.", 6e3);
+        new import_obsidian36.Notice("Could not copy the Examined Human MCP config to the clipboard.", 6e3);
       }
     })).addButton((button) => button.setButtonText("Regenerate token").onClick(async () => {
-      this.plugin.settings.mcpDraftBridgeToken = generateMcpToken();
-      await this.plugin.saveSettings();
-      await this.plugin.reconcileMcpBridge().catch((error3) => {
+      try {
+        await this.plugin.configureMcpBridge({ token: generateMcpToken() });
+        new import_obsidian36.Notice("Generated new MCP Bearer token.");
+      } catch (error3) {
         new import_obsidian36.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
-      });
-      new import_obsidian36.Notice("Generated new MCP Bearer token.");
+      }
       this.updateDeclarativeOrLegacy();
     }));
   }
@@ -79431,6 +79510,8 @@ var InlineAnalysis = class extends InlineReading {
 // src/main.ts
 var AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1e3;
 var DATABASE_FINGERPRINT_INTERVAL_MS = 1e4;
+var MCP_SETTINGS_KEY = "examined-human.mcp-draft-bridge";
+var DEFAULT_MCP_SETTINGS = { enabled: false, port: 3847, token: "" };
 var COMMAND_DASHBOARD_COMMAND_ID = "open-command-dashboard";
 var COMMAND_DASHBOARD_COMMAND_NAME = "Open Command Dashboard";
 function boundedInteger(value, fallback, minimum, maximum) {
@@ -79471,6 +79552,8 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     this.dashboardNavigation = Promise.resolve();
     this.sidebarCreation = null;
     this.mcpBridge = null;
+    this.mcpBridgeDisposed = false;
+    this.localMcpSettings = { ...DEFAULT_MCP_SETTINGS };
   }
   /** @deprecated Use logger. Retained temporarily for integration compatibility. */
   get nativeLogger() {
@@ -79480,8 +79563,12 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     var _a, _b;
     return (_b = (_a = this.mcpBridge) == null ? void 0 : _a.port) != null ? _b : null;
   }
+  get mcpBridgeSettings() {
+    return this.localMcpSettings;
+  }
   async onload() {
     var _a, _b, _c, _d;
+    this.mcpBridgeDisposed = false;
     await this.loadSettings();
     (0, import_obsidian44.addIcon)(STOA_ICON, STOA_ICON_SVG);
     this.database = new ExaminedHumanDatabase(this.app);
@@ -79598,7 +79685,7 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
       }
     });
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
-    if (import_obsidian44.Platform.isDesktopApp && this.settings.mcpDraftBridgeEnabled) {
+    if (this.localMcpSettings.enabled) {
       void this.reconcileMcpBridge().catch((error3) => {
         new import_obsidian44.Notice(`EH MCP draft bridge could not start: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
       });
@@ -79695,18 +79782,33 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     }
   }
   async loadSettings() {
-    var _a;
+    var _a, _b, _c;
     const raw = await this.loadData();
     const stored = raw ? { ...raw } : null;
-    const retiredSettings = ["pythonInterpreterPath", "formDiscoveryCache", "formDiscoveryMode", "removeFormAfterDailyImport"];
+    const retiredSettings = [
+      "pythonInterpreterPath",
+      "formDiscoveryCache",
+      "formDiscoveryMode",
+      "removeFormAfterDailyImport",
+      "mcpDraftBridgeEnabled",
+      "mcpDraftBridgePort",
+      "mcpDraftBridgeToken"
+    ];
     const hadRetiredSettings = stored !== null && retiredSettings.some((key) => key in stored);
     if (stored) for (const key of retiredSettings) delete stored[key];
+    const local = import_obsidian44.Platform.isDesktopApp ? (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, MCP_SETTINGS_KEY) : null;
+    const token = typeof (local == null ? void 0 : local.token) === "string" && /^[a-f0-9]{48}$/.test(local.token) ? local.token : "";
+    this.localMcpSettings = {
+      enabled: (local == null ? void 0 : local.enabled) === true && token !== "",
+      port: boundedInteger(local == null ? void 0 : local.port, DEFAULT_MCP_SETTINGS.port, 1024, 65535),
+      token
+    };
     this.settings = {
       ...DEFAULT_SETTINGS,
       ...stored != null ? stored : {},
       sessionColors: {
         ...DEFAULT_SETTINGS.sessionColors,
-        ...(_a = stored == null ? void 0 : stored.sessionColors) != null ? _a : {}
+        ...(_c = stored == null ? void 0 : stored.sessionColors) != null ? _c : {}
       },
       milestoneLineColor: typeof (stored == null ? void 0 : stored.milestoneLineColor) === "string" && /^#[0-9a-f]{6}$/i.test(stored.milestoneLineColor) ? stored.milestoneLineColor : "",
       backupRetentionLimit: Number.isSafeInteger(stored == null ? void 0 : stored.backupRetentionLimit) && Number(stored == null ? void 0 : stored.backupRetentionLimit) >= 0 ? Number(stored == null ? void 0 : stored.backupRetentionLimit) : DEFAULT_SETTINGS.backupRetentionLimit,
@@ -79742,10 +79844,7 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
       valuationUnitLabel: storedText(stored == null ? void 0 : stored.valuationUnitLabel, DEFAULT_SETTINGS.valuationUnitLabel),
       valuationReferenceUnit: storedText(stored == null ? void 0 : stored.valuationReferenceUnit, DEFAULT_SETTINGS.valuationReferenceUnit),
       dismissedWarningKeys: sanitizeDismissedWarningKeys(stored == null ? void 0 : stored.dismissedWarningKeys),
-      lastSeenReleaseNotes: typeof (stored == null ? void 0 : stored.lastSeenReleaseNotes) === "string" ? stored.lastSeenReleaseNotes : "",
-      mcpDraftBridgeEnabled: Boolean(stored == null ? void 0 : stored.mcpDraftBridgeEnabled),
-      mcpDraftBridgePort: boundedInteger(stored == null ? void 0 : stored.mcpDraftBridgePort, DEFAULT_SETTINGS.mcpDraftBridgePort, 1024, 65535),
-      mcpDraftBridgeToken: typeof (stored == null ? void 0 : stored.mcpDraftBridgeToken) === "string" ? stored.mcpDraftBridgeToken.trim() : ""
+      lastSeenReleaseNotes: typeof (stored == null ? void 0 : stored.lastSeenReleaseNotes) === "string" ? stored.lastSeenReleaseNotes : ""
     };
     if (hadRetiredSettings) await this.saveData(this.settings);
   }
@@ -79906,15 +80005,23 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
     modal.open();
     await modal.refresh();
   }
+  async configureMcpBridge(change) {
+    if (this.mcpBridgeDisposed || !import_obsidian44.Platform.isDesktopApp) return;
+    const updated = { ...this.localMcpSettings, ...change };
+    if (!Number.isInteger(updated.port) || updated.port < 1024 || updated.port > 65535) {
+      throw new Error("Enter a port between 1024 and 65535.");
+    }
+    if (updated.enabled && !updated.token) updated.token = generateMcpToken();
+    this.app.saveLocalStorage(MCP_SETTINGS_KEY, updated);
+    this.localMcpSettings = updated;
+    await this.reconcileMcpBridge();
+  }
   async reconcileMcpBridge() {
     var _a, _b, _c;
-    if (!import_obsidian44.Platform.isDesktopApp || !this.settings.mcpDraftBridgeEnabled) {
+    const { enabled, port, token } = this.localMcpSettings;
+    if (this.mcpBridgeDisposed || !import_obsidian44.Platform.isDesktopApp || !enabled) {
       await ((_a = this.mcpBridge) == null ? void 0 : _a.stop());
       return;
-    }
-    if (!this.settings.mcpDraftBridgeToken.trim()) {
-      this.settings.mcpDraftBridgeToken = generateMcpToken();
-      await this.saveSettings();
     }
     if (!this.mcpBridge) {
       this.mcpBridge = new McpDraftBridge({
@@ -79939,8 +80046,9 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
           this.settings.sleepDayBoundaryHour
         ),
         saveDraft: async (date, revision, input) => {
-          const result = await this.logger.saveMcpDailyDraft(
-            this.settings.databasePath,
+          const databasePath = this.settings.databasePath;
+          const { databaseChecksum, ...result } = await this.logger.saveMcpDailyDraft(
+            databasePath,
             revision,
             date,
             (0, import_obsidian44.moment)().format("YYYY-MM-DD"),
@@ -79949,15 +80057,22 @@ var ExaminedHumanPlugin = class extends import_obsidian44.Plugin {
             this.settings.valuationReferenceUnit,
             this.settings.sleepDayBoundaryHour
           );
-          await this.refreshDraftViews({ date, databaseChecksum: result.revision });
+          if (result.saved > 0 && this.settings.databasePath === databasePath) {
+            try {
+              await this.refreshDraftViews({ date, databaseChecksum });
+            } catch (e) {
+              result.warnings.push("Draft saved. Refresh Daily Assessment to see the changes.");
+            }
+          }
           return result;
         }
       });
     }
-    await this.mcpBridge.start(this.settings.mcpDraftBridgePort, this.settings.mcpDraftBridgeToken);
+    await this.mcpBridge.start(port, token);
   }
   onunload() {
     var _a, _b;
+    this.mcpBridgeDisposed = true;
     void ((_a = this.mcpBridge) == null ? void 0 : _a.stop());
     (_b = this.dailyLogModal) == null ? void 0 : _b.close();
     this.analytics.invalidate();
