@@ -1,13 +1,12 @@
 import type { Database } from 'sql.js';
-import { projectDirectDailyDraft, writeDirectDaily, writeDirectDailyMetrics } from '../logger/daily-direct.ts';
+import { projectDirectDailyDraft } from '../logger/daily-direct.ts';
 import type { NutritionThresholds } from '../logger/meals.ts';
 import { hasTableColumns, queryRows } from './sql.ts';
 import { queryDailyAssessment } from './daily.ts';
 import { addIsoDays } from '../domain/date.ts';
 import { writeHistoricalDailyNote } from '../logger/daily-note.ts';
 import { dailyFormSections, entryLines, findEhForm } from '../forms/form-document.ts';
-import { DAILY_EDIT_SECTIONS, readStagedDailyMetrics, stagedDailyRows } from '../logger/daily-row-edit.ts';
-import { deleteDailyRecords } from '../logger/daily-replacement.ts';
+import { previewDailyReplacement } from '../logger/daily-replacement.ts';
 
 export interface CommitmentSqlDraftSnapshot {
   bytes:Uint8Array;
@@ -63,9 +62,9 @@ export function projectCommitmentEvidence(db:Database, start:string, today:strin
   }catch(error){projection.close();throw error;}
 }
 
-/** SQL gets a projection of valid native rows and safe, complete saved
- * replacement forms. Partial replacement plans are not safe to run arbitrary
- * aggregates against, since an omitted row might change the answer. */
+/** SQL may use valid rows from an unfinished new day. An incomplete
+ * replacement must preserve its existing observations in the scratch copy
+ * and flag the period so its result is not shown as evidence. */
 export function captureSqlDraftProjection(projection:Database|null, markdown:ReadonlyMap<string,string>, directDates:ReadonlySet<string>,
   today:string,reference:string,options:CommitmentDraftProjectionOptions):void{
   if(!options.captureSqlDraft||(!markdown.size&&!directDates.size))return;
@@ -84,26 +83,11 @@ export function captureSqlDraftProjection(projection:Database|null, markdown:Rea
             valuationReferenceUnit:reference,sleepDayBoundaryHour:options.sleepBoundary,
             replaceExisting:true,activeMarkdownOnly:true,validationDraft:true});
           scratch.run('RELEASE eh_sql_draft');
-        }catch{
+        }catch(error){
           scratch.run('ROLLBACK TO eh_sql_draft');
           scratch.run('RELEASE eh_sql_draft');
-          deleteDailyRecords(scratch,date);
-          try{writeDirectDailyMetrics(scratch,date,today,readStagedDailyMetrics(sourceText,date));}catch{/* Ignore partial metrics */}
-          const sessionIds:number[]=[];
-          for(const row of stagedDailyRows(sourceText,date,'Sessions')){
-            try{
-              writeDirectDaily(scratch,{date,today,section:'Sessions',line:row.text,thresholds:options.thresholds});
-              const created=queryRows(scratch,'SELECT last_insert_rowid() AS id')[0]?.id;
-              if(typeof created==='number')sessionIds.push(created);
-            }catch{/* Skip incomplete draft session */}
-          }
-          for(const section of DAILY_EDIT_SECTIONS){
-            if(section==='Sessions')continue;
-            for(const row of stagedDailyRows(sourceText,date,section)){
-              try{writeDirectDaily(scratch,{date,today,section,line:row.text,thresholds:options.thresholds},section==='Exercise Details'?sessionIds:undefined);}
-              catch{/* Skip incomplete draft row */}
-            }
-          }
+          if(Object.values(previewDailyReplacement(scratch,date).records).some(count=>count>0))throw error;
+          projectDirectDailyDraft(scratch,date,today,options.thresholds);
         }
       }catch{incomplete.add(date);}
     }

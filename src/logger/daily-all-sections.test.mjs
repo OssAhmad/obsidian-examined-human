@@ -5,6 +5,7 @@ import { createSchemaV1Database, SQL } from '../../test-support/database.mjs';
 import { persistenceVault } from '../../test-support/persistence-vault.mjs';
 import { createCommitment } from '../commitments/definitions.ts';
 import { queryRows } from '../read-models/sql.ts';
+import { writeDirectDaily } from './daily-direct.ts';
 const { ExaminedHumanDatabase } = await import('../examined-human-database.ts');
 const { LoggerService } = await import('./service.ts');
 
@@ -179,4 +180,33 @@ test('open SQL commitments receive only valid projected observations and no draf
     assert.equal(workerCalls,1);
   });
   assert.equal(state.writes,3,'no SQL preview writes to the vault');
+});
+
+test('an incomplete replacement cannot change a SQL commitment preview',async()=>{
+  const date='2026-08-22';
+  const thresholds={mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0};
+  const fixture=createSchemaV1Database();
+  fixture.run("INSERT INTO engagements(id,name,type_id) SELECT 900,'Example',id FROM engagement_types WHERE code='course'");
+  writeDirectDaily(fixture,{date,today:date,section:'Sessions',line:'09:00-10:00 | Example | canonical',thresholds});
+  const sql='SELECT CASE WHEN sum(duration_minutes)<30 THEN 1 ELSE 0 END FROM sessions WHERE date=:evaluation_date';
+  createCommitment(fixture,['SQL limit',date+'..','Example','daily','sql('+JSON.stringify(sql)+')']);
+  const {app,state}=persistenceVault({original:fixture.export(),filePath:'unused.md',text:''});
+  fixture.close();
+  const adapterRead=app.vault.adapter.readBinary;
+  app.vault.adapter.readBinary=path=>path==='EH.db'?app.vault.readBinary():adapterRead(path);
+  const logger=new LoggerService(app,'test');
+  const editor=await logger.readDailyEditor('EH.db',date);
+  await logger.saveDailyEntry('EH.db',editor.checksum,{date,today:date,section:'Sessions',
+    key:editor.sections.Sessions[0].key,line:'bad | Example | incomplete replacement',thresholds});
+
+  const db=new ExaminedHumanDatabase(app);
+  db.runLiveSql=async()=>assert.fail('Incomplete replacements must not be evaluated');
+  const [record]=await db.commitmentPortfolio('EH.db',date,date,date);
+  assert.equal(record.outcomes[0].recorded,false);
+  assert.match(record.outcomes[0].progress.warning,/complete, valid replacement form/);
+  const stored=new SQL.Database(state.bytes);
+  try{
+    assert.deepEqual(queryRows(stored,'SELECT notes,duration_minutes FROM sessions'),[{notes:'canonical',duration_minutes:60}]);
+    assert.equal(queryRows(stored,'SELECT count(*) AS n FROM commitment_results')[0].n,0);
+  }finally{stored.close();}
 });

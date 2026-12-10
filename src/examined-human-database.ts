@@ -261,21 +261,24 @@ export class ExaminedHumanDatabase {
 
   private async attachLiveSqlProgress(bytes:Uint8Array,snapshot:CommitmentSqlDraftSnapshot,today:string,
     records:ReturnType<typeof queryCommitmentPortfolio>):Promise<void>{
+    const dates=[...snapshot.dates], incomplete=[...snapshot.incomplete];
     const rules=records.flatMap(record=>{
       if(record.condition.kind!=='sql')return [];
       const predicate=record.condition;
       return record.outcomes.flatMap(outcome=>{
-        if(outcome.state!=='open'||![...snapshot.dates].some(date=>outcome.start<=date&&date<=today))return [];
-        if([...snapshot.incomplete].some(date=>outcome.start<=date&&date<=today)){
+        const evaluationDate=outcome.end<today?outcome.end:today;
+        const inPeriod=(date:string)=>outcome.start<=date&&date<=evaluationDate;
+        if(outcome.state!=='open'||!dates.some(inPeriod))return [];
+        if(incomplete.some(inPeriod)){
           outcome.progress={evidence:[],passed:false,draft:true,warning:'SQL preview needs a complete, valid replacement form. No result was recorded.'};
           return [];
         }
-        return [{outcome,predicate}];
+        return [{outcome,predicate,evaluationDate}];
       });
     });
     if(!rules.length)return;
-    const inputs=rules.map(({predicate})=>({sql:predicate.sql,date:today}));
-    const key=JSON.stringify([[...snapshot.dates],inputs]);
+    const inputs=rules.map(({predicate,evaluationDate})=>({sql:predicate.sql,date:evaluationDate}));
+    const key=JSON.stringify([dates,inputs]);
     let cache=this.liveSqlBatches.get(bytes);
     if(!cache){cache=new Map();this.liveSqlBatches.set(bytes,cache);}
     let task=cache.get(key);
