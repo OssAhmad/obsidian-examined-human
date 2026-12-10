@@ -255,3 +255,46 @@ test('malformed MCP arguments never reach draft handlers', async () => {
     assert.equal(handlerCalls, 0);
   } finally { await bridge.stop(); }
 });
+
+test('MCP preferences require local opt-in and are excluded from synced plugin settings', async () => {
+  const { default: ExaminedHumanPlugin } = await import('../main.ts');
+  let synced = {
+    journalFolder: 'Journal',
+    mcpDraftBridgeEnabled: true,
+    mcpDraftBridgePort: 4800,
+    mcpDraftBridgeToken: 'a'.repeat(48),
+  };
+  const stateOnFirstDevice = new Map();
+  function pluginWithStorage(local) {
+    const plugin = new ExaminedHumanPlugin({
+      loadLocalStorage: key => local.get(key),
+      saveLocalStorage: (key, value) => local.set(key, structuredClone(value)),
+    });
+    plugin.loadData = async () => structuredClone(synced);
+    plugin.saveData = async data => { synced = structuredClone(data); };
+    plugin.mcpBridge = { start: async () => {}, stop: async () => {} };
+    return plugin;
+  }
+  const plugin = pluginWithStorage(stateOnFirstDevice);
+  await plugin.loadSettings();
+  assert.equal(plugin.mcpBridgeSettings.enabled, false);
+  assert.equal(plugin.mcpBridgeSettings.token, '');
+  assert.equal(plugin.settings.journalFolder, 'Journal');
+  assert.equal(stateOnFirstDevice.size, 0);
+  assert.equal(Object.keys(synced).some(key => key.startsWith('mcpDraftBridge')), false);
+
+  await plugin.configureMcpBridge({ enabled: true, port: 4700 });
+  assert.match(plugin.mcpBridgeSettings.token, /^[a-f0-9]{48}$/);
+  assert.notEqual(plugin.mcpBridgeSettings.token, 'a'.repeat(48));
+  await plugin.saveSettings();
+  assert.equal(Object.keys(synced).some(key => key.startsWith('mcpDraftBridge')), false);
+  assert.doesNotMatch(JSON.stringify(synced), new RegExp(plugin.mcpBridgeSettings.token));
+
+  const reopened = pluginWithStorage(stateOnFirstDevice);
+  await reopened.loadSettings();
+  assert.deepEqual(reopened.mcpBridgeSettings, plugin.mcpBridgeSettings);
+  const otherDesktop = pluginWithStorage(new Map());
+  await otherDesktop.loadSettings();
+  assert.equal(otherDesktop.mcpBridgeSettings.enabled, false);
+  assert.equal(otherDesktop.mcpBridgeSettings.token, '');
+});

@@ -35,6 +35,9 @@ import { McpDraftBridge, generateMcpToken } from './mcp/draft-bridge.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
 const DATABASE_FINGERPRINT_INTERVAL_MS = 10_000;
+const MCP_SETTINGS_KEY = 'examined-human.mcp-draft-bridge';
+const DEFAULT_MCP_SETTINGS = { enabled: false, port: 3847, token: '' };
+type McpBridgeSettings = typeof DEFAULT_MCP_SETTINGS;
 const COMMAND_DASHBOARD_COMMAND_ID = 'open-command-dashboard';
 const COMMAND_DASHBOARD_COMMAND_NAME = 'Open Command Dashboard';
 
@@ -83,9 +86,14 @@ export default class ExaminedHumanPlugin extends Plugin {
   private sidebarCreation: Promise<WorkspaceLeaf | null> | null = null;
   private mcpBridge: McpDraftBridge | null = null;
   private mcpBridgeDisposed = false;
+  private localMcpSettings = { ...DEFAULT_MCP_SETTINGS };
 
   get mcpBridgePort(): number | null {
     return this.mcpBridge?.port ?? null;
+  }
+
+  get mcpBridgeSettings(): Readonly<McpBridgeSettings> {
+    return this.localMcpSettings;
   }
 
   async onload(): Promise<void> {
@@ -177,7 +185,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       callback: () => { void this.refreshViews(); },
     });
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
-    if (Platform.isDesktopApp && this.settings.mcpDraftBridgeEnabled) {
+    if (this.localMcpSettings.enabled) {
       void this.reconcileMcpBridge().catch(error => {
         new Notice(`EH MCP draft bridge could not start: ${error instanceof Error ? error.message : String(error)}`, 8000);
       });
@@ -275,9 +283,21 @@ export default class ExaminedHumanPlugin extends Plugin {
   async loadSettings(): Promise<void> {
     const raw = await this.loadData() as (Partial<ExaminedHumanSettings> & Record<string, unknown>) | null;
     const stored = raw ? { ...raw } : null;
-    const retiredSettings = ['pythonInterpreterPath', 'formDiscoveryCache', 'formDiscoveryMode', 'removeFormAfterDailyImport'];
+    const retiredSettings = [
+      'pythonInterpreterPath', 'formDiscoveryCache', 'formDiscoveryMode', 'removeFormAfterDailyImport',
+      'mcpDraftBridgeEnabled', 'mcpDraftBridgePort', 'mcpDraftBridgeToken',
+    ];
     const hadRetiredSettings = stored !== null && retiredSettings.some(key => key in stored);
     if (stored) for (const key of retiredSettings) delete stored[key];
+    const local = Platform.isDesktopApp
+      ? this.app.loadLocalStorage?.(MCP_SETTINGS_KEY) as Partial<McpBridgeSettings> | null | undefined
+      : null;
+    const token = typeof local?.token === 'string' && /^[a-f0-9]{48}$/.test(local.token) ? local.token : '';
+    this.localMcpSettings = {
+      enabled: local?.enabled === true && token !== '',
+      port: boundedInteger(local?.port, DEFAULT_MCP_SETTINGS.port, 1024, 65535),
+      token,
+    };
     this.settings = {
       ...DEFAULT_SETTINGS,
       ...(stored ?? {}),
@@ -323,9 +343,6 @@ export default class ExaminedHumanPlugin extends Plugin {
       valuationReferenceUnit: storedText(stored?.valuationReferenceUnit, DEFAULT_SETTINGS.valuationReferenceUnit),
       dismissedWarningKeys: sanitizeDismissedWarningKeys(stored?.dismissedWarningKeys),
       lastSeenReleaseNotes: typeof stored?.lastSeenReleaseNotes === 'string' ? stored.lastSeenReleaseNotes : '',
-      mcpDraftBridgeEnabled: Boolean(stored?.mcpDraftBridgeEnabled),
-      mcpDraftBridgePort: boundedInteger(stored?.mcpDraftBridgePort, DEFAULT_SETTINGS.mcpDraftBridgePort, 1024, 65535),
-      mcpDraftBridgeToken: typeof stored?.mcpDraftBridgeToken === 'string' ? stored.mcpDraftBridgeToken.trim() : '',
     };
     if (hadRetiredSettings) await this.saveData(this.settings);
   }
@@ -486,15 +503,23 @@ export default class ExaminedHumanPlugin extends Plugin {
     await modal.refresh();
   }
 
-  async reconcileMcpBridge(): Promise<void> {
-    if (this.mcpBridgeDisposed || !Platform.isDesktopApp || !this.settings.mcpDraftBridgeEnabled) {
+  async configureMcpBridge(change: Partial<McpBridgeSettings>): Promise<void> {
+    if (this.mcpBridgeDisposed || !Platform.isDesktopApp) return;
+    const updated = { ...this.localMcpSettings, ...change };
+    if (!Number.isInteger(updated.port) || updated.port < 1024 || updated.port > 65535) {
+      throw new Error('Enter a port between 1024 and 65535.');
+    }
+    if (updated.enabled && !updated.token) updated.token = generateMcpToken();
+    this.app.saveLocalStorage(MCP_SETTINGS_KEY, updated);
+    this.localMcpSettings = updated;
+    await this.reconcileMcpBridge();
+  }
+
+  private async reconcileMcpBridge(): Promise<void> {
+    const { enabled, port, token } = this.localMcpSettings;
+    if (this.mcpBridgeDisposed || !Platform.isDesktopApp || !enabled) {
       await this.mcpBridge?.stop();
       return;
-    }
-    if (!this.settings.mcpDraftBridgeToken.trim()) {
-      this.settings.mcpDraftBridgeToken = generateMcpToken();
-      await this.saveSettings();
-      if (this.mcpBridgeDisposed || !this.settings.mcpDraftBridgeEnabled) return;
     }
     if (!this.mcpBridge) {
       this.mcpBridge = new McpDraftBridge({
@@ -534,7 +559,7 @@ export default class ExaminedHumanPlugin extends Plugin {
         },
       });
     }
-    await this.mcpBridge.start(this.settings.mcpDraftBridgePort, this.settings.mcpDraftBridgeToken);
+    await this.mcpBridge.start(port, token);
   }
 
   onunload(): void {
