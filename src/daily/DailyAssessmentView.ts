@@ -15,7 +15,7 @@ import { addIsoDays, isIsoDate } from '../domain/date.ts';
 import { makeDailyEntryActions, DAILY_EDIT_SECTIONS } from './daily-entry-ui.ts';
 import { BulkDailyEditModal } from './BulkDailyEditModal.ts';
 import { dailyRequest } from './request.ts';
-import { renderSnippetDateControls } from './snippet-ui.ts';
+import { ApplySnippetModal, renderSnippetDateControls } from './snippet-ui.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
 import { draftManualStatus } from '../commitments/manual-interaction.ts';
@@ -501,6 +501,9 @@ export class DailyAssessmentView extends ReadingView {
       snippets: () => this.plugin.settings.dailySnippets,
       onOpen: (section, prefill) => {
         makeDailyEntryActions(this.plugin, date).open(section, { prefill });
+      },
+      onApplySnippet: (snippet) => {
+        new ApplySnippetModal(this.app, this.plugin, date, snippet).open();
       },
     });
     const bulkButton = actions.createEl('button', { text: 'Bulk Edit', cls: 'examined-human-toolbar-button' });

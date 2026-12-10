@@ -3,10 +3,16 @@ import { splitDelimitedFields } from '../forms/fields.ts';
 import { exerciseRowEditorValues } from '../logger/daily/parse.ts';
 import { DAILY_EDIT_SECTIONS, type DailyEditSection } from '../logger/daily-row-edit.ts';
 
+export interface DailySnippetEntry {
+  section: DailyEditSection;
+  template: string;
+}
+
 export interface DailySnippet {
   name: string;
   section: DailyEditSection;
   template: string;
+  entries?: DailySnippetEntry[];
 }
 
 export const SNIPPET_FORMATS: Record<DailyEditSection, string> = {
@@ -81,12 +87,42 @@ export function searchDailySnippets(snippets:readonly DailySnippet[],query:strin
     .map(result=>result.snippet);
 }
 
+export function snippetEntries(snippet: Pick<DailySnippet, 'section' | 'template' | 'entries'>): DailySnippetEntry[] {
+  return snippet.entries?.length ? snippet.entries : [{ section: snippet.section, template: snippet.template }];
+}
+
+export function snippetTemplateLines(template: string): string[] {
+  const lines = template.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return lines.length ? lines : [''];
+}
+
+export function isMultiEntrySnippet(snippet: Pick<DailySnippet, 'section' | 'template' | 'entries'>): boolean {
+  const entries = snippetEntries(snippet);
+  if (entries.length > 1) return true;
+  return entries[0].template.split(/\r?\n/).map(line => line.trim()).filter(Boolean).length > 1;
+}
+
 export function validateSnippet(snippet: DailySnippet, existing: readonly DailySnippet[] = []): DailySnippet {
   const name = snippet.name.trim();
   if (!name || /[\r\n]/.test(name)) throw new Error('Enter a snippet name on one line.');
   if (existing.some(other => snippetKey(other.name) === snippetKey(name))) throw new Error('That snippet name is already in use.');
-  snippetPrefill(snippet.section, snippet.template);
-  return { ...snippet, name };
+  const rawEntries = snippetEntries(snippet);
+  const cleanedEntries: DailySnippetEntry[] = [];
+  for (const [index, entry] of rawEntries.entries()) {
+    const normalizedTemplate = entry.template.replace(/\r\n/g, '\n');
+    const lines = normalizedTemplate.split('\n').map(line => line.trim()).filter(Boolean);
+    if (!lines.length) {
+      if (rawEntries.length > 1 || index > 0) throw new Error('Enter at least one row for each entry type.');
+      snippetPrefill(entry.section, normalizedTemplate);
+      cleanedEntries.push({ section: entry.section, template: normalizedTemplate });
+      continue;
+    }
+    for (const line of lines) snippetPrefill(entry.section, line);
+    cleanedEntries.push({ section: entry.section, template: lines.join('\n') });
+  }
+  const first = cleanedEntries[0];
+  if (cleanedEntries.length === 1) return { name, section: first.section, template: first.template };
+  return { name, section: first.section, template: first.template, entries: cleanedEntries };
 }
 
 export function readDailySnippets(value: unknown): DailySnippet[] {
@@ -94,8 +130,26 @@ export function readDailySnippets(value: unknown): DailySnippet[] {
   if (!Array.isArray(value)) return snippets;
   for (const candidate of value as unknown[]) {
     if (!candidate || typeof candidate !== 'object') continue;
-    const { name, section, template } = candidate as Record<string, unknown>;
-    if (typeof name !== 'string' || typeof template !== 'string') continue;
+    const { name, section, template, entries } = candidate as Record<string, unknown>;
+    if (typeof name !== 'string') continue;
+    const parsedEntries: DailySnippetEntry[] = [];
+    if (Array.isArray(entries)) {
+      let validList = true;
+      for (const item of entries) {
+        if (!item || typeof item !== 'object') { validList = false; break; }
+        const rec = item as Record<string, unknown>;
+        const known = DAILY_EDIT_SECTIONS.find(s => s === rec.section);
+        if (!known || typeof rec.template !== 'string') { validList = false; break; }
+        parsedEntries.push({ section: known, template: rec.template });
+      }
+      if (validList && parsedEntries.length) {
+        try {
+          snippets.push(validateSnippet({ name, section: parsedEntries[0].section, template: parsedEntries[0].template, entries: parsedEntries }, snippets));
+        } catch { /* Skip invalid saved entries. */ }
+        continue;
+      }
+    }
+    if (typeof template !== 'string') continue;
     const knownSection = DAILY_EDIT_SECTIONS.find(item => item === section);
     if (!knownSection) continue;
     try { snippets.push(validateSnippet({ name, section: knownSection, template }, snippets)); } catch { /* Skip invalid saved entries. */ }

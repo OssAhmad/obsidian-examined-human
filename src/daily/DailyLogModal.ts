@@ -6,7 +6,7 @@ import type { DailyTimeGrouping } from './daily-time.ts';
 import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { makeDailyEntryActions } from './daily-entry-ui.ts';
-import { renderSnippetPicker } from './snippet-ui.ts';
+import { ApplySnippetModal, renderSnippetPicker } from './snippet-ui.ts';
 import { BulkDailyEditModal } from './BulkDailyEditModal.ts';
 import { draftManualStatus } from '../commitments/manual-interaction.ts';
 
@@ -120,6 +120,8 @@ export class DailyLogModal extends Modal {
         });
         renderSnippetPicker(draftBar, () => settings.dailySnippets, (section, prefill) => {
           editing.open(section, { prefill });
+        }, (snippet) => {
+          new ApplySnippetModal(this.app, this.plugin, requestedDate, snippet).open();
         });
         const bulk = draftBar.createEl('button', { text: 'Bulk Edit', cls: 'examined-human-toolbar-button', attr: { type: 'button' } });
         bulk.addEventListener('click', () => {
