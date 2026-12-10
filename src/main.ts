@@ -567,17 +567,12 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   private async acknowledgeOwnDatabaseWrite(databasePath: string, checksum: string): Promise<void> {
-    if (this.sourceCheckTimer != null) {
-      window.clearTimeout(this.sourceCheckTimer);
-      this.sourceCheckTimer = null;
-    }
-    this.pendingDatabaseCheck = false;
     this.database = new ExaminedHumanDatabase(this.app);
     this.analytics.invalidate();
     if (!this.sourceMonitor) return;
     let normalized = databasePath;
     try { normalized = this.database.normalizeVaultPath(databasePath); } catch { /* Keep raw setting. */ }
-    await this.sourceMonitor.acknowledge(async () => `${normalized}:${checksum}`);
+    await this.sourceMonitor.acknowledgeWrite(`${normalized}:${checksum}`);
   }
 
   /** Refresh the affected draft controls without rebuilding open views or

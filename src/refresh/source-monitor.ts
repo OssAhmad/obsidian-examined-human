@@ -37,7 +37,17 @@ export class SourceMonitor {
     return this.enqueue(() => this.probe(true, false, signature));
   }
 
-  private enqueue(operation: () => Promise<void>): Promise<void> {
+  /** The writer verified these bytes. A later stat can already describe a
+   * different write, so leave the fingerprint for the next source check. */
+  acknowledgeWrite(signature: string): Promise<void> {
+    return this.enqueue(() => {
+      this.signature = signature;
+      this.fingerprint = null;
+      this.day ??= this.access.day();
+    });
+  }
+
+  private enqueue(operation: () => Promise<void> | void): Promise<void> {
     const run = this.queue.then(operation);
     this.queue = run.catch(() => {});
     return run;

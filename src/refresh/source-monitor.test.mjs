@@ -60,6 +60,21 @@ test('manual refresh acknowledges only its snapshot; subsequent external changes
   assert.equal(state.notices.length, 1);
 });
 
+test('a write receipt does not acknowledge the fingerprint of a later external change', async () => {
+  const { monitor, state } = harness();
+  await monitor.check();
+  state.fingerprint = 'mtime2'; state.signature = 'own-write';
+  await monitor.acknowledgeWrite('own-write');
+  await monitor.check();
+  assert.deepEqual(state.notices, []);
+
+  state.fingerprint = 'mtime4'; state.signature = 'external-write';
+  await monitor.acknowledgeWrite('another-own-write');
+  await monitor.check();
+  await monitor.check();
+  assert.deepEqual(state.notices, ['Updated data available']);
+});
+
 test('WAL/unavailable source changes notify once and recovery remains detectable', async () => {
   const { monitor, state } = harness();
   await monitor.check();
