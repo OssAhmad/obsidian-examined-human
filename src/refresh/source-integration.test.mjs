@@ -2,6 +2,7 @@ import '../../test-support/plugin-module-hooks.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSchemaV1Database } from '../../test-support/database.mjs';
+import { saveDailyDraft } from '../logger/daily-direct.ts';
 const { default: ExaminedHumanPlugin } = await import('../main.ts');
 const { ExaminedHumanDatabase } = await import('../examined-human-database.ts');
 const { DailyAssessmentView } = await import('../daily/DailyAssessmentView.ts');
@@ -141,6 +142,23 @@ test('Calendar with no applicable projections loads only the visible notes', asy
   assert.deepEqual(ranges, [[date, through]]);
   assert.deepEqual(result.events, []);
   assert.equal(result.projection, undefined);
+});
+
+test('Calendar uses the next day’s saved draft to avoid an overlapping overnight projection',async()=>{
+  const date='2026-07-14',next='2026-07-15';
+  const db=createSchemaV1Database();
+  db.run("INSERT INTO engagements(id,name,type_id) SELECT 900,'Example',id FROM engagement_types WHERE code='course'");
+  createCommitment(db,['Overnight',date+'..','Example','once','manual','planned_start=23:00','planned_end=06:00']);
+  saveDailyDraft(db,{date:next,today:date,section:'Sessions',line:'02:00-05:00 | Example | saved draft',
+    thresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0}});
+  const bytes=db.export();
+  db.close();
+  const reader=new ExaminedHumanDatabase({vault:{adapter:{
+    stat:async()=>null,readBinary:async()=>bytes.slice().buffer,
+  }}});
+  const result=await reader.sessionsBetween('EH.db',date,next,date,true,undefined,{now:480,earliest:480,latest:1380});
+  assert.deepEqual(result.events.map(event=>event.date),[next]);
+  assert.deepEqual(result.projection.events.map(event=>event.date),[date]);
 });
 
 test('EH-0185: mid-refresh debounced DB/WAL events are not dropped, WAL checkpoint clears on refresh, and a failed view does not block other views', async () => {

@@ -6,23 +6,30 @@ import { parseDatabaseTime } from '../events.ts';
 import type { SessionObservation } from '../commitments/session-evidence.ts';
 
 export interface SessionDraftOverlay {
-  rows: SessionObservation[];
+  rows: DraftSessionObservation[];
   touched: SessionObservation[];
   complete: boolean;
 }
 
-function readRow(db: Database,date: string,line: string,id: string,ordinal: number): SessionObservation | null {
+interface DraftSessionObservation extends SessionObservation {
+  draftRowKey?: string;
+  engagementType?: string;
+  notes?: string | null;
+}
+
+function readRow(db: Database,date: string,line: string,id: string,ordinal: number,draftRowKey?:string): DraftSessionObservation | null {
   const session=reviewSessionRow(db,line,ordinal);
   if(!session?.parsedInterval||!session.resolvedEngagement)return null;
   const start=parseDatabaseTime(session.parsedInterval.start),end=parseDatabaseTime(session.parsedInterval.end);
   if(start==null||end==null||end<=start)return null;
   return {id,date,engagement:session.resolvedEngagement.id,engagementName:session.resolvedEngagement.name,
-    start,end,sessionType:session.sessionType?.code??null};
+    start,end,sessionType:session.sessionType?.code??null,draftRowKey,
+    engagementType:session.engagementType,notes:session.notes||null};
 }
 
 /** Overlay working session rows in memory; never write to the reader database.
  * The caller supplies only the dates through today for open periods. */
-export function sessionDraftOverlays(db: Database,start: string,end: string,canonical: readonly SessionObservation[]): Map<string,SessionDraftOverlay> {
+export function sessionDraftOverlays(db: Database,start: string,end: string,canonical: readonly SessionObservation[],includeMarkdown=true): Map<string,SessionDraftOverlay> {
   const result=new Map<string,SessionDraftOverlay>();
   if(!hasTableColumns(db,'eh_daily_review',['date','draft_markdown'])||
      !hasTableColumns(db,'eh_daily_draft_rows',['date','section','id','line','base_key']))return result;
@@ -51,7 +58,10 @@ export function sessionDraftOverlays(db: Database,start: string,end: string,cano
         if(base!==null&&!prior&&!queryRows(db,'SELECT 1 FROM sessions WHERE id=? AND date=?',[base,date]).length){
           complete=false;continue;
         }
-        const next=typeof row.line==='string'?readRow(db,date,row.line,'draft:'+date+':'+String(row.id),Number(row.id)):null;
+        const draftId=String(row.id);
+        const next=typeof row.line==='string'
+          ? readRow(db,date,row.line,'draft:'+date+':'+draftId,Number(row.id),base??'draft:'+draftId)
+          : null;
         if((row.line!==null&&!next)||(row.line===null&&base!==null&&sessionDeletionBlocked(db,base))){
           complete=false;continue;
         }
@@ -61,6 +71,7 @@ export function sessionDraftOverlays(db: Database,start: string,end: string,cano
     }
     result.set(date,{rows:[...kept.values()],touched,complete});
   }
+  if(!includeMarkdown)return result;
   const full=queryRows(db,'SELECT date,draft_markdown FROM eh_daily_review WHERE draft_markdown IS NOT NULL AND date BETWEEN ? AND ?',[start,end]);
   for(const source of full){
     const date=String(source.date);

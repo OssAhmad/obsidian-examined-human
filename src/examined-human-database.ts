@@ -12,7 +12,7 @@ import type {
   FoodLibraryRecord,
 } from './read-models/command-catalog.ts';
 import { queryCommandCatalog, queryFoodLibrary } from './read-models/command-catalog.ts';
-import type { SessionQueryResult } from './read-models/calendar.ts';
+import type { ParsedCalendarDrafts, SessionQueryResult } from './read-models/calendar.ts';
 import { querySessions } from './read-models/calendar.ts';
 import { queryCommitmentOccurrences } from './read-models/commitment-occurrences.ts';
 import { queryEngagementScope } from './read-models/engagement-scope.ts';
@@ -147,13 +147,14 @@ export class ExaminedHumanDatabase {
       const deadline = defs.flatMap(def => def.outcomes.filter(period =>
         period.state === 'open' || period.state === 'upcoming').map(period => period.end)).sort().at(-1) ?? endDate;
       const cap = defs.length ? addIsoDays(endDate, 366) : endDate;
-      const historyEnd = deadline > cap ? cap : deadline;
+      const historyEnd = deadline < endDate ? endDate : deadline > cap ? cap : deadline;
       const pending = typeof pendingSources === 'function'
-        ? await pendingSources(historyStart, historyEnd > endDate ? historyEnd : endDate)
+        ? await pendingSources(historyStart, historyEnd)
         : pendingSources;
-      const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending);
+      const parsedDrafts: ParsedCalendarDrafts | undefined = defs.length ? new Map() : undefined;
+      const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending, true, parsedDrafts);
       if (projectionOptions && defs.length) {
-        const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false);
+        const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false, parsedDrafts);
         const engagements = queryRows(db, `SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db)?'e.color':'NULL'} AS color
           FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map(row => ({
             id: Number(row.id), name: String(row.name), type: String(row.type), color: row.color == null ? null : String(row.color),

@@ -42,6 +42,7 @@ export function editableSessionTarget(event: CalendarEvent): { recordId?: number
   const recordId = canonicalSessionId(event);
   if (recordId !== undefined) return { recordId };
   if (event.planningSource === 'commitment' || !event.pendingReview) return undefined;
+  if (event.draftRowKey) return { rowKey: event.draftRowKey };
   const pending = /^pending:\d{4}-\d{2}-\d{2}:([1-9]\d*)$/.exec(event.id);
   if (pending) return { rowKey: `markdown:${pending[1]}` };
   const draft = /^draft:\d{4}-\d{2}-\d{2}:([1-9]\d*)$/.exec(event.id);

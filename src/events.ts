@@ -137,6 +137,7 @@ export interface CalendarEvent {
   projectionColor?: string;
   projectionGroupId?: string;
   pendingReview?: boolean;
+  draftRowKey?: string;
   timeEstimated?: boolean;
   planningWarnings?: string[];
   exerciseDetails?: SessionExerciseDetails[];

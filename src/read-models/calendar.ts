@@ -19,6 +19,8 @@ export interface SessionQueryResult {
   projection?: ProjectionResult;
 }
 
+export type ParsedCalendarDrafts = Map<string, { text: string; events: CalendarEvent[] }>;
+
 const PLANNING_COLUMNS: Record<string, string[]> = {
   note_sources: ['id', 'note_date', 'lifecycle_state', 'parse_status', 'last_error'],
   planned_sessions: [
@@ -152,8 +154,16 @@ export function querySessions(
   includePlanning = true,
   pendingSources?: PendingDailySources,
   includeDetails = true,
+  parsedDrafts?: ParsedCalendarDrafts,
 ): SessionQueryResult {
   validateSchema(db);
+  const draftEvents = (date: string, text: string): CalendarEvent[] => {
+    const cached = parsedDrafts?.get(date);
+    if (cached?.text === text) return cached.events;
+    const events = reviewDailySessions(db, date, text);
+    parsedDrafts?.set(date, { text, events });
+    return events;
+  };
   const importedDates = includePlanning ? importedNoteDates(db, startDate, endDate) : new Set<string>();
   const { dayStates, unfinalizedDates } = includePlanning
     ? queryPlanningState(db, startDate, endDate, todayDate, importedDates)
@@ -173,7 +183,6 @@ export function querySessions(
         AND (r.draft_markdown IS NOT NULL OR ${legacySql})
     `, [startDate, endDate])) {
       const date = String(draft.date);
-      if (pendingSources?.has(date)) continue;
       if (typeof draft.draft_markdown === 'string') draftMarkdownByDate.set(date, draft.draft_markdown);
       else if (Number(draft.has_legacy_sessions) === 1) legacyDraftDates.add(date);
     }
@@ -245,7 +254,7 @@ export function querySessions(
     const overlays = sessionDraftOverlays(db, startDate, endDate, [...canonicalByDateId.values()].map(event => ({
       id: `stored:${event.id}`, date: event.date, engagement: 0, engagementName: event.engagementName,
       start: event.startMinutes, end: event.endMinutes, sessionType: event.sessionType || null,
-    })));
+    })), false);
     for (const date of legacyDraftDates) {
       const overlay = overlays.get(date);
       if (!overlay) continue;
@@ -260,13 +269,14 @@ export function querySessions(
             date: item.date,
             sessionType: item.sessionType ?? '',
             engagementName: item.engagementName ?? '',
-            engagementType: '',
+            engagementType: item.engagementType ?? '',
             title: titleForEngagement(item.engagementName ?? ''),
             kind: 'timed',
             startMinutes: item.start,
             endMinutes: item.end,
             durationMinutes: item.end - item.start,
-            notes: null,
+            notes: item.notes ?? null,
+            draftRowKey: item.draftRowKey,
             sourceKind: 'planned',
             planningSource: 'daily-note',
             pendingReview: true,
@@ -275,7 +285,7 @@ export function querySessions(
       }
       dayStates[date] = {
         source: 'planned', lifecycleState: 'draft', overdue: false,
-        pendingReview: true, message: 'Unsaved daily draft.',
+        pendingReview: true, message: 'Saved Daily draft awaiting validation.',
       };
     }
   }
@@ -287,16 +297,17 @@ export function querySessions(
   if (includePlanning) {
     for (const [date, text] of draftMarkdownByDate) {
       if (date < startDate || date > endDate) continue;
-      events.push(...reviewDailySessions(db, date, text));
+      events.push(...draftEvents(date, text));
       dayStates[date] = {
         source: 'planned', lifecycleState: 'draft', overdue: false,
-        pendingReview: true, message: 'Unsaved daily draft.',
+        pendingReview: true, message: 'Saved Daily draft awaiting validation.',
       };
     }
     const storedDates = new Set(sourceRows.map(row => String(row.date)));
     for (const [date, text] of pendingSources ?? []) {
-      if (date < startDate || date > endDate || importedDates.has(date)) continue;
-      if (!storedDates.has(date) && text != null) events.push(...reviewDailySessions(db, date, text));
+      if (date < startDate || date > endDate || importedDates.has(date)
+        || draftMarkdownByDate.has(date) || legacyDraftDates.has(date)) continue;
+      if (!storedDates.has(date) && text != null) events.push(...draftEvents(date, text));
       if (!storedDates.has(date)) dayStates[date] = {
         source: 'planned', lifecycleState: 'pending-review', overdue: date < todayDate,
         pendingReview: true, message: 'Unimported Daily Form. Open Daily Assessment to review import readiness.',

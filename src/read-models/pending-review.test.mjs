@@ -8,7 +8,10 @@ import { querySessions } from '../examined-human-query.ts';
 import { inspectDailyNote, reviewDailyNote, writeHistoricalDailyNote } from '../logger/daily-note.ts';
 import { inspectWeeklyPlan } from '../logger/legacy/weekly.ts';
 import { queryWeeklyReview } from './weekly-review.ts';
+import { saveDailyDraft } from '../logger/daily-direct.ts';
+import { queryRows } from './sql.ts';
 const { createSessionElement } = await import('../calendar/session-element.ts');
+const { editableSessionTarget } = await import('../calendar/calendar-grid.ts');
 
 const date = '2026-11-14';
 const today = '2026-11-15';
@@ -42,6 +45,34 @@ function daily(noteDate = date) {
     { name: 'Transactions', entries: true, lines: ['-2 | Cash | Math | notebook', '-3 | Missing account | Math | excluded'] },
   ] });
 }
+
+test('Calendar opens the real editor row for a legacy replacement and keeps its notes and type',()=>{
+  const db=fixture();
+  try{
+    db.run("INSERT INTO sessions(engagement_id,date,start_time,end_time,duration_minutes,notes) VALUES(1,?,'09:00','10:00',60,?)",
+      [date,'Legacy\nnotes']);
+    const [{id}]=queryRows(db,'SELECT id FROM sessions');
+    saveDailyDraft(db,{date,today,section:'Sessions',key:String(id),line:'09:00-10:30 | Math | edited notes',
+      thresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0}});
+    db.run('UPDATE eh_daily_draft_rows SET id=99 WHERE date=?',[date]);
+    const {events}=querySessions(db,date,date,today);
+    assert.equal(events.length,1);
+    assert.equal(events[0].notes,'edited notes');
+    assert.equal(events[0].engagementType,'course');
+    assert.deepEqual(editableSessionTarget(events[0]),{rowKey:String(id)});
+  }finally{db.close();}
+});
+
+test('Calendar prefers a saved SQLite draft to an available legacy note for the same day',()=>{
+  const db=fixture();
+  try{
+    saveDailyDraft(db,{date,today,section:'Sessions',line:'07:00-07:30 | Math | saved draft',
+      thresholds:{mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0}});
+    const result=querySessions(db,date,date,today,true,new Map([[date,daily()]]));
+    assert.deepEqual(result.events.map(event=>event.notes),['saved draft']);
+    assert.equal(result.dayStates[date].lifecycleState,'draft');
+  }finally{db.close();}
+});
 
 test('partial Daily review uses valid rows and leaves strict inspection and import blocked', () => {
   const db = fixture();
