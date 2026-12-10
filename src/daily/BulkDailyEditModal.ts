@@ -1,4 +1,4 @@
-import { Modal, moment, type App } from 'obsidian';
+import { Modal, Notice, moment, type App } from 'obsidian';
 import type { FormWorkflowServices } from '../plugin-services.ts';
 import { dailyNutritionThresholds } from './request.ts';
 
@@ -13,8 +13,8 @@ export class BulkDailyEditModal extends Modal {
   onOpen():void{
     this.closed=false;
     this.modalEl.addClass('eh-bulk-edit-modal');
-    this.contentEl.createEl('h2',{text:'Bulk Edit: '+this.date});
-    this.contentEl.createEl('p',{text:'Edit here or copy and paste normally. Apply saves to the draft; Validate Day stays separate. Omitted rows are kept.'});
+    this.contentEl.createEl('h2',{text:'Bulk Edit · '+this.date});
+    this.contentEl.createEl('p',{cls:'eh-bulk-edit-hint',text:'Edit Markdown rows, then Apply to save draft.'});
     const editor=this.contentEl.createEl('textarea',{cls:'eh-bulk-edit-source',
       attr:{'aria-label':'Daily Form Markdown',spellcheck:'false'}});
     // Obsidian's createEl options do not set a textarea's live value.
@@ -44,17 +44,25 @@ export class BulkDailyEditModal extends Modal {
         if(result.ambiguous)messages.push('Ambiguous matches were added separately.');
         if(result.unchangedSections.length)messages.push('Unchanged: '+result.unchangedSections.join(', ')+'.');
         if(!messages.length)messages.push(result.saved?'Saved to draft.':'No draft changes.');
+        const hasWarning=Boolean(result.overridden||result.ambiguous||result.unchangedSections.length);
         this.snapshot=result;
+        if(result.saved){
+          this.close();
+          new Notice(messages.join(' '),hasWarning?6000:3500);
+          void this.plugin.refreshDraftViews({date:this.date,databaseChecksum:result.checksum}).catch(()=>{
+            new Notice(messages.join(' ')+' Refresh Daily Assessment to see it.',6000);
+          });
+          return;
+        }
         if(!this.closed){
           editor.value=result.text;
-          show(messages.join(' '),Boolean(result.overridden||result.ambiguous||result.unchangedSections.length));
+          show(messages.join(' '),hasWarning);
         }
-        if(result.saved)void this.plugin.refreshViews().catch(()=>{if(!this.closed)show(messages.join(' ')+' Refresh Daily Assessment to see it.',true);});
       }).catch((error:unknown)=>{
         if(!this.closed)show(error instanceof Error?error.message:String(error),true);
       }).finally(()=>{
-        if(this.closed)return;
         save.disabled=false;
+        if(this.closed)return;
         cancel.disabled=false;
         editor.readOnly=false;
       });

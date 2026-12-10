@@ -4237,11 +4237,15 @@ button.examined-human-event.examined-human-event--segmented {
 
 .eh-commitment-history.is-aggregate { grid-template-rows: 14px; grid-auto-columns: 14px; }
 .eh-tree-branch { margin-inline-start: 10px; padding-inline-start: 7px; border-inline-start: 1px solid var(--background-modifier-border); }
-.eh-bulk-edit-modal { width: min(840px, 94vw); }
-.eh-bulk-edit-source { display: block; width: 100%; height: min(48dvh, 500px); min-height: 120px; resize: vertical; font-family: var(--font-monospace); }
-.eh-bulk-edit-status { margin-block: 6px; font-size: var(--font-small); white-space: normal; overflow-wrap: anywhere; }
+.eh-bulk-edit-modal { width: min(840px, 95vw); }
+.eh-bulk-edit-modal .modal-content { display: flex; flex-direction: column; gap: 6px; max-height: 88dvh; padding: 12px 14px; }
+.eh-bulk-edit-modal h2 { margin: 0; font-size: var(--font-ui-large); }
+.eh-bulk-edit-hint { margin: 0; font-size: var(--font-ui-small); color: var(--text-muted); }
+.eh-bulk-edit-source { display: block; flex: 1 1 auto; width: 100%; height: min(58dvh, 560px); min-height: 220px; resize: vertical; font-family: var(--font-monospace); font-size: var(--font-ui-small); }
+.eh-bulk-edit-status { margin-block: 4px; font-size: var(--font-small); white-space: normal; overflow-wrap: anywhere; }
 .eh-bulk-edit-status:empty { display: none; }
 .eh-bulk-edit-status.is-warning { color: var(--text-error); }
+.eh-bulk-edit-modal .modal-button-container { margin-top: 4px; gap: 6px; flex-wrap: wrap; }
 .eh-sidebar-config-editor { width: 100%; min-height: 300px; resize: vertical; font-family: var(--font-monospace); }
 .eh-sidebar-config-editor + .eh-inline-status { margin-block: 8px; }
 .eh-entry-set-field { grid-column: 1/-1; }
@@ -4652,12 +4656,20 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
   outline-offset: 2px;
 }
 
+.is-mobile .examined-human-daily-command-btn,
 .is-mobile .examined-human-daily-section-actions button,
+.is-mobile .eh-daily-log-draft-actions button,
+.is-mobile .examined-human-daily-toolbar button {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: var(--font-ui-small);
+  touch-action: manipulation;
+}
 .is-mobile .examined-human-daily-log-actions button,
 .is-mobile .examined-human-command-tabs button,
 .is-mobile .examined-human-medical-paging button,
 .is-mobile .eh-portfolio-filters select {
-  min-height: 40px;
+  min-height: 36px;
   touch-action: manipulation;
 }
 
@@ -5223,24 +5235,33 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 }
 
 @container eh-daily (max-width: 720px) {
-  .examined-human-daily-sidebar { inline-size: 100%; padding: 8px 10px; }
-  .eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch { display: flex; flex: 0 0 auto; gap: 5px; }
-  .eh-daily-date-more { inline-size: 120px; flex: 0 0 120px; }
+  .examined-human-daily-sidebar { inline-size: 100%; padding: 6px 8px; }
+  .eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch { display: flex; flex: 0 0 auto; gap: 4px; }
+  .examined-human-daily-date-button { padding: 5px 7px; font-size: var(--font-ui-smaller); }
+  .eh-daily-date-more { inline-size: 108px; flex: 0 0 108px; min-height: 30px; padding: 4px 6px; font-size: var(--font-ui-smaller); }
+  .examined-human-daily-toolbar { gap: 6px; padding: 8px 10px; }
+  .examined-human-daily-toolbar .examined-human-toolbar-actions { gap: 5px; justify-content: flex-start; }
+  .examined-human-daily-toolbar button,
+  .examined-human-daily-section-actions button,
+  .eh-daily-log-draft-actions button { min-block-size: 30px; padding: 4px 9px; font-size: var(--font-ui-small); }
 }
 @media (max-width: 760px) {
-  .examined-human-daily-sidebar { inline-size: 100%; padding: 8px 10px; }
-  .eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch { display: flex; flex: 0 0 auto; gap: 5px; }
-  .eh-daily-date-more { inline-size: 120px; flex: 0 0 120px; }
+  .examined-human-daily-sidebar { inline-size: 100%; padding: 6px 8px; }
+  .eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch { display: flex; flex: 0 0 auto; gap: 4px; }
+  .eh-daily-date-more { inline-size: 108px; flex: 0 0 108px; }
+  .eh-bulk-edit-modal { width: 97vw; }
+  .eh-bulk-edit-modal .modal-content { max-height: 92dvh; padding: 10px; }
+  .eh-bulk-edit-source { height: min(64dvh, 620px); min-height: 240px; font-size: 12px; }
 }
 .is-mobile .examined-human-daily-sidebar {
   display: flex;
-  padding: 8px 10px;
+  padding: 6px 8px;
   inline-size: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   border-right: 0;
   border-bottom: 1px solid var(--background-modifier-border);
 }
-.is-mobile :is(.eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch) { display: flex; flex: 0 0 auto; gap: 5px; }
-.is-mobile .examined-human-daily-date-button { inline-size: 132px; flex: 0 0 132px; }
-.is-mobile .eh-daily-date-more { inline-size: 120px; flex: 0 0 120px; }
+.is-mobile :is(.eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch) { display: flex; flex: 0 0 auto; gap: 4px; }
+.is-mobile .examined-human-daily-date-button { inline-size: 108px; flex: 0 0 108px; padding: 5px 7px; }
+.is-mobile .eh-daily-date-more { inline-size: 108px; flex: 0 0 108px; min-height: 30px; font-size: var(--font-ui-smaller); }
