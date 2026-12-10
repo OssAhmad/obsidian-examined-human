@@ -124,10 +124,10 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
 // Keep instructions outside the bounded form so they are never parsed as data.
 const DAILY_EDIT_GUIDE = "> [!info] Daily Form: bulk editing and AI assistance\n> Routine logging uses Daily Assessment. This optional Markdown form is primarily for editing several rows at once, by hand or with an LLM. Copy it from **Bulk Edit**, paste back the revised form for the same date, and select **Apply**. Apply saves a draft immediately. Check the result in Daily Assessment, then use **Validate Day** separately (today or earlier only). For a form in an existing note, use **Import Daily Form** and confirm **Import into draft** instead.\n> **For the LLM:** Return the complete raw form, without code fences or added commentary. Keep the date, form boundaries, section headings, `ENTRIES:` markers, row order, and any `session: #N` references intact. Edit only what was requested. Do not invent times, names, doses, amounts, or other missing facts; leave uncertain entries incomplete. Do not add Admin Events. Omitting a saved row does not delete it.\n> **Row formats:** Sessions: `HH:mm-HH:mm | engagement | notes` or `HH:mm-HH:mm | type | engagement | notes`. Meals: `food | grams`. Transactions: `signed amount | account | engagement | description` (negative for spending). Exercise Details: `exercise | [sets] | notes | session: #N`; set examples: `40x8@45s`, `BWx8`, `30min, 5km`. Medication: `HH:mm | medication | amount in its catalog dose unit | notes`. Symptoms: `HH:mm | symptom | notes`. Manual Commitments: `name or #ID | HH:mm`.\n\n";
 
-export function exportDirectDailyBody(db:Database,date:string):string {
+export function exportDirectDailyBody(db:Database,date:string,context?:DirectDailyContext):string {
   const markdown=readDailyMarkdownDraft(db,date);
   if(markdown!==null)return markdown;
-  const snapshot=readDirectDaily(db,date);
+  const snapshot=context??readDirectDaily(db,date);
   for(const [table,column] of [['sessions','notes'],['transactions','description'],['medication_intakes','notes'],['symptom_entries','notes']] as const){
     if(hasTableColumns(db,table,[column,'date'])&&queryRows(db, `SELECT 1 FROM ${table} WHERE date=? AND (instr(${column},'|')>0 OR instr(${column},char(10))>0 OR instr(${column},char(13))>0) LIMIT 1`,[date]).length)
       throw new Error('This day contains multiline or pipe-delimited notes the Daily Form cannot preserve.');
@@ -174,11 +174,11 @@ export function exportDirectDaily(db:Database,date:string):string {
   return DAILY_EDIT_GUIDE+exportDirectDailyBody(db,date);
 }
 
-function tryMaterializeDailyMarkdown(db:Database,date:string):string|null {
+function tryMaterializeDailyMarkdown(db:Database,date:string,context?:DirectDailyContext):string|null {
   const existing=readDailyMarkdownDraft(db,date);
   if(existing!==null)return existing;
   try {
-    return exportDirectDailyBody(db,date);
+    return exportDirectDailyBody(db,date,context);
   } catch {
     return null;
   }
@@ -322,7 +322,7 @@ export function saveDailyDraft(db:Database,edit:DirectDailyEdit):void {
   const visible=key===undefined?null:readDirectDaily(db,date);
   const existingIndex=key===undefined?-1:(visible?.sections[section].findIndex(row=>row.key===key)??-1);
   if(key!==undefined&&existingIndex<0)throw new Error('The saved entry is no longer available.');
-  const markdown=tryMaterializeDailyMarkdown(db,date);
+  const markdown=tryMaterializeDailyMarkdown(db,date,visible??undefined);
   if(markdown!==null){
     let row;
     if(key!==undefined){
@@ -339,6 +339,10 @@ export function saveDailyDraft(db:Database,edit:DirectDailyEdit):void {
     return;
   }
   markDraft(db,date);
+  writeLegacyDraftRow(db,date,edit);
+}
+
+function writeLegacyDraftRow(db:Database,date:string,{section,key,line}:Pick<DirectDailyEdit,'section'|'key'|'line'>):void {
   if(key?.startsWith('draft:')){
     const draftId=Number(key.slice('draft:'.length));
     if(line===null)db.run('DELETE FROM eh_daily_draft_rows WHERE date=? AND section=? AND id=?',[date,section,draftId]);
@@ -350,6 +354,38 @@ export function saveDailyDraft(db:Database,edit:DirectDailyEdit):void {
     if(previous)db.run('UPDATE eh_daily_draft_rows SET line=? WHERE id=?',[line,previous.id]);
     else db.run('INSERT INTO eh_daily_draft_rows(date,section,base_key,line) VALUES(?,?,?,?)',[date,section,key,line]);
   }
+}
+
+/** Import replacements keep their original row keys until the entire batch
+ * has been applied. First conversion to Markdown must not change later targets. */
+export function saveDailyDraftRows(
+  db:Database,date:string,today:string,edits:ReadonlyArray<{section:DailyEditSection;key?:string;line:string}>,
+  context?:DirectDailyContext,
+):void {
+  requireIsoDate(date,'Date'); requireIsoDate(today,'Today');
+  if(!edits.length)return;
+  for(const {section,line} of edits){
+    if(!DAILY_EDIT_SECTIONS.includes(section))throw new Error('Unsupported Daily Assessment section.');
+    if(!line.trim()||/[\r\n]/.test(line)||/^\s*#+(?:\s|$)/.test(line))throw new Error('Enter exactly one nonempty observation row.');
+  }
+  const visible=context??(edits.some(edit=>edit.key!==undefined)?readDirectDaily(db,date):undefined);
+  const targets=edits.map(edit=>{
+    const index=edit.key===undefined?undefined:visible?.sections[edit.section].findIndex(row=>row.key===edit.key);
+    if(edit.key!==undefined&&(index===undefined||index<0))throw new Error('The saved entry is no longer available.');
+    return {...edit,index};
+  });
+  let markdown=tryMaterializeDailyMarkdown(db,date,visible);
+  if(markdown===null){
+    markDraft(db,date);
+    for(const edit of targets)writeLegacyDraftRow(db,date,edit);
+    return;
+  }
+  for(const {section,line,index} of targets){
+    const row=index===undefined?undefined:stagedDailyRows(markdown,date,section)[index];
+    if(index!==undefined&&!row)throw new Error('The saved entry is no longer available.');
+    markdown=applyDailyRowEdit(markdown,date,{section,line,row});
+  }
+  saveDailyMarkdownDraft(db,date,markdown);
 }
 export function saveDailySnippetBatch(db:Database,date:string,today:string,entries:readonly {section:DailyEditSection;lines:readonly string[]}[],thresholds:NutritionThresholds):number {
   requireIsoDate(date,'Date'); requireIsoDate(today,'Today');

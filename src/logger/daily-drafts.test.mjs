@@ -223,6 +223,29 @@ test('bulk merge overwrites unambiguous rows, preserves omissions, and saves inc
   }finally{db.close();}
 });
 
+test('one merge updates several canonical rows when it creates the first Markdown draft',()=>{
+  const db=makeDatabase();
+  try{
+    for(const line of ['07:00-08:00 | Example | first','09:00-10:00 | Example | second'])
+      writeDirectDaily(db,{date:today,today,section:'Sessions',line,thresholds});
+    writeDirectDaily(db,{date:today,today,section:'Transactions',line:'-10 | Wallet | Example | coffee',thresholds});
+
+    let incoming=minimalDailyForm(today);
+    for(const [section,line] of [['Sessions','09:00-10:15 | Example | revised second'],
+      ['Sessions','07:00-08:15 | Example | revised first'],['Transactions','-12 | Wallet | Example | coffee']])
+      incoming=applyDailyRowEdit(incoming,today,{section,line});
+
+    assert.equal(applyDailyDraftImport(db,incoming,today,today,thresholds,{}),3);
+    const draft=readDirectDaily(db,today);
+    assert.equal(draft.hasMarkdownDraft,true);
+    assert.match(draft.sections.Sessions[0].text,/07:00-08:15.*revised first/);
+    assert.match(draft.sections.Sessions[1].text,/09:00-10:15.*revised second/);
+    assert.match(draft.sections.Transactions[0].text,/^-12 \|/);
+    assert.equal(queryRows(db,'SELECT amount FROM transactions')[0].amount,-10);
+    assert.equal(applyDailyDraftImport(db,incoming,today,today,thresholds,{}),0);
+  }finally{db.close();}
+});
+
 test('reviewed merge rejects ambiguous replacements and stale inputs without touching canonical rows',async()=>{
   const { persistenceVault }=await import('../../test-support/persistence-vault.mjs');
   const { LoggerService }=await import('./service.ts');

@@ -12,7 +12,7 @@ import {
   DAILY_EDIT_SECTIONS, DAILY_METRIC_KEYS, readStagedDailyMetrics, stagedDailyRows,
   type DailyEditSection, type DailyMetricKey,
 } from './daily-row-edit.ts';
-import { exportDirectDaily, readDirectDaily, saveDailyDraft, saveDailyMarkdownDraft, saveDailyMetricsDraft, type DirectDailyRow } from './daily-direct.ts';
+import { exportDirectDaily, readDirectDaily, saveDailyDraftRows, saveDailyMarkdownDraft, saveDailyMetricsDraft, type DirectDailyRow } from './daily-direct.ts';
 import type { NutritionThresholds } from './meals.ts';
 
 export interface DraftImportRow {
@@ -164,7 +164,7 @@ function automaticDraftChoice(row:DraftImportRow,rows:readonly DraftImportRow[])
     ? match.key : ADD;
 }
 
-export function saveBulkDailyDraft(db:Database,source:string,date:string,today:string,thresholds:NutritionThresholds) {
+export function saveBulkDailyDraft(db:Database,source:string,date:string,today:string,_thresholds:NutritionThresholds) {
   const plan=planDailyDraftImport(db,source,date,{},true);
   const pending=plan.rows.filter(row=>!row.unchangedKey);
   const choices=Object.fromEntries(pending.map(row=>[row.id,automaticDraftChoice(row,pending)]));
@@ -174,15 +174,15 @@ export function saveBulkDailyDraft(db:Database,source:string,date:string,today:s
   const after=before?dailyFormSections(dailyFormBody(source,date)):null;
   const unchangedSections=plan.unchangedOnMerge.filter(name=>
     before?.get(normalize(name))?.content.trim()!==after?.get(normalize(name))?.content.trim());
-  const saved=applyDraftPlan(db,source,date,today,thresholds,choices,plan,true);
+  const saved=applyDraftPlan(db,source,date,today,choices,plan,true);
   return {saved,overridden,ambiguous,unchangedSections};
 }
 
-export function applyDailyDraftImport(db:Database,source:string,date:string,today:string,thresholds:NutritionThresholds,choices:DraftImportChoices):number{
-  return applyDraftPlan(db,source,date,today,thresholds,choices,planDailyDraftImport(db,source,date));
+export function applyDailyDraftImport(db:Database,source:string,date:string,today:string,_thresholds:NutritionThresholds,choices:DraftImportChoices):number{
+  return applyDraftPlan(db,source,date,today,choices,planDailyDraftImport(db,source,date,choices));
 }
 
-function applyDraftPlan(db:Database,source:string,date:string,today:string,thresholds:NutritionThresholds,choices:DraftImportChoices,plan:DraftImportPlan,bulk=false):number{
+function applyDraftPlan(db:Database,source:string,date:string,today:string,choices:DraftImportChoices,plan:DraftImportPlan,bulk=false):number{
   if(plan.blockers.length)throw new Error(plan.blockers.join('\n'));
   if(plan.wholeNewDraft){saveDailyMarkdownDraft(db,date,source);return plan.rows.length+plan.metrics.length;}
   const commands=plan.rows.filter(row=>!row.unchangedKey).map(row=>{
@@ -194,22 +194,23 @@ function applyDraftPlan(db:Database,source:string,date:string,today:string,thres
   if(new Set(targets).size!==targets.length)throw new Error('Two incoming rows target the same record. Choose a separate target or add one as a new row.');
   const ctx=readDirectDaily(db,date);
   const owners=ctx.sections.Sessions.map(row=>row.key);
+  const byId=new Map(commands.map(row=>[row.id,row]));
   const ownerOrdinals=new Map<number,number>();
   for(const row of plan.rows.filter(row=>row.section==='Sessions')){
-    const next=commands.find(command=>command.id===row.id);
+    const next=byId.get(row.id);
     const key=row.unchangedKey??next?.key;
-    if(next)saveDailyDraft(db,{date,today,section:next.section,line:next.line,key:next.key,thresholds});
     if(key===undefined)owners.push(row.id);
     ownerOrdinals.set(Number(row.id.split(':')[1]),owners.indexOf(key??row.id)+1);
   }
-  for(const row of commands.filter(row=>row.section!=='Sessions')){
+  const edits=commands.map(row=>{
     const line=row.section==='Exercise Details'
       ? row.line.replace(/\bsession:\s*#(\d+)\b/i,(match,n:string)=>{
         const ordinal=ownerOrdinals.get(Number(n));
         return ordinal ? 'session: #'+ordinal : match.replace(/\d+$/,'0');
       }) : row.line;
-    saveDailyDraft(db,{date,today,section:row.section,line,key:row.key,thresholds});
-  }
+    return {section:row.section,line,key:row.key};
+  });
+  saveDailyDraftRows(db,date,today,edits,ctx);
   if(plan.metrics.length){
     const values={...ctx.metrics};
     for(const change of plan.metrics)values[change.field]=change.after;
