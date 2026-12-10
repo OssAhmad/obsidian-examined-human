@@ -5,7 +5,7 @@ import { dailyFormSections, entryLines, findEhForm } from '../forms/form-documen
 import { deleteDailyRecords, previewDailyReplacement } from './daily-replacement.ts';
 import { dailyFormBody, parseDaily } from './daily/parse.ts';
 import { sessionDeletionBlocked, validateFacts } from './daily/resolve.ts';
-import { minimalDailyForm, applyDailyRowEdit, applyDailyMetricsEdit, DAILY_METRIC_KEYS, DAILY_EDIT_SECTIONS, stagedDailyRows, readStagedDailyMetrics, type DailyEditSection, type DailyMetricValues } from './daily-row-edit.ts';
+import { minimalDailyForm, applyDailyRowEdit, applyDailyMetricsEdit, DAILY_METRIC_KEYS, DAILY_EDIT_SECTIONS, remapExerciseOwner, stagedDailyRows, readStagedDailyMetrics, type DailyEditSection, type DailyMetricValues } from './daily-row-edit.ts';
 import { inspectDailyHealth } from './daily-health.ts';
 import { parseConfirmations } from '../commitments/manual.ts';
 import { evaluateClosingCommitments } from '../commitments/evaluation.ts';
@@ -14,7 +14,7 @@ import { inspectDailyNote, reviewDailyNote, writeHistoricalDailyNote, type Daily
 import { invalidRowsFromErrors } from '../forms/row-diagnostics.ts';
 import { queryDailyAssessment, type DailyAssessmentQueryResult } from '../read-models/daily.ts';
 import { queryDailyHealth } from '../read-models/medical.ts';
-import { parseDatabaseTime, titleForEngagement } from '../events.ts';
+import { previewSessionEvents } from '../read-models/daily-preview-events.ts';
 import type { DailyDraftPreviewRequest, DailyDraftDisplay } from './service.ts';
 
 export interface DirectDailyRow { key: string; text: string; draft?: true }
@@ -110,10 +110,10 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
       });
       if(!markdown)sections['Exercise Details']=sections['Exercise Details'].map(row=>{
         if(row.draft)return row;
-        return {...row,text:row.text.replace(/session:\s*#(\d+)/i,(_,n:string)=>{
-          const id=original[Number(n)-1]?.id;
+        return {...row,text:remapExerciseOwner(row.text,ordinal=>{
+          const id=original[ordinal-1]?.id;
           const index=sessions.findIndex(s=>s.id===id);
-          return 'session: #'+(index+1);
+          return index+1;
         })};
       });
     }
@@ -455,62 +455,9 @@ function assessmentFromInspection(inspection:DailyInspection):DailyAssessmentQue
     return Number.isFinite(parsed)?parsed:null;
   };
   const m=inspection.preview.daily_metrics;
-  const exercisesByOrdinal=new Map<number, Array<{name:string;category:string|null;sets:{setNumber:number;weight:number|null;reps:number|null;distance:number|null;durationMinutes:number|null;notes:string|null}[];notes?:string|null}>>();
-  for(const exercise of inspection.preview.exercises){
-    const entry={
-      name:exercise.exercise,
-      category:null,
-      sets:exercise.sets.map((set,index)=>({
-        setNumber:set.set_number??index+1,
-        weight:set.weight??null,
-        reps:set.reps??null,
-        distance:set.distance??null,
-        durationMinutes:set.duration_minutes??null,
-        notes:set.notes??null,
-      })),
-      notes:exercise.notes??null,
-    };
-    const key=exercise.engagementId??-1;
-    const list=exercisesByOrdinal.get(key)??[];
-    list.push(entry);
-    exercisesByOrdinal.set(key,list);
-  }
-  const events=inspection.preview.sessions.flatMap(session=>{
-    const start=parseDatabaseTime(session.start_time??'');
-    const end=parseDatabaseTime(session.end_time??'');
-    if(start==null||end==null||end<=start)return [];
-    return [{
-      id:'inspection:'+session.ordinal,
-      date:inspection.date,
-      sessionType:session.session_type,
-      engagementName:session.engagement,
-      engagementType:session.engagement_type,
-      title:titleForEngagement(session.engagement),
-      kind:'timed' as const,
-      startMinutes:start,
-      endMinutes:end,
-      durationMinutes:session.duration_minutes??end-start,
-      notes:session.notes,
-      sourceKind:'planned' as const,
-      planningSource:'daily-note' as const,
-      exerciseDetails:[] as Array<{name:string;category:string|null;sets:{setNumber:number;weight:number|null;reps:number|null;distance:number|null;durationMinutes:number|null;notes:string|null}[];notes?:string|null}>,
-    }];
-  });
-  if(events.length&&inspection.preview.exercises.length){
-    for(const ex of inspection.preview.exercises){
-      const match=events.find(e=>e.sessionType.trim().toLowerCase()==='exercise')??events[0];
-      match.exerciseDetails?.push({
-        name:ex.exercise,category:null,notes:ex.notes??null,
-        sets:ex.sets.map((set,index)=>({
-          setNumber:set.set_number??index+1,weight:set.weight??null,reps:set.reps??null,
-          distance:set.distance??null,durationMinutes:set.duration_minutes??null,notes:set.notes??null,
-        })),
-      });
-    }
-  }
   return {
     health:inspection.preview.health,
-    sessionResult:{events,issues:[],dayStates:{}},
+    sessionResult:{events:previewSessionEvents(inspection),issues:[],dayStates:{}},
     metrics:{
       mood:num(m.mood),energy:num(m.energy),stress:num(m.stress),
       weightKg:num(m.weight_kg),sleepHours:num(m.sleep_hours),
@@ -656,12 +603,11 @@ function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:
           let line=row.text;
           const ok=attempt(section+' row '+row.ordinal,{section,key,text:row.text},()=>{
             if(section==='Exercise Details'){
-              const requested=/\bsession:[ \t]*#(\d+)/i.exec(line);
-              if(requested){
-                const id=visibleOwners[Number(requested[1])-1], next=id===undefined?-1:sessionOrder.indexOf(id);
+              line=remapExerciseOwner(line,ordinal=>{
+                const id=visibleOwners[ordinal-1], next=id===undefined?-1:sessionOrder.indexOf(id);
                 if(next<0)throw new Error('Fix or select the owning session before validating this exercise.');
-                line=line.replace(requested[0],'session: #'+(next+1));
-              }
+                return next+1;
+              });
             }
             writeDirectDaily(db,{date,today,section,line,thresholds},section==='Exercise Details'?sessionOrder:undefined);
           });
@@ -692,13 +638,13 @@ function applyDailyDraftRows<T>(db:Database,date:string,today:string,thresholds:
           let sessionOrder:number[]|undefined;
           if(row.section==='Exercise Details'&&line!==null){
             const visibleOwners=visible.sections.Sessions.map(s=>ownerIds.get(s.key));
-            sessionOrder=visibleOwners.filter((id):id is number=>id!==undefined);
-            const requested=/\bsession:[ \t]*#(\d+)/i.exec(line);
-            if(requested){
-              const id=visibleOwners[Number(requested[1])-1], next=id===undefined?-1:sessionOrder.indexOf(id);
+            const orderedIds=visibleOwners.filter((id):id is number=>id!==undefined);
+            sessionOrder=orderedIds;
+            line=remapExerciseOwner(line,ordinal=>{
+              const id=visibleOwners[ordinal-1], next=id===undefined?-1:orderedIds.indexOf(id);
               if(next<0)throw new Error('Fix or select the owning session before validating this exercise.');
-              line=line.replace(requested[0],'session: #'+(next+1));
-            }
+              return next+1;
+            });
           }
           writeDirectDaily(db,{date,today,section:row.section,key:row.baseKey??undefined,line,thresholds},sessionOrder);
         });

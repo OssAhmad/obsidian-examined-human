@@ -9,7 +9,7 @@ import { resolveHealth } from './medical.ts';
 import { previewDailyReplacement } from './daily-replacement.ts';
 import { resolveEntity, resolveFood } from './database-utils.ts';
 import {
-  DAILY_EDIT_SECTIONS, DAILY_METRIC_KEYS, readStagedDailyMetrics, stagedDailyRows,
+  DAILY_EDIT_SECTIONS, DAILY_METRIC_KEYS, readStagedDailyMetrics, remapExerciseOwner, stagedDailyRows,
   type DailyEditSection, type DailyMetricKey,
 } from './daily-row-edit.ts';
 import { exportDirectDaily, readDirectDaily, saveDailyDraftRows, saveDailyMarkdownDraft, saveDailyMetricsDraft, type DirectDailyRow } from './daily-direct.ts';
@@ -204,10 +204,8 @@ function applyDraftPlan(db:Database,source:string,date:string,today:string,choic
   }
   const edits=commands.map(row=>{
     const line=row.section==='Exercise Details'
-      ? row.line.replace(/\bsession:\s*#(\d+)\b/i,(match,n:string)=>{
-        const ordinal=ownerOrdinals.get(Number(n));
-        return ordinal ? 'session: #'+ordinal : match.replace(/\d+$/,'0');
-      }) : row.line;
+      ? remapExerciseOwner(row.line, ordinal=>ownerOrdinals.get(ordinal)??0)
+      : row.line;
     return {section:row.section,line,key:row.key};
   });
   saveDailyDraftRows(db,date,today,edits,ctx);

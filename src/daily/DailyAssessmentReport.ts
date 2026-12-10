@@ -4,12 +4,12 @@ import { Platform, App } from 'obsidian';
 import type { DailyAssessmentQueryResult, DailyMealRecord, DailyMetricsRecord } from '../read-models/daily.ts';
 import type {
   DashboardCompleteness,
-  DashboardPreviewExercise,
   DashboardPreviewTransaction,
   DailyInspection,
 } from '../logger/daily-note.ts';
 import type { CalendarEvent, ExerciseSetDetails } from '../events.ts';
-import { formatMinutesAsClock, parseDatabaseTime, titleForEngagement } from '../events.ts';
+import { formatMinutesAsClock } from '../events.ts';
+import { previewExerciseDetails, previewSessionEvents } from '../read-models/daily-preview-events.ts';
 import { renderExerciseSetTables } from '../ui/exercise-set-tables.ts';
 import { dailyTimeTotals, type DailyTimeGrouping } from './daily-time.ts';
 import { renderDaySessions } from '../calendar/session-element.ts';
@@ -99,45 +99,6 @@ function metricsFromInspection(inspection: DailyInspection): DailyMetricsRecord 
   };
 }
 
-function inspectionEvents(inspection: DailyInspection): CalendarEvent[] {
-  return inspection.preview.sessions.flatMap((session) => {
-    const start = parseDatabaseTime(session.start_time ?? '');
-    const end = parseDatabaseTime(session.end_time ?? '');
-    if (start == null || end == null || end <= start) return [];
-    return [{
-      id: `inspection:${session.ordinal}`,
-      date: inspection.date,
-      sessionType: session.session_type,
-      engagementName: session.engagement,
-      engagementType: session.engagement_type,
-      title: titleForEngagement(session.engagement),
-      kind: 'timed' as const,
-      startMinutes: start,
-      endMinutes: end,
-      durationMinutes: session.duration_minutes ?? end - start,
-      notes: session.notes,
-      sourceKind: 'planned' as const,
-      planningSource: 'daily-note' as const,
-    }];
-  });
-}
-
-function previewExercises(exercises: DashboardPreviewExercise[]): DailyReportExercise[] {
-  return exercises.map((exercise) => ({
-    name: exercise.exercise,
-    category: null,
-    sets: exercise.sets.map((set, index) => ({
-      setNumber: set.set_number ?? index + 1,
-      weight: set.weight ?? null,
-      reps: set.reps ?? null,
-      distance: set.distance ?? null,
-      durationMinutes: set.duration_minutes ?? null,
-      notes: set.notes ?? null,
-    })),
-    notes: exercise.notes,
-  }));
-}
-
 function previewTransactions(transactions: DashboardPreviewTransaction[]): DailyAssessmentReport['transactions'] {
   return transactions.flatMap((transaction) => {
     const amount = Number(transaction.amount);
@@ -165,7 +126,7 @@ export function reportFromInspection(inspection: DailyInspection): DailyAssessme
     completeness: inspection.completeness,
     health: inspection.preview.health,
     metrics: metricsFromInspection(inspection),
-    events: inspectionEvents(inspection),
+    events: previewSessionEvents(inspection),
     foods: inspection.preview.meals.map((food, index) => ({
       id: index + 1,
       mealType: food.meal_type,
@@ -180,7 +141,7 @@ export function reportFromInspection(inspection: DailyInspection): DailyAssessme
       cholesterolMg: food.cholesterol_mg,
     })),
     transactions: previewTransactions(inspection.preview.transactions),
-    exercises: previewExercises(inspection.preview.exercises),
+    exercises: inspection.preview.exercises.map(previewExerciseDetails),
     commitmentResults: inspection.commitmentResults,
   };
 }

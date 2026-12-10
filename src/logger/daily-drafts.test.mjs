@@ -6,7 +6,7 @@ import { queryRows } from '../read-models/sql.ts';
 import { minimalDailyForm,applyDailyRowEdit } from './daily-row-edit.ts';
 import { inspectDailyNote,writeHistoricalDailyNote } from './daily-note.ts';
 import {
-  exportDirectDaily, readDirectDaily, readValidatedDailyDates, saveDailyDraft, saveDailyMarkdownDraft,
+  exportDirectDaily, readDailyEditorState, readDirectDaily, readValidatedDailyDates, saveDailyDraft, saveDailyMarkdownDraft,
   validateDailyDraft, writeDirectDaily, readFutureDraftDates, inspectDirectDailyDraft,
 } from './daily-direct.ts';
 
@@ -243,6 +243,27 @@ test('one merge updates several canonical rows when it creates the first Markdow
     assert.match(draft.sections.Transactions[0].text,/^-12 \|/);
     assert.equal(queryRows(db,'SELECT amount FROM transactions')[0].amount,-10);
     assert.equal(applyDailyDraftImport(db,incoming,today,today,thresholds,{}),0);
+  }finally{db.close();}
+});
+
+test('deleting a draft session preserves the exercise owner through preview and validation',()=>{
+  const db=makeDatabase();
+  try{
+    stage(db,'Sessions','07:00-08:00 | Example | remove me');
+    stage(db,'Sessions','08:00-09:00 | exercise | Example | other workout');
+    stage(db,'Sessions','09:00-10:00 | exercise | Example | selected workout');
+    stage(db,'Exercise Details','Test squat | [40x10] | note-json: "literal session: #3" | session : #3');
+    let rows=readDirectDaily(db,today).sections.Sessions;
+    assert.throws(()=>stage(db,'Sessions',null,rows[2].key),/Move or remove the linked Exercise Details/);
+    stage(db,'Sessions',null,rows[0].key);
+    assert.match(readDirectDaily(db,today).sections['Exercise Details'][0].text,/literal session: #3.*session : #2$/);
+
+    const request={noteDate:today,todayDate:today,fileName:today,filePath:'@eh/days/'+today,nutritionThresholds:thresholds};
+    const preview=readDailyEditorState(db,today,request).display.assessment.sessionResult.events;
+    assert.equal(preview[0].exerciseDetails,undefined);
+    assert.equal(preview[1].exerciseDetails[0].name,'Test squat');
+    validateDailyDraft(db,today,today,thresholds);
+    assert.deepEqual(queryRows(db,'SELECT s.start_time FROM session_exercises se JOIN sessions s ON s.id=se.session_id'),[{start_time:'09:00'}]);
   }finally{db.close();}
 });
 

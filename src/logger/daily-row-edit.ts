@@ -1,5 +1,6 @@
 import { findAllEhForms, dailyFormSections, formSections, findEntriesMarker, lineEndingFor, type FormSection } from '../forms/form-document.ts';
 import { requireIsoDate } from '../domain/date.ts';
+import { parseSessionRowFields } from '../forms/session-row.ts';
 import { stageDailyFormSection } from './note-staging.ts';
 
 export const DAILY_EDIT_SECTIONS=['Sessions','Breakfast','Lunch','Dinner','Snacks','Transactions','Exercise Details','Medication','Symptoms','Commitments'] as const;
@@ -43,6 +44,44 @@ export function stagedDailyRows(source:string,date:string,section:DailyEditSecti
   }
   return rows;
 }
+
+/** The owner is an option after the three base fields. Notes may contain
+ * similar text or JSON with a reference that is meant to stay literal. */
+export function remapExerciseOwner(line:string,remap:(ordinal:number)=>number):string{
+  const delimiter=line.includes('|')?'|':';';
+  const fields=line.split(delimiter);
+  for(let index=3;index<fields.length;index++){
+    const owner=/^([ \t]*session\s*:\s*#)([1-9]\d*)([ \t]*)$/i.exec(fields[index]);
+    if(!owner)continue;
+    const ordinal=Number(owner[2]);
+    if(!Number.isSafeInteger(ordinal))continue;
+    fields[index]=owner[1]+remap(ordinal)+owner[3];
+    return fields.join(delimiter);
+  }
+  return line;
+}
+
+function deleteSessionRow(source:string,date:string,session:StagedDailyRow,rows:StagedDailyRow[],nl:string):string{
+  const typed=rows.filter(row=>parseSessionRowFields(row.text)?.type.trim().toLowerCase()==='exercise');
+  const implicitOwner=typed.length===1&&typed[0].ordinal===session.ordinal;
+  const changed: Array<{row:StagedDailyRow;line:string|null}>=[{row:session,line:null}];
+  for(const exercise of stagedDailyRows(source,date,'Exercise Details')){
+    let explicit=false;
+    const line=remapExerciseOwner(exercise.text,ordinal=>{
+      explicit=true;
+      if(ordinal===session.ordinal)throw new Error('Move or remove the linked Exercise Details before deleting this session.');
+      return ordinal>session.ordinal?ordinal-1:ordinal;
+    });
+    if(!explicit&&implicitOwner)throw new Error('Move or remove the linked Exercise Details before deleting this session.');
+    if(line!==exercise.text)changed.push({row:exercise,line});
+  }
+  for(const {row,line} of changed.sort((a,b)=>b.row.start-a.row.start)){
+    const ending=source.slice(row.start,row.end).endsWith(nl)?nl:'';
+    source=source.slice(0,row.start)+(line===null?'':line+ending)+source.slice(row.end);
+  }
+  return source;
+}
+
 export function applyDailyRowEdit(source:string,date:string,edit:DailyRowEdit):string{
   const form=formFor(source,date);
   if(!DAILY_EDIT_SECTIONS.includes(edit.section))throw new Error('Unsupported Daily Form section.');
@@ -51,6 +90,7 @@ export function applyDailyRowEdit(source:string,date:string,edit:DailyRowEdit):s
   if(edit.row){
     const row=rows.find(r=>r.ordinal===edit.row?.ordinal&&r.start===edit.row.start&&r.end===edit.row.end&&r.text===edit.row.text);
     if(!row)throw new Error('The source row changed. Refresh and retry.');
+    if(edit.section==='Sessions'&&edit.line===null)return deleteSessionRow(source,date,row,rows,nl);
     const ending=source.slice(row.start,row.end).endsWith(nl)?nl:'';
     return source.slice(0,row.start)+(edit.line===null?'':edit.line+ending)+source.slice(row.end);
   }
