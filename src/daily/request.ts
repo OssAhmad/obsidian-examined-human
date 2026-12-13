@@ -1,5 +1,5 @@
 import type { DailyRequest } from '../logger/service.ts';
-import type { ExaminedHumanSettings } from '../settings.ts';
+import type { ExaminedHumanSettings } from '../settings-model.ts';
 
 type DailySource = Pick<DailyRequest, 'noteDate' | 'todayDate' | 'fileName' | 'filePath' | 'sourceText' | 'replaceExisting' | 'activeMarkdownOnly'>;
 

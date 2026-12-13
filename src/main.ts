@@ -1,22 +1,19 @@
-import { MedicalDashboardView, MEDICAL_DASHBOARD_VIEW_TYPE } from './medical/MedicalDashboardView.ts';
+import { MEDICAL_DASHBOARD_VIEW_TYPE } from './medical/MedicalDashboardView.ts';
 import { ReleaseNotesModal, RELEASE_NOTES_ID } from './ui/ReleaseNotesModal.ts';
-import { importMedicalActiveFile } from './medical/MedicalForms.ts';
-import { addIcon, Modal, moment, Notice, Platform, Plugin, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
+import { Modal, moment, Notice, Platform, Plugin, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import { ExaminedHumanDatabase } from './examined-human-database.ts';
 import { DailyAssessmentView, DAILY_LOG_VIEW_TYPE, EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE } from './daily/DailyAssessmentView.ts';
 import { DailyLogModal } from './daily/DailyLogModal.ts';
 import { CommandCenterView, EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE } from './commands/CommandCenterView.ts';
 import { EngagementDashboardView, EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE } from './engagements/EngagementDashboardView.ts';
-import { ExerciseDashboardView, EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE } from './dashboards/ExerciseDashboardView.ts';
-import { FinancialDashboardView, EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE } from './dashboards/FinancialDashboardView.ts';
-import { DEFAULT_DAILY_NOTE_NAME_FORMAT, normalizeDailyNoteNameFormat } from './forms/daily-note-name.ts';
-import { normalizeJournalFolder } from './forms/journal-folder.ts';
+import { EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE } from './dashboards/ExerciseDashboardView.ts';
+import { EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE } from './dashboards/FinancialDashboardView.ts';
 import { formsInText, type EhFormKind, type FormDiscoveryResult } from './forms/form-discovery.ts';
 import { LoggerService } from './logger/service.ts';
-import { NutritionDashboardView, EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE } from './dashboards/NutritionDashboardView.ts';
+import { EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE } from './dashboards/NutritionDashboardView.ts';
 import { TimelineView, EXAMINED_HUMAN_CALENDAR_VIEW_TYPE } from './calendar/TimelineView.ts';
-import { DEFAULT_SETTINGS, ExaminedHumanSettingTab, type ExaminedHumanSettings } from './settings.ts';
-import { sanitizeDismissedWarningKeys } from './dashboards/warning-preferences.ts';
+import { ExaminedHumanSettingTab } from './settings.ts';
+import { DEFAULT_SETTINGS, readSettings, type ExaminedHumanSettings } from './settings-model.ts';
 import { confirmDailyImport } from './daily/DailyImportConfirmationModal.ts';
 import { dailyAssessmentTitle, effectiveDayColumnWidth } from './daily/DailyAssessmentReport.ts';
 import { SourceMonitor } from './refresh/source-monitor.ts';
@@ -28,45 +25,16 @@ import { loadCommitmentPortfolio, patchRenderedCommitments, captureCommitmentFee
 import { loadDailyCommitments, loadDailyPreview } from './reports/assessment-loaders.ts';
 import type { DraftCommitmentChange } from './plugin-services.ts';
 import { AnalyticsClient } from './analytics/client.ts';
-import { isIsoDate } from './domain/date.ts';
 import { InlineAnalysis } from './analytics/inline-analysis.ts';
-import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, navigateToDashboard, pruneDashboardSidebarDuplicates, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
+import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, navigateToDashboard, pruneDashboardSidebarDuplicates, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
 import { McpDraftBridge, generateMcpToken } from './mcp/draft-bridge.ts';
+import { refreshRegisteredViews, registerPluginViewsAndCommands } from './plugin-registration.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
 const DATABASE_FINGERPRINT_INTERVAL_MS = 10_000;
 const MCP_SETTINGS_KEY = 'examined-human.mcp-draft-bridge';
 const DEFAULT_MCP_SETTINGS = { enabled: false, port: 3847, token: '' };
 type McpBridgeSettings = typeof DEFAULT_MCP_SETTINGS;
-const COMMAND_DASHBOARD_COMMAND_ID = 'open-command-dashboard';
-const COMMAND_DASHBOARD_COMMAND_NAME = 'Open Command Dashboard';
-
-function boundedInteger(value: unknown, fallback: number, minimum: number, maximum: number): number {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : fallback;
-}
-
-function storedJournalFolder(value: unknown): string {
-  if (typeof value !== 'string') return DEFAULT_SETTINGS.journalFolder;
-  try {
-    return normalizeJournalFolder(value);
-  } catch {
-    return DEFAULT_SETTINGS.journalFolder;
-  }
-}
-
-function storedDailyNoteNameFormat(value: unknown): string {
-  if (typeof value !== 'string') return DEFAULT_DAILY_NOTE_NAME_FORMAT;
-  try {
-    return normalizeDailyNoteNameFormat(value);
-  } catch {
-    return DEFAULT_DAILY_NOTE_NAME_FORMAT;
-  }
-}
-
-function storedText(value: unknown, fallback: string): string {
-  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
-}
 
 export default class ExaminedHumanPlugin extends Plugin {
   private dailyLogModal: DailyLogModal | null = null;
@@ -99,7 +67,6 @@ export default class ExaminedHumanPlugin extends Plugin {
   async onload(): Promise<void> {
     this.mcpBridgeDisposed = false;
     await this.loadSettings();
-    addIcon(STOA_ICON, STOA_ICON_SVG);
     this.database = new ExaminedHumanDatabase(this.app);
     this.logger = new LoggerService(
       this.app,
@@ -114,76 +81,7 @@ export default class ExaminedHumanPlugin extends Plugin {
       context.addChild(new InlineAnalysis(element, this, source, this.analytics));
     });
 
-    this.registerView(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE, (leaf) => new TimelineView(leaf, this));
-    this.registerView(EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, (leaf) => new DailyAssessmentView(leaf, this));
-    // Restore tabs saved by the earlier review build; new calendar clicks open a modal.
-    this.registerView(DAILY_LOG_VIEW_TYPE, (leaf) => new DailyAssessmentView(leaf, this, true));
-    this.registerView(EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE, (leaf) => new CommandCenterView(leaf, this));
-    this.registerView(EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE, (leaf) => new EngagementDashboardView(leaf, this));
-    this.registerView(EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE, (leaf) => new FinancialDashboardView(leaf, this));
-    this.registerView(EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE, (leaf) => new NutritionDashboardView(leaf, this));
-    this.registerView(EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE, (leaf) => new ExerciseDashboardView(leaf, this));
-    this.registerView(MEDICAL_DASHBOARD_VIEW_TYPE, leaf => new MedicalDashboardView(leaf, this));
-    this.registerView(DASHBOARD_SIDEBAR_VIEW_TYPE, leaf => new DashboardSidebarView(leaf, this));
-    this.registerView(COMMITMENTS_VIEW_TYPE, leaf => new CommitmentsView(leaf, this));
-    this.addCommand({ id: 'import-medical-form-from-active-file', name: 'Import Medical Form from Current Note', callback: () => { void importMedicalActiveFile(this); } });
-    this.addCommand({ id: 'manage-health-catalogs', name: 'Health catalogs', callback: () => { void this.activateHealthCatalogs(); } });
-    this.addCommand({ id: 'open-medical-dashboard', name: 'Medical Dashboard', callback: () => { void this.activateMedicalDashboardView(); } });
-    this.addRibbonIcon(STOA_ICON, 'Open Examined Human dashboards', () => { void this.activateDashboardSidebar(); });
-    this.addCommand({
-      id: 'open-dashboard-sidebar', name: 'Open dashboard navigator',
-      callback: () => { void this.activateDashboardSidebar(); },
-    });
-    this.addCommand({
-      id: 'open-daily-assessment',
-      name: 'Daily Assessment',
-      callback: () => { void this.activateDailyAssessmentView(); },
-    });
-    this.addCommand({
-      id: 'import-daily-form-from-active-file',
-      name: 'Import Daily Form',
-      callback: () => { void this.importDailyFromActiveNote(); },
-    });
-    this.addCommand({
-      id: COMMAND_DASHBOARD_COMMAND_ID,
-      name: COMMAND_DASHBOARD_COMMAND_NAME,
-      callback: () => { void this.activateCommandCenterView(); },
-    });
-    this.addCommand({
-      id: 'open-commitments',
-      name: 'Commitments',
-      callback: () => { void this.activateCommitmentsView(); },
-    });
-    this.addCommand({
-      id: 'open-engagement-dashboard',
-      name: 'Engagement Dashboard',
-      callback: () => { void this.activateEngagementDashboardView(); },
-    });
-    this.addCommand({
-      id: 'open-financial-dashboard',
-      name: 'Financial Dashboard',
-      callback: () => { void this.activateFinancialDashboardView(); },
-    });
-    this.addCommand({
-      id: 'open-nutrition-dashboard',
-      name: 'Nutrition Dashboard',
-      callback: () => { void this.activateNutritionDashboardView(); },
-    });
-    this.addCommand({
-      id: 'open-exercise-dashboard',
-      name: 'Exercise Dashboard',
-      callback: () => { void this.activateExerciseDashboardView(); },
-    });
-    this.addCommand({
-      id: 'open-calendar',
-      name: 'Open calendar dashboard',
-      callback: () => { void this.activateView(); },
-    });
-    this.addCommand({
-      id: 'refresh-calendar',
-      name: 'Reload EH.db and refresh all dashboards',
-      callback: () => { void this.refreshViews(); },
-    });
+    registerPluginViewsAndCommands(this);
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
     if (this.localMcpSettings.enabled) {
       void this.reconcileMcpBridge().catch(error => {
@@ -281,70 +179,19 @@ export default class ExaminedHumanPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    const raw = await this.loadData() as (Partial<ExaminedHumanSettings> & Record<string, unknown>) | null;
-    const stored = raw ? { ...raw } : null;
-    const retiredSettings = [
-      'pythonInterpreterPath', 'formDiscoveryCache', 'formDiscoveryMode', 'removeFormAfterDailyImport',
-      'mcpDraftBridgeEnabled', 'mcpDraftBridgePort', 'mcpDraftBridgeToken',
-    ];
-    const hadRetiredSettings = stored !== null && retiredSettings.some(key => key in stored);
-    if (stored) for (const key of retiredSettings) delete stored[key];
+    const { settings, hadRetiredSettings } = readSettings(await this.loadData(), moment().format('YYYY-MM-DD'));
+    this.settings = settings;
     const local = Platform.isDesktopApp
       ? this.app.loadLocalStorage?.(MCP_SETTINGS_KEY) as Partial<McpBridgeSettings> | null | undefined
       : null;
     const token = typeof local?.token === 'string' && /^[a-f0-9]{48}$/.test(local.token) ? local.token : '';
+    const port = Number(local?.port);
     this.localMcpSettings = {
       enabled: local?.enabled === true && token !== '',
-      port: boundedInteger(local?.port, DEFAULT_MCP_SETTINGS.port, 1024, 65535),
+      port: Number.isSafeInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_MCP_SETTINGS.port,
       token,
     };
-    this.settings = {
-      ...DEFAULT_SETTINGS,
-      ...(stored ?? {}),
-      sessionColors: {
-        ...DEFAULT_SETTINGS.sessionColors,
-        ...(stored?.sessionColors ?? {}),
-      },
-      milestoneLineColor: typeof stored?.milestoneLineColor === 'string' && /^#[0-9a-f]{6}$/i.test(stored.milestoneLineColor) ? stored.milestoneLineColor : '',
-      backupRetentionLimit: Number.isSafeInteger(stored?.backupRetentionLimit)
-        && Number(stored?.backupRetentionLimit) >= 0
-        ? Number(stored?.backupRetentionLimit)
-        : DEFAULT_SETTINGS.backupRetentionLimit,
-      journalFolder: storedJournalFolder(stored?.journalFolder),
-      dailyNoteNameFormat: storedDailyNoteNameFormat(stored?.dailyNoteNameFormat),
-      dayColumnWidth: boundedInteger(stored?.dayColumnWidth, DEFAULT_SETTINGS.dayColumnWidth, 120, 280),
-      mobileDayColumnWidth: boundedInteger(
-        stored?.mobileDayColumnWidth,
-        DEFAULT_SETTINGS.mobileDayColumnWidth,
-        120,
-        280,
-      ),
-      defaultDashboardDays: boundedInteger(
-        stored?.defaultDashboardDays,
-        DEFAULT_SETTINGS.defaultDashboardDays,
-        1,
-        3650,
-      ),
-      firstDayOfWeek: boundedInteger(stored?.firstDayOfWeek,1,0,6),
-      birthday: typeof stored?.birthday==='string'&&isIsoDate(stored.birthday)&&stored.birthday<=moment().format('YYYY-MM-DD')?stored.birthday:'',
-      mealCalorieLimitKcal:0,
-      dailyCalorieLimitKcal:0,
-      minimumProteinG:0,
-      projectionStartHour: boundedInteger(stored?.projectionStartHour,7,0,23),
-      projectionEndHour: boundedInteger(stored?.projectionEndHour,22,1,24),
-      sidebarConfiguration: typeof stored?.sidebarConfiguration === 'string' ? stored.sidebarConfiguration : '',
-      sleepDayBoundaryHour: boundedInteger(
-        stored?.sleepDayBoundaryHour,
-        DEFAULT_SETTINGS.sleepDayBoundaryHour,
-        0,
-        23,
-      ),
-      valuationUnitLabel: storedText(stored?.valuationUnitLabel, DEFAULT_SETTINGS.valuationUnitLabel),
-      valuationReferenceUnit: storedText(stored?.valuationReferenceUnit, DEFAULT_SETTINGS.valuationReferenceUnit),
-      dismissedWarningKeys: sanitizeDismissedWarningKeys(stored?.dismissedWarningKeys),
-      lastSeenReleaseNotes: typeof stored?.lastSeenReleaseNotes === 'string' ? stored.lastSeenReleaseNotes : '',
-    };
-    if (hadRetiredSettings) await this.saveData(this.settings);
+    if (hadRetiredSettings) await this.saveSettings();
   }
 
   async activateMedicalDashboardView(): Promise<void> {
@@ -792,57 +639,11 @@ export default class ExaminedHumanPlugin extends Plugin {
       .flatMap(({view})=>view instanceof DailyAssessmentView||view instanceof DashboardSidebarView||view instanceof CommitmentsView||view instanceof EngagementDashboardView?[view.contentEl]:[]);
     if(this.dailyLogModal)hosts.push(this.dailyLogModal.contentEl);
     const feedback=hosts.map(host=>({host,before:captureCommitmentFeedback(host)}));
-    const calendarRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_CALENDAR_VIEW_TYPE)
-      .map(async (leaf) => {
-        if (leaf.view instanceof TimelineView) await leaf.view.refresh(true);
-      });
-    const dailyRefreshes = [EXAMINED_HUMAN_DAILY_ASSESSMENT_VIEW_TYPE, DAILY_LOG_VIEW_TYPE]
-      .flatMap(type => this.app.workspace.getLeavesOfType(type))
-      .map(async (leaf) => {
-        if (leaf.view instanceof DailyAssessmentView) await leaf.view.refresh(true);
-      });
-    const commandCenterRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE)
-      .map(async (leaf) => {
-        if (leaf.view instanceof CommandCenterView) await leaf.view.refresh(true);
-      });
-    const engagementRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_ENGAGEMENT_DASHBOARD_VIEW_TYPE)
-      .map(async (leaf) => {
-        if (leaf.view instanceof EngagementDashboardView) await leaf.view.refresh(true);
-      });
-    const financialRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE)
-      .map(async (leaf) => {
-        if (leaf.view instanceof FinancialDashboardView) await leaf.view.refresh(true);
-      });
-    const nutritionRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE)
-      .map(async (leaf) => {
-        if (leaf.view instanceof NutritionDashboardView) await leaf.view.refresh(true);
-      });
-    const exerciseRefreshes = this.app.workspace.getLeavesOfType(EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE)
-      .map(async (leaf) => {
-        if (leaf.view instanceof ExerciseDashboardView) await leaf.view.refresh(true);
-      });
-    const recordsRefreshes = this.app.workspace.getLeavesOfType(MEDICAL_DASHBOARD_VIEW_TYPE).map(async leaf => {
-      if (leaf.view instanceof MedicalDashboardView) await leaf.view.refresh(true);
-    });
-    const navigationRefreshes = this.app.workspace.getLeavesOfType(DASHBOARD_SIDEBAR_VIEW_TYPE).map(async leaf => {
-      if (leaf.view instanceof DashboardSidebarView) await leaf.view.refresh(true);
-    });
-    const commitmentRefreshes = this.app.workspace.getLeavesOfType(COMMITMENTS_VIEW_TYPE).map(async leaf => {
-      if (leaf.view instanceof CommitmentsView) await leaf.view.refresh(true);
-    });
+    const viewRefreshes = refreshRegisteredViews(this.app.workspace);
     const results = await Promise.allSettled([
       ...Array.from(this.inlineRefreshers, async refresh => refresh()),
       this.dailyLogModal?.refresh(true),
-      ...navigationRefreshes,
-      ...commitmentRefreshes,
-      ...recordsRefreshes,
-      ...calendarRefreshes,
-      ...dailyRefreshes,
-      ...commandCenterRefreshes,
-      ...engagementRefreshes,
-      ...financialRefreshes,
-      ...nutritionRefreshes,
-      ...exerciseRefreshes,
+      ...viewRefreshes,
     ]);
     for(const {host,before} of feedback)restoreCommitmentFeedback(host,before);
     const failed = results.find(result => result.status === 'rejected');

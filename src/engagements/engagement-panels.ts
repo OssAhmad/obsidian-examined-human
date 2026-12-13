@@ -5,6 +5,7 @@ import { Modal, type App } from 'obsidian';
 import { formatDashboardAmount, formatDashboardDate, humanizeDashboardCode } from '../dashboards/DashboardViewBase.ts';
 import { colorForSession, formatMinutesAsClock } from '../events.ts';
 import { renderSharedHeatmap } from '../heatmap/render.ts';
+import { createRecordTable } from '../ui/record-table.ts';
 import type {
   EngagementDashboardQueryResult, EngagementDashboardSummaryRecord, EngagementMilestoneRecord, EngagementRecentSessionRecord,
 } from '../read-models/engagement.ts';
@@ -152,10 +153,7 @@ function detailTable(section: HTMLElement, labels: string[], name: string) {
     cls: 'examined-human-engagement-table-wrap eh-engagement-scroll-table',
     attr: { tabindex: '0', 'aria-label': name },
   });
-  const table = wrapper.createEl('table', { cls: 'examined-human-engagement-detail-table' });
-  const header = table.createEl('thead').createEl('tr');
-  for (const label of labels) header.createEl('th', { text: label, attr: { scope: 'col' } });
-  return table;
+  return createRecordTable(wrapper, labels, { cls: 'examined-human-engagement-detail-table' });
 }
 
 function detailRow(parent: HTMLElement, cells: Array<[string, string]>) {

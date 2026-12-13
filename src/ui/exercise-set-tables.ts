@@ -1,4 +1,5 @@
 import { formatExerciseNumber, type ExerciseSetDetails } from '../events.ts';
+import { appendTextCells, createRecordTable } from './record-table.ts';
 
 function formatSetDuration(minutes: number|null):string{
   if(minutes==null)return '-';
@@ -19,18 +20,16 @@ export function renderExerciseSetTables(host:HTMLElement,sets:readonly ExerciseS
   const numeric=(value:number|null)=>value==null?'-':formatExerciseNumber(value);
   for(const {resistance,rows} of groups){
     const wrapper=host.createDiv({cls:'examined-human-exercise-table-wrap'});
-    const table=wrapper.createEl('table',{cls:'examined-human-exercise-table',
-      attr:{'aria-label':resistance?'Resistance sets':'Endurance sets'}});
-    const head=table.createEl('thead').createEl('tr');
     const showNotes=rows.some(({set})=>set.notes);
     const labels=['Set',...(resistance?['Weight','Reps']:['Distance']),'Duration',...(showNotes?['Notes']:[])];
-    for(const text of labels)head.createEl('th',{text,attr:{scope:'col'}});
+    const table=createRecordTable(wrapper,labels,{cls:'examined-human-exercise-table',
+      attr:{'aria-label':resistance?'Resistance sets':'Endurance sets'}});
     const body=table.createEl('tbody');
     for(const {set,number} of rows){
       const row=body.createEl('tr');
       const values=[String(number),...(resistance?[numeric(set.weight),numeric(set.reps)]:[numeric(set.distance)]),
         formatSetDuration(set.durationMinutes),...(showNotes?[set.notes??'-']:[])];
-      for(const text of values)row.createEl('td',{text});
+      appendTextCells(row,values);
     }
   }
 }

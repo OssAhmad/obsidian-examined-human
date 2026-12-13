@@ -3,6 +3,7 @@ import { MatrixController, MatrixElement } from 'chartjs-chart-matrix';
 import cytoscape from 'cytoscape';
 import { formatMinutesAsClock } from '../events.ts';
 import { renderHierarchyTree } from '../ui/hierarchy-tree.ts';
+import { createRecordTable } from '../ui/record-table.ts';
 import type { AnalysisResult, AnalysisValue } from './types.ts';
 import type { AnalysisSpec } from './spec.ts';
 import { categoricalData, columnIndex, hierarchyData, matrixData, metricColumns, numeric } from './data-model.ts';
@@ -32,9 +33,7 @@ function table(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
   const wrapper = parent.createDiv({ cls: 'eh-analysis-table-scroll', attr: { 'data-eh-scroll-key': 'analysis-table' } });
   const draw = () => {
     wrapper.empty();
-    const tableEl = wrapper.createEl('table', { cls: 'eh-analysis-table' });
-    const head = tableEl.createEl('thead').createEl('tr');
-    for (const col of result.columns) head.createEl('th', { text: col, attr: { scope: 'col' } });
+    const tableEl = createRecordTable(wrapper, result.columns, { cls: 'eh-analysis-table' });
     const body = tableEl.createEl('tbody');
     for (const row of result.rows.slice(page * pageSize, (page + 1) * pageSize)) {
       const tr = body.createEl('tr');

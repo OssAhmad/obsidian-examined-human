@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parseValuationRateEntries, writeHistoricalValuationRates } from './valuation-rates.ts';
+import { dailyValuationRates } from '../read-models/daily-valuation.ts';
 
 const schema = await readFile(new URL('../../migrations/000_create_schema_v1.sql', import.meta.url), 'utf8');
 
@@ -29,6 +30,19 @@ test('valuation rates normalize units, reject duplicates, and retain each dated 
     assert.throws(() => writeHistoricalValuationRates(db, {
       noteDate: '2026-01-06', fileName: 'replacement.md', filePath: 'replacement.md', sourceChecksum: 'replacement',
     }, february), /already finalized/);
+    const prepare = db.prepare.bind(db);
+    let queries = 0;
+    db.prepare = (sql, ...args) => {
+      if (sql.includes('ORDER BY rate_set.rate_date DESC')) queries++;
+      return prepare(sql, ...args);
+    };
+    const january = dailyValuationRates(db, '2026-01-25');
+    assert.equal(january('Apartment'), 2300000);
+    assert.equal(january(' APARTMENT '), 2300000);
+    assert.equal(january('EUR'), null);
+    assert.equal(january('eur'), null);
+    assert.equal(queries, 2, 'one historical lookup per distinct normalized unit');
+    assert.equal(dailyValuationRates(db, '2026-02-01')('EUR'), 1.1);
   } finally {
     db.close();
   }

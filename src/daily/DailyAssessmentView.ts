@@ -13,7 +13,7 @@ import { openReferenceRepair } from '../commands/CommandForms.ts';
 import { unresolvedReferencesFromErrors } from '../commands/unresolved-references.ts';
 import { addIsoDays, isIsoDate } from '../domain/date.ts';
 import { makeDailyEntryActions, DAILY_EDIT_SECTIONS } from './daily-entry-ui.ts';
-import { BulkDailyEditModal } from './BulkDailyEditModal.ts';
+import { renderBulkEditButton, renderValidateDayButton } from './draft-actions.ts';
 import { dailyRequest } from './request.ts';
 import { ApplySnippetModal, renderSnippetDateControls } from './snippet-ui.ts';
 import { loadDailyCommitments, loadDailyPreview } from '../reports/assessment-loaders.ts';
@@ -467,32 +467,15 @@ export class DailyAssessmentView extends ReadingView {
       bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
       return;
     }
-    const validate = actions.createEl('button', { text: 'Validate Day', cls: 'examined-human-toolbar-button eh-daily-validate-button' });
-    validate.disabled=(!this.editor || this.editor.validated || date>moment().format('YYYY-MM-DD'));
-    const validateNow=()=>{
-      const editor=this.editor;
-      if(!editor)return;
-      validate.disabled=true;
-      const settings=this.plugin.settings;
-      void this.plugin.logger.validateDailyDay(settings.databasePath, editor.checksum, date, moment().format('YYYY-MM-DD'), {
-        mealCalorieLimitKcal:settings.mealCalorieLimitKcal, dailyCalorieLimitKcal:settings.dailyCalorieLimitKcal, minimumProteinG:settings.minimumProteinG,
-      }, settings.valuationReferenceUnit,settings.sleepDayBoundaryHour).then(async()=>{
-        this.dayErrors=null;
-        await this.plugin.refreshViews();
-        new Notice('Day validated.');
-      }).catch(async(error:unknown)=>{
-        const message=error instanceof Error?error.message:String(error);
-        this.dayErrors={date,checksum:editor.checksum,messages:message.split('\n').filter(Boolean)};
-        if(this.selectedDate===date)await this.refresh();
-      });
-    };
-    validate.addEventListener('click',()=>{
-      if(!this.editor?.hasMarkdownDraft || !this.assessment?.imported) {validateNow();return;}
-      if(actions.querySelector('.eh-validate-replacement'))return;
-      const warning=actions.createDiv({cls:'eh-validate-replacement examined-human-daily-validation-callout is-warning',attr:{role:'alert'}});
-      warning.createEl('p',{text:'This Markdown draft will replace finalized entries for '+date+'. Entries omitted from the draft will be removed. Review before continuing.'});
-      warning.createEl('button',{text:'Cancel'}).addEventListener('click',()=>warning.remove());
-      warning.createEl('button',{text:'Validate and replace',cls:'mod-warning'}).addEventListener('click',()=>{warning.remove();validateNow();});
+    const isCurrent = () => this.selectedDate === date;
+    renderValidateDayButton(actions, this.plugin, {
+      date, today: moment().format('YYYY-MM-DD'), imported: this.assessment?.imported ?? false,
+      editor: () => this.editor, isCurrent,
+      onValidated: () => { this.dayErrors = null; },
+      onError: async (message, checksum) => {
+        this.dayErrors = { date, checksum, messages: message.split('\n').filter(Boolean) };
+        if (isCurrent()) await this.refresh();
+      },
     });
     const importButton = actions.createEl('button', { text: 'Import Daily Form', cls: 'examined-human-toolbar-button' });
     importButton.addEventListener('click', () => { void this.plugin.previewDailyMarkdown().then(date=>{if(date){this.selectedDate=date;void this.refresh();}}); });
@@ -506,18 +489,7 @@ export class DailyAssessmentView extends ReadingView {
         new ApplySnippetModal(this.app, this.plugin, date, snippet).open();
       },
     });
-    const bulkButton = actions.createEl('button', { text: 'Bulk Edit', cls: 'examined-human-toolbar-button' });
-    const bulkStatus = actions.createDiv({cls:'eh-bulk-edit-status is-warning',attr:{role:'status'}});
-    bulkButton.addEventListener('click', () => {
-      if(bulkButton.disabled)return;
-      bulkButton.disabled=true;
-      bulkStatus.setText('');
-      const databasePath=this.plugin.settings.databasePath;
-      void this.plugin.logger.readBulkDailyDraft(databasePath,date)
-        .then(snapshot=>{if(this.selectedDate===date)new BulkDailyEditModal(this.app,this.plugin,date,databasePath,snapshot).open();})
-        .catch((error:unknown)=>bulkStatus.setText(error instanceof Error?error.message:String(error)))
-        .finally(()=>{bulkButton.disabled=false;});
-    });
+    renderBulkEditButton(actions, this.app, this.plugin, { date, isCurrent }, true);
     bindRefreshButton(actions.createEl('button', { text: 'Refresh', cls: 'examined-human-toolbar-button' }), () => this.plugin.refreshViews());
   }
 

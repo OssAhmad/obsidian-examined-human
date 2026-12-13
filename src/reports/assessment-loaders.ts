@@ -80,7 +80,7 @@ export async function loadDailyReport(app: App, plugin: FormWorkflowServices, da
       }
     }
     report.commitmentRecords = await loadDailyCommitments(app, services, date, today);
-    return { report, sourcePath, displayedSource, parsedPreview, editor };
+    return { report, imported: assessment.imported, sourcePath, displayedSource, parsedPreview, editor };
   };
   return typeof database.withReadSnapshot === 'function' ? database.withReadSnapshot(settings.databasePath, run) : run();
 }

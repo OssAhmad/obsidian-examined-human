@@ -10,6 +10,7 @@ import {
   renderDashboardTrend,
 } from './DashboardViewBase.ts';
 import { mealCaptureActions, renderDashboardCapture, type ContextualDashboardServices } from './contextual-capture.ts';
+import { appendTextCells, createRecordTable } from '../ui/record-table.ts';
 import type { NutritionDashboardQueryResult, NutritionDailyRecord } from '../read-models/nutrition.ts';
 
 export const EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE = 'examined-human-nutrition-dashboard';
@@ -116,15 +117,15 @@ export class NutritionDashboardView extends DashboardViewBase<NutritionDashboard
       return;
     }
     const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
-    const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Date', 'Calories', 'Protein', 'Entries']) head.createEl('th', { text: label });
+    const table = createRecordTable(wrap, ['Date', 'Calories', 'Protein', 'Entries'], { cls: 'examined-human-domain-table' });
     const body = table.createEl('tbody');
     for (const day of records) {
       const row = body.createEl('tr');
-      row.createEl('td', { text: formatDashboardDate(day.date) });
-      row.createEl('td', { text: day.calories == null ? '—' : `${formatDashboardNumber(day.calories, 0)} kcal` });
-      row.createEl('td', { text: day.proteinG == null ? '—' : `${formatDashboardNumber(day.proteinG, 1)} g` });
+      appendTextCells(row, [
+        formatDashboardDate(day.date),
+        day.calories == null ? '—' : `${formatDashboardNumber(day.calories, 0)} kcal`,
+        day.proteinG == null ? '—' : `${formatDashboardNumber(day.proteinG, 1)} g`,
+      ]);
       renderDashboardCapture(row.createEl('td'), this.app, this.plugin, {
         noun: 'food', actions: mealCaptureActions, fixedDate: day.date, add: false, edit: true,
       });

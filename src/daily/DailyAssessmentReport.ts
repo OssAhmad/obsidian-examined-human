@@ -11,6 +11,7 @@ import type { CalendarEvent, ExerciseSetDetails } from '../events.ts';
 import { formatMinutesAsClock } from '../events.ts';
 import { previewExerciseDetails, previewSessionEvents } from '../read-models/daily-preview-events.ts';
 import { renderExerciseSetTables } from '../ui/exercise-set-tables.ts';
+import { appendTextCells, createRecordTable } from '../ui/record-table.ts';
 import { dailyTimeTotals, type DailyTimeGrouping } from './daily-time.ts';
 import { renderDaySessions } from '../calendar/session-element.ts';
 import { unresolvedReferencesFromErrors, type UnresolvedReference } from '../commands/unresolved-references.ts';
@@ -197,15 +198,6 @@ function flag(value: number | null): string {
   return value == null ? '—' : Number(value) === 1 ? 'Yes' : 'No';
 }
 
-function duration(totalMinutes: number): string {
-  const minutes = Math.max(0, Math.round(totalMinutes));
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  if (hours === 0) return `${remainder}m`;
-  if (remainder === 0) return `${hours}h`;
-  return `${hours}h ${remainder}m`;
-}
-
 function renderMessages(container: HTMLElement, label: string, messages: string[], className: string): void {
   if (messages.length === 0) return;
   const callout = container.createDiv({ cls: `examined-human-daily-validation-callout ${className}` });
@@ -371,13 +363,19 @@ function renderTimeBreakdown(container: HTMLElement, events: CalendarEvent[], op
   render();
 }
 
+const MEAL_SECTIONS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'] as const;
+const FOOD_COLUMNS = [
+  ['Amount g', 'amountG'], ['Calories', 'calories'], ['Protein g', 'proteinG'], ['Carbs g', 'carbsG'],
+  ['Fat g', 'fatG'], ['Salt g', 'saltG'], ['Fiber g', 'fiberG'], ['Cholesterol mg', 'cholesterolMg'],
+] as const;
+
 function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:DailyEntryActions): void {
   const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
   const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
   heading.createEl('h3', { text: 'Foods consumed' });
   if (edit) {
     const actions = heading.createDiv({ cls: 'examined-human-daily-section-actions' });
-    for (const meal of ['Breakfast', 'Lunch', 'Dinner', 'Snacks'] as const) {
+    for (const meal of MEAL_SECTIONS) {
       actions.createEl('button', { text: '＋ ' + meal, attr: { type: 'button' } }).addEventListener('click', () => edit.open(meal));
     }
   }
@@ -387,20 +385,20 @@ function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:Dail
     return;
   }
   const wrap = section.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-  const table = wrap.createEl('table', { cls: 'examined-human-exercise-table examined-human-daily-food-table' });
-  const header = table.createEl('thead').createEl('tr');
-  for (const label of ['Meal', 'Food', 'Amount g', 'Calories', 'Protein g', 'Carbs g', 'Fat g', 'Salt g', 'Fiber g', 'Cholesterol mg', ...(edit ? ['Actions'] : [])]) {
-    header.createEl('th', { text: label });
-  }
+  const table = createRecordTable(wrap, ['Meal', 'Food', ...FOOD_COLUMNS.map(([label]) => label), ...(edit ? ['Actions'] : [])],
+    { cls: 'examined-human-exercise-table examined-human-daily-food-table' });
   const body = table.createEl('tbody');
+  const sums = FOOD_COLUMNS.map<number | null>(() => null);
   for (const food of foods) {
     const row = body.createEl('tr');
-    const section=(['Breakfast','Lunch','Dinner','Snacks'] as const).find(name=>name.toLowerCase()===food.mealType?.toLowerCase());
+    const section=MEAL_SECTIONS.find(name=>name.toLowerCase()===food.mealType?.toLowerCase());
     if(edit&&section){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open(section,{name:food.food,amount:food.amountG??undefined}));}
     row.createEl('td', { text: food.mealType ?? '—' });
     row.createEl('td', { text: food.food });
-    for (const value of [food.amountG, food.calories, food.proteinG, food.carbsG, food.fatG, food.saltG, food.fiberG, food.cholesterolMg]) {
+    for (const [index, [, key]] of FOOD_COLUMNS.entries()) {
+      const value = food[key];
       row.createEl('td', { text: decimal(value) });
+      if (typeof value === 'number') sums[index] = (sums[index] ?? 0) + value;
     }
     if (edit) {
       const actionCell = row.createEl('td', { cls: 'eh-row-action-cell' });
@@ -418,13 +416,7 @@ function renderFoods(container: HTMLElement, foods: DailyMealRecord[],edit?:Dail
   }
   const total = table.createEl('tfoot').createEl('tr');
   total.createEl('th', { text: 'Total', attr: { colspan: '2' } });
-  const numericKeys: Array<keyof DailyMealRecord> = [
-    'amountG', 'calories', 'proteinG', 'carbsG', 'fatG', 'saltG', 'fiberG', 'cholesterolMg',
-  ];
-  for (const key of numericKeys) {
-    const values = foods.map((food) => food[key]).filter((value): value is number => typeof value === 'number');
-    total.createEl('th', { text: values.length === 0 ? '—' : decimal(values.reduce((sum, value) => sum + value, 0)) });
-  }
+  for (const sum of sums) total.createEl('th', { text: decimal(sum) });
   if (edit) total.createEl('th', { text: '' });
 }
 
@@ -446,21 +438,19 @@ function renderFinance(
     return;
   }
   const wrap = section.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-  const table = wrap.createEl('table', { cls: 'examined-human-exercise-table examined-human-daily-transaction-table' });
-  const header = table.createEl('thead').createEl('tr');
-  for (const label of ['Account', 'Amount', 'Unit', valuationLabel, 'Engagement', 'Description', ...(edit ? ['Actions'] : [])]) header.createEl('th', { text: label });
+  const table = createRecordTable(wrap, ['Account', 'Amount', 'Unit', valuationLabel, 'Engagement', 'Description', ...(edit ? ['Actions'] : [])],
+    { cls: 'examined-human-exercise-table examined-human-daily-transaction-table' });
   const body = table.createEl('tbody');
   for (const transaction of transactions) {
     const row = body.createEl('tr');
     const rowKey=draftKeys?.[transaction.id];
     const target=rowKey?{rowKey}:preview?{ordinal:transaction.id}:{recordId:transaction.id};
     if(edit){row.addClass('eh-editable-row');row.addEventListener('click',()=>edit.open('Transactions',target));}
-    row.createEl('td', { text: transaction.accountName });
-    row.createEl('td', { text: decimal(transaction.amount) });
-    row.createEl('td', { text: transaction.currency });
-    row.createEl('td', { text: transaction.valuationAmount == null ? '%$% error' : decimal(transaction.valuationAmount) });
-    row.createEl('td', { text: transaction.engagement || '—' });
-    row.createEl('td', { text: transaction.description || '—' });
+    appendTextCells(row, [
+      transaction.accountName, decimal(transaction.amount), transaction.currency,
+      transaction.valuationAmount == null ? '%$% error' : decimal(transaction.valuationAmount),
+      transaction.engagement || '—', transaction.description || '—',
+    ]);
     if (edit) {
       const actionCell = row.createEl('td', { cls: 'eh-row-action-cell' });
       actionCell.createEl('button', {

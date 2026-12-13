@@ -27,6 +27,7 @@ import {
 } from './database-utils.ts';
 import { writeHistoricalValuationRates } from './valuation-rates.ts';
 import { hasTableColumns } from '../read-models/sql.ts';
+import { dailyValuationRates } from '../read-models/daily-valuation.ts';
 
 export interface DailyNoteInput {
   noteDate: string;
@@ -221,29 +222,6 @@ function applyInferredMetrics(db: Database, parsed: ParsedDailyNote, input: Dail
   }
 }
 
-function historicalValuationRate(
-  db: Database,
-  unit: string,
-  date: string,
-  referenceUnit: string,
-): number | null {
-  const unitKey = normalizeValuationUnit(unit);
-  if (unitKey === normalizeValuationUnit(referenceUnit)) return 1;
-  try {
-    const row = queryRows(db, `
-      SELECT rate.value
-      FROM valuation_rates AS rate
-      JOIN valuation_rate_sets AS rate_set ON rate_set.id = rate.rate_set_id
-      WHERE rate.unit_key = ? AND rate_set.rate_date <= ?
-      ORDER BY rate_set.rate_date DESC, rate.id DESC
-      LIMIT 1
-    `, [unitKey, date])[0];
-    return row == null ? null : Number(row.value);
-  } catch {
-    return null;
-  }
-}
-
 function inspectionFor(
   db: Database,
   input: DailyNoteInput,
@@ -253,6 +231,12 @@ function inspectionFor(
   warnings: string[],
 ): DailyInspection {
   const missing = METRIC_FIELDS.filter((field) => parsed.metrics[field] == null || parsed.metrics[field] === '');
+  const referenceUnit = normalizeValuationUnit(input.valuationReferenceUnit ?? 'USD');
+  const lookupRate = dailyValuationRates(db, input.noteDate);
+  const historicalRate = (unit: string) => {
+    try { return lookupRate(unit); }
+    catch { return null; }
+  };
   return {
     date: input.noteDate,
     filename: input.fileName,
@@ -309,14 +293,9 @@ function inspectionFor(
         )[0];
         const currency = normalizeValuationUnit(String(account?.currency ?? '')) || 'Unspecified';
         const amount = transaction.amount;
-        const rate = currency === normalizeValuationUnit(input.valuationReferenceUnit ?? 'USD')
+        const rate = normalizeValuationUnit(currency) === referenceUnit
           ? 1
-          : parsed.valuationRates.find((candidate) => candidate.unitKey === currency)?.value ?? historicalValuationRate(
-          db,
-          currency,
-          input.noteDate,
-          input.valuationReferenceUnit ?? 'USD',
-        );
+          : parsed.valuationRates.find((candidate) => candidate.unitKey === currency)?.value ?? historicalRate(currency);
         return {
           ordinal: transaction.ordinal,
           amount: amount ?? transaction.amountRaw,

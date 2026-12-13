@@ -7,7 +7,7 @@ import { captureScrollState, restoreScrollState } from '../refresh/scroll-state.
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { makeDailyEntryActions } from './daily-entry-ui.ts';
 import { ApplySnippetModal, renderSnippetPicker } from './snippet-ui.ts';
-import { BulkDailyEditModal } from './BulkDailyEditModal.ts';
+import { renderBulkEditButton, renderValidateDayButton } from './draft-actions.ts';
 import { draftManualStatus } from '../commitments/manual-interaction.ts';
 import { captureCommitmentFeedback, patchRenderedCommitments, restoreCommitmentFeedback } from '../commitments/presentation.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
@@ -130,7 +130,7 @@ export class DailyLogModal extends Modal {
     try {
       const today = moment().format('YYYY-MM-DD');
       const settings = this.plugin.settings;
-      const { report, sourcePath, displayedSource, parsedPreview, editor } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
+      const { report, imported, sourcePath, displayedSource, parsedPreview, editor } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
       this.sourcePath = sourcePath;
       this.editor = editor;
@@ -144,46 +144,18 @@ export class DailyLogModal extends Modal {
           notePath ? () => this.refreshSavedDraft(requestedDate) : undefined, displayedSource)
         : undefined;
       if (canEditDirect && editing) {
-        const databasePath = settings.databasePath;
         const draftBar = body.createDiv({ cls: 'eh-daily-log-draft-actions' });
-        const validate = draftBar.createEl('button', { text: 'Validate Day', cls: 'examined-human-toolbar-button eh-daily-validate-button', attr: { type: 'button' } });
-        validate.disabled = !editor || editor.validated || requestedDate > today;
-        validate.addEventListener('click', () => {
-          const current = this.editor;
-          if (!current || validate.disabled || requestedDate !== this.date) return;
-          if (databasePath !== this.plugin.settings.databasePath) {
-            new Notice('The database changed. Refresh the Daily Log before validating.');
-            return;
-          }
-          validate.disabled = true;
-          void this.plugin.logger.validateDailyDay(databasePath, current.checksum, requestedDate, moment().format('YYYY-MM-DD'), {
-            mealCalorieLimitKcal: settings.mealCalorieLimitKcal,
-            dailyCalorieLimitKcal: settings.dailyCalorieLimitKcal,
-            minimumProteinG: settings.minimumProteinG,
-          }, settings.valuationReferenceUnit, settings.sleepDayBoundaryHour).then(async () => {
-            await this.plugin.refreshViews();
-            new Notice('Day validated.');
-          }).catch((caught: unknown) => {
-            validate.disabled = false;
-            new Notice(caught instanceof Error ? caught.message : String(caught), 8000);
-          });
+        const isCurrent = () => !this.closed && requestedDate === this.date;
+        renderValidateDayButton(draftBar, this.plugin, {
+          date: requestedDate, today, imported, isCurrent, editor: () => this.editor,
+          onError: message => { new Notice(message, 8000); },
         });
         renderSnippetPicker(draftBar, () => settings.dailySnippets, (section, prefill) => {
           editing.open(section, { prefill });
         }, (snippet) => {
           new ApplySnippetModal(this.app, this.plugin, requestedDate, snippet).open();
         });
-        const bulk = draftBar.createEl('button', { text: 'Bulk Edit', cls: 'examined-human-toolbar-button', attr: { type: 'button' } });
-        bulk.addEventListener('click', () => {
-          if (bulk.disabled) return;
-          bulk.disabled = true;
-          void this.plugin.logger.readBulkDailyDraft(settings.databasePath, requestedDate)
-            .then(snapshot => {
-              if (!this.closed && requestedDate === this.date) new BulkDailyEditModal(this.app, this.plugin, requestedDate, settings.databasePath, snapshot).open();
-            })
-            .catch((caught: unknown) => new Notice(caught instanceof Error ? caught.message : String(caught), 8000))
-            .finally(() => { bulk.disabled = false; });
-        });
+        renderBulkEditButton(draftBar, this.app, this.plugin, { date: requestedDate, isCurrent });
       }
       renderDailyAssessmentReport(this.app, body, report, {
         dayColumnWidth: effectiveDayColumnWidth(settings), sessionColors: settings.sessionColors,

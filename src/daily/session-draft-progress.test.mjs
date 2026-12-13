@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
 import { persistenceVault } from '../../test-support/persistence-vault.mjs';
-import { replacementDatabase } from '../../test-support/daily-reimport.mjs';
+import { replacementDatabase, replacementInput } from '../../test-support/daily-reimport.mjs';
 import { SQL } from '../../test-support/database.mjs';
 import { createCommitment } from '../commitments/definitions.ts';
 import { queryRows } from '../read-models/sql.ts';
 import { Modal, Notice, moment } from '../../test-support/obsidian-stub.mjs';
+import { applyDailyRowEdit, minimalDailyForm } from '../logger/daily-row-edit.ts';
+import { saveDailyMarkdownDraft } from '../logger/daily-direct.ts';
+import { writeHistoricalDailyNote } from '../logger/daily-note.ts';
 const { DailyAssessmentView }=await import('./DailyAssessmentView.ts');
 const { DashboardSidebarView }=await import('../sidebar/DashboardSidebarView.ts');
 const { DailyLogModal }=await import('./DailyLogModal.ts');
@@ -23,12 +26,27 @@ async function awaitUi(predicate,message){
   assert.fail(message+': '+Notice.messages.join(' '));
 }
 
+function draftPlugin(db) {
+  globalThis.window = { requestAnimationFrame: fn => fn(), setTimeout: () => 1, clearTimeout: () => {} };
+  globalThis.createEl = (tag, options) => new TestElement(tag, options);
+  globalThis.createSpan = options => new TestElement('span', options);
+  Notice.messages = [];
+  Modal.opened = null;
+  const { app, state } = persistenceVault({ original: db.export(), filePath: 'unused.md', text: '' });
+  db.close();
+  const adapterRead = app.vault.adapter.readBinary;
+  app.vault.adapter.readBinary = path => path === 'EH.db' ? app.vault.readBinary() : adapterRead(path);
+  const plugin = new ExaminedHumanPlugin(app);
+  Object.assign(plugin, {
+    settings: { ...plugin.settings, databasePath: 'EH.db' },
+    database: new ExaminedHumanDatabase(app),
+    logger: new LoggerService(app, 'test'),
+    knownForms: () => [],
+  });
+  return { app, plugin, state };
+}
+
 test('session, food and checkoff saves animate live on the sidebar and Daily reports before Validate Day',async()=>{
-  globalThis.window={requestAnimationFrame:fn=>fn(),setTimeout:()=>1,clearTimeout:()=>{}};
-  globalThis.createEl=(tag,options)=>new TestElement(tag,options);
-  globalThis.createSpan=options=>new TestElement('span',options);
-  Notice.messages=[];
-  Modal.opened=null;
   const date=moment().format('YYYY-MM-DD');
   const db=replacementDatabase();
   createCommitment(db,['Live practice',date+'..','Practice','daily','sessions.duration >= 30m']);
@@ -36,13 +54,7 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
   createCommitment(db,['Manual check',date+'..','Practice','daily','manual']);
   createCommitment(db,['Other check',date+'..','Practice','daily','manual']);
   db.run("INSERT INTO foods(name,calories_kcal_per_100g,protein_g_per_100g,carbs_g_per_100g,fat_g_per_100g,salt_g_per_100g) VALUES('Oats',370,12,70,6,0)");
-  const {app,state}=persistenceVault({original:db.export(),filePath:'unused.md',text:''});
-  db.close();
-  const adapterRead=app.vault.adapter.readBinary;
-  app.vault.adapter.readBinary=path=>path==='EH.db'?app.vault.readBinary():adapterRead(path);
-  const plugin=new ExaminedHumanPlugin(app);
-  Object.assign(plugin,{settings:{...plugin.settings,databasePath:'EH.db'},database:new ExaminedHumanDatabase(app),
-    logger:new LoggerService(app,'test'),knownForms:()=>[]});
+  const { app, plugin, state } = draftPlugin(db);
   const view=new DailyAssessmentView({app},plugin);
   const sidebar=new DashboardSidebarView({app},plugin);
   sidebar.registerEvent=()=>{};
@@ -132,25 +144,11 @@ test('session, food and checkoff saves animate live on the sidebar and Daily rep
 });
 
 test('Sidebar activity block and Calendar DailyLogModal both expose adding-to-draft controls for a DB day', async () => {
-  globalThis.window = { requestAnimationFrame: fn => fn(), setTimeout: () => 1, clearTimeout: () => {} };
-  globalThis.createEl = (tag, options) => new TestElement(tag, options);
-  globalThis.createSpan = options => new TestElement('span', options);
   const date = moment().format('YYYY-MM-DD');
-  const db = replacementDatabase();
-  const { app } = persistenceVault({ original: db.export(), filePath: 'unused.md', text: '' });
-  db.close();
-  const adapterRead = app.vault.adapter.readBinary;
-  app.vault.adapter.readBinary = path => path === 'EH.db' ? app.vault.readBinary() : adapterRead(path);
+  const { app, plugin } = draftPlugin(replacementDatabase());
   app.workspace = { on: () => ({}), getMostRecentLeaf: () => null };
-  const plugin = new ExaminedHumanPlugin(app);
   const openedLogs = [];
-  Object.assign(plugin, {
-    settings: { ...plugin.settings, databasePath: 'EH.db' },
-    database: new ExaminedHumanDatabase(app),
-    logger: new LoggerService(app, 'test'),
-    knownForms: () => [],
-    openDailyLog: async (d) => { openedLogs.push(d); },
-  });
+  plugin.openDailyLog = async day => { openedLogs.push(day); };
   const sidebar = new DashboardSidebarView({ app }, plugin);
   sidebar.registerEvent = () => {};
   plugin.settings.sidebarConfiguration = 'version: 1\nsections:\n  - id: today\n    title: Today\n    collapsed: false\n    blocks:\n      - type: activity\n        range: today\n';
@@ -171,4 +169,41 @@ test('Sidebar activity block and Calendar DailyLogModal both expose adding-to-dr
   assert.ok(!buttonLabels.includes('Create Daily Form'), 'obsolete Create Daily Form button must not appear');
   modal.close();
   await sidebar.onClose();
+});
+
+test('Daily Assessment and Calendar require the same confirmation before a draft replaces an imported day', async () => {
+  const date = '2026-08-20';
+  const db = replacementDatabase();
+  const form = line => applyDailyRowEdit(minimalDailyForm(date), date, { section: 'Sessions', line });
+  writeHistoricalDailyNote(db, {
+    ...replacementInput(date),
+    sourceText: form('09:00-10:00 | Practice | Existing session'),
+  });
+  saveDailyMarkdownDraft(db, date, form('10:00-11:00 | Practice | Reviewed replacement'));
+  const { app, plugin, state } = draftPlugin(db);
+  plugin.refreshViews = async () => {};
+  const assessment = new DailyAssessmentView({ app }, plugin);
+  await assessment.setState({ date });
+  const log = new DailyLogModal(app, plugin, date);
+  log.open();
+  await log.refresh();
+  const button = (surface, label) => surface.contentEl.all().find(el => el.tag === 'button' && el.textContent === label);
+  for (const surface of [assessment, log]) {
+    button(surface, 'Validate Day').click();
+    assert.match(surface.contentEl.querySelector('.eh-validate-replacement').text(), /Entries omitted from the draft will be removed/);
+    assert.equal(state.writes, 0);
+    button(surface, 'Cancel').click();
+    assert.equal(surface.contentEl.querySelector('.eh-validate-replacement'), null);
+    assert.equal(state.writes, 0);
+  }
+  button(log, 'Validate Day').click();
+  button(log, 'Validate and replace').click();
+  await awaitUi(() => Notice.messages.includes('Day validated.'), 'The confirmed replacement did not finish');
+  assert.equal(state.writes, 1);
+  assert.equal(state.backups.size, 1);
+  const written = new SQL.Database(state.bytes);
+  try { assert.deepEqual(queryRows(written, 'SELECT notes FROM sessions WHERE date = ?', [date]), [{ notes: 'Reviewed replacement' }]); }
+  finally { written.close(); }
+  log.close();
+  await assessment.onClose();
 });

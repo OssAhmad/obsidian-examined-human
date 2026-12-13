@@ -8,12 +8,12 @@ import { splitAdminFields, formatNamedCommand } from '../forms/command-fields.ts
 import { applyAdminEvents } from '../logger/admin/command-handlers.ts';
 import { parseCondition, formatConditionSyntax, describeConditionPlain } from '../commitments/conditions.ts';
 import { queryCommandCatalog } from '../read-models/command-catalog.ts';
-const {
+import {
   buildCommitmentCommand,
-  renderCommitmentCommands,
   extractConditionClauses,
   serializeClauseDraft,
-} = await import('./CommitmentCommandForms.ts');
+} from './commitment-command.ts';
+const { renderCommitmentCommands } = await import('./CommitmentCommandForms.ts');
 
 test('Command Center command builders cover all commitment lifecycle operations and supported creation options', () => {
   const db = createSchemaV1Database();

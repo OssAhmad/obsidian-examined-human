@@ -134,25 +134,26 @@ The source database is read into memory for standalone inspections and range que
 
 | Location | Responsibility |
 | --- | --- |
-| `src/main.ts`, `src/plugin-services.ts`, `src/settings.ts` | Obsidian lifecycle, registration, capability contracts, local settings and guarded action coordination. |
+| `src/main.ts`, `src/plugin-registration.ts`, `src/plugin-services.ts` | Obsidian lifecycle, view and command registration, and the capability contracts supplied to views. Registered readers use the same list for global refresh. |
+| `src/settings-model.ts`, `src/settings.ts` | Settings defaults and normalization, then the Obsidian settings UI. MCP credentials and opt-in are loaded separately from device-local storage. |
 | `src/examined-human-database.ts`, `src/sql-runtime.ts`, `src/database-path.ts`, `src/database-source.ts` | Vault-relative read boundary, SQLite/WASM lifetime, fingerprint and WAL safety. |
 | `src/read-models/` | Feature-owned queries and typed records. `calendar.ts` owns source precedence; `session-details.ts` owns optional exercise/milestone joins; `daily.ts`, `engagement.ts` and `finance.ts` own their dashboard SQL. `sql.ts`, `values.ts`, and `core-schema.ts` are shared. |
 | `src/examined-human-query.ts` | Small compatibility barrel. New consumers import the owner under read-models. No reverse imports. |
 | `src/domain/`, `src/events.ts` | Date/time/valuation/hierarchy primitives, activity and sleep inference, session model and formatting/color policy. |
 | `src/forms/` | Bounded document and section grammar, ENTRIES, diagnostics, row fields, active-note selection and legacy format compatibility. |
-| `src/logger/` | Component imports and guarded writes. `service.ts` owns serialized vault mutation; `persistence/` owns transaction/integrity helpers; `daily/parse.ts`, `daily/parsed.ts`, and `daily/resolve.ts` own parsing and fact resolution; `daily-note.ts` coordinates preview and persistence, and reexports older parser entry points. |
+| `src/logger/` | `service.ts` authorizes and serializes writes. Its internal `persistence/vault-database.ts` handles file identity, WAL checks, backups, SQLite transactions and post-write verification. Daily parsing and fact resolution live under `daily/`. |
 | `src/logger/legacy/` | Historical Weekly/Budget parsers and in-memory compatibility-fixture writers; no native service exposes these writes. |
 | `src/logger/admin/` | Registry, named fields, command execution and health catalog commands. |
 | `src/calendar/` | Calendar view, shared grid/card rendering, details, overlap and visual packing. |
-| `src/daily/` | Daily Assessment view/report, shared immutable preview/import request options, exact graphical row staging, replacement warning and Daily Log/import modals. |
+| `src/daily/` | Daily Assessment, Daily Log, report rendering, and row editors. Both editable views use `draft-actions.ts` for Bulk Edit and whole-day replacement confirmation. |
 | `src/engagements/` | Engagement search/hierarchy, period controls and report panels. |
 | `src/commitments/` | Definitions, condition and cadence grammar, closing-date evaluation, streaks, calendar projections, shared cards and native portfolio. |
 | `src/heatmap/` | Shared annual and 100-year weekly grid geometry and renderer; data comes only from read-models. |
 | `src/dashboards/` | Finance, Nutrition, Exercise and shared dashboard range/format/warning presentation. |
-| `src/medical/`, `src/commands/` | Medical report dashboard/import workflow and typed Command Center editors and confirmed writes; dated observations use separate staging. |
+| `src/medical/`, `src/commands/` | Medical reports and typed Command Center editors. `commitment-command.ts` builds commitment commands and converts condition clauses without relying on the modal. |
 | `src/sidebar/` | Dashboard and sidebar registry, fold state, default/programmable sections and safe YAML configuration. |
 | `src/reports/`, `src/analytics/` | Native inline reports, historical weekly read compatibility, bounded SQL worker and visual rendering/color options. |
-| `src/refresh/`, `src/ui/` | Shared reading/source-monitor lifecycle and scroll restoration, generic confirmation and release-notes modals. |
+| `src/refresh/`, `src/ui/` | Shared reading lifecycle, scroll restoration, record table markup, and reusable modals. Features own their table data, scroll wrappers and row actions. |
 | `styles.css` | Obsidian-loaded UI styles. |
 
 Tests live beside the code they exercise. Use the official-schema fixture under `test-support/` for current-schema tests; use hand-built partial or obsolete schemas only when testing compatibility/migrations. The former native-logger reexport tree, obsolete Weekly dashboard, standalone Meals modals, appointment panels and old heatmaps are removed. Keep historical data and the saved Obsidian view-type IDs intact.

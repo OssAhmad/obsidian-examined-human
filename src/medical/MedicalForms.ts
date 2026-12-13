@@ -1,14 +1,13 @@
 import { App, Modal, Notice, Setting, TFile } from 'obsidian';
 import type ExaminedHumanPlugin from '../main.ts';
 import type { MedicalPreview } from '../logger/medical.ts';
+import { appendTextCells, createRecordTable } from '../ui/record-table.ts';
 
 export function recordsTable(container: HTMLElement, headings: string[], rows: string[][]): void {
   const wrapper = container.createDiv({ cls: 'examined-human-records-scroll' });
-  const table = wrapper.createEl('table', { cls: 'examined-human-records-table' });
-  const head = table.createEl('thead').createEl('tr');
-  headings.forEach(h => head.createEl('th', { text: h }));
+  const table = createRecordTable(wrapper, headings, { cls: 'examined-human-records-table' });
   const body = table.createEl('tbody');
-  rows.forEach(row => { const tr = body.createEl('tr'); row.forEach(value => tr.createEl('td', { text: value })); });
+  for (const row of rows) appendTextCells(body.createEl('tr'), row);
   if (!rows.length) body.createEl('tr').createEl('td', { text: 'No recorded entries.', attr: { colspan: String(headings.length) } });
 }
 function confirmMedical(app: App, preview: MedicalPreview): Promise<boolean> {

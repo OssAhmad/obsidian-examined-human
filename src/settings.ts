@@ -7,63 +7,9 @@ import type ExaminedHumanPlugin from './main.ts';
 import { SidebarConfigurationModal } from './sidebar/config-modal.ts';
 import { ReleaseNotesModal } from './ui/ReleaseNotesModal.ts';
 import { isIsoDate } from './domain/date.ts';
-import type { DailySnippet } from './daily/snippets.ts';
+import { DEFAULT_SETTINGS, type ExaminedHumanSettings } from './settings-model.ts';
 import { SnippetSettingsModal } from './daily/snippet-ui.ts';
 import { generateMcpToken } from './mcp/draft-bridge.ts';
-
-export interface ExaminedHumanSettings {
-  databasePath: string;
-  journalFolder: string;
-  dailyNoteNameFormat: string;
-  mealCalorieLimitKcal: number;
-  dailyCalorieLimitKcal: number;
-  minimumProteinG: number;
-  sleepDayBoundaryHour: number;
-  firstDayOfWeek: number;
-  birthday: string;
-  projectionStartHour: number;
-  projectionEndHour: number;
-  sidebarConfiguration: string;
-  dailySnippets: DailySnippet[];
-  backupRetentionLimit: number;
-  dismissedWarningKeys: string[];
-  initialScrollHour: number;
-  dayColumnWidth: number;
-  mobileDayColumnWidth: number;
-  defaultDashboardDays: number;
-  valuationUnitLabel: string;
-  valuationReferenceUnit: string;
-  sessionColors: Record<string, string>;
-  milestoneLineColor: string;
-  lastSeenReleaseNotes: string;
-}
-
-export const DEFAULT_SETTINGS: ExaminedHumanSettings = {
-  databasePath: 'EH.db',
-  journalFolder: DEFAULT_JOURNAL_FOLDER,
-  dailyNoteNameFormat: DEFAULT_DAILY_NOTE_NAME_FORMAT,
-  mealCalorieLimitKcal: 0,
-  dailyCalorieLimitKcal: 0,
-  minimumProteinG: 0,
-  sleepDayBoundaryHour: 21,
-  firstDayOfWeek: 1,
-  birthday: '',
-  projectionStartHour: 7,
-  projectionEndHour: 22,
-  sidebarConfiguration: '',
-  dailySnippets: [],
-  backupRetentionLimit: 0,
-  dismissedWarningKeys: [],
-  initialScrollHour: 7,
-  dayColumnWidth: 180,
-  mobileDayColumnWidth: 160,
-  defaultDashboardDays: 14,
-  valuationUnitLabel: 'EHM',
-  valuationReferenceUnit: 'USD',
-  sessionColors: { ...DEFAULT_SESSION_COLORS },
-  milestoneLineColor: '',
-  lastSeenReleaseNotes: '',
-};
 
 type DeclarativeControl =
   | { type: 'toggle'; key: string }

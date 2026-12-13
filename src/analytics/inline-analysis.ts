@@ -1,6 +1,6 @@
 import { moment } from 'obsidian';
 import { InlineReading, type InlineReadingServices } from '../refresh/inline-reading.ts';
-import type { ExaminedHumanSettings } from '../settings.ts';
+import type { ExaminedHumanSettings } from '../settings-model.ts';
 import type { AnalyticsClient } from './client.ts';
 import { parseAnalysis } from './spec.ts';
 import { renderAnalysis } from './render.ts';

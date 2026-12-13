@@ -3,7 +3,7 @@ import type { ExaminedHumanDatabase } from './examined-human-database.ts';
 import type { FormDiscoveryResult } from './forms/form-discovery.ts';
 import type { EhFormKind } from './forms/form-document.ts';
 import type { LoggerService } from './logger/service.ts';
-import type { ExaminedHumanSettings } from './settings.ts';
+import type { ExaminedHumanSettings } from './settings-model.ts';
 import type { ReadingServices } from './refresh/reading-view.ts';
 import type { DashboardViewType } from './sidebar/dashboard-navigation.ts';
 import type { AnalysisQuery, AnalysisResult } from './analytics/types.ts';

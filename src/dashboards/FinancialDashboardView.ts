@@ -11,6 +11,7 @@ import {
 } from './DashboardViewBase.ts';
 import type { FinancialDashboardServices } from '../plugin-services.ts';
 import { openDashboardEntry, renderDashboardCapture } from './contextual-capture.ts';
+import { appendTextCells, createRecordTable } from '../ui/record-table.ts';
 import type {
   FinancialAccountRecord,
   FinancialBalanceHistoryRecord,
@@ -211,15 +212,13 @@ export class FinancialDashboardView extends DashboardViewBase<FinancialDashboard
       selectedAccount ? `${selectedAccount.currency} · newest recorded activity` : 'Newest recorded activity in the selected period', true);
     if (records.length === 0) { panel.createDiv({ cls: 'examined-human-domain-empty', text: 'No transactions were recorded in this period.' }); return; }
     const wrap = panel.createDiv({ cls: 'examined-human-exercise-table-wrap' });
-    const table = wrap.createEl('table', { cls: 'examined-human-domain-table' });
-    const head = table.createEl('thead').createEl('tr');
-    for (const label of ['Date', 'Account', 'Engagement', 'Description', 'Kind', 'Amount', 'Edit']) head.createEl('th', { text: label });
+    const table = createRecordTable(wrap, ['Date', 'Account', 'Engagement', 'Description', 'Kind', 'Amount', 'Edit'],
+      { cls: 'examined-human-domain-table' });
     const body = table.createEl('tbody');
     for (const record of records) {
       const row = body.createEl('tr');
-      row.createEl('td', { text: formatDashboardDate(record.date) }); row.createEl('td', { text: record.accountName });
-      row.createEl('td', { text: record.engagementName ?? 'Unresolved legacy row' }); row.createEl('td', { text: record.description ?? '—' });
-      row.createEl('td', { text: humanizeDashboardCode(record.kind) });
+      appendTextCells(row, [formatDashboardDate(record.date), record.accountName, record.engagementName ?? 'Unresolved legacy row',
+        record.description ?? '—', humanizeDashboardCode(record.kind)]);
       row.createEl('td', { cls: record.amount >= 0 ? 'is-positive' : 'is-negative', text: formatDashboardAmount(record.amount, record.currency) });
       if (record.engagementName != null) {
         row.createEl('td').createEl('button', {

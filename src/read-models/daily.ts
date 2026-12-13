@@ -5,6 +5,7 @@ import { validateSchema } from './core-schema.ts';
 import { parseDatabaseTime } from '../events.ts';
 import { eventSignal, inferDailyActivity, inferSleepHours, type DailySessionSignal } from '../domain/daily-inference.ts';
 import { normalizeValuationUnit } from '../domain/valuation.ts';
+import { dailyValuationRates } from './daily-valuation.ts';
 import { querySessions } from './calendar.ts';
 import type { FinancialValuationOptions } from './finance.ts';
 
@@ -235,21 +236,7 @@ export function queryDailyAssessment(
     notes: metrics?.notes ?? null,
   };
   const referenceUnit = normalizeValuationUnit(valuationOptions.referenceUnit) || 'USD';
-  const valuationRateFor = (unit: string): number | null => {
-    const unitKey = normalizeValuationUnit(unit);
-    if (unitKey === referenceUnit) return 1;
-    if (!hasColumns(db, 'valuation_rate_sets', ['id', 'rate_date'])
-      || !hasColumns(db, 'valuation_rates', ['id', 'rate_set_id', 'unit_key', 'value'])) return null;
-    const row = rows(db, `
-      SELECT rate.value
-      FROM valuation_rates AS rate
-      JOIN valuation_rate_sets AS rate_set ON rate_set.id = rate.rate_set_id
-      WHERE rate.unit_key = ? AND rate_set.rate_date <= ?
-      ORDER BY rate_set.rate_date DESC, rate.id DESC
-      LIMIT 1
-    `, [unitKey, date])[0];
-    return row == null ? null : Number(row.value);
-  };
+  const valuationRateFor = dailyValuationRates(db, date);
   const hasAccountCurrency = hasColumns(db, 'accounts', ['currency']);
   const transactions = hasColumns(db, 'transactions', ['id', 'account_id', 'date', 'amount', 'category', 'description'])
     && hasColumns(db, 'accounts', ['id', 'name'])
@@ -265,7 +252,7 @@ export function queryDailyAssessment(
       `, [date]).map((row) => {
         const amount = Number(row.amount);
         const currency = normalizeValuationUnit(String(row.currency ?? '')) || 'Unspecified';
-        const rate = valuationRateFor(currency);
+        const rate = normalizeValuationUnit(currency) === referenceUnit ? 1 : valuationRateFor(currency);
         return {
           id: Number(row.id), accountName: String(row.account_name), amount,
           engagement: String(row.engagement_display ?? ''), description: String(row.description ?? ''),
