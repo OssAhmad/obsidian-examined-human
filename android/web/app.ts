@@ -33,7 +33,7 @@ let device:Device={name:'',lock:false};
 let profile:Awaited<ReturnType<Session['open']>>;
 let session:Session|undefined;
 let date=today(),route:Route='daily',start=addIsoDays(date,-13),end=date,opened='',generation=0,working=false;
-let lastDay=today(),nextFull=0,checking=false,canEdit=false;
+let lastDay=today(),nextFull=0,checking=false;
 const viewCleanups=new Set<()=>void>();
 function disposeView(){
   for(const cleanup of viewCleanups){try{cleanup();}catch { /* replace the view even if cleanup failed */ }}
@@ -67,7 +67,7 @@ async function exclusive(operation:()=>Promise<void>) {
   try {await operation();} finally {working=false;busy.hidden=true;}
 }
 function sourceScreen(error?:string) {
-  generation++;disposeView();session?.close();session=undefined;canEdit=false;history.length=0;
+  generation++;disposeView();session?.close();session=undefined;history.length=0;
   closeSidebar();sheets.replaceChildren();header.replaceChildren();notice.replaceChildren();
   document.getElementById('toast')!.textContent='';
   const pick=button(row(icon('folder'),device.folder?'Choose another folder':'Choose a folder'),async()=>{
@@ -118,7 +118,7 @@ async function open(name:string,preserve:boolean) {
   session?.close();session=temp;
   generation++;closeSidebar();sheets.replaceChildren();notice.replaceChildren();
   if(!preserve){
-    route='daily';history.length=0;date=today();start=addIsoDays(date,-13);end=date;canEdit=false;
+    route='daily';history.length=0;date=today();start=addIsoDays(date,-13);end=date;
   }
   opened=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
   device.name=name;
@@ -141,7 +141,7 @@ async function changeFolder(){
   if(selected.folder===before.folder&&selected.name===before.name)return;
   if(selected.name)await load(selected.name);else sourceScreen();
 }
-function save(edit:Edit,message='Draft saved',day?:string):Promise<void>|void {
+function save(edit:Edit,message='Draft saved',day?:string):Promise<void> {
   const active=session!;
   const checksum=active.checksum;
   const commit=()=>exclusive(async()=>{
@@ -162,11 +162,7 @@ function save(edit:Edit,message='Draft saved',day?:string):Promise<void>|void {
       ...warnings.map(warn),button('Done',dismiss,'primary'));
     else toast(message);
   });
-  if(!canEdit) {
-    sheet('Before saving',warn('Pause sync and close any other app writing to this database. Keep them paused while you edit.'),
-      muted('Edits change the selected .db file directly. Use a copy for your first trial.'),
-      button('Other writers are paused',async()=>{canEdit=true;dismiss();await commit();},'primary'));
-  } else return commit();
+  return commit();
 }
 const actions={navigate,save,ctx,draw, setDay:(day:string)=>{date=day;return draw();},
   entry:(section:'Sessions'|'Commitments')=>addRow(current(),section),

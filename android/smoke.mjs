@@ -90,7 +90,8 @@ try{
   const selectEngagements=()=>commandTabs.getByRole('button',{name:/^Engagements/}).click();
   await selectEngagements();
   await click('New engagement');await sheet.getByLabel('Name',{exact:true}).fill('Practice');
-  await click('Review changes');await click('Save changes');await click('Other writers are paused');
+  await click('Review changes');await click('Save changes');
+  assert.equal(await page.getByText('Other writers are paused',{exact:true}).count(),0);
   await selectEngagements();await see('Practice');
   await click('Batch',commandTabs);
   await page.getByLabel('Batch commands',{exact:true}).fill('COMMITMENT_CREATE | Sample rule | 2025-01-01.. | Practice | daily | sql("SELECT 1")');
