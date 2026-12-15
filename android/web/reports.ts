@@ -1,3 +1,4 @@
+import { nutritionDashboard } from './dashboard-nutrition.ts';
 import type { Page } from './app.ts';
 import { addIsoDays } from '../../src/domain/date.ts';
 import { formatMinutesAsClock as clock, formatTimeOfDay as time,
@@ -65,17 +66,7 @@ function money(n:number,unit:string){return amount(n)+' '+unit;}
 
 export async function dashboard(page:Page,key:'nutrition'|'exercise'|'finance'|'engagements'|'commitments'|'medical') {
   const {db}=page,{end}=page.ctx();
-  if(key==='nutrition'){
-    const n=await db.query('nutrition');
-    const week=Array.from({length:7},(_,i)=>addIsoDays(end,i-6)).filter(d=>d>=page.ctx().start)
-      .map(day=>({day,value:n.daily.find(x=>x.date===day)?.calories??null}));
-    return box(card(title('Daily averages'),grid(stat(averages(n.daily.map(x=>x.calories)),'Calories · kcal'),stat(averages(n.daily.map(x=>x.proteinG)),'Protein · g')),
-      muted(n.recordedDays+' recorded days · '+n.missingCaloriesDays+' missing calorie values. Averages use recorded values only.')),
-      card(title('Recent calories'),bars(week,amount,day=>page.navigate('daily',day)),muted('Days without a bar have no calorie record.')),
-      card(title('Meal totals'),...n.mealTypes.map(m=>record(m.mealType,m.itemCount+' foods · '+amount(m.proteinG)+' g protein',amount(m.calories)+' kcal'))),
-      card(title('Daily records'),pages([...n.daily].reverse(),d=>button(record(d.date,amount(d.proteinG)+' g protein',amount(d.calories)+' kcal'),()=>page.navigate('daily',d.date),'plain'))),
-      card(title('Foods'),pages(n.topFoods,f=>record(f.food,f.timesLogged+' entries · '+amount(f.proteinG)+' g protein',amount(f.calories)+' kcal'))));
-  }
+  if(key==='nutrition')return nutritionDashboard(page);
   if(key==='exercise'){
     const x=await db.query('exercise');
     return box(card(title('Training'),grid(stat(clock(x.totalMinutes),'Workout time'),stat(x.workoutCount,'Workouts'),stat(x.trainingDays,'Training days'),stat(x.totalSets,'Recorded sets')),
