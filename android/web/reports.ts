@@ -1,9 +1,7 @@
 import type { Page } from './app.ts';
 import { addIsoDays } from '../../src/domain/date.ts';
-import { DEFAULT_SESSION_COLORS, formatMinutesAsClock as clock, formatTimeOfDay as time,
+import { formatMinutesAsClock as clock, formatTimeOfDay as time,
   type CalendarEvent } from '../../src/events.ts';
-import { MOBILE_GUTTER_WIDTH, MOBILE_PX_PER_MINUTE, renderPortableCalendarGrid } from '../../src/calendar/grid-renderer.ts';
-import { DEFAULT_SETTINGS } from '../../src/settings-model.ts';
 import { describeConditionPlain } from '../../src/commitments/conditions.ts';
 import { scheduleReadableText } from '../../src/commands/commitment-command.ts';
 import { amount, badge, box, button, card, el, field, fold, grid, icon, input, label, link, muted, pages, pair, pretty,
@@ -57,37 +55,7 @@ export async function home(page:Page) {
     current.length>0&&card(title('Today’s sessions'),...current.map(e=>button(pair(e.title,clock(e.durationMinutes)),()=>detail(page,e),'plain'))),
     !data.medical&&muted('Medical reports require a newer database schema.'));
 }
-export async function calendar(page:Page){
-  const result=await page.db.query('calendar');
-  const forecast=result.projection;
-  const {start,date,today}=page.ctx();
-  const days=Array.from({length:7},(_,i)=>{
-    const day=addIsoDays(start,i);
-    return {date:day,label:pretty(day,{month:'short',day:'numeric'}),weekday:pretty(day,{weekday:'short'})};
-  });
-  const grouped=new Map<string, CalendarEvent[]>();
-  for (const event of [...result.events,...forecast?.events??[]]) {
-    const events=grouped.get(event.date);
-    if(events)events.push(event);else grouped.set(event.date,[event]);
-  }
-  const now=new Date();
-  const host=el('div','pan eh-android-calendar examined-human-scroll');
-  const dayWidth=DEFAULT_SETTINGS.mobileDayColumnWidth, scale=MOBILE_PX_PER_MINUTE;
-  const selected=days.findIndex(day=>day.date===date);
-  renderPortableCalendarGrid(host, tag=>host.ownerDocument.createElement(tag), days, grouped,
-    result.dayStates, dayWidth, scale, DEFAULT_SESSION_COLORS, async day=>{await page.navigate('daily',day);},
-    event=>detail(page,event), today, now.getHours()*60+now.getMinutes(), true, forecast?.reminders,
-    MOBILE_GUTTER_WIDTH, undefined, {scroll:host,body:host});
-  requestAnimationFrame(()=>{
-    if(!host.isConnected)return;
-    if(selected>=0 && host.scrollLeft===0)host.scrollLeft=selected*dayWidth;
-    host.scrollTop=DEFAULT_SETTINGS.initialScrollHour*60*scale;
-  });
-  return box(row(title('Week view'),button('Add session',()=>page.entry('Sessions'),'quiet')),
-    ...result.issues.map(i=>warn(i.message)),
-    forecast&&!!forecast.warnings.length&&fold('Projection notices',...forecast.warnings.map(warn)),
-    host,muted('Swipe to browse. Tap a date to open Daily Assessment.'));
-}
+export { calendar } from './calendar-view.ts';
 function averages(values:(number|null)[]) {
   const observed=values.filter((n):n is number=>n!==null);
   return observed.length?amount(observed.reduce((a,b)=>a+b,0)/observed.length):'—';

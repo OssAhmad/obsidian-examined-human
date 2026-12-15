@@ -159,11 +159,11 @@ export class Model {
         medical: hasMedicalSchema(db),
       }),
       calendar: (from=start, through=end) => {
-        const first=requireIsoDate(from,'Calendar start'), last=requireIsoDate(through,'Calendar end');
-        const span=Date.parse(last)-Date.parse(first);
+        requireIsoDate(from,'Calendar start'); requireIsoDate(through,'Calendar end');
+        const span=Date.parse(through)-Date.parse(from);
         if(span<0||span>92*86400000)throw new Error('Calendar windows support 1 to 93 days at a time.');
         const now = new Date();
-        return queryCalendarWindow(db, first, last, today, true, undefined, s.forecasts === false ? undefined : {
+        return queryCalendarWindow(db, from, through, today, true, undefined, s.forecasts === false ? undefined : {
           now: now.getHours() * 60 + now.getMinutes(), earliest: (s.earliest ?? 7) * 60, latest: (s.latest ?? 22) * 60,
         });
       },
