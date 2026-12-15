@@ -4,12 +4,13 @@ import { button, dismiss, field, input, muted, report, sheet, toast } from './ui
 import { dashboardElement, formatDashboardAmount, formatDashboardDate } from '../../src/dashboards/dashboard-render.ts';
 import { renderFinancialDashboard, type FinancialDisplayMode } from '../../src/dashboards/finance-render.ts';
 import { domainDashboardFrame } from './dashboard-frame.ts';
+import { capture, openDashboardEntry } from './dashboard-entry.ts';
 
 let selectedAccountId:number|null=null;
 let displayMode:FinancialDisplayMode='valuation';
 
 export async function financeDashboard(page:Page):Promise<HTMLElement> {
-  const {root,subtitle,controls,content,periodLabel,today}=domainDashboardFrame(page,'finance');
+  const {root,subtitle,controls,content,periodLabel}=domainDashboardFrame(page,'finance');
   let ticket=0;
   async function show(accountId:number|null):Promise<void>{
     const generation=++ticket;
@@ -26,10 +27,8 @@ export async function financeDashboard(page:Page):Promise<HTMLElement> {
     }
     accounts.value=selectedAccountId===null?'all':String(selectedAccountId);
     accounts.addEventListener('change',()=>void show(accounts.value==='all'?null:Number(accounts.value)).catch(report));
-    dashboardElement(controls,'button',{type:'button',text:'+ Transaction'}).addEventListener('click',()=>{
-      const name=result.accounts.find(account=>account.accountId===selectedAccountId)?.accountName??'';
-      void page.openDashboardTransaction(today,{prefill:['',name,'','']}).catch(report);
-    });
+    const name=result.accounts.find(account=>account.accountId===selectedAccountId)?.accountName??'';
+    controls.append(capture(page,{noun:'transaction',sections:['Transactions'],options:{transaction:['',name,'','']}}));
     const display=dashboardElement(controls,'select',{cls:'dropdown',attr:{'aria-label':'Financial amount display unit'}});
     dashboardElement(display,'option',{value:'native',text:result.explorer.nativeCurrency?'Native \u00b7 '+result.explorer.nativeCurrency:'Native units'}).disabled=selectedAccountId===null;
     dashboardElement(display,'option',{value:'valuation',text:'Valuation \u00b7 '+result.valuation.label});
@@ -38,7 +37,7 @@ export async function financeDashboard(page:Page):Promise<HTMLElement> {
     const redraw=()=>{
       content.replaceChildren();
       renderFinancialDashboard(content,{...result,recentTransactions:result.recentTransactions.slice(0,visibleRows)},{displayMode,periodLabel,
-        onEdit:(day,id)=>{void page.openDashboardTransaction(day,{id}).catch(report);},
+        onEdit:(day,id)=>{void openDashboardEntry(page,day,'Transactions',{recordId:id}).catch(report);},
         onBalance:(account,kind)=>openBalanceSheet(page,account,kind,result.endDate),
       });
       if(visibleRows<result.recentTransactions.length) {
@@ -72,6 +71,6 @@ function openBalanceSheet(page:Page,account:FinancialAccountRecord,kind:'opening
       if(!opening&&amount===0){toast('The recorded and observed balances already match.');return;}
       const description=(opening?'[EH opening balance]':'[EH reconciliation]')+(reason.value.trim()?' '+reason.value.trim():'');
       dismiss();
-      await page.openDashboardTransaction(day,{prefill:[String(amount),account.accountName,'Finance',description]});
+      await openDashboardEntry(page,day,'Transactions',{transaction:[String(amount),account.accountName,'Finance',description]});
     },'primary'));
 }

@@ -200,6 +200,30 @@ try{
       await see('Muscles targeted: Calves');
       await filter.selectOption({label:'Push-up'});
       await page.getByText(/^Muscles targeted: .*Pectorals/).waitFor();
+      await click('Add workout');
+      assert.equal(await sheet.getByLabel('Session type').inputValue(),'exercise');
+      await click('Close',sheet);
+      await click('Edit workout');
+      assert.equal(await sheet.getByLabel('From').inputValue(),'09:00');
+      assert.equal(await sheet.getByLabel('Notes').inputValue(),'<b>literal</b>');
+      await click('Close',sheet);
+      await click('Add exercise');
+      assert.equal(await sheet.getByLabel('Workout session').inputValue(),'1');
+      await sheet.getByLabel('Set type').selectOption('endurance');
+      assert.equal(await sheet.getByLabel('Reps').isVisible(),false);
+      await sheet.getByLabel('Distance (km)').waitFor();
+      await click('Close',sheet);
+      await click('Edit sets',calf);
+      assert.equal(await sheet.getByLabel('Exercise',{exact:true}).inputValue(),'Standing Calf Raise');
+      assert.equal(await sheet.getByLabel('Set note').first().inputValue(),'A | B');
+      await sheet.getByLabel('Reps').last().fill('9');
+      await screen('exercise-editor');
+      await click('Save change',sheet);await sheet.waitFor({state:'hidden'});
+      await click('Edit sets',calf);
+      await sheet.getByRole('button',{name:/Standing Calf Raise.*BWx9/}).click();
+      assert.equal(await sheet.getByLabel('Reps').last().inputValue(),'9');
+      await click('Close',sheet);
+      await click('Close',sheet);
       await fit();
     }
     if(name==='Commitments'){
@@ -208,7 +232,21 @@ try{
       const summary=portfolio.locator(':scope > summary');if(await summary.count())await summary.click();
       const evidence=portfolio.locator('summary').filter({hasText:/^Evidence$/});if(await evidence.count())await evidence.click();
     }
-    if(name==='Nutrition')await screen('nutrition');
+    if(name==='Nutrition'){
+      await screen('nutrition');
+      await page.getByLabel('food entry type').first().selectOption('Snacks');
+      await click('Add food');await see('Add snacks');await click('Close',sheet);
+      await click('Edit food',page.locator('.examined-human-domain-toolbar-controls'));await see('Edit Snacks');await click('Close',sheet);
+    }
+    if(name==='Finance'){
+      await click('Add transaction');await sheet.getByLabel('Account').waitFor();
+      await click('Close',sheet);
+    }
+    if(name==='Medical'){
+      await page.getByLabel('daily observation entry type').selectOption('Symptoms');
+      await click('Add daily observation');await sheet.getByLabel('Symptoms').waitFor();
+      await click('Close',sheet);
+    }
   }
   await tab('Import Markdown');await page.getByText('Daily Form',{exact:true}).click();
   await see('Merge · 2026-03-02');await click('Close',sheet);

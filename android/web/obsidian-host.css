@@ -80,3 +80,6 @@
 .sheet .eh-entry-set-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .sheet .eh-entry-set-row .eh-entry-set-note { grid-column: 1 / -1; }
 .sheet .eh-entry-set-field { gap: 8px; }
+.eh-android-capture { display: grid; width: 100%; grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); margin-block: 0 12px; }
+.eh-android-capture > button { height: 100%; padding: 8px; font-size: var(--font-ui-small); }
+.eh-exercise-report > .eh-android-capture > button:last-child { grid-column: 1 / -1; }

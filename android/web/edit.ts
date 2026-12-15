@@ -88,17 +88,21 @@ export async function addRow(page:Page,section:DailyEditSection,existing?:Direct
     case 'Exercise Details':{
       const sessions=await page.db.query('entryRows',date,'Sessions');
       const index=sessions.findIndex(row=>row.key===String(options.ownerSessionId));
-      if(options.ownerSessionId!==undefined && index<0) throw new Error('This workout has changed. Check its Daily draft before adding sets.');
+      const needsOwner=options.ownerSessionId!==undefined && index<0;
+      if(needsOwner && !sessions.length)throw new Error('No workout remains in this draft. Add a session in Daily first.');
       const typed=sessions.filter(row=>parseSessionRowFields(row.text)?.type.toLowerCase()==='exercise');
       const obvious=typed.length===1?String(sessions.indexOf(typed[0])+1):sessions.length===1?'1':'';
-      const selected=initial?.[3] || (index>=0?String(index+1):obvious);
+      const selected=needsOwner?'':initial?.[3] || (index>=0?String(index+1):obvious);
       const owner=select([['',sessions.length?'Select a session':'Add a session first'],...sessions.map((s,i):[string,string]=>[String(i+1),'#'+(i+1)+' · '+s.text])],selected);
       entry('Exercise',0,names(catalog.exercises));
       const sets=exerciseSetField(fields,initial?.[1]??'',initial?.[4]??'');
       const note=area(initial?.[2]??'',2);
-      fields.append(field('Exercise note',note),field('Workout session',owner));
+      fields.append(field('Exercise note',note));
+      if(needsOwner)fields.append(warn('The draft has changed. Select the session that owns these sets.'));
+      fields.append(field('Workout session',owner));
       valid=sets.valid && owner.value===selected;
       line=()=>{
+        if(needsOwner&&!owner.value)throw new Error('Select the workout session first.');
         const record=sets.read();
         return serialize(section,[values.Exercise.value.trim(),record.sets,note.value.trim(),owner.value],record.setNotes,true);
       };

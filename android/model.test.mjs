@@ -82,6 +82,35 @@ test('workout filters reuse the snapshot index and never carry old mappings into
   assert.deepEqual(queries.exerciseWorkload(workout).unmappedExercises,['Run']);
 });
 const note = (text, path='Notes/form.md') => ({path, bytes:new TextEncoder().encode(text)});
+test('a dashboard edit uses the requested workout date and the precise same-day owner',async t=>{
+  const db=replacementDatabase();
+  t.after(()=>db.close());
+  const entryDate='2026-03-05';
+  const source=replacementInput(entryDate);
+  source.sourceText=source.sourceText.replace('09:00-10:00 | Practice','09:00-10:00 | exercise | Practice')
+    .replace('original sets','original sets | session: #1');
+  writeHistoricalDailyNote(db,source);
+  const model=await open(db.export());
+  t.after(()=>model.data.reader.close());
+  const sessions=model.queries(ctx).entryRows(entryDate,'Sessions');
+  assert.equal(sessions.length,2);
+  const edit={kind:'row',section:'Exercise Details',entryDate,line:'Run | [3km] | evening | session: #2'};
+  await assert.rejects(model.edit(ctx,model.data.checksum,{...edit,entryDate:'2026-03-09'}),/later than today/);
+  const {stage}=await model.edit(ctx,model.data.checksum,edit);
+  const draft=await open(stage.bytes);
+  t.after(()=>draft.data.reader.close());
+  assert.equal(draft.queries(ctx).entryRows(date,'Exercise Details').length,0);
+  const rows=draft.queries(ctx).entryRows(entryDate,'Exercise Details');
+  assert.match(rows[0].text,/session: #1/);
+  assert.match(rows[1].text,/session: #2/);
+  const saved=await draft.edit({...ctx,date:entryDate},stage.checksum,{kind:'validate'});
+  const result=await open(saved.stage.bytes);
+  t.after(()=>result.data.reader.close());
+  const details=result.queries(ctx).exercise().details;
+  const owners=result.queries(ctx).entryRows(entryDate,'Sessions');
+  assert.equal(details.get(Number(owners[0].key))[0].sets[0].distance,5);
+  assert.equal(details.get(Number(owners[1].key))[0].sets[0].distance,3);
+});
 test('Daily preview and replacement preserve the original source until the guarded save', async()=>{
   const db=replacementDatabase();
   const original=replacementInput();

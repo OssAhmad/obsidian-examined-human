@@ -1,7 +1,7 @@
 import type { Page } from './app.ts';
 import { renderMedicalDashboard } from '../../src/medical/medical-render.ts';
-import { addRow } from './edit.ts';
-import { button, el, field, report, row, select, warn } from './ui.ts';
+import { capture } from './dashboard-entry.ts';
+import { button, el, field, report, select, warn } from './ui.ts';
 export async function androidMedicalDashboard(page:Page):Promise<HTMLElement> {
   const shell=el('div','examined-human-medical-view');
   const out=el('div','eh-mobile-medical-body');
@@ -37,8 +37,9 @@ export async function androidMedicalDashboard(page:Page):Promise<HTMLElement> {
     if(nextMain)nextMain.scrollTop=preserveDetail;
     if(nextList)nextList.scrollTop=preserveList;
   }
-  shell.append(field('Medical date range',range),row(button('Medication intake',()=>addRow(page,'Medication'),'quiet'),
-    button('Symptom',()=>addRow(page,'Symptoms'),'quiet'),button('Import Medical Form',()=>page.navigate('imports'),'quiet')),out);
+  shell.append(field('Medical date range',range),
+    capture(page,{noun:'daily observation',sections:['Medication','Symptoms'],edit:true}),
+    button('Import Medical Form',()=>page.navigate('imports'),'quiet'),out);
   await show(0);
   return shell;
 }

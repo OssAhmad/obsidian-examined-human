@@ -172,17 +172,9 @@ function save(edit:Edit,message='Draft saved',day?:string):Promise<void> {
 const actions={navigate,save,ctx,draw, setDay:(day:string)=>{date=day;return draw();},
   entry:(section:'Sessions'|'Commitments')=>addRow(current(),section),
   settings:prefs};
-async function openDashboardTransaction(day:string, options:{id?:number;prefill?:[string,string,string,string]}){
-  await navigate('daily',day);
-  const target=current();
-  const {editor}=await target.db.query('daily');
-  const row=options.id===undefined?undefined:editor.sections.Transactions.find(entry=>entry.key===String(options.id));
-  if(options.id!==undefined&&!row){toast('Open the matching entry in Daily Assessment to edit it.');return;}
-  await addRow(target,'Transactions',row,{transaction:options.prefill});
-}
 function current(){
   const active=session!,ticket=generation,day=date;
-  return {...actions,db:active,exerciseState,openDashboardTransaction,isCurrent:()=>generation===ticket&&session===active,onDispose:(cleanup:()=>void)=>{
+  return {...actions,db:active,exerciseState,isCurrent:()=>generation===ticket&&session===active,onDispose:(cleanup:()=>void)=>{
     if(generation!==ticket||session!==active)cleanup();else viewCleanups.add(cleanup);
   },save:(edit:Edit,message?:string,target?:string)=>{
     if(session!==active||ticket!==generation||day!==date)throw new Error('The active day or database changed. Reopen this action.');
