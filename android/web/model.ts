@@ -158,7 +158,7 @@ export class Model {
       muscles: (id: number) => logger.inspectExerciseMuscleMappings(name, id),
       upgrade: () => logger.inspectSchemaV1Upgrade(name),
       nutrition: () => queryNutritionDashboard(db, start, end),
-      finance: (selectedAccountId: number | null) => queryFinancialDashboard(db, start, end, { ...valuation, selectedAccountId }),
+      finance: (selectedAccountId: number | null) => queryFinancialDashboard(db, start, end, { ...valuation, selectedAccountId, completeLedger: true }),
       exercise: () => {
         const { workoutWorkload, ...data } = queryExerciseDashboard(db, start, end, today);
         return data;

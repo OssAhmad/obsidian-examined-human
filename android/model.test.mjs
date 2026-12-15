@@ -96,3 +96,14 @@ test('Medical preview distinguishes unrecorded and explicit absence and permits 
   assert.equal(saved.result.value.replaced,true);
   model.data.reader.close(); next.data.reader.close();db.close();
 });
+test('the mobile ledger includes transactions beyond the plugin recent list without changing plugin defaults',async()=>{
+  const db=replacementDatabase();
+  for(let i=0;i<32;i++) db.run("INSERT INTO transactions(account_id,date,amount,category,description) VALUES (1,?,1,'1','test')",[date]);
+  const {queryFinancialDashboard}=await import('../src/read-models/finance.ts');
+  assert.equal(queryFinancialDashboard(db,ctx.start,ctx.end).recentTransactions.length,24);
+  const model=await open(db.export());
+  const report=model.queries(ctx).finance(1);
+  assert.equal(report.recentTransactions.length,32);
+  assert.equal(report.explorer.nativeNet,32);
+  model.data.reader.close();db.close();
+});

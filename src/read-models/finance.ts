@@ -161,6 +161,8 @@ export interface FinancialValuationOptions {
   referenceUnit: string;
   selectedAccountId?: number | null;
   includeLegacyBudget?:boolean;
+  /** Opt into the complete selected-period ledger for paginated views. */
+  completeLedger?: boolean;
 }
 
 const FINANCIAL_DASHBOARD_COLUMNS: Record<string, string[]> = {
@@ -597,7 +599,7 @@ export function queryFinancialDashboard(
     dailyFlow,
     engagements,
     accounts,
-    recentTransactions: explorerRangeLedger.slice(-24).reverse(),
+    recentTransactions: explorerRangeLedger.slice(valuationOptions.completeLedger ? 0 : -24).reverse(),
     activeBudget,
     valuation,
     explorer,
