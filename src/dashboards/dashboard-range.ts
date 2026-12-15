@@ -1,11 +1,11 @@
 import type { App } from 'obsidian';
 
-const PRESETS=['today','this-week','last-week','this-month','last-month','this-year','last-year','past-7-days','past-30-days','past-365-days','all-time'];
+export const DASHBOARD_PRESETS=['today','this-week','last-week','this-month','last-month','this-year','last-year','past-7-days','past-30-days','past-365-days','all-time'];
 export function renderPeriodControl(parent:HTMLElement,app:App,key:string,fallback:string,onChange:(value:string)=>void):string {
   const stored:unknown=app.loadLocalStorage?.('eh-dashboard-range:'+key);
   const current=typeof stored==='string'?stored:fallback;
   const selector=parent.createEl('select',{attr:{'aria-label':'Date range'}});
-  const options=[...new Set([...PRESETS,current])];
+  const options=[...new Set([...DASHBOARD_PRESETS,current])];
   for(const value of options)selector.createEl('option',{value,text:value.replace(/-/g,' ')});
   selector.createEl('option',{value:'custom',text:'Custom range…'});
   selector.createEl('option',{value:'past-n',text:'Past N days…'});

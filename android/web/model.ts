@@ -54,12 +54,12 @@ export type Edit =
   | { kind: 'muscles'; edit: ExerciseMuscleMappingEdit }
   | { kind: 'upgrade' }
   | { kind: 'import'; choices: DraftImportChoices };
-export type Context = { date: string; today: string; start: string; end: string; settings: Settings };
+export type Context = { date: string; today: string; start: string; end: string; allTime?:boolean; settings: Settings };
 
 export class Model {
   private source?: {path: string; text: string; hash: string; mode: ImportMode};
   // The worker and its single range index are discarded on save, refresh or file change.
-  private workload?: { start:string; end:string; today:string; compute:ExerciseReport['workoutWorkload'] };
+  private workload?: { reportStart:string|null; end:string; today:string; compute:ExerciseReport['workoutWorkload'] };
   constructor(readonly data: Snapshot) {}
 
   private logger(settings: Settings) {
@@ -160,12 +160,13 @@ export class Model {
 
   queries(ctx: Context) {
     const { date, today, start, end, settings: s } = ctx;
+    const reportStart=ctx.allTime ? null : start;
     const { reader: db, name } = this.data;
     const logger = this.logger(s);
     const valuation = { referenceUnit: s.reference, label: 'EHM', includeLegacyBudget: false };
     const exercise = () => {
-      const { workoutWorkload:compute, ...report } = queryExerciseReport(db, start, end, today);
-      this.workload = { start, end, today, compute };
+      const { workoutWorkload:compute, ...report } = queryExerciseReport(db, reportStart, end, today);
+      this.workload = { reportStart, end, today, compute };
       return report;
     };
     return {
@@ -203,19 +204,19 @@ export class Model {
       muscleChoices: () => logger.listExercisesForMuscleEditor(name),
       muscles: (id: number) => logger.inspectExerciseMuscleMappings(name, id),
       upgrade: () => logger.inspectSchemaV1Upgrade(name),
-      nutrition: () => queryNutritionDashboard(db, start, end),
-      finance: (selectedAccountId: number | null) => queryFinancialDashboard(db, start, end, { ...valuation, selectedAccountId, completeLedger: true }),
+      nutrition: () => queryNutritionDashboard(db, reportStart, end),
+      finance: (selectedAccountId: number | null) => queryFinancialDashboard(db, reportStart, end, { ...valuation, selectedAccountId, completeLedger: true }),
       exercise,
       exerciseWorkload: (id:number, exerciseId?:number) => {
         const index=this.workload;
-        if (!index || index.start!==start || index.end!==end || index.today!==today) exercise();
+        if (!index || index.reportStart!==reportStart || index.end!==end || index.today!==today) exercise();
         return this.workload!.compute(id,exerciseId);
       },
       engagementHeatmap: (id:number, recursive:boolean, range:HeatmapRange, firstDay:number) => queryEngagementHeatmap(db,id,recursive,range,firstDay),
       commitmentHeatmap: (definition:CommitmentDefinition, range:HeatmapRange, firstDay:number) => queryCommitmentHeatmap(db,definition,range,firstDay,today),
       engagements: (id: number | null, recursive: boolean) => {
-        const data = queryEngagementDashboard(db, id, start, end, { ...valuation, recursive });
-        data.milestones = data.milestones.filter(item => {
+        const data = queryEngagementDashboard(db, id, reportStart, end, { ...valuation, recursive, allTime:ctx.allTime });
+        if (!ctx.allTime) data.milestones = data.milestones.filter(item => {
           const day = item.date ?? item.ownerSessionDate;
           return day && day >= start && day <= end;
         });

@@ -143,6 +143,13 @@ try{
   for(const [name,heading] of [['Nutrition','Recent nutrition days'],['Finance','Recent transactions'],['Exercise','My Muscles Today'],['Medical',/Daily observations ·/],['Engagements','Milestones'],['Commitments',/Open today.s checkoffs/]]){
     await tab(name);await see(heading);await fit();
     if(name==='Exercise'){
+      const ranges=page.getByLabel('Date range',{exact:true});
+      assert.equal(await ranges.inputValue(),'past-14-days');
+      await ranges.selectOption('past-n');
+      await sheet.getByLabel('Past days').fill('45');
+      await click('Apply',sheet);
+      await see('My Muscles Today');
+      assert.equal(await ranges.inputValue(),'past-45-days');
       const figures=page.locator('.eh-exercise-muscle-figures');
       await figures.scrollIntoViewIfNeeded();
       await screen('exercise');
@@ -243,11 +250,14 @@ try{
       await click('Close',sheet);
     }
     if(name==='Medical'){
+      assert.equal(await page.getByLabel('Date range',{exact:true}).inputValue(),'all-time');
       await page.getByLabel('daily observation entry type').selectOption('Symptoms');
       await click('Add daily observation');await sheet.getByLabel('Symptoms').waitFor();
       await click('Close',sheet);
     }
   }
+  await tab('Exercise');await see('My Muscles Today');
+  assert.equal(await page.getByLabel('Date range',{exact:true}).inputValue(),'past-45-days');
   await tab('Import Markdown');await page.getByText('Daily Form',{exact:true}).click();
   await see('Merge · 2026-03-02');await click('Close',sheet);
   await tab('Daily Assessment');await page.getByRole('button',{name:'Edit daily metrics'}).click();await sheet.getByLabel('Mood').fill('3');await click('Save metrics');

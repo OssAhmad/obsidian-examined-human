@@ -1,14 +1,22 @@
 import type { Page } from './app.ts';
 import { renderMedicalDashboard } from '../../src/medical/medical-render.ts';
 import { capture } from './dashboard-entry.ts';
-import { button, el, field, report, select, warn } from './ui.ts';
+import { button, el, report, warn } from './ui.ts';
 export async function androidMedicalDashboard(page:Page):Promise<HTMLElement> {
   const shell=el('div','examined-human-medical-view');
   const out=el('div','eh-mobile-medical-body');
-  const range=select([['all','All time'],['selected','Selected app dates']]);
+  const bounded=!page.ctx().allTime;
   let generation=0;
-  const query=(index:number)=>page.db.query('medical',index,range.value==='selected');
-  range.onchange=()=>{void show(0).catch(report);};
+  let currentPage:number|undefined;
+  let cached:ReturnType<typeof load>|undefined;
+  function load(index:number){return page.db.query('medical',index,bounded);}
+  function query(index:number) {
+    if(currentPage!==index || !cached) {
+      currentPage=index;
+      cached=load(index).catch(error=>{if(currentPage===index)cached=undefined;throw error;});
+    }
+    return cached;
+  }
   async function show(index:number, key?:string):Promise<void> {
     const run=++generation;
     let data=await query(index);
@@ -37,7 +45,7 @@ export async function androidMedicalDashboard(page:Page):Promise<HTMLElement> {
     if(nextMain)nextMain.scrollTop=preserveDetail;
     if(nextList)nextList.scrollTop=preserveList;
   }
-  shell.append(field('Medical date range',range),
+  shell.append(
     capture(page,{noun:'daily observation',sections:['Medication','Symptoms'],edit:true}),
     button('Import Medical Form',()=>page.navigate('imports'),'quiet'),out);
   await show(0);
