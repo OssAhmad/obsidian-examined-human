@@ -15656,6 +15656,45 @@ var ReleaseNotesModal = class extends import_obsidian7.Modal {
 // src/main.ts
 var import_obsidian46 = require("obsidian");
 
+// src/read-models/live-sql-progress.ts
+async function attachLiveSqlProgress(snapshot, today, records, execute3) {
+  const dates = [...snapshot.dates], incomplete = [...snapshot.incomplete];
+  const rules = records.flatMap((record) => {
+    if (record.condition.kind !== "sql") return [];
+    const predicate = record.condition;
+    return record.outcomes.flatMap((outcome) => {
+      const evaluationDate = outcome.end < today ? outcome.end : today;
+      const inPeriod = (date) => outcome.start <= date && date <= evaluationDate;
+      if (outcome.state !== "open" || !dates.some(inPeriod)) return [];
+      if (incomplete.some(inPeriod)) {
+        outcome.progress = { evidence: [], passed: false, draft: true, warning: "SQL preview needs a complete, valid replacement form. No result was recorded." };
+        return [];
+      }
+      return [{ outcome, predicate, evaluationDate }];
+    });
+  });
+  if (!rules.length) return;
+  const inputs = rules.map(({ predicate, evaluationDate }) => ({ sql: predicate.sql, date: evaluationDate }));
+  const key = JSON.stringify([dates, inputs]);
+  let results;
+  try {
+    results = await execute3(key, inputs);
+  } catch (error3) {
+    results = inputs.map(() => ({ status: "error", message: String(error3) }));
+  }
+  rules.forEach(({ outcome, predicate }, index2) => {
+    const result = results[index2];
+    const decided = (result == null ? void 0 : result.status) === "pass" || (result == null ? void 0 : result.status) === "fail";
+    const passed = (result == null ? void 0 : result.status) === "pass";
+    outcome.progress = {
+      evidence: decided ? [{ predicate, value: Number(passed), passed }] : [],
+      passed,
+      draft: true,
+      warning: decided ? void 0 : result && "message" in result ? result.message : "SQL preview returned no data."
+    };
+  });
+}
+
 // src/read-models/values.ts
 function nullableNumber(value) {
   return value == null || value === "" ? null : Number(value);
@@ -16701,6 +16740,358 @@ function queryCommitmentOccurrences(db, from2, through, today, engagementId, com
       continuous
     } };
   });
+}
+
+// src/read-models/calendar-window.ts
+init_date();
+
+// src/commitments/projection.ts
+init_date();
+function intersects(a, b) {
+  return a.start < b.end && b.start < a.end;
+}
+function unionMinutes2(intervals) {
+  let end = 0, total = 0;
+  for (const i of [...intervals].sort((a, b) => a.start - b.start)) {
+    total += Math.max(0, i.end - Math.max(end, i.start));
+    end = Math.max(end, i.end);
+  }
+  return total;
+}
+function gaps(window3, busy) {
+  let cursor = window3.start;
+  const result = [];
+  for (const i of [...busy].sort((a, b) => a.start - b.start)) {
+    if (i.end <= cursor || i.start >= window3.end) continue;
+    if (i.start > cursor) result.push({ start: cursor, end: Math.min(i.start, window3.end) });
+    cursor = Math.max(cursor, i.end);
+    if (cursor >= window3.end) break;
+  }
+  if (cursor < window3.end) result.push({ start: cursor, end: window3.end });
+  return result;
+}
+function stableRandom(seed) {
+  let h = 2166136261;
+  for (const char of seed) {
+    h ^= char.charCodeAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+function sessionRequirements(condition) {
+  if ("left" in condition) return condition.kind === "and" ? [...sessionRequirements(condition.left), ...sessionRequirements(condition.right)] : [];
+  return (condition.kind === "duration" || condition.kind === "count" || condition.kind === "distinct_days") && !("sessionType" in condition && condition.sessionType != null) && !("scope" in condition && condition.scope === "all") && (condition.compare === ">=" || condition.compare === ">") && condition.target > 0 ? [condition] : [];
+}
+function target(p2) {
+  return p2.compare === ">" ? Math.floor(p2.target) + 1 : Math.ceil(p2.target);
+}
+function sessionMeasure(activity, ids, period, predicate) {
+  var _a, _b, _c, _d, _e;
+  const days = /* @__PURE__ */ new Map();
+  for (const a of activity) {
+    if (!ids.has(a.engagement) || a.date < period.start || a.date > period.end) continue;
+    const start = Math.max(a.start, (_b = (_a = predicate.window) == null ? void 0 : _a.start) != null ? _b : 0);
+    const end = Math.min(a.end, (_d = (_c = predicate.window) == null ? void 0 : _c.end) != null ? _d : 1440);
+    if (end <= start) continue;
+    const day = (_e = days.get(a.date)) != null ? _e : [];
+    day.push({ start, end });
+    days.set(a.date, day);
+  }
+  if (predicate.kind === "distinct_days") return days.size;
+  return [...days.values()].reduce((sum, day) => sum + (predicate.kind === "count" ? day.length : unionMinutes2(day)), 0);
+}
+function guessSessionMinutes(history, seed) {
+  const valid2 = history.filter((n) => Number.isFinite(n) && n > 0 && n <= 1440).sort((a, b) => a - b);
+  if (valid2.length) return Math.max(1, Math.round(valid2[Math.min(valid2.length - 1, Math.floor(stableRandom(seed) * valid2.length))]));
+  return 10 + Math.floor(stableRandom(seed) * 111);
+}
+function weeklyDurationCaps(condition) {
+  if ("left" in condition) return condition.kind === "and" ? [...weeklyDurationCaps(condition.left), ...weeklyDurationCaps(condition.right)] : [];
+  return condition.kind === "duration" && (condition.compare === "<=" || condition.compare === "<") && !condition.sessionType && condition.scope !== "all" ? [condition] : [];
+}
+function capRemainder(cap, activity) {
+  return Math.max(0, cap.maximum - sessionMeasure(activity, cap.ids, cap.period, cap.predicate));
+}
+function restrictToBudget(slot, window3, allowance) {
+  const start = Math.max(slot.start, window3.start), end = Math.min(slot.end, window3.end);
+  if (end - start <= allowance) return [slot];
+  const before = { start: slot.start, end: start + allowance };
+  const after = { start: end - allowance, end: slot.end };
+  return [before, after].filter((piece) => piece.end > piece.start);
+}
+function placementFailureReason(predicate, remaining, options2, fixedStart, fixedEnd, eligibleCount, first2, end) {
+  var _a, _b, _c, _d;
+  if (eligibleCount === 0) {
+    const ruleStart = Math.max((_b = (_a = predicate.window) == null ? void 0 : _a.start) != null ? _b : 0, fixedStart != null ? fixedStart : 0);
+    const ruleEnd = Math.min((_d = (_c = predicate.window) == null ? void 0 : _c.end) != null ? _d : 1440, fixedEnd != null ? fixedEnd : 1440);
+    if (ruleEnd <= ruleStart) {
+      return "Required time window and fixed planned window do not overlap.";
+    }
+    const overlapStart = Math.max(options2.earliest, ruleStart);
+    const overlapEnd = Math.min(options2.latest, ruleEnd);
+    if (overlapEnd <= overlapStart) {
+      return `Schedule window ${formatMinutesAsClock(ruleStart)}\u2013${formatMinutesAsClock(ruleEnd)} does not overlap projection hours ${formatMinutesAsClock(options2.earliest)}\u2013${formatMinutesAsClock(options2.latest)}.`;
+    }
+    if (first2 === options2.today && end === options2.today && options2.now >= overlapEnd) {
+      return `Remaining projection window today is after ${formatMinutesAsClock(overlapEnd)}.`;
+    }
+    return "No eligible projection window in range.";
+  }
+  const amount = predicate.kind === "duration" ? formatMinutesAsClock(Math.ceil(remaining)) : `${Math.ceil(remaining)} ${predicate.kind === "count" ? "sessions" : "days"}`;
+  return `Insufficient free time (${amount} could not be placed).`;
+}
+function projectCommitments(defs2, engagements, observed, options2) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+  const result = { events: [], reminders: {}, overflowMinutes: 0, warnings: [], warningGroups: [] };
+  const byName = new Map(engagements.map((e) => [e.name, e.id]));
+  const byId = new Map(engagements.map((e) => [e.id, e]));
+  const warningBuckets = /* @__PURE__ */ new Map();
+  const actual = observed.flatMap((e) => {
+    const engagement = byName.get(e.engagementName);
+    return engagement === void 0 || e.planningSource === "commitment" ? [] : [{ date: e.date, start: e.startMinutes, end: e.endMinutes, engagement }];
+  });
+  const busy = /* @__PURE__ */ new Map();
+  for (const e of observed) {
+    const list = (_a = busy.get(e.date)) != null ? _a : [];
+    list.push({ start: e.startMinutes, end: e.endMinutes });
+    busy.set(e.date, list);
+  }
+  const actualBusy = new Map([...busy].map(([day, items]) => [day, [...items]]));
+  const hard = new Map([...busy].map(([day, items]) => [day, [...items]]));
+  const activity = [...actual], budgetActivity = [...actual], demands = [], caps = [];
+  const history = /* @__PURE__ */ new Map();
+  for (const a of actual.filter((a2) => a2.date < options2.today)) {
+    const lengths = (_b = history.get(a.engagement)) != null ? _b : [];
+    lengths.push(a.end - a.start);
+    history.set(a.engagement, lengths);
+  }
+  const weeklyReservations = [];
+  function warn4(def, reason, dates) {
+    const key = `${def.id}\0${reason}`;
+    let bucket = warningBuckets.get(key);
+    if (!bucket) {
+      bucket = { commitmentId: def.id, commitmentName: def.name, reason, dates: /* @__PURE__ */ new Set() };
+      warningBuckets.set(key, bucket);
+    }
+    for (const date of dates) bucket.dates.add(date);
+  }
+  let sequence = 0;
+  function append(def, period, date, interval, engagement, estimated, overflow = false, countAsSession = true, overnight) {
+    var _a2, _b2, _c2;
+    const owner = byId.get(engagement);
+    if (!owner) return;
+    const event3 = {
+      id: `commitment:${def.id}:${period.end}:${sequence++}`,
+      date,
+      title: def.name,
+      engagementName: owner.name,
+      engagementType: owner.type,
+      sessionType: "",
+      kind: "timed",
+      startMinutes: interval.start,
+      endMinutes: interval.end,
+      durationMinutes: interval.end - interval.start,
+      notes: def.notes,
+      sourceKind: "planned",
+      planningSource: "commitment",
+      timeEstimated: estimated,
+      projectionColor: (_b2 = (_a2 = def.color) != null ? _a2 : owner.color) != null ? _b2 : void 0,
+      projectionGroupId: overnight == null ? void 0 : overnight.id,
+      planningWarnings: overnight ? [overnight.label, "Commitment projection; not a recorded session."] : overflow ? ["Overlapping forecast \u2014 not feasible sequentially."] : ["Commitment projection; not a recorded session."]
+    };
+    const list = (_c2 = busy.get(date)) != null ? _c2 : [];
+    list.push(interval);
+    busy.set(date, list);
+    const scheduled = { ...interval, date, engagement };
+    budgetActivity.push(scheduled);
+    if (countAsSession) activity.push(scheduled);
+    if (date >= options2.from && date <= options2.through) result.events.push(event3);
+    if (overflow) result.overflowMinutes += interval.end - interval.start;
+  }
+  function reserve(def, period, date, start, end, owner, counts, weekly, includeStart) {
+    var _a2, _b2, _c2, _d2;
+    const next = addIsoDays(date, 1);
+    const overnight = start > end;
+    const id2 = `commitment-fixed:${def.id}:${date}:${start}:${end}`;
+    const segments = overnight ? [{ date, start, end: 1440 }, ...end > 0 ? [{ date: next, start: 0, end }] : []] : [{ date, start, end }];
+    for (const [part, segment] of segments.entries()) {
+      if (!includeStart && part === 0 || segment.date < options2.today || segment.date === options2.today && segment.end <= options2.now || ((_a2 = options2.importedDates) == null ? void 0 : _a2.has(segment.date))) continue;
+      if (((_b2 = actualBusy.get(segment.date)) != null ? _b2 : []).some((i) => intersects(i, segment))) {
+        if (weekly) {
+          const covered = unionMinutes2(actual.filter((a) => a.date === segment.date && def.scopeIds.includes(a.engagement) && intersects(a, segment)).map((a) => ({ start: Math.max(a.start, segment.start), end: Math.min(a.end, segment.end) })));
+          if (covered < segment.end - segment.start) warn4(def, "Fixed slot overlaps a recorded or draft session; the slot was not counted.", [segment.date]);
+        }
+        continue;
+      }
+      if (weekly && ((_c2 = hard.get(segment.date)) != null ? _c2 : []).some((i) => intersects(i, segment))) {
+        warn4(def, "Fixed slot overlaps another fixed projection; the slot was not counted.", [segment.date]);
+        continue;
+      }
+      const detail = overnight && end > 0 ? { id: id2, label: `Overnight plan: ${date} ${formatMinutesAsClock(start)} to ${next} ${formatMinutesAsClock(end)} (part ${part + 1} of 2).` } : void 0;
+      append(def, period, segment.date, segment, owner, false, false, counts, detail);
+      const list = (_d2 = hard.get(segment.date)) != null ? _d2 : [];
+      list.push(segment);
+      hard.set(segment.date, list);
+    }
+  }
+  for (const def of defs2) for (const period of def.outcomes) {
+    if (!def.scopeIds.length) continue;
+    const closed = period.end < options2.today || period.state === "passed" || period.state === "failed";
+    const fixedStart = def.plannedStart ? inputTimeMinutes(def.plannedStart) : null;
+    const fixedEnd = def.plannedEnd ? inputTimeMinutes(def.plannedEnd, true) : null;
+    const single = period.start === period.end;
+    const requirements = sessionRequirements(def.condition);
+    const engagement = def.scopeIds[0];
+    if (single && fixedStart != null && fixedEnd != null && fixedEnd !== fixedStart) {
+      if (!closed || fixedStart > fixedEnd && period.end >= addIsoDays(options2.today, -1))
+        reserve(def, period, period.start, fixedStart, fixedEnd, engagement, requirements.length > 0, false, !closed);
+      continue;
+    }
+    if (def.schedule.kind === "weekly" && ((_c = def.schedule.fixedSlots) == null ? void 0 : _c.length) && (!closed || period.end >= addIsoDays(options2.today, -1))) {
+      const owner = (_e = (_d = def.scopes[0]) == null ? void 0 : _d.id) != null ? _e : engagement;
+      if (byId.has(owner)) weeklyReservations.push({ def, period, owner, slots: def.schedule.fixedSlots });
+    }
+    if (closed) continue;
+    if (def.schedule.kind === "weekly") {
+      for (const predicate of weeklyDurationCaps(def.condition)) {
+        const maximum = predicate.compare === "<" ? Math.ceil(predicate.target) - 1 : Math.floor(predicate.target);
+        caps.push({ def, period, predicate, ids: new Set(def.scopeIds), maximum });
+      }
+    }
+    if (!requirements.length) {
+      if ((single || def.schedule.kind === "once") && period.end >= options2.from && period.end <= options2.through)
+        ((_h = (_f = result.reminders)[_g = period.end]) != null ? _h : _f[_g] = []).push(def.name);
+      continue;
+    }
+    for (const predicate of requirements) demands.push({ def, period, predicate, ids: new Set(def.scopeIds) });
+  }
+  weeklyReservations.sort((a, b) => a.period.start.localeCompare(b.period.start) || a.def.id - b.def.id);
+  for (const { def, period, owner, slots } of weeklyReservations) {
+    const first2 = [addIsoDays(options2.today, -1), period.start, def.start].sort().at(-1);
+    for (let date = first2; date <= period.end; date = addIsoDays(date, 1)) {
+      if (def.end && date > def.end || def.discontinued && date >= def.discontinued) continue;
+      for (const slot of slots) {
+        if (slot.day !== weekday(date)) continue;
+        reserve(def, period, date, slot.start, slot.end, owner, true, true, period.state !== "passed" && period.state !== "failed");
+      }
+    }
+  }
+  for (const cap of caps) {
+    if (sessionMeasure(budgetActivity, cap.ids, cap.period, cap.predicate) > cap.maximum)
+      warn4(cap.def, "Recorded, draft, or fixed workload exceeds the weekly planning cap; explicit times were preserved.", [cap.period.end]);
+  }
+  demands.sort((a, b) => a.period.end.localeCompare(b.period.end) || a.ids.size - b.ids.size || a.def.id - b.def.id);
+  let steps2 = 0;
+  for (const demand of demands) {
+    const { def, period, predicate, ids } = demand;
+    const first2 = [options2.today, period.start, def.start].sort().at(-1);
+    const end = [period.end, addIsoDays(first2, 365)].sort()[0];
+    const eligible = [];
+    const fixedStart = def.plannedStart ? inputTimeMinutes(def.plannedStart) : null;
+    const fixedEnd = def.plannedEnd ? inputTimeMinutes(def.plannedEnd, true) : null;
+    for (let date = first2; date <= end; date = addIsoDays(date, 1)) {
+      if (def.schedule.kind === "weekly" && ((_i = def.schedule.fixedSlots) == null ? void 0 : _i.length) && ((_j = options2.importedDates) == null ? void 0 : _j.has(date))) continue;
+      const start = Math.max(options2.earliest, (_l = (_k = predicate.window) == null ? void 0 : _k.start) != null ? _l : 0, fixedStart != null ? fixedStart : 0, date === options2.today ? options2.now : 0);
+      const finish = Math.min(options2.latest, (_n = (_m = predicate.window) == null ? void 0 : _m.end) != null ? _n : 1440, fixedEnd != null ? fixedEnd : 1440);
+      if (finish > start) eligible.push({ date, window: { start, end: finish } });
+    }
+    const candidates = [...ids].filter((id2) => byId.has(id2));
+    const score = (id2) => demands.filter((d) => d.ids.has(id2) && d.period.start <= period.end && d.period.end >= period.start).length;
+    candidates.sort((a, b) => score(b) - score(a) || a - b);
+    const owner = candidates[0];
+    if (owner == null) continue;
+    const applicableCaps = caps.filter((cap) => cap.ids.has(owner) && cap.period.start <= period.end && cap.period.end >= period.start);
+    const required2 = target(predicate);
+    const lengths = candidates.flatMap((id2) => {
+      var _a2;
+      return (_a2 = history.get(id2)) != null ? _a2 : [];
+    });
+    let remaining = required2 - sessionMeasure(activity, ids, period, predicate);
+    let budgetRestricted = false;
+    while (remaining > 0 && steps2++ < 5e3 && eligible.length) {
+      const seed = `${def.id}:${period.end}:${sequence}`;
+      const desired = predicate.kind === "duration" ? Math.min(remaining, 120, Math.max(15, Math.ceil(remaining / Math.max(1, eligible.length)))) : guessSessionMinutes(lengths, seed);
+      const candidateDays = eligible.filter((d) => predicate.kind !== "distinct_days" || !activity.some((a) => a.date === d.date && ids.has(a.engagement) && intersects(a, d.window)));
+      let chosen;
+      const activeBudgets = applicableCaps.map((cap) => ({ cap, allowance: capRemainder(cap, budgetActivity) }));
+      for (const overflow of [false, true]) {
+        const slots = candidateDays.flatMap((d) => {
+          var _a2, _b2;
+          let dateGaps = gaps(d.window, (_a2 = (overflow ? hard : busy).get(d.date)) != null ? _a2 : []);
+          for (const { cap, allowance } of activeBudgets) {
+            if (d.date < cap.period.start || d.date > cap.period.end) continue;
+            const window3 = (_b2 = cap.predicate.window) != null ? _b2 : { start: 0, end: 1440 };
+            dateGaps = dateGaps.flatMap((slot) => {
+              const pieces = restrictToBudget(slot, window3, allowance);
+              if (pieces.length !== 1 || pieces[0] !== slot) budgetRestricted = true;
+              return pieces;
+            });
+          }
+          return dateGaps.filter((g) => predicate.kind === "duration" ? g.end > g.start : g.end - g.start >= desired).map((slot) => ({ date: d.date, slot, overflow }));
+        });
+        slots.sort((a, b) => {
+          var _a2, _b2;
+          return unionMinutes2((_a2 = busy.get(a.date)) != null ? _a2 : []) - unionMinutes2((_b2 = busy.get(b.date)) != null ? _b2 : []) || stableRandom(seed + a.date + a.slot.start) - stableRandom(seed + b.date + b.slot.start);
+        });
+        chosen = slots[0];
+        if (chosen) break;
+      }
+      if (!chosen) break;
+      const duration = Math.min(desired, chosen.slot.end - chosen.slot.start);
+      const slack = chosen.slot.end - chosen.slot.start - duration;
+      const start = chosen.slot.start + Math.floor(stableRandom(seed + "position") * Math.max(0, slack) / 5) * 5;
+      append(def, period, chosen.date, { start, end: start + duration }, owner, true, chosen.overflow);
+      const next = required2 - sessionMeasure(activity, ids, period, predicate);
+      remaining = chosen.overflow ? Math.min(next, remaining - (predicate.kind === "duration" ? duration : 1)) : next;
+    }
+    if (remaining > 0) {
+      const reason = budgetRestricted ? "Weekly cap limits the remaining flexible allocation." : placementFailureReason(predicate, remaining, options2, fixedStart, fixedEnd, eligible.length, first2, end);
+      const dates = [];
+      if (eligible.length === 0) {
+        for (let date = first2; date <= end; date = addIsoDays(date, 1)) dates.push(date);
+      } else dates.push(period.end);
+      warn4(def, reason, dates);
+    }
+  }
+  result.warningGroups = [...warningBuckets.values()].map((bucket) => {
+    const dates = [...bucket.dates].sort();
+    return { commitmentId: bucket.commitmentId, commitmentName: bucket.commitmentName, reason: bucket.reason, dates, count: dates.length };
+  });
+  result.warnings = result.warningGroups.map((group3) => {
+    var _a2;
+    const span = group3.dates.length <= 1 ? (_a2 = group3.dates[0]) != null ? _a2 : "" : `${group3.dates.length} dates, ${group3.dates[0]}\u2013${group3.dates[group3.dates.length - 1]}`;
+    return `${group3.commitmentName}${span ? ` (${span})` : ""}: ${group3.reason}`;
+  });
+  return result;
+}
+
+// src/read-models/calendar-window.ts
+async function queryCalendarWindow(db, startDate, endDate, todayDate, includePlanning = true, pendingSources, projectionOptions) {
+  var _a;
+  const defs2 = projectionOptions && endDate >= todayDate ? queryCommitmentOccurrences(db, addIsoDays(startDate > todayDate ? startDate : todayDate, -1), endDate, todayDate).filter((def) => def.scopeIds.length && def.outcomes.some((period) => {
+    var _a2;
+    return period.end >= todayDate && (period.state === "open" || period.state === "upcoming") || period.end >= addIsoDays(todayDate, -1) && (def.schedule.overnight || def.schedule.kind === "weekly" && ((_a2 = def.schedule.fixedSlots) == null ? void 0 : _a2.some((slot) => slot.start > slot.end)));
+  })) : [];
+  const projectionStart = defs2.length ? addIsoDays(todayDate, -366) : startDate;
+  const historyStart = startDate < projectionStart ? startDate : projectionStart;
+  const deadline = (_a = defs2.flatMap((def) => def.outcomes.filter((period) => period.state === "open" || period.state === "upcoming").map((period) => period.end)).sort().at(-1)) != null ? _a : endDate;
+  const cap = defs2.length ? addIsoDays(endDate, 366) : endDate;
+  const historyEnd = deadline < endDate ? endDate : deadline > cap ? cap : deadline;
+  const pending = typeof pendingSources === "function" ? await pendingSources(historyStart, historyEnd) : pendingSources;
+  const parsedDrafts = defs2.length ? /* @__PURE__ */ new Map() : void 0;
+  const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending, true, parsedDrafts);
+  if (projectionOptions && defs2.length) {
+    const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false, parsedDrafts);
+    const engagements = queryRows(db, `SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db) ? "e.color" : "NULL"} AS color
+      FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      type: String(row.type),
+      color: row.color == null ? null : String(row.color)
+    }));
+    result.projection = projectCommitments(defs2, engagements, history.events, { from: startDate, through: endDate, today: todayDate, importedDates: new Set(history.importedDates), ...projectionOptions });
+  }
+  return result;
 }
 
 // src/read-models/engagement-scope.ts
@@ -18224,7 +18615,7 @@ function queryFinancialDashboard(db, startDate, endDate, valuationOptions = { la
     dailyFlow,
     engagements,
     accounts,
-    recentTransactions: explorerRangeLedger.slice(-24).reverse(),
+    recentTransactions: explorerRangeLedger.slice(valuationOptions.completeLedger ? 0 : -24).reverse(),
     activeBudget,
     valuation,
     explorer
@@ -18375,11 +18766,11 @@ function queryNutritionDashboard(db, startDate, endDate) {
 }
 
 // src/sql-runtime.ts
-var import_sql32 = __toESM(require_sql_wasm_browser(), 1);
+var import_sql33 = __toESM(require_sql_wasm_browser(), 1);
 init_sql_wasm();
 var sqlPromise = null;
 function getSqlJs() {
-  sqlPromise != null ? sqlPromise : sqlPromise = (0, import_sql32.default)({
+  sqlPromise != null ? sqlPromise : sqlPromise = (0, import_sql33.default)({
     wasmBinary: sql_wasm_default.slice().buffer,
     locateFile: () => ""
   });
@@ -19302,327 +19693,6 @@ function queryDashboardOverview(db, todayDate) {
 
 // src/examined-human-database.ts
 init_types();
-init_date();
-
-// src/commitments/projection.ts
-init_date();
-function intersects(a, b) {
-  return a.start < b.end && b.start < a.end;
-}
-function unionMinutes2(intervals) {
-  let end = 0, total = 0;
-  for (const i of [...intervals].sort((a, b) => a.start - b.start)) {
-    total += Math.max(0, i.end - Math.max(end, i.start));
-    end = Math.max(end, i.end);
-  }
-  return total;
-}
-function gaps(window3, busy) {
-  let cursor = window3.start;
-  const result = [];
-  for (const i of [...busy].sort((a, b) => a.start - b.start)) {
-    if (i.end <= cursor || i.start >= window3.end) continue;
-    if (i.start > cursor) result.push({ start: cursor, end: Math.min(i.start, window3.end) });
-    cursor = Math.max(cursor, i.end);
-    if (cursor >= window3.end) break;
-  }
-  if (cursor < window3.end) result.push({ start: cursor, end: window3.end });
-  return result;
-}
-function stableRandom(seed) {
-  let h = 2166136261;
-  for (const char of seed) {
-    h ^= char.charCodeAt(0);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0) / 4294967296;
-}
-function sessionRequirements(condition) {
-  if ("left" in condition) return condition.kind === "and" ? [...sessionRequirements(condition.left), ...sessionRequirements(condition.right)] : [];
-  return (condition.kind === "duration" || condition.kind === "count" || condition.kind === "distinct_days") && !("sessionType" in condition && condition.sessionType != null) && !("scope" in condition && condition.scope === "all") && (condition.compare === ">=" || condition.compare === ">") && condition.target > 0 ? [condition] : [];
-}
-function target(p2) {
-  return p2.compare === ">" ? Math.floor(p2.target) + 1 : Math.ceil(p2.target);
-}
-function sessionMeasure(activity, ids, period, predicate) {
-  var _a, _b, _c, _d, _e;
-  const days = /* @__PURE__ */ new Map();
-  for (const a of activity) {
-    if (!ids.has(a.engagement) || a.date < period.start || a.date > period.end) continue;
-    const start = Math.max(a.start, (_b = (_a = predicate.window) == null ? void 0 : _a.start) != null ? _b : 0);
-    const end = Math.min(a.end, (_d = (_c = predicate.window) == null ? void 0 : _c.end) != null ? _d : 1440);
-    if (end <= start) continue;
-    const day = (_e = days.get(a.date)) != null ? _e : [];
-    day.push({ start, end });
-    days.set(a.date, day);
-  }
-  if (predicate.kind === "distinct_days") return days.size;
-  return [...days.values()].reduce((sum, day) => sum + (predicate.kind === "count" ? day.length : unionMinutes2(day)), 0);
-}
-function guessSessionMinutes(history, seed) {
-  const valid2 = history.filter((n) => Number.isFinite(n) && n > 0 && n <= 1440).sort((a, b) => a - b);
-  if (valid2.length) return Math.max(1, Math.round(valid2[Math.min(valid2.length - 1, Math.floor(stableRandom(seed) * valid2.length))]));
-  return 10 + Math.floor(stableRandom(seed) * 111);
-}
-function weeklyDurationCaps(condition) {
-  if ("left" in condition) return condition.kind === "and" ? [...weeklyDurationCaps(condition.left), ...weeklyDurationCaps(condition.right)] : [];
-  return condition.kind === "duration" && (condition.compare === "<=" || condition.compare === "<") && !condition.sessionType && condition.scope !== "all" ? [condition] : [];
-}
-function capRemainder(cap, activity) {
-  return Math.max(0, cap.maximum - sessionMeasure(activity, cap.ids, cap.period, cap.predicate));
-}
-function restrictToBudget(slot, window3, allowance) {
-  const start = Math.max(slot.start, window3.start), end = Math.min(slot.end, window3.end);
-  if (end - start <= allowance) return [slot];
-  const before = { start: slot.start, end: start + allowance };
-  const after = { start: end - allowance, end: slot.end };
-  return [before, after].filter((piece) => piece.end > piece.start);
-}
-function placementFailureReason(predicate, remaining, options2, fixedStart, fixedEnd, eligibleCount, first2, end) {
-  var _a, _b, _c, _d;
-  if (eligibleCount === 0) {
-    const ruleStart = Math.max((_b = (_a = predicate.window) == null ? void 0 : _a.start) != null ? _b : 0, fixedStart != null ? fixedStart : 0);
-    const ruleEnd = Math.min((_d = (_c = predicate.window) == null ? void 0 : _c.end) != null ? _d : 1440, fixedEnd != null ? fixedEnd : 1440);
-    if (ruleEnd <= ruleStart) {
-      return "Required time window and fixed planned window do not overlap.";
-    }
-    const overlapStart = Math.max(options2.earliest, ruleStart);
-    const overlapEnd = Math.min(options2.latest, ruleEnd);
-    if (overlapEnd <= overlapStart) {
-      return `Schedule window ${formatMinutesAsClock(ruleStart)}\u2013${formatMinutesAsClock(ruleEnd)} does not overlap projection hours ${formatMinutesAsClock(options2.earliest)}\u2013${formatMinutesAsClock(options2.latest)}.`;
-    }
-    if (first2 === options2.today && end === options2.today && options2.now >= overlapEnd) {
-      return `Remaining projection window today is after ${formatMinutesAsClock(overlapEnd)}.`;
-    }
-    return "No eligible projection window in range.";
-  }
-  const amount = predicate.kind === "duration" ? formatMinutesAsClock(Math.ceil(remaining)) : `${Math.ceil(remaining)} ${predicate.kind === "count" ? "sessions" : "days"}`;
-  return `Insufficient free time (${amount} could not be placed).`;
-}
-function projectCommitments(defs2, engagements, observed, options2) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
-  const result = { events: [], reminders: {}, overflowMinutes: 0, warnings: [], warningGroups: [] };
-  const byName = new Map(engagements.map((e) => [e.name, e.id]));
-  const byId = new Map(engagements.map((e) => [e.id, e]));
-  const warningBuckets = /* @__PURE__ */ new Map();
-  const actual = observed.flatMap((e) => {
-    const engagement = byName.get(e.engagementName);
-    return engagement === void 0 || e.planningSource === "commitment" ? [] : [{ date: e.date, start: e.startMinutes, end: e.endMinutes, engagement }];
-  });
-  const busy = /* @__PURE__ */ new Map();
-  for (const e of observed) {
-    const list = (_a = busy.get(e.date)) != null ? _a : [];
-    list.push({ start: e.startMinutes, end: e.endMinutes });
-    busy.set(e.date, list);
-  }
-  const actualBusy = new Map([...busy].map(([day, items]) => [day, [...items]]));
-  const hard = new Map([...busy].map(([day, items]) => [day, [...items]]));
-  const activity = [...actual], budgetActivity = [...actual], demands = [], caps = [];
-  const history = /* @__PURE__ */ new Map();
-  for (const a of actual.filter((a2) => a2.date < options2.today)) {
-    const lengths = (_b = history.get(a.engagement)) != null ? _b : [];
-    lengths.push(a.end - a.start);
-    history.set(a.engagement, lengths);
-  }
-  const weeklyReservations = [];
-  function warn4(def, reason, dates) {
-    const key = `${def.id}\0${reason}`;
-    let bucket = warningBuckets.get(key);
-    if (!bucket) {
-      bucket = { commitmentId: def.id, commitmentName: def.name, reason, dates: /* @__PURE__ */ new Set() };
-      warningBuckets.set(key, bucket);
-    }
-    for (const date of dates) bucket.dates.add(date);
-  }
-  let sequence = 0;
-  function append(def, period, date, interval, engagement, estimated, overflow = false, countAsSession = true, overnight) {
-    var _a2, _b2, _c2;
-    const owner = byId.get(engagement);
-    if (!owner) return;
-    const event3 = {
-      id: `commitment:${def.id}:${period.end}:${sequence++}`,
-      date,
-      title: def.name,
-      engagementName: owner.name,
-      engagementType: owner.type,
-      sessionType: "",
-      kind: "timed",
-      startMinutes: interval.start,
-      endMinutes: interval.end,
-      durationMinutes: interval.end - interval.start,
-      notes: def.notes,
-      sourceKind: "planned",
-      planningSource: "commitment",
-      timeEstimated: estimated,
-      projectionColor: (_b2 = (_a2 = def.color) != null ? _a2 : owner.color) != null ? _b2 : void 0,
-      projectionGroupId: overnight == null ? void 0 : overnight.id,
-      planningWarnings: overnight ? [overnight.label, "Commitment projection; not a recorded session."] : overflow ? ["Overlapping forecast \u2014 not feasible sequentially."] : ["Commitment projection; not a recorded session."]
-    };
-    const list = (_c2 = busy.get(date)) != null ? _c2 : [];
-    list.push(interval);
-    busy.set(date, list);
-    const scheduled = { ...interval, date, engagement };
-    budgetActivity.push(scheduled);
-    if (countAsSession) activity.push(scheduled);
-    if (date >= options2.from && date <= options2.through) result.events.push(event3);
-    if (overflow) result.overflowMinutes += interval.end - interval.start;
-  }
-  function reserve(def, period, date, start, end, owner, counts, weekly, includeStart) {
-    var _a2, _b2, _c2, _d2;
-    const next = addIsoDays(date, 1);
-    const overnight = start > end;
-    const id2 = `commitment-fixed:${def.id}:${date}:${start}:${end}`;
-    const segments = overnight ? [{ date, start, end: 1440 }, ...end > 0 ? [{ date: next, start: 0, end }] : []] : [{ date, start, end }];
-    for (const [part, segment] of segments.entries()) {
-      if (!includeStart && part === 0 || segment.date < options2.today || segment.date === options2.today && segment.end <= options2.now || ((_a2 = options2.importedDates) == null ? void 0 : _a2.has(segment.date))) continue;
-      if (((_b2 = actualBusy.get(segment.date)) != null ? _b2 : []).some((i) => intersects(i, segment))) {
-        if (weekly) {
-          const covered = unionMinutes2(actual.filter((a) => a.date === segment.date && def.scopeIds.includes(a.engagement) && intersects(a, segment)).map((a) => ({ start: Math.max(a.start, segment.start), end: Math.min(a.end, segment.end) })));
-          if (covered < segment.end - segment.start) warn4(def, "Fixed slot overlaps a recorded or draft session; the slot was not counted.", [segment.date]);
-        }
-        continue;
-      }
-      if (weekly && ((_c2 = hard.get(segment.date)) != null ? _c2 : []).some((i) => intersects(i, segment))) {
-        warn4(def, "Fixed slot overlaps another fixed projection; the slot was not counted.", [segment.date]);
-        continue;
-      }
-      const detail = overnight && end > 0 ? { id: id2, label: `Overnight plan: ${date} ${formatMinutesAsClock(start)} to ${next} ${formatMinutesAsClock(end)} (part ${part + 1} of 2).` } : void 0;
-      append(def, period, segment.date, segment, owner, false, false, counts, detail);
-      const list = (_d2 = hard.get(segment.date)) != null ? _d2 : [];
-      list.push(segment);
-      hard.set(segment.date, list);
-    }
-  }
-  for (const def of defs2) for (const period of def.outcomes) {
-    if (!def.scopeIds.length) continue;
-    const closed = period.end < options2.today || period.state === "passed" || period.state === "failed";
-    const fixedStart = def.plannedStart ? inputTimeMinutes(def.plannedStart) : null;
-    const fixedEnd = def.plannedEnd ? inputTimeMinutes(def.plannedEnd, true) : null;
-    const single = period.start === period.end;
-    const requirements = sessionRequirements(def.condition);
-    const engagement = def.scopeIds[0];
-    if (single && fixedStart != null && fixedEnd != null && fixedEnd !== fixedStart) {
-      if (!closed || fixedStart > fixedEnd && period.end >= addIsoDays(options2.today, -1))
-        reserve(def, period, period.start, fixedStart, fixedEnd, engagement, requirements.length > 0, false, !closed);
-      continue;
-    }
-    if (def.schedule.kind === "weekly" && ((_c = def.schedule.fixedSlots) == null ? void 0 : _c.length) && (!closed || period.end >= addIsoDays(options2.today, -1))) {
-      const owner = (_e = (_d = def.scopes[0]) == null ? void 0 : _d.id) != null ? _e : engagement;
-      if (byId.has(owner)) weeklyReservations.push({ def, period, owner, slots: def.schedule.fixedSlots });
-    }
-    if (closed) continue;
-    if (def.schedule.kind === "weekly") {
-      for (const predicate of weeklyDurationCaps(def.condition)) {
-        const maximum = predicate.compare === "<" ? Math.ceil(predicate.target) - 1 : Math.floor(predicate.target);
-        caps.push({ def, period, predicate, ids: new Set(def.scopeIds), maximum });
-      }
-    }
-    if (!requirements.length) {
-      if ((single || def.schedule.kind === "once") && period.end >= options2.from && period.end <= options2.through)
-        ((_h = (_f = result.reminders)[_g = period.end]) != null ? _h : _f[_g] = []).push(def.name);
-      continue;
-    }
-    for (const predicate of requirements) demands.push({ def, period, predicate, ids: new Set(def.scopeIds) });
-  }
-  weeklyReservations.sort((a, b) => a.period.start.localeCompare(b.period.start) || a.def.id - b.def.id);
-  for (const { def, period, owner, slots } of weeklyReservations) {
-    const first2 = [addIsoDays(options2.today, -1), period.start, def.start].sort().at(-1);
-    for (let date = first2; date <= period.end; date = addIsoDays(date, 1)) {
-      if (def.end && date > def.end || def.discontinued && date >= def.discontinued) continue;
-      for (const slot of slots) {
-        if (slot.day !== weekday(date)) continue;
-        reserve(def, period, date, slot.start, slot.end, owner, true, true, period.state !== "passed" && period.state !== "failed");
-      }
-    }
-  }
-  for (const cap of caps) {
-    if (sessionMeasure(budgetActivity, cap.ids, cap.period, cap.predicate) > cap.maximum)
-      warn4(cap.def, "Recorded, draft, or fixed workload exceeds the weekly planning cap; explicit times were preserved.", [cap.period.end]);
-  }
-  demands.sort((a, b) => a.period.end.localeCompare(b.period.end) || a.ids.size - b.ids.size || a.def.id - b.def.id);
-  let steps2 = 0;
-  for (const demand of demands) {
-    const { def, period, predicate, ids } = demand;
-    const first2 = [options2.today, period.start, def.start].sort().at(-1);
-    const end = [period.end, addIsoDays(first2, 365)].sort()[0];
-    const eligible = [];
-    const fixedStart = def.plannedStart ? inputTimeMinutes(def.plannedStart) : null;
-    const fixedEnd = def.plannedEnd ? inputTimeMinutes(def.plannedEnd, true) : null;
-    for (let date = first2; date <= end; date = addIsoDays(date, 1)) {
-      if (def.schedule.kind === "weekly" && ((_i = def.schedule.fixedSlots) == null ? void 0 : _i.length) && ((_j = options2.importedDates) == null ? void 0 : _j.has(date))) continue;
-      const start = Math.max(options2.earliest, (_l = (_k = predicate.window) == null ? void 0 : _k.start) != null ? _l : 0, fixedStart != null ? fixedStart : 0, date === options2.today ? options2.now : 0);
-      const finish = Math.min(options2.latest, (_n = (_m = predicate.window) == null ? void 0 : _m.end) != null ? _n : 1440, fixedEnd != null ? fixedEnd : 1440);
-      if (finish > start) eligible.push({ date, window: { start, end: finish } });
-    }
-    const candidates = [...ids].filter((id2) => byId.has(id2));
-    const score = (id2) => demands.filter((d) => d.ids.has(id2) && d.period.start <= period.end && d.period.end >= period.start).length;
-    candidates.sort((a, b) => score(b) - score(a) || a - b);
-    const owner = candidates[0];
-    if (owner == null) continue;
-    const applicableCaps = caps.filter((cap) => cap.ids.has(owner) && cap.period.start <= period.end && cap.period.end >= period.start);
-    const required2 = target(predicate);
-    const lengths = candidates.flatMap((id2) => {
-      var _a2;
-      return (_a2 = history.get(id2)) != null ? _a2 : [];
-    });
-    let remaining = required2 - sessionMeasure(activity, ids, period, predicate);
-    let budgetRestricted = false;
-    while (remaining > 0 && steps2++ < 5e3 && eligible.length) {
-      const seed = `${def.id}:${period.end}:${sequence}`;
-      const desired = predicate.kind === "duration" ? Math.min(remaining, 120, Math.max(15, Math.ceil(remaining / Math.max(1, eligible.length)))) : guessSessionMinutes(lengths, seed);
-      const candidateDays = eligible.filter((d) => predicate.kind !== "distinct_days" || !activity.some((a) => a.date === d.date && ids.has(a.engagement) && intersects(a, d.window)));
-      let chosen;
-      const activeBudgets = applicableCaps.map((cap) => ({ cap, allowance: capRemainder(cap, budgetActivity) }));
-      for (const overflow of [false, true]) {
-        const slots = candidateDays.flatMap((d) => {
-          var _a2, _b2;
-          let dateGaps = gaps(d.window, (_a2 = (overflow ? hard : busy).get(d.date)) != null ? _a2 : []);
-          for (const { cap, allowance } of activeBudgets) {
-            if (d.date < cap.period.start || d.date > cap.period.end) continue;
-            const window3 = (_b2 = cap.predicate.window) != null ? _b2 : { start: 0, end: 1440 };
-            dateGaps = dateGaps.flatMap((slot) => {
-              const pieces = restrictToBudget(slot, window3, allowance);
-              if (pieces.length !== 1 || pieces[0] !== slot) budgetRestricted = true;
-              return pieces;
-            });
-          }
-          return dateGaps.filter((g) => predicate.kind === "duration" ? g.end > g.start : g.end - g.start >= desired).map((slot) => ({ date: d.date, slot, overflow }));
-        });
-        slots.sort((a, b) => {
-          var _a2, _b2;
-          return unionMinutes2((_a2 = busy.get(a.date)) != null ? _a2 : []) - unionMinutes2((_b2 = busy.get(b.date)) != null ? _b2 : []) || stableRandom(seed + a.date + a.slot.start) - stableRandom(seed + b.date + b.slot.start);
-        });
-        chosen = slots[0];
-        if (chosen) break;
-      }
-      if (!chosen) break;
-      const duration = Math.min(desired, chosen.slot.end - chosen.slot.start);
-      const slack = chosen.slot.end - chosen.slot.start - duration;
-      const start = chosen.slot.start + Math.floor(stableRandom(seed + "position") * Math.max(0, slack) / 5) * 5;
-      append(def, period, chosen.date, { start, end: start + duration }, owner, true, chosen.overflow);
-      const next = required2 - sessionMeasure(activity, ids, period, predicate);
-      remaining = chosen.overflow ? Math.min(next, remaining - (predicate.kind === "duration" ? duration : 1)) : next;
-    }
-    if (remaining > 0) {
-      const reason = budgetRestricted ? "Weekly cap limits the remaining flexible allocation." : placementFailureReason(predicate, remaining, options2, fixedStart, fixedEnd, eligible.length, first2, end);
-      const dates = [];
-      if (eligible.length === 0) {
-        for (let date = first2; date <= end; date = addIsoDays(date, 1)) dates.push(date);
-      } else dates.push(period.end);
-      warn4(def, reason, dates);
-    }
-  }
-  result.warningGroups = [...warningBuckets.values()].map((bucket) => {
-    const dates = [...bucket.dates].sort();
-    return { commitmentId: bucket.commitmentId, commitmentName: bucket.commitmentName, reason: bucket.reason, dates, count: dates.length };
-  });
-  result.warnings = result.warningGroups.map((group3) => {
-    var _a2;
-    const span = group3.dates.length <= 1 ? (_a2 = group3.dates[0]) != null ? _a2 : "" : `${group3.dates.length} dates, ${group3.dates[0]}\u2013${group3.dates[group3.dates.length - 1]}`;
-    return `${group3.commitmentName}${span ? ` (${span})` : ""}: ${group3.reason}`;
-  });
-  return result;
-}
 
 // src/read-models/commitment-progress.ts
 init_date();
@@ -20223,33 +20293,7 @@ var ExaminedHumanDatabase = class {
     return this.withDatabase(databasePath, (db) => queryDashboardOverview(db, todayDate));
   }
   async sessionsBetween(databasePath, startDate, endDate, todayDate, includePlanning = true, pendingSources, projectionOptions) {
-    return this.withDatabase(databasePath, async (db) => {
-      var _a;
-      const defs2 = projectionOptions && endDate >= todayDate ? queryCommitmentOccurrences(db, addIsoDays(startDate > todayDate ? startDate : todayDate, -1), endDate, todayDate).filter((def) => def.scopeIds.length && def.outcomes.some((period) => {
-        var _a2;
-        return period.end >= todayDate && (period.state === "open" || period.state === "upcoming") || period.end >= addIsoDays(todayDate, -1) && (def.schedule.overnight || def.schedule.kind === "weekly" && ((_a2 = def.schedule.fixedSlots) == null ? void 0 : _a2.some((slot) => slot.start > slot.end)));
-      })) : [];
-      const projectionStart = defs2.length ? addIsoDays(todayDate, -366) : startDate;
-      const historyStart = startDate < projectionStart ? startDate : projectionStart;
-      const deadline = (_a = defs2.flatMap((def) => def.outcomes.filter((period) => period.state === "open" || period.state === "upcoming").map((period) => period.end)).sort().at(-1)) != null ? _a : endDate;
-      const cap = defs2.length ? addIsoDays(endDate, 366) : endDate;
-      const historyEnd = deadline < endDate ? endDate : deadline > cap ? cap : deadline;
-      const pending = typeof pendingSources === "function" ? await pendingSources(historyStart, historyEnd) : pendingSources;
-      const parsedDrafts = defs2.length ? /* @__PURE__ */ new Map() : void 0;
-      const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending, true, parsedDrafts);
-      if (projectionOptions && defs2.length) {
-        const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false, parsedDrafts);
-        const engagements = queryRows(db, `SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db) ? "e.color" : "NULL"} AS color
-          FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map((row) => ({
-          id: Number(row.id),
-          name: String(row.name),
-          type: String(row.type),
-          color: row.color == null ? null : String(row.color)
-        }));
-        result.projection = projectCommitments(defs2, engagements, history.events, { from: startDate, through: endDate, today: todayDate, importedDates: new Set(history.importedDates), ...projectionOptions });
-      }
-      return result;
-    });
+    return this.withDatabase(databasePath, (db) => queryCalendarWindow(db, startDate, endDate, todayDate, includePlanning, pendingSources, projectionOptions));
   }
   commitments(databasePath, from2, through, today, engagementId) {
     return this.withDatabase(databasePath, (db) => queryCommitmentOccurrences(db, from2, through, today, engagementId));
@@ -20274,7 +20318,22 @@ var ExaminedHumanDatabase = class {
         }
       };
       const records = queryCommitmentPortfolio(db, from2, through, today, resolved, reference, includeHistory, commitmentId, plan, projection2);
-      if (sqlDraft && bytes) await this.attachLiveSqlProgress(bytes, sqlDraft, today, records);
+      if (sqlDraft && bytes) {
+        const snapshot = sqlDraft;
+        await attachLiveSqlProgress(snapshot, today, records, (key, inputs) => {
+          let cache3 = this.liveSqlBatches.get(bytes);
+          if (!cache3) {
+            cache3 = /* @__PURE__ */ new Map();
+            this.liveSqlBatches.set(bytes, cache3);
+          }
+          let task = cache3.get(key);
+          if (!task) {
+            task = this.runLiveSql(snapshot.bytes, inputs);
+            cache3.set(key, task);
+          }
+          return task;
+        });
+      }
       return records;
     }));
   }
@@ -20326,53 +20385,6 @@ var ExaminedHumanDatabase = class {
   async runLiveSql(bytes, rules) {
     const { executeSqlRules: executeSqlRules2 } = await Promise.resolve().then(() => (init_sql_runner(), sql_runner_exports));
     return executeSqlRules2(async () => bytes, rules);
-  }
-  async attachLiveSqlProgress(bytes, snapshot, today, records) {
-    const dates = [...snapshot.dates], incomplete = [...snapshot.incomplete];
-    const rules = records.flatMap((record) => {
-      if (record.condition.kind !== "sql") return [];
-      const predicate = record.condition;
-      return record.outcomes.flatMap((outcome) => {
-        const evaluationDate = outcome.end < today ? outcome.end : today;
-        const inPeriod = (date) => outcome.start <= date && date <= evaluationDate;
-        if (outcome.state !== "open" || !dates.some(inPeriod)) return [];
-        if (incomplete.some(inPeriod)) {
-          outcome.progress = { evidence: [], passed: false, draft: true, warning: "SQL preview needs a complete, valid replacement form. No result was recorded." };
-          return [];
-        }
-        return [{ outcome, predicate, evaluationDate }];
-      });
-    });
-    if (!rules.length) return;
-    const inputs = rules.map(({ predicate, evaluationDate }) => ({ sql: predicate.sql, date: evaluationDate }));
-    const key = JSON.stringify([dates, inputs]);
-    let cache3 = this.liveSqlBatches.get(bytes);
-    if (!cache3) {
-      cache3 = /* @__PURE__ */ new Map();
-      this.liveSqlBatches.set(bytes, cache3);
-    }
-    let task = cache3.get(key);
-    if (!task) {
-      task = this.runLiveSql(snapshot.bytes, inputs);
-      cache3.set(key, task);
-    }
-    let results;
-    try {
-      results = await task;
-    } catch (error3) {
-      results = inputs.map(() => ({ status: "error", message: String(error3) }));
-    }
-    rules.forEach(({ outcome, predicate }, index2) => {
-      const result = results[index2];
-      const decided = (result == null ? void 0 : result.status) === "pass" || (result == null ? void 0 : result.status) === "fail";
-      const passed = (result == null ? void 0 : result.status) === "pass";
-      outcome.progress = {
-        evidence: decided ? [{ predicate, value: Number(passed), passed }] : [],
-        passed,
-        draft: true,
-        warning: decided ? void 0 : result && "message" in result ? result.message : "SQL preview returned no data."
-      };
-    });
   }
   engagementHeatmap(databasePath, id2, recursive, range, firstDay) {
     return this.withDatabase(databasePath, (db) => queryEngagementHeatmap(db, id2, recursive, range, firstDay));
@@ -30095,6 +30107,522 @@ async function finalizeClosingSqlRules(db, date, result, reference = "USD") {
   if (notes.length) result.commitmentSqlNotes = notes;
 }
 
+// src/logger/form-removal.ts
+function withoutTrailingSeparator(text2) {
+  return text2.replace(/(\r?\n)[ \t]*(\r?\n)$/, "$1");
+}
+function removeImportedFormBlock(input) {
+  const matches33 = findAllEhForms(input.sourceText).filter((form) => form.kind === input.kind && form.text === input.expectedFormText);
+  if (matches33.length === 0) {
+    throw new Error("The imported form changed or disappeared after validation, so its source block was left untouched.");
+  }
+  if (matches33.length > 1) {
+    throw new Error("The note contains duplicate copies of the imported form, so no source block was removed.");
+  }
+  const match2 = matches33[0];
+  const before = input.sourceText.slice(0, match2.headingStart);
+  const after = input.sourceText.slice(match2.endEnd);
+  if (!after) return withoutTrailingSeparator(before);
+  const afterWithoutSeparator = after.replace(/^(?:\r?\n)(?:[ \t]*(?:\r?\n))?/, "");
+  return before + afterWithoutSeparator;
+}
+
+// src/logger/logger-service.ts
+var STALE_MCP_DRAFT = "The draft revision is for a different date or database, or the database changed since reading the draft. Read this date again.";
+function executeAdminCommands(db, commands2, date, firstDayOfWeek) {
+  assertSchemaV1(db);
+  requireIsoDate(date, "Command date");
+  if (commands2.length === 0) throw new Error("Enter at least one command.");
+  const events = commands2.map((raw, index2) => {
+    if (!raw.trim() || /\r|\n/.test(raw)) throw new Error("Each command must occupy one nonempty line.");
+    try {
+      const [command2, ...args] = splitAdminFields(raw);
+      return { raw, command: command2, args };
+    } catch (error3) {
+      throw new Error(`Command ${index2 + 1}: ${error3 instanceof Error ? error3.message : String(error3)}`);
+    }
+  });
+  const errors = [];
+  const changes = [];
+  for (const [index2, event3] of events.entries()) {
+    applyAdminEvents(db, [event3], date, errors, firstDayOfWeek, date, changes);
+    if (errors.length) throw new Error(`Command ${index2 + 1}: ${errors.join("\n")}`);
+  }
+  return changes;
+}
+var LoggerService = class {
+  constructor(storage, openNote, pluginVersion, firstDayOfWeek = () => 1) {
+    this.storage = storage;
+    this.openNote = openNote;
+    this.pluginVersion = pluginVersion;
+    this.firstDayOfWeek = firstDayOfWeek;
+    this.writeQueue = Promise.resolve();
+    this.activeWrites = 0;
+  }
+  get isRunning() {
+    return this.activeWrites > 0;
+  }
+  async inspectMedical(request) {
+    const input = { ...request, sourceChecksum: await sha256Text(request.sourceText), pluginVersion: this.pluginVersion };
+    return this.storage.inspect(request.databasePath, (db, databaseChecksum) => ({ ...inspectMedicalForm(db, input), databaseChecksum }));
+  }
+  importMedical(request) {
+    return this.enqueue(async () => {
+      if (!request.expectedDatabaseChecksum) throw new Error("Preview and confirm the complete Medical Form before importing.");
+      const file = this.openNote(request.filePath, "Medical Form");
+      const assertSource = async () => {
+        if (await file.read() !== request.sourceText) throw new Error("The Medical Form changed after preview; review it again.");
+      };
+      await assertSource();
+      const input = { ...request, sourceChecksum: await sha256Text(request.sourceText), pluginVersion: this.pluginVersion };
+      return this.storage.mutate(
+        request.databasePath,
+        (db) => writeMedicalForm(db, input),
+        { expectedDatabaseChecksum: request.expectedDatabaseChecksum, beforePersist: assertSource }
+      );
+    });
+  }
+  createDatabase(databasePathSetting) {
+    return this.enqueue(() => this.storage.create(databasePathSetting, (db) => {
+      db.run(create_schema_v1_default);
+      seedNewDatabaseStarterCatalog(db);
+      db.run("PRAGMA foreign_keys = ON");
+      assertMealImportSchema(db);
+    }));
+  }
+  listExercisesForMuscleEditor(databasePath) {
+    return this.storage.inspect(databasePath, (db) => queryRows(db, "SELECT id, name FROM exercises ORDER BY name COLLATE NOCASE, id").map((row) => ({ id: Number(row.id), name: String(row.name) })));
+  }
+  inspectExerciseMuscleMappings(databasePath, exerciseId) {
+    return this.storage.inspect(databasePath, (db, databaseChecksum) => ({
+      ...readExerciseForMuscleEditor(db, exerciseId),
+      databaseChecksum
+    }));
+  }
+  saveExerciseMuscleMappings(databasePath, edit, databaseChecksum) {
+    return this.enqueue(async () => {
+      if (!databaseChecksum) throw new Error("Review the current muscle mappings before saving.");
+      return this.storage.mutate(
+        databasePath,
+        (db) => writeExerciseMuscleMappings(db, edit),
+        { expectedDatabaseChecksum: databaseChecksum }
+      );
+    });
+  }
+  inspectSchemaV1Upgrade(databasePathSetting) {
+    return this.storage.inspect(databasePathSetting, (db, databaseChecksum) => ({ ...previewSchemaV1Upgrade(db), databaseChecksum }));
+  }
+  upgradeToOfficialSchemaV1(databasePathSetting, expectedDatabaseChecksum) {
+    return this.enqueue(async () => {
+      if (!expectedDatabaseChecksum) throw new Error("Preview and confirm the schema update before applying it.");
+      const mutation = await this.storage.mutate(
+        databasePathSetting,
+        (db) => {
+          if (!previewSchemaV1Upgrade(db).needed) throw new Error("Already updated.");
+          return upgradeV5ToOfficialSchemaV1(db);
+        },
+        { enforceForeignKeys: false, expectedDatabaseChecksum }
+      );
+      return {
+        ...mutation.value,
+        databasePath: mutation.databasePath,
+        backupPath: mutation.backupPath,
+        backupsPruned: mutation.backupsPruned,
+        backupRetentionWarning: mutation.backupRetentionWarning
+      };
+    });
+  }
+  async inspectDaily(request) {
+    const input = await this.dailyInput(request);
+    return this.storage.inspect(request.databasePath, (db, databaseChecksum) => ({
+      ...inspectDailyNote(db, input),
+      databaseChecksum
+    }));
+  }
+  /** Obsidian rename events maintain only the optional note path. No note
+   * contents or canonical settings are mirrored. */
+  followEngagementNoteRename(databasePath, oldPath, newPath) {
+    return this.enqueue(async () => {
+      const affected = (db) => hasEngagementHierarchy(db) ? queryRows(db, "SELECT id,linked_note_path FROM engagements WHERE linked_note_path IS NOT NULL").filter((row) => String(row.linked_note_path) === oldPath || String(row.linked_note_path).startsWith(oldPath + "/")) : [];
+      const preview = await this.storage.inspect(databasePath, (db, checksum) => ({ rows: affected(db), checksum }));
+      if (!preview.rows.length) return;
+      await this.storage.mutate(databasePath, (db) => {
+        for (const row of affected(db)) db.run("UPDATE engagements SET linked_note_path=? WHERE id=?", [
+          newPath + String(row.linked_note_path).slice(oldPath.length),
+          row.id
+        ]);
+      }, { expectedDatabaseChecksum: preview.checksum });
+    });
+  }
+  readDailyEditor(databasePath, date, request) {
+    return this.storage.inspect(databasePath, (db, checksum) => ({
+      ...readDailyEditorState(db, date, request, this.pluginVersion, (input) => inspectDailyNote(db, input, false)),
+      checksum
+    }));
+  }
+  readBulkDailyDraft(databasePath, date) {
+    return this.storage.inspect(databasePath, (db, checksum) => ({ text: exportDirectDaily(db, date), checksum }));
+  }
+  mcpDraftRequest(databasePath, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
+    return {
+      databasePath,
+      noteDate: date,
+      todayDate: today,
+      fileName: date,
+      filePath: "@eh/days/" + date,
+      nutritionThresholds: thresholds,
+      valuationLabel: reference,
+      valuationReferenceUnit: reference,
+      sleepDayBoundaryHour: sleepBoundary,
+      firstDayOfWeek: this.firstDayOfWeek()
+    };
+  }
+  mcpDraftRevision(databasePath, date, checksum) {
+    return sha256Text(JSON.stringify([normalizeVaultDatabasePath(databasePath), date, checksum]));
+  }
+  readMcpDailyDraft(databasePath, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
+    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+    return this.storage.inspect(databasePath, async (db, checksum) => ({
+      ...readMcpDailyDraftSnapshot(db, date, request, this.pluginVersion, (input) => inspectDailyNote(db, input, false)),
+      revision: await this.mcpDraftRevision(databasePath, date, checksum)
+    }));
+  }
+  previewMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
+    requireIsoDate(date, "Date");
+    if (!revision) throw new Error("Pass the revision returned by read_daily_draft for this date.");
+    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+    return this.storage.inspect(databasePath, async (db, checksum) => {
+      if (await this.mcpDraftRevision(databasePath, date, checksum) !== revision) {
+        throw new Error(STALE_MCP_DRAFT);
+      }
+      const { rows, issues, ...result } = applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false), true);
+      return {
+        ...result,
+        // Hypothetical edits can renumber rows. Only the base snapshot has usable targets.
+        rows: rows.map(({ section, text: text2 }) => ({ section, text: text2 })),
+        issues: issues.map(({ section, text: text2, message }) => ({ section, text: text2, message })),
+        revision
+      };
+    });
+  }
+  saveMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
+    return this.enqueue(async () => {
+      requireIsoDate(date, "Date");
+      if (!revision) throw new Error("Pass the revision returned by read_daily_draft for this date.");
+      const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
+      const { value, databaseChecksum } = await this.storage.mutate(
+        databasePath,
+        (db) => applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false)),
+        {
+          expectedDatabaseChecksum: async (checksum) => await this.mcpDraftRevision(databasePath, date, checksum) === revision,
+          staleMessage: STALE_MCP_DRAFT,
+          shouldPersist: (result) => result.saved > 0
+        }
+      );
+      return { ...value, databaseChecksum, revision: await this.mcpDraftRevision(databasePath, date, databaseChecksum) };
+    });
+  }
+  saveBulkDailyDraft(databasePath, checksum, date, today, source, thresholds) {
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error("Open Bulk Edit before saving.");
+      const { value, databaseChecksum } = await this.storage.mutate(databasePath, (db) => {
+        const result = saveBulkDailyDraft(db, source, date, today, thresholds);
+        return { ...result, text: exportDirectDaily(db, date) };
+      }, { expectedDatabaseChecksum: checksum, staleMessage: "The database changed since Bulk Edit opened. Keep your text and reopen Bulk Edit. Nothing was saved." });
+      return { ...value, checksum: databaseChecksum };
+    });
+  }
+  readDailySidebarDates(databasePath, today) {
+    return this.storage.inspect(databasePath, (db) => ({
+      validated: readValidatedDailyDates(db),
+      futureDrafts: readFutureDraftDates(db, today)
+    }));
+  }
+  saveDailyEntry(databasePath, checksum, edit, _reference = "USD") {
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error("Open the working draft before saving an entry.");
+      return this.storage.mutate(databasePath, (db) => saveDailyDraft(db, edit), { expectedDatabaseChecksum: checksum });
+    });
+  }
+  saveDailySnippetEntries(databasePath, checksum, date, today, entries2) {
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error("Open the working draft before adding a snippet.");
+      return this.storage.mutate(databasePath, (db) => saveDailySnippetBatch(db, date, today, entries2), { expectedDatabaseChecksum: checksum });
+    });
+  }
+  saveDailyMetrics(databasePath, checksum, date, today, values, _reference = "USD") {
+    return this.enqueue(async () => {
+      if (!checksum) throw new Error("Open the working draft before saving Daily Metrics.");
+      return this.storage.mutate(databasePath, (db) => saveDailyMetricsDraft(db, date, today, values), { expectedDatabaseChecksum: checksum });
+    });
+  }
+  async inspectDailyDraftImport(request) {
+    const input = await this.dailyInput({ ...request, validationDraft: true });
+    return this.storage.inspect(request.databasePath, (db, databaseChecksum) => ({
+      databaseChecksum,
+      plan: planDailyDraftImport(db, input.sourceText, input.noteDate),
+      inspection: inspectDailyNote(db, input, false),
+      partial: reviewDailyNote(db, input)
+    }));
+  }
+  importDailyFormDraft(request, choices) {
+    return this.enqueue(async () => {
+      if (!request.expectedDatabaseChecksum) throw new Error("Review the import before writing a draft.");
+      const source = this.openNote(request.filePath, "Daily Note");
+      const checkSource = async () => {
+        if (await source.read() !== request.sourceText)
+          throw new Error("The Daily Form changed after review. Reopen Import Daily Form. Nothing was saved.");
+      };
+      await checkSource();
+      await this.storage.mutate(request.databasePath, (db) => applyDailyDraftImport(db, request.sourceText, request.noteDate, request.todayDate, request.nutritionThresholds, choices), {
+        expectedDatabaseChecksum: request.expectedDatabaseChecksum,
+        beforePersist: checkSource
+      });
+    });
+  }
+  applyDailyMarkdownDraft(request) {
+    return this.enqueue(async () => {
+      if (!request.expectedDatabaseChecksum) throw new Error("Review the Markdown preview before applying it as a draft.");
+      const source = this.openNote(request.filePath, "Daily Note");
+      const checkSource = async () => {
+        if (await source.read() !== request.sourceText)
+          throw new Error("The Daily Form changed after preview. Review it again; nothing was saved.");
+      };
+      await checkSource();
+      await this.storage.mutate(request.databasePath, (db) => saveDailyMarkdownDraft(db, request.noteDate, request.sourceText), {
+        expectedDatabaseChecksum: request.expectedDatabaseChecksum,
+        beforePersist: checkSource
+      });
+    });
+  }
+  validateDailyDay(databasePath, checksum, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
+    return this.enqueue(async () => {
+      if (date > today) throw new Error("Future days can be drafted but not validated.");
+      const snapshot = await this.storage.inspect(databasePath, (db, current) => ({ markdown: readDailyMarkdownDraft(db, date), current }));
+      if (snapshot.current !== checksum) throw new Error("The database changed after preview. Refresh and retry; no data was written.");
+      const input = snapshot.markdown === null ? null : await this.dailyInput({
+        databasePath,
+        noteDate: date,
+        todayDate: today,
+        fileName: date,
+        filePath: "@eh/days/" + date,
+        sourceText: snapshot.markdown,
+        nutritionThresholds: thresholds,
+        valuationReferenceUnit: reference,
+        sleepDayBoundaryHour: sleepBoundary,
+        replaceExisting: true,
+        activeMarkdownOnly: true,
+        validationDraft: true
+      });
+      return this.storage.mutate(databasePath, (db) => {
+        if (input) {
+          assertDailyDraftPreservesDetails(db, date);
+          writeHistoricalDailyNote(db, input);
+          recordDailyValidation(db, date);
+        } else {
+          validateDailyDraft(db, date, today, thresholds);
+          updateInferredCommitmentSleep(db, date, today, sleepBoundary);
+        }
+        return { commitmentResults: evaluateClosingCommitments(db, date, reference) };
+      }, {
+        expectedDatabaseChecksum: checksum,
+        createDailyBackup: input !== null,
+        afterTransaction: (db, result) => finalizeClosingSqlRules(db, date, result, reference)
+      });
+    });
+  }
+  importHistoricalDaily(request) {
+    return this.enqueue(async () => {
+      if (request.replaceExisting && !request.expectedDatabaseChecksum) {
+        throw new Error("Preview and confirm the complete day replacement before reimporting.");
+      }
+      const source = this.openNote(request.filePath, "Daily Note");
+      if (await source.read() !== request.sourceText) {
+        throw new Error("The Daily Form changed after preview. Review it again before importing; no data was written.");
+      }
+      const input = await this.dailyInput({ ...request, validationDraft: false });
+      const mutation = await this.storage.mutate(
+        request.databasePath,
+        (db) => {
+          const result = writeHistoricalDailyNote(db, input);
+          recordDailyValidation(db, input.noteDate);
+          return result;
+        },
+        {
+          createDailyBackup: true,
+          afterTransaction: (db, value) => finalizeClosingSqlRules(db, input.noteDate, value, input.valuationReferenceUnit),
+          expectedDatabaseChecksum: request.expectedDatabaseChecksum,
+          beforePersist: async () => {
+            if (await source.read() !== request.sourceText) {
+              throw new Error("The Daily Form changed during import. Review it again; no data was written.");
+            }
+          }
+        }
+      );
+      return {
+        ...mutation.value,
+        backupPath: mutation.backupPath,
+        backupsPruned: mutation.backupsPruned,
+        backupRetentionWarning: mutation.backupRetentionWarning,
+        databasePath: mutation.databasePath,
+        sourceChecksum: input.sourceChecksum
+      };
+    });
+  }
+  reconcileMilestones(request) {
+    return this.enqueue(async () => {
+      const input = await this.dailyInput(request);
+      const mutation = await this.storage.mutate(
+        request.databasePath,
+        (db) => reconcileImportedMilestones(db, input)
+      );
+      return {
+        ...mutation.value,
+        backupPath: mutation.backupPath,
+        backupsPruned: mutation.backupsPruned,
+        backupRetentionWarning: mutation.backupRetentionWarning
+      };
+    });
+  }
+  syncPlanningDate(request) {
+    return this.enqueue(async () => {
+      const note = request.note == null ? null : (await this.planningInputs([request.note]))[0];
+      const preview = await this.storage.inspect(
+        request.databasePath,
+        (db) => syncPlanningDate(db, request.noteDate, note)
+      );
+      if (!preview.changed) {
+        return {
+          ...preview,
+          backupPath: null,
+          backupsPruned: 0,
+          backupRetentionWarning: null
+        };
+      }
+      const mutation = await this.storage.mutate(
+        request.databasePath,
+        (db) => syncPlanningDate(db, request.noteDate, note)
+      );
+      return {
+        ...mutation.value,
+        backupPath: mutation.backupPath,
+        backupsPruned: mutation.backupsPruned,
+        backupRetentionWarning: mutation.backupRetentionWarning
+      };
+    });
+  }
+  previewAdminCommands(path, commands2, date) {
+    const databasePath = normalizeVaultDatabasePath(path);
+    const firstDayOfWeek = this.firstDayOfWeek();
+    const reviewedCommands = Object.freeze(commands2.map((command2) => command2.trim()));
+    return this.storage.inspect(databasePath, (db, databaseChecksum) => {
+      const changes = runDatabaseTransaction(db, () => executeAdminCommands(db, reviewedCommands, date, firstDayOfWeek));
+      return Object.freeze({ databasePath, databaseChecksum, date, firstDayOfWeek, commands: reviewedCommands, changes });
+    });
+  }
+  applyConfirmedAdminCommands(preview) {
+    return this.enqueue(async () => {
+      if (!preview.databaseChecksum) throw new Error("Preview and confirm the commands before saving.");
+      return this.storage.mutate(
+        preview.databasePath,
+        (db) => executeAdminCommands(db, preview.commands, preview.date, preview.firstDayOfWeek),
+        { expectedDatabaseChecksum: preview.databaseChecksum }
+      );
+    });
+  }
+  previewFinanceEntryStage(request) {
+    return prepareFinanceEntryStage(request);
+  }
+  stageFinanceEntry(preview) {
+    return this.stageNotePreview(preview);
+  }
+  stageDailyRow(request) {
+    return this.enqueue(async () => {
+      await this.storage.inspect(request.databasePath, (db) => {
+        if (queryRows(db, "SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1", [request.noteDate]).length)
+          throw new Error("Imported days are read-only here. Use the complete confirmed Daily reimport workflow.");
+      });
+      const updated = applyDailyRowEdit(request.sourceText, request.noteDate, request.edit);
+      const file = this.openNote(request.filePath, "Daily Note");
+      await file.process((current) => {
+        if (current !== request.sourceText) throw new Error("The Daily Form changed while editing. Refresh and retry; nothing was written.");
+        return updated;
+      });
+    });
+  }
+  stageDailyMetrics(request) {
+    return this.enqueue(async () => {
+      await this.storage.inspect(request.databasePath, (db) => {
+        if (queryRows(db, "SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1", [request.noteDate]).length)
+          throw new Error("Imported days are read-only here. Use the complete confirmed Daily reimport workflow.");
+      });
+      const updated = applyDailyMetricsEdit(request.sourceText, request.noteDate, request.values);
+      const file = this.openNote(request.filePath, "Daily Note");
+      await file.process((current) => {
+        if (current !== request.sourceText) throw new Error("The Daily Form changed while editing. Refresh and retry; nothing was written.");
+        return updated;
+      });
+    });
+  }
+  previewValuationRateStage(request) {
+    return prepareValuationRateStage(request);
+  }
+  stageValuationRates(preview) {
+    return this.stageNotePreview(preview);
+  }
+  removeImportedForm(request) {
+    return this.enqueue(async () => {
+      const file = this.openNote(request.filePath, "Imported form source note");
+      await file.process((sourceText) => removeImportedFormBlock({
+        kind: request.kind,
+        expectedFormText: request.expectedFormText,
+        sourceText
+      }));
+    });
+  }
+  stageNotePreview(preview) {
+    return this.enqueue(async () => {
+      const file = this.openNote(preview.filePath, "Daily Note");
+      const current = await file.read();
+      if (await sha256Text(current) !== preview.sourceChecksum) {
+        throw new Error(`${preview.fileName} changed during preview. Refresh and retry; no note was written.`);
+      }
+      await file.process((latest) => {
+        if (latest !== current) throw new Error(preview.fileName + " changed during preview. Refresh and retry; no note was written.");
+        return preview.updatedText;
+      });
+      return preview;
+    });
+  }
+  async dailyInput(request) {
+    var _a;
+    return {
+      ...request,
+      sourceChecksum: await sha256Text(request.sourceText),
+      pluginVersion: this.pluginVersion,
+      firstDayOfWeek: (_a = request.firstDayOfWeek) != null ? _a : this.firstDayOfWeek()
+    };
+  }
+  async planningInputs(notes) {
+    return Promise.all(notes.map(async (note) => ({
+      ...note,
+      sourceChecksum: await sha256Text(note.sourceText)
+    })));
+  }
+  enqueue(operation) {
+    const run = this.writeQueue.then(async () => {
+      this.activeWrites += 1;
+      try {
+        return await operation();
+      } finally {
+        this.activeWrites -= 1;
+      }
+    });
+    this.writeQueue = run.then(() => void 0, () => void 0);
+    return run;
+  }
+};
+
 // src/logger/persistence/vault-database.ts
 var import_obsidian32 = require("obsidian");
 
@@ -30360,519 +30888,16 @@ var VaultDatabaseStorage = class {
   }
 };
 
-// src/logger/form-removal.ts
-function withoutTrailingSeparator(text2) {
-  return text2.replace(/(\r?\n)[ \t]*(\r?\n)$/, "$1");
-}
-function removeImportedFormBlock(input) {
-  const matches33 = findAllEhForms(input.sourceText).filter((form) => form.kind === input.kind && form.text === input.expectedFormText);
-  if (matches33.length === 0) {
-    throw new Error("The imported form changed or disappeared after validation, so its source block was left untouched.");
-  }
-  if (matches33.length > 1) {
-    throw new Error("The note contains duplicate copies of the imported form, so no source block was removed.");
-  }
-  const match2 = matches33[0];
-  const before = input.sourceText.slice(0, match2.headingStart);
-  const after = input.sourceText.slice(match2.endEnd);
-  if (!after) return withoutTrailingSeparator(before);
-  const afterWithoutSeparator = after.replace(/^(?:\r?\n)(?:[ \t]*(?:\r?\n))?/, "");
-  return before + afterWithoutSeparator;
-}
-
 // src/logger/service.ts
-var STALE_MCP_DRAFT = "The draft revision is for a different date or database, or the database changed since reading the draft. Read this date again.";
-function executeAdminCommands(db, commands2, date, firstDayOfWeek) {
-  assertSchemaV1(db);
-  requireIsoDate(date, "Command date");
-  if (commands2.length === 0) throw new Error("Enter at least one command.");
-  const events = commands2.map((raw, index2) => {
-    if (!raw.trim() || /\r|\n/.test(raw)) throw new Error("Each command must occupy one nonempty line.");
-    try {
-      const [command2, ...args] = splitAdminFields(raw);
-      return { raw, command: command2, args };
-    } catch (error3) {
-      throw new Error(`Command ${index2 + 1}: ${error3 instanceof Error ? error3.message : String(error3)}`);
-    }
-  });
-  const errors = [];
-  const changes = [];
-  for (const [index2, event3] of events.entries()) {
-    applyAdminEvents(db, [event3], date, errors, firstDayOfWeek, date, changes);
-    if (errors.length) throw new Error(`Command ${index2 + 1}: ${errors.join("\n")}`);
-  }
-  return changes;
-}
-var LoggerService = class {
+var LoggerService2 = class extends LoggerService {
   constructor(app, pluginVersion, backupRetentionLimit = () => 0, firstDayOfWeek = () => 1) {
-    this.app = app;
-    this.pluginVersion = pluginVersion;
-    this.firstDayOfWeek = firstDayOfWeek;
-    this.writeQueue = Promise.resolve();
-    this.activeWrites = 0;
-    this.storage = new VaultDatabaseStorage(app.vault, backupRetentionLimit);
-  }
-  get isRunning() {
-    return this.activeWrites > 0;
-  }
-  async inspectMedical(request) {
-    const input = { ...request, sourceChecksum: await sha256Text(request.sourceText), pluginVersion: this.pluginVersion };
-    return this.storage.inspect(request.databasePath, (db, databaseChecksum) => ({ ...inspectMedicalForm(db, input), databaseChecksum }));
-  }
-  importMedical(request) {
-    return this.enqueue(async () => {
-      if (!request.expectedDatabaseChecksum) throw new Error("Preview and confirm the complete Medical Form before importing.");
-      const file = requireVaultFile(this.app.vault, request.filePath, "Medical Form");
-      const assertSource = async () => {
-        if (await this.app.vault.read(file) !== request.sourceText) throw new Error("The Medical Form changed after preview; review it again.");
-      };
-      await assertSource();
-      const input = { ...request, sourceChecksum: await sha256Text(request.sourceText), pluginVersion: this.pluginVersion };
-      return this.storage.mutate(
-        request.databasePath,
-        (db) => writeMedicalForm(db, input),
-        { expectedDatabaseChecksum: request.expectedDatabaseChecksum, beforePersist: assertSource }
-      );
-    });
-  }
-  createDatabase(databasePathSetting) {
-    return this.enqueue(() => this.storage.create(databasePathSetting, (db) => {
-      db.run(create_schema_v1_default);
-      seedNewDatabaseStarterCatalog(db);
-      db.run("PRAGMA foreign_keys = ON");
-      assertMealImportSchema(db);
-    }));
-  }
-  listExercisesForMuscleEditor(databasePath) {
-    return this.storage.inspect(databasePath, (db) => queryRows(db, "SELECT id, name FROM exercises ORDER BY name COLLATE NOCASE, id").map((row) => ({ id: Number(row.id), name: String(row.name) })));
-  }
-  inspectExerciseMuscleMappings(databasePath, exerciseId) {
-    return this.storage.inspect(databasePath, (db, databaseChecksum) => ({
-      ...readExerciseForMuscleEditor(db, exerciseId),
-      databaseChecksum
-    }));
-  }
-  saveExerciseMuscleMappings(databasePath, edit, databaseChecksum) {
-    return this.enqueue(async () => {
-      if (!databaseChecksum) throw new Error("Review the current muscle mappings before saving.");
-      return this.storage.mutate(
-        databasePath,
-        (db) => writeExerciseMuscleMappings(db, edit),
-        { expectedDatabaseChecksum: databaseChecksum }
-      );
-    });
-  }
-  inspectSchemaV1Upgrade(databasePathSetting) {
-    return this.storage.inspect(databasePathSetting, (db, databaseChecksum) => ({ ...previewSchemaV1Upgrade(db), databaseChecksum }));
-  }
-  upgradeToOfficialSchemaV1(databasePathSetting, expectedDatabaseChecksum) {
-    return this.enqueue(async () => {
-      if (!expectedDatabaseChecksum) throw new Error("Preview and confirm the schema update before applying it.");
-      const mutation = await this.storage.mutate(
-        databasePathSetting,
-        (db) => {
-          if (!previewSchemaV1Upgrade(db).needed) throw new Error("Already updated.");
-          return upgradeV5ToOfficialSchemaV1(db);
-        },
-        { enforceForeignKeys: false, expectedDatabaseChecksum }
-      );
+    super(new VaultDatabaseStorage(app.vault, backupRetentionLimit), (path, label) => {
+      const file = requireVaultFile(app.vault, path, label);
       return {
-        ...mutation.value,
-        databasePath: mutation.databasePath,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning
+        read: () => app.vault.read(file),
+        process: (change) => app.vault.process(file, change)
       };
-    });
-  }
-  async inspectDaily(request) {
-    const input = await this.dailyInput(request);
-    return this.storage.inspect(request.databasePath, (db, databaseChecksum) => ({
-      ...inspectDailyNote(db, input),
-      databaseChecksum
-    }));
-  }
-  /** Obsidian rename events maintain only the optional note path. No note
-   * contents or canonical settings are mirrored. */
-  followEngagementNoteRename(databasePath, oldPath, newPath) {
-    return this.enqueue(async () => {
-      const affected = (db) => hasEngagementHierarchy(db) ? queryRows(db, "SELECT id,linked_note_path FROM engagements WHERE linked_note_path IS NOT NULL").filter((row) => String(row.linked_note_path) === oldPath || String(row.linked_note_path).startsWith(oldPath + "/")) : [];
-      const preview = await this.storage.inspect(databasePath, (db, checksum) => ({ rows: affected(db), checksum }));
-      if (!preview.rows.length) return;
-      await this.storage.mutate(databasePath, (db) => {
-        for (const row of affected(db)) db.run("UPDATE engagements SET linked_note_path=? WHERE id=?", [
-          newPath + String(row.linked_note_path).slice(oldPath.length),
-          row.id
-        ]);
-      }, { expectedDatabaseChecksum: preview.checksum });
-    });
-  }
-  readDailyEditor(databasePath, date, request) {
-    return this.storage.inspect(databasePath, (db, checksum) => ({
-      ...readDailyEditorState(db, date, request, this.pluginVersion, (input) => inspectDailyNote(db, input, false)),
-      checksum
-    }));
-  }
-  readBulkDailyDraft(databasePath, date) {
-    return this.storage.inspect(databasePath, (db, checksum) => ({ text: exportDirectDaily(db, date), checksum }));
-  }
-  mcpDraftRequest(databasePath, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
-    return {
-      databasePath,
-      noteDate: date,
-      todayDate: today,
-      fileName: date,
-      filePath: "@eh/days/" + date,
-      nutritionThresholds: thresholds,
-      valuationLabel: reference,
-      valuationReferenceUnit: reference,
-      sleepDayBoundaryHour: sleepBoundary,
-      firstDayOfWeek: this.firstDayOfWeek()
-    };
-  }
-  mcpDraftRevision(databasePath, date, checksum) {
-    return sha256Text(JSON.stringify([normalizeVaultDatabasePath(databasePath), date, checksum]));
-  }
-  readMcpDailyDraft(databasePath, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
-    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
-    return this.storage.inspect(databasePath, async (db, checksum) => ({
-      ...readMcpDailyDraftSnapshot(db, date, request, this.pluginVersion, (input) => inspectDailyNote(db, input, false)),
-      revision: await this.mcpDraftRevision(databasePath, date, checksum)
-    }));
-  }
-  previewMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
-    requireIsoDate(date, "Date");
-    if (!revision) throw new Error("Pass the revision returned by read_daily_draft for this date.");
-    const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
-    return this.storage.inspect(databasePath, async (db, checksum) => {
-      if (await this.mcpDraftRevision(databasePath, date, checksum) !== revision) {
-        throw new Error(STALE_MCP_DRAFT);
-      }
-      const { rows, issues, ...result } = applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false), true);
-      return {
-        ...result,
-        // Hypothetical edits can renumber rows. Only the base snapshot has usable targets.
-        rows: rows.map(({ section, text: text2 }) => ({ section, text: text2 })),
-        issues: issues.map(({ section, text: text2, message }) => ({ section, text: text2, message })),
-        revision
-      };
-    });
-  }
-  saveMcpDailyDraft(databasePath, revision, date, today, input, thresholds, reference = "USD", sleepBoundary = 21) {
-    return this.enqueue(async () => {
-      requireIsoDate(date, "Date");
-      if (!revision) throw new Error("Pass the revision returned by read_daily_draft for this date.");
-      const request = this.mcpDraftRequest(databasePath, date, today, thresholds, reference, sleepBoundary);
-      const { value, databaseChecksum } = await this.storage.mutate(
-        databasePath,
-        (db) => applyMcpDraftMutation(db, date, today, input, request, this.pluginVersion, (note) => inspectDailyNote(db, note, false)),
-        {
-          expectedDatabaseChecksum: async (checksum) => await this.mcpDraftRevision(databasePath, date, checksum) === revision,
-          staleMessage: STALE_MCP_DRAFT,
-          shouldPersist: (result) => result.saved > 0
-        }
-      );
-      return { ...value, databaseChecksum, revision: await this.mcpDraftRevision(databasePath, date, databaseChecksum) };
-    });
-  }
-  saveBulkDailyDraft(databasePath, checksum, date, today, source, thresholds) {
-    return this.enqueue(async () => {
-      if (!checksum) throw new Error("Open Bulk Edit before saving.");
-      const { value, databaseChecksum } = await this.storage.mutate(databasePath, (db) => {
-        const result = saveBulkDailyDraft(db, source, date, today, thresholds);
-        return { ...result, text: exportDirectDaily(db, date) };
-      }, { expectedDatabaseChecksum: checksum, staleMessage: "The database changed since Bulk Edit opened. Keep your text and reopen Bulk Edit. Nothing was saved." });
-      return { ...value, checksum: databaseChecksum };
-    });
-  }
-  readDailySidebarDates(databasePath, today) {
-    return this.storage.inspect(databasePath, (db) => ({
-      validated: readValidatedDailyDates(db),
-      futureDrafts: readFutureDraftDates(db, today)
-    }));
-  }
-  saveDailyEntry(databasePath, checksum, edit, _reference = "USD") {
-    return this.enqueue(async () => {
-      if (!checksum) throw new Error("Open the working draft before saving an entry.");
-      return this.storage.mutate(databasePath, (db) => saveDailyDraft(db, edit), { expectedDatabaseChecksum: checksum });
-    });
-  }
-  saveDailySnippetEntries(databasePath, checksum, date, today, entries2) {
-    return this.enqueue(async () => {
-      if (!checksum) throw new Error("Open the working draft before adding a snippet.");
-      return this.storage.mutate(databasePath, (db) => saveDailySnippetBatch(db, date, today, entries2), { expectedDatabaseChecksum: checksum });
-    });
-  }
-  saveDailyMetrics(databasePath, checksum, date, today, values, _reference = "USD") {
-    return this.enqueue(async () => {
-      if (!checksum) throw new Error("Open the working draft before saving Daily Metrics.");
-      return this.storage.mutate(databasePath, (db) => saveDailyMetricsDraft(db, date, today, values), { expectedDatabaseChecksum: checksum });
-    });
-  }
-  async inspectDailyDraftImport(request) {
-    const input = await this.dailyInput({ ...request, validationDraft: true });
-    return this.storage.inspect(request.databasePath, (db, databaseChecksum) => ({
-      databaseChecksum,
-      plan: planDailyDraftImport(db, input.sourceText, input.noteDate),
-      inspection: inspectDailyNote(db, input, false),
-      partial: reviewDailyNote(db, input)
-    }));
-  }
-  importDailyFormDraft(request, choices) {
-    return this.enqueue(async () => {
-      if (!request.expectedDatabaseChecksum) throw new Error("Review the import before writing a draft.");
-      const source = requireVaultFile(this.app.vault, request.filePath, "Daily Note");
-      const checkSource = async () => {
-        if (await this.app.vault.read(source) !== request.sourceText)
-          throw new Error("The Daily Form changed after review. Reopen Import Daily Form. Nothing was saved.");
-      };
-      await checkSource();
-      await this.storage.mutate(request.databasePath, (db) => applyDailyDraftImport(db, request.sourceText, request.noteDate, request.todayDate, request.nutritionThresholds, choices), {
-        expectedDatabaseChecksum: request.expectedDatabaseChecksum,
-        beforePersist: checkSource
-      });
-    });
-  }
-  applyDailyMarkdownDraft(request) {
-    return this.enqueue(async () => {
-      if (!request.expectedDatabaseChecksum) throw new Error("Review the Markdown preview before applying it as a draft.");
-      const source = requireVaultFile(this.app.vault, request.filePath, "Daily Note");
-      const checkSource = async () => {
-        if (await this.app.vault.read(source) !== request.sourceText)
-          throw new Error("The Daily Form changed after preview. Review it again; nothing was saved.");
-      };
-      await checkSource();
-      await this.storage.mutate(request.databasePath, (db) => saveDailyMarkdownDraft(db, request.noteDate, request.sourceText), {
-        expectedDatabaseChecksum: request.expectedDatabaseChecksum,
-        beforePersist: checkSource
-      });
-    });
-  }
-  validateDailyDay(databasePath, checksum, date, today, thresholds, reference = "USD", sleepBoundary = 21) {
-    return this.enqueue(async () => {
-      if (date > today) throw new Error("Future days can be drafted but not validated.");
-      const snapshot = await this.storage.inspect(databasePath, (db, current) => ({ markdown: readDailyMarkdownDraft(db, date), current }));
-      if (snapshot.current !== checksum) throw new Error("The database changed after preview. Refresh and retry; no data was written.");
-      const input = snapshot.markdown === null ? null : await this.dailyInput({
-        databasePath,
-        noteDate: date,
-        todayDate: today,
-        fileName: date,
-        filePath: "@eh/days/" + date,
-        sourceText: snapshot.markdown,
-        nutritionThresholds: thresholds,
-        valuationReferenceUnit: reference,
-        sleepDayBoundaryHour: sleepBoundary,
-        replaceExisting: true,
-        activeMarkdownOnly: true,
-        validationDraft: true
-      });
-      return this.storage.mutate(databasePath, (db) => {
-        if (input) {
-          assertDailyDraftPreservesDetails(db, date);
-          writeHistoricalDailyNote(db, input);
-          recordDailyValidation(db, date);
-        } else {
-          validateDailyDraft(db, date, today, thresholds);
-          updateInferredCommitmentSleep(db, date, today, sleepBoundary);
-        }
-        return { commitmentResults: evaluateClosingCommitments(db, date, reference) };
-      }, {
-        expectedDatabaseChecksum: checksum,
-        createDailyBackup: input !== null,
-        afterTransaction: (db, result) => finalizeClosingSqlRules(db, date, result, reference)
-      });
-    });
-  }
-  importHistoricalDaily(request) {
-    return this.enqueue(async () => {
-      if (request.replaceExisting && !request.expectedDatabaseChecksum) {
-        throw new Error("Preview and confirm the complete day replacement before reimporting.");
-      }
-      const source = requireVaultFile(this.app.vault, request.filePath, "Daily Note");
-      if (await this.app.vault.read(source) !== request.sourceText) {
-        throw new Error("The Daily Form changed after preview. Review it again before importing; no data was written.");
-      }
-      const input = await this.dailyInput({ ...request, validationDraft: false });
-      const mutation = await this.storage.mutate(
-        request.databasePath,
-        (db) => {
-          const result = writeHistoricalDailyNote(db, input);
-          recordDailyValidation(db, input.noteDate);
-          return result;
-        },
-        {
-          createDailyBackup: true,
-          afterTransaction: (db, value) => finalizeClosingSqlRules(db, input.noteDate, value, input.valuationReferenceUnit),
-          expectedDatabaseChecksum: request.expectedDatabaseChecksum,
-          beforePersist: async () => {
-            if (await this.app.vault.read(source) !== request.sourceText) {
-              throw new Error("The Daily Form changed during import. Review it again; no data was written.");
-            }
-          }
-        }
-      );
-      return {
-        ...mutation.value,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning,
-        databasePath: mutation.databasePath,
-        sourceChecksum: input.sourceChecksum
-      };
-    });
-  }
-  reconcileMilestones(request) {
-    return this.enqueue(async () => {
-      const input = await this.dailyInput(request);
-      const mutation = await this.storage.mutate(
-        request.databasePath,
-        (db) => reconcileImportedMilestones(db, input)
-      );
-      return {
-        ...mutation.value,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning
-      };
-    });
-  }
-  syncPlanningDate(request) {
-    return this.enqueue(async () => {
-      const note = request.note == null ? null : (await this.planningInputs([request.note]))[0];
-      const preview = await this.storage.inspect(
-        request.databasePath,
-        (db) => syncPlanningDate(db, request.noteDate, note)
-      );
-      if (!preview.changed) {
-        return {
-          ...preview,
-          backupPath: null,
-          backupsPruned: 0,
-          backupRetentionWarning: null
-        };
-      }
-      const mutation = await this.storage.mutate(
-        request.databasePath,
-        (db) => syncPlanningDate(db, request.noteDate, note)
-      );
-      return {
-        ...mutation.value,
-        backupPath: mutation.backupPath,
-        backupsPruned: mutation.backupsPruned,
-        backupRetentionWarning: mutation.backupRetentionWarning
-      };
-    });
-  }
-  previewAdminCommands(path, commands2, date) {
-    const databasePath = normalizeVaultDatabasePath(path);
-    const firstDayOfWeek = this.firstDayOfWeek();
-    const reviewedCommands = Object.freeze(commands2.map((command2) => command2.trim()));
-    return this.storage.inspect(databasePath, (db, databaseChecksum) => {
-      const changes = runDatabaseTransaction(db, () => executeAdminCommands(db, reviewedCommands, date, firstDayOfWeek));
-      return Object.freeze({ databasePath, databaseChecksum, date, firstDayOfWeek, commands: reviewedCommands, changes });
-    });
-  }
-  applyConfirmedAdminCommands(preview) {
-    return this.enqueue(async () => {
-      if (!preview.databaseChecksum) throw new Error("Preview and confirm the commands before saving.");
-      return this.storage.mutate(
-        preview.databasePath,
-        (db) => executeAdminCommands(db, preview.commands, preview.date, preview.firstDayOfWeek),
-        { expectedDatabaseChecksum: preview.databaseChecksum }
-      );
-    });
-  }
-  previewFinanceEntryStage(request) {
-    return prepareFinanceEntryStage(request);
-  }
-  stageFinanceEntry(preview) {
-    return this.stageNotePreview(preview);
-  }
-  stageDailyRow(request) {
-    return this.enqueue(async () => {
-      await this.storage.inspect(request.databasePath, (db) => {
-        if (queryRows(db, "SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1", [request.noteDate]).length)
-          throw new Error("Imported days are read-only here. Use the complete confirmed Daily reimport workflow.");
-      });
-      const updated = applyDailyRowEdit(request.sourceText, request.noteDate, request.edit);
-      const file = requireVaultFile(this.app.vault, request.filePath, "Daily Note");
-      await this.app.vault.process(file, (current) => {
-        if (current !== request.sourceText) throw new Error("The Daily Form changed while editing. Refresh and retry; nothing was written.");
-        return updated;
-      });
-    });
-  }
-  stageDailyMetrics(request) {
-    return this.enqueue(async () => {
-      await this.storage.inspect(request.databasePath, (db) => {
-        if (queryRows(db, "SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1", [request.noteDate]).length)
-          throw new Error("Imported days are read-only here. Use the complete confirmed Daily reimport workflow.");
-      });
-      const updated = applyDailyMetricsEdit(request.sourceText, request.noteDate, request.values);
-      const file = requireVaultFile(this.app.vault, request.filePath, "Daily Note");
-      await this.app.vault.process(file, (current) => {
-        if (current !== request.sourceText) throw new Error("The Daily Form changed while editing. Refresh and retry; nothing was written.");
-        return updated;
-      });
-    });
-  }
-  previewValuationRateStage(request) {
-    return prepareValuationRateStage(request);
-  }
-  stageValuationRates(preview) {
-    return this.stageNotePreview(preview);
-  }
-  removeImportedForm(request) {
-    return this.enqueue(async () => {
-      const file = requireVaultFile(this.app.vault, request.filePath, "Imported form source note");
-      await this.app.vault.process(file, (sourceText) => removeImportedFormBlock({
-        kind: request.kind,
-        expectedFormText: request.expectedFormText,
-        sourceText
-      }));
-    });
-  }
-  stageNotePreview(preview) {
-    return this.enqueue(async () => {
-      const file = requireVaultFile(this.app.vault, preview.filePath, "Daily Note");
-      const current = await this.app.vault.read(file);
-      if (await sha256Text(current) !== preview.sourceChecksum) {
-        throw new Error(`${preview.fileName} changed during preview. Refresh and retry; no note was written.`);
-      }
-      await this.app.vault.process(file, (latest) => {
-        if (latest !== current) throw new Error(preview.fileName + " changed during preview. Refresh and retry; no note was written.");
-        return preview.updatedText;
-      });
-      return preview;
-    });
-  }
-  async dailyInput(request) {
-    var _a;
-    return {
-      ...request,
-      sourceChecksum: await sha256Text(request.sourceText),
-      pluginVersion: this.pluginVersion,
-      firstDayOfWeek: (_a = request.firstDayOfWeek) != null ? _a : this.firstDayOfWeek()
-    };
-  }
-  async planningInputs(notes) {
-    return Promise.all(notes.map(async (note) => ({
-      ...note,
-      sourceChecksum: await sha256Text(note.sourceText)
-    })));
-  }
-  enqueue(operation) {
-    const run = this.writeQueue.then(async () => {
-      this.activeWrites += 1;
-      try {
-        return await operation();
-      } finally {
-        this.activeWrites -= 1;
-      }
-    });
-    this.writeQueue = run.then(() => void 0, () => void 0);
-    return run;
+    }, pluginVersion, firstDayOfWeek);
   }
 };
 
@@ -79647,7 +79672,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
     this.mcpBridgeDisposed = false;
     await this.loadSettings();
     this.database = new ExaminedHumanDatabase(this.app);
-    this.logger = new LoggerService(
+    this.logger = new LoggerService2(
       this.app,
       this.manifest.version,
       () => this.settings.backupRetentionLimit,
