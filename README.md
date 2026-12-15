@@ -17,6 +17,8 @@ Examined Human runs on desktop and mobile. Your notes and database remain in you
 
 This README is the user manual and feature reference. See [CHANGELOG.md](CHANGELOG.md) for the release history and upgrade notes.
 
+The [standalone Android preview](android/README.md) is another way to quickly log sessions, transactions, and other daily entries when you are away from your laptop. It works offline without opening Obsidian and does not provide automatic sync.
+
 ## Daily Assessment: save now, validate later
 
 **Save** keeps entries as database drafts, even if a time or engagement is missing. Valid entries appear in their usual sections. Rows that need fixing appear at the top. **Validate Day** finalizes the entries and evaluates commitments that close on that date. No Markdown note is needed.

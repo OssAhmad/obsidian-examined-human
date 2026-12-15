@@ -1,0 +1,43 @@
+# Examined Human for Android
+
+The standalone Android app gives you a quicker way to log sessions, transactions, and other daily entries when you are away from your laptop. Open the app directly, save entries as drafts in Daily, and validate when you are ready. You do not need to open Obsidian.
+
+This offline preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. The app does not request Android's Internet or broad storage permissions. Reports run in a local WebView worker. Only device preferences and the chosen folder and database name persist in app storage.
+
+## First use
+
+1. Transfer only **Examined-Human-0.1.0.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
+2. Start with **Documents/EH** or a similar dedicated local subfolder. Choose the folder in the Android picker and allow access. Android gives the app access to that folder, so keep unrelated private files elsewhere. The picker accepts the system's internal storage and removable volumes. Cloud providers and virtual files are excluded.
+3. Pick an existing **.db** file or choose **Create database**. A new database comes with EH's food and exercise catalogs and no personal history. Add your first engagement in **More → Command Center**. The first launch on another person's phone has no connection to your records.
+4. Save observations in **Daily**, then use **Validate day** to finalize them. **More → Import Markdown** previews one local Daily or Medical Form. The normal Daily import merges into a draft. Whole-day import is a separate historical operation that can remove omitted facts. Source notes stay unchanged. A Medical Form outside the selected folder receives a device-local source identifier. Use its report ID to associate a moved source with an existing report.
+5. Under **More → Settings**, choose the home layout, sleep cutoff, currency reference, projection hours and backup retention. Turn on the optional screen lock there or on the initial screen. Android verifies your existing screen credential. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
+6. **Close or switch database** clears the current session. The last selected file reopens on the next launch. **Forget folder** releases the saved folder grant and clears the path. Neither action removes your files.
+
+## Safe trial with existing records
+
+Use a disposable copy for testing. Make a separate backup with the original writer closed and all SQLite changes checkpointed. Don't copy a live main file on its own or delete a WAL or journal. Keep other writers and sync paused throughout the edit session. Close the database before resuming sync. There is no conflict merging.
+
+Android can read files up to 64 MiB in this preview. A low-memory device may require a smaller database. Markdown inputs are limited to 4 MiB. Refresh reopens the source. When a background check detects new data, the open view stays in place until you refresh. Review changes again if a save fails its checksum check.
+
+The shared LoggerService stages transactions and checks integrity. Android checks the file and sidecars, verifies staged bytes and temporarily renames the original before promoting the new file. These two renames are **not atomic together**. If the device loses power during a save, preserve all copies, including any `.eh-…old` and `.eh-…new` files. Stop sync and compare the copies on a computer before restoring a verified file. The app refuses to continue when it detects an unfinished swap.
+
+Validation of a whole Markdown draft and historical Daily imports create a verified pre-write backup in `.examined-human-backups`. Ordinary drafts, row-only validation, catalog changes, schema changes and Medical imports do not create retained backups. Zero keeps all Daily backups. A positive limit applies only to exact matching Daily backup names for the current database.
+
+## Development
+
+From the repository root with Node 22+, PowerShell 7, a JDK with keytool, Android SDK Platform 36 and Build Tools 36.0.0, set JAVA_HOME and ANDROID_HOME and run the following commands.
+
+```powershell
+npm ci
+npm run check
+npm run build
+pwsh -File android/build.ps1
+```
+
+The Windows build runs storage tests and type checking, bundles only local resources and builds a non-debuggable APK at `android/build/Examined-Human-0.1.0.apk`. It verifies signing and prints the permissions and SHA-256. The Android package name is `org.examinedhuman.app`. Increase versionCode for future updates and keep the build output name and versionName aligned.
+
+The first build creates a sideload signing identity in `%LOCALAPPDATA%\ExaminedHuman\signing`. Preserve the original private key and its password securely. The password file is protected by Windows DPAPI for this Windows user. Copying that file to a different machine alone will not unlock it. Keep signing materials out of Git and out of shared downloads. Subsequent installs over this preview require the same signing identity. No Play signing or public release has been configured.
+
+The browser smoke test uses synthetic data and a simulated Android message port. Set EH_PLAYWRIGHT to a local playwright-core package and EH_CHROMIUM to a Chromium executable, then run `node android/smoke.mjs` after building. Test the actual APK separately on Android. Tests and generated APKs are separate from the Obsidian release.
+
+The Android interface is purpose-built. It shares the plugin's logger, calculations, draft grammar and commitment evaluator. Obsidian note navigation, arbitrary embedded reports, desktop bridges, historical Weekly/Budget importers and automatic synchronization are outside this preview. Calendar uses a seven-day scroll window. Daily rows support field-based creation and raw EH text editing. Advanced catalog operations are available through Command Center batch commands.
