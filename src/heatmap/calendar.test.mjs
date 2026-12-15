@@ -164,7 +164,7 @@ test('EH-0158: scrolling across all 100 weekly heatmap rows releases offscreen c
     }
   };
   try {
-    const doc = { activeElement: null };
+    const doc = { activeElement: null, createElement: tag => new TestElement(tag) };
     const store = { 'eh-heatmap-mode:life': 'week' };
     const app = { loadLocalStorage: (k) => store[k], saveLocalStorage: (k, v) => { store[k] = v; } };
     const host = new TestElement();

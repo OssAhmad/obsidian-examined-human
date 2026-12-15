@@ -1,3 +1,5 @@
+import { appendElement } from '../ui/portable-dom.ts';
+
 /** The full 100-row layout stays scrollable; only nearby rows own cell buttons. */
 export interface WindowedHeatmapRows {
   rows: HTMLElement[];
@@ -12,7 +14,7 @@ export function mountWindowedHeatmapRows(
   renderRow: (row: HTMLElement, index: number) => void,
   onUnmount?: (row: HTMLElement, index: number) => void,
 ): WindowedHeatmapRows {
-  const rows = Array.from({ length: rowCount }, () => grid.createDiv({ cls: 'eh-life-row' }));
+  const rows = Array.from({ length: rowCount }, () => appendElement(grid, 'div', { cls: 'eh-life-row' }));
   const indices = new Map<Element, number>(rows.map((row, index) => [row, index]));
   const mounted = new Set<number>();
   const visible = new Set<number>();
@@ -29,7 +31,7 @@ export function mountWindowedHeatmapRows(
     if (!focusMoved && active && row.contains(active)) return;
     if (mounted.delete(index)) {
       onUnmount?.(row, index);
-      row.empty();
+      row.replaceChildren();
     }
   };
   const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {

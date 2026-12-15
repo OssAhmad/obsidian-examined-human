@@ -1,3 +1,5 @@
+import { appendElement } from './portable-dom.ts';
+
 export interface HierarchyNode<Id extends string | number> {
   id: Id;
   parentId: Id | null;
@@ -65,35 +67,35 @@ export function renderHierarchyTree<Id extends string | number>(
 ): void {
   const forest = hierarchyForest(nodes);
   const label = (host: HTMLElement, node: HierarchyNode<Id>) => {
-    if (!options.navigate) { host.createSpan({ text: node.label }); return; }
-    const button = host.createEl('button', { cls: 'eh-text-control eh-hierarchy-link', text: node.label });
+    if (!options.navigate) { appendElement(host, 'span', { text: node.label }); return; }
+    const button = appendElement(host, 'button', { cls: 'eh-text-control eh-hierarchy-link', text: node.label });
     const color = options.color?.(node.id);
     if (color) button.style.color = color;
     button.addEventListener('click', event => { event.stopPropagation(); options.navigate?.(node); });
   };
   if (options.rootId !== undefined) {
-    const trail = parent.createDiv({ cls: 'eh-hierarchy-trail' });
+    const trail = appendElement(parent, 'div', { cls: 'eh-hierarchy-trail' });
     for (const ancestor of forest.ancestors(options.rootId)) {
       label(trail, ancestor);
-      trail.createSpan({ text: '›', attr: { 'aria-hidden': 'true' } });
+      appendElement(trail, 'span', { text: '›', attr: { 'aria-hidden': 'true' } });
     }
     const selected = nodes.find(node => node.id === options.rootId);
-    if (selected) trail.createEl('strong', { text: selected.label, attr: { 'aria-current': 'true' } });
+    if (selected) appendElement(trail, 'strong', { text: selected.label, attr: { 'aria-current': 'true' } });
   }
   const render = (host: HTMLElement, branch: readonly HierarchyNode<Id>[], depth: number) => {
     for (const node of branch) {
       const children = forest.children(node.id);
       const cls = depth < 10 ? 'eh-tree-branch' : undefined;
       const row = children.length
-        ? host.createEl('details', { cls })
-        : host.createDiv({ cls });
+        ? appendElement(host, 'details', { cls })
+        : appendElement(host, 'div', { cls });
       if (row.tagName !== 'DETAILS') { label(row, node); continue; }
       const details = row as HTMLDetailsElement;
-      label(details.createEl('summary'), node);
+      label(appendElement(details, 'summary'), node);
       details.addEventListener('toggle', () => {
         if (!details.open || details.dataset.loaded) return;
         // Bound indentation on narrow panes without dropping deep descendants.
-        render(details.createDiv(), children, depth + 1);
+        render(appendElement(details, 'div'), children, depth + 1);
         details.dataset.loaded = 'true';
       });
     }
