@@ -17,7 +17,11 @@ export const badge=(text:string)=>el('span','badge',text);
 export const warn=(text:string)=>el('p','warn',text);
 export const stat=(value:Child,name:string)=>el('div','stat',el('b','',value),small(name));
 export const pair=(name:Child,value:Child)=>el('div','pair',el('span','',name),el('strong','',value));
-export const field=(name:string,input:HTMLElement)=>el('label','field',small(name),input);
+export function field(name:string, input:HTMLElement) {
+  const control=input.matches('input,textarea,select')?input:input.querySelector('input,textarea,select');
+  control?.setAttribute('aria-label',name);
+  return el('label','field',small(name),input);
+}
 export const fold=(name:string,...items:Child[])=>el('details','',el('summary','',name),box(...items));
 export const main=document.querySelector('main')!;
 export const sheets=document.getElementById('sheets')!;

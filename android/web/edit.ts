@@ -80,7 +80,8 @@ export async function addRow(page:Page,section:DailyEditSection,existing?:Direct
     items.push(button('Save to draft',()=>save(checkLine(line())),'primary'),
       fold('Use EH row syntax',field(hints[section],raw),button('Save raw row',()=>save(checkLine(raw.value)))));
   }
-  sheet((existing?'Edit ':'Add ')+section,...items);
+  const singular:Partial<Record<DailyEditSection,string>>={Sessions:'session',Transactions:'transaction',Symptoms:'symptom',Commitments:'checkoff'};
+  sheet((existing?'Edit ':'Add ')+(singular[section]??section.toLowerCase()),...items);
 }
 function metrics(page:Page,m:DailyMetricValues){
   const values={...m};

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>Examined Human</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div id="shell">
+    <header></header>
+    <div id="notice"></div>
+    <main><p class="splash">Opening Examined Human…</p></main>
+    <nav aria-label="Main"></nav>
+  </div>
+  <div id="sheets"></div>
+  <div id="toast" role="status"></div>
+  <div id="busy" hidden>Working…</div>
+</body>
+</html>

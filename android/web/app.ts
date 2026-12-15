@@ -1,0 +1,271 @@
+import { connected, host, persist, Session, type Device } from './bridge.ts';
+import { addIsoDays } from '../../src/domain/date.ts';
+import type { Context, Edit, Settings } from './model.ts';
+import { box, button, card, el, field, fold, grid, icon, input, label, link, main, muted, notice, pair, row,
+  select, sheet, sheets, small, title, toast, today, warn, confirm, dismiss } from './ui.ts';
+import { calendar, home, dashboard } from './reports.ts';
+import { daily, imports, catalogs, addRow } from './edit.ts';
+
+const names={home:'Home',calendar:'Calendar',daily:'Daily',reports:'Reports',more:'More',
+  commitments:'Commitments',engagements:'Engagements',nutrition:'Nutrition',exercise:'Exercise',medical:'Medical',
+  finance:'Finance',catalog:'Command Center',settings:'Settings',imports:'Import Markdown'};
+type Route=keyof typeof names;
+const tabs=['home','calendar','daily','reports','more'] as const;
+const reports=['engagements','commitments','nutrition','exercise','finance','medical'] as const;
+const descriptions=['Sessions, milestones and money','History and checkoffs','Recorded meals and nutrients','Workouts, sets and muscles','Flow, balances and ledger','Reports and observations'];
+interface Prefs extends Settings { keep:number; launch:typeof tabs[number]; large:boolean; cards:string[] }
+const defaults:Prefs={reference:'USD',boundary:21,firstDay:1,mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0,
+  keep:0,launch:'home',large:false,cards:['week','drafts','totals']};
+const prefs:Prefs={...defaults,...JSON.parse(localStorage.getItem('eh.display.1')??'{}')};
+document.documentElement.classList.toggle('large',prefs.large);
+const nav=document.querySelector('nav')!, header=document.querySelector('header')!, busy=document.getElementById('busy')!;
+let device:Device={name:'',lock:false};
+let profile:Awaited<ReturnType<Session['open']>>;
+let session:Session|undefined;
+let date=today(),route:Route='home',start=addIsoDays(date,-13),end=date,opened='',generation=0,working=false;
+let lastDay=today(),nextFull=0,checking=false,canEdit=false;
+const history:Array<{route:Route;date:string;scroll:number;left:number}>=[];
+const ctx=():Context=>({date,today:today(),start:route==='calendar'?addIsoDays(date,-3):start,
+  end:route==='calendar'?addIsoDays(date,3):end,settings:prefs});
+function navTarget() {return reports.some(r=>r===route)?'reports':['settings','catalog','imports'].includes(route)?'more':route;}
+function navigate(to:Route,day?:string,tab=false) {
+  document.getElementById('toast')!.textContent='';
+  if(tab) history.length=0;
+  else if(route!==to) history.push({route,date,scroll:main.scrollTop,left:main.querySelector('.pan')?.scrollLeft??0});
+  route=to;if(day)date=day;
+  sheets.replaceChildren();
+  return draw();
+}
+function back() {
+  if(working) return true;
+  if(sheets.childElementCount){dismiss();return true;}
+  const prev=history.pop();
+  if(prev) {route=prev.route;date=prev.date;void draw(prev.scroll,prev.left);return true;}
+  if(session && route!=='home'){void navigate('home');history.length=0;return true;}
+  return false;
+}
+Object.assign(window,{ehBack:back});
+async function exclusive(operation:()=>Promise<void>) {
+  if(working) return;
+  working=true;busy.hidden=false;
+  try {await operation();} finally {working=false;busy.hidden=true;}
+}
+function sourceScreen(error?:string) {
+  generation++;session?.close();session=undefined;canEdit=false;history.length=0;
+  sheets.replaceChildren();nav.replaceChildren();header.replaceChildren();notice.replaceChildren();
+  document.getElementById('toast')!.textContent='';
+  const pick=button(row(icon('folder'),device.folder?'Choose another folder':'Choose a folder'),async()=>{
+    device=await host<Device>('folder');sourceScreen();
+  },device.folder?'':'primary');
+  main.replaceChildren(el('div','welcome stack',
+    el('div','welcome-art',icon('brand'),label('EXAMINED HUMAN'),el('h1','','Your days, in one place.'),
+      el('p','','Keep your records on this device. No account or internet connection required.')),
+    error&&warn(error),
+    device.folder&&card(label('Selected folder'),el('strong','pre',device.folder),
+      ...[...(device.files??[])].sort((a,b)=>a===device.name?-1:b===device.name?1:a.localeCompare(b))
+        .map(name=>link(name,name===device.name?'Reopen database':'Open database','daily',()=>load(name))),
+      !device.files?.length&&muted('No .db files here yet.'),
+      button('Create database',create,'primary')),
+    !device.folder&&muted('Choose the local folder containing your EH .db file, or choose an empty folder to start fresh.'),
+    pick,device.folder&&button('Forget folder',forget,'quiet'),
+    link('Screen lock',device.lock?'On · Tap to turn off':'Off · Use your phone’s screen lock','lock',toggleLock),
+    small('Examined Human  ·  0.1.0 preview')));
+  main.scrollTop=0;
+}
+async function toggleLock(){
+  device.lock=await host<boolean>('lock');
+  if(session)await draw(main.scrollTop);else sourceScreen();
+}
+async function forget(){
+  device=await host<Device>('forget');
+  sourceScreen();
+}
+function create(){
+  const name=input('EH.db');
+  sheet('Create database',field('File name',name),muted('Includes starter food and exercise catalogs. Your personal records start empty.'),
+    button('Create in this folder',()=>exclusive(async()=>{
+      const file=name.value.trim();
+      const temp=new Session(file,ctx);
+      try {
+        const {stage}=await temp.create();
+        await persist(stage,prefs.keep);
+      } finally {temp.close();}
+      await open(file,false);
+    }),'primary'));
+}
+async function open(name:string,preserve:boolean) {
+  const top=main.scrollTop,left=main.querySelector('.pan')?.scrollLeft;
+  const temp=new Session(name,ctx);
+  try {
+    profile=await temp.open();
+  } catch(e) {temp.close();throw e;}
+  session?.close();session=temp;
+  generation++;sheets.replaceChildren();notice.replaceChildren();
+  if(!preserve){
+    route=prefs.launch;history.length=0;date=today();start=addIsoDays(date,-13);end=date;canEdit=false;
+  }
+  opened=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  device.name=name;
+  lastDay=today();nextFull=Date.now()+600000;
+  await draw(preserve?top:0,preserve?left:undefined);
+}
+function load(name:string,preserve=false){return exclusive(()=>open(name,preserve));}
+async function close(){
+  sourceScreen();
+  await host('close');
+  device=await host<Device>('state');
+  sourceScreen();
+}
+function save(edit:Edit,message='Draft saved',day?:string):Promise<void>|void {
+  const active=session!;
+  const checksum=active.checksum;
+  const commit=()=>exclusive(async()=>{
+    if(active!==session || checksum!==session.checksum) throw new Error('Review this change again.');
+    const {stage,result}=await active.edit(edit);
+    const saved=await persist(stage,prefs.keep);
+    if(day){date=day; route='daily';}
+    try {await open(active.name,true);}
+    catch {
+      sourceScreen('The save was verified, but the file could not be reopened. Check the folder before retrying.');
+      return;
+    }
+    const warnings=[saved.warning,result?.value?.commitmentSqlNotes?.length?'Some SQL conditions had no decision. Review the commitment history.':'',
+      result?.ambiguous?'Some rows were ambiguous and were appended. Review the draft.':''].filter(Boolean);
+    if(saved.backup || warnings.length) sheet(message,saved.backup&&muted('Verified backup in .examined-human-backups/'+saved.backup),
+      ...warnings.map(warn),button('Done',dismiss,'primary'));
+    else toast(message);
+  });
+  if(!canEdit) {
+    sheet('Before saving',warn('Pause sync and close any other app writing to this database. Keep them paused while you edit.'),
+      muted('Edits change the selected .db file directly. Use a copy for your first trial.'),
+      button('Other writers are paused',async()=>{canEdit=true;dismiss();await commit();},'primary'));
+  } else return commit();
+}
+const actions={navigate,save,ctx,draw, setDay:(day:string)=>{date=day;return draw();},
+  entry:(section:'Sessions'|'Commitments')=>addRow(current(),section),
+  settings:prefs};
+function current(){return {...actions,db:session!};}
+export type Page=ReturnType<typeof current>;
+function dateBar() {
+  const day=input(date,'date');
+  day.setAttribute('aria-label','Selected date');
+  day.onchange=()=>{if(day.value)void actions.setDay(day.value);};
+  const move=(n:number)=>button(icon(n<0?'back':'next'),()=>actions.setDay(addIsoDays(date,n)),'square');
+  const prev=move(-1),next=move(1);prev.ariaLabel='Previous day';next.ariaLabel='Next day';
+  return el('div','row date-bar',prev,day,next,button('Today',()=>actions.setDay(today()),'quiet'));
+}
+function range() {
+  const from=input(start,'date'),to=input(end,'date');
+  function set(a:string,b:string) {
+    if(!a||!b||a>b||b>today()||a<addIsoDays(b,-3659)) throw new Error('Select up to ten years, ending today or earlier.');
+    start=a;end=b;dismiss();return draw();
+  }
+  return button(row(icon('calendar'),start+' – '+end),()=>sheet('Report dates',
+    grid(field('From',from),field('Through',to)),
+    grid(...[7,14,30,90].map(days=>button('Last '+days+' days',()=>set(addIsoDays(today(),1-days),today())))),
+    button('Apply dates',()=>set(from.value,to.value),'primary')),'range');
+}
+function settingsPage(){
+  const reference=input(prefs.reference), boundary=input(String(prefs.boundary),'number'), keep=input(String(prefs.keep),'number');
+  const first=select(['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[String(i),day]),String(prefs.firstDay));
+  const launch=select(tabs.map(tab=>[tab,names[tab]]),prefs.launch);
+  const large=input('','checkbox');large.checked=prefs.large;
+  const numeric=['mealCalorieLimitKcal','dailyCalorieLimitKcal','minimumProteinG'] as const;
+  const thresholds=numeric.map(key=>input(String(prefs[key]),'number'));
+  const list=box(),order=[...prefs.cards];
+  const cards={week:'Last seven days',drafts:'Drafts',totals:'Lifetime totals'};
+  function configure(){
+    list.replaceChildren(...Object.entries(cards).sort(([a],[b])=>(order.includes(a)?order.indexOf(a):9)-(order.includes(b)?order.indexOf(b):9)).map(([key,text])=>{
+      const enabled=input('','checkbox');enabled.checked=order.includes(key);
+      enabled.onchange=()=>{if(enabled.checked)order.push(key);else order.splice(order.indexOf(key),1);configure();};
+      return row(el('label','check',enabled,text),enabled.checked&&order.indexOf(key)>0&&button('Move up',()=>{
+        const i=order.indexOf(key);order.splice(i,1);order.splice(i-1,0,key);configure();
+      },'quiet'));
+    }));
+  }
+  configure();
+  return box(card(title('Appearance'),field('Start screen',launch),el('label','check',large,'Larger text'),label('Home cards'),list),
+    card(title('Day and valuation'),grid(field('Week begins',first),field('Sleep cutoff hour',boundary)),
+    field('Reference currency',reference),fold('Nutrition thresholds',...thresholds.map((node,i)=>field(['Meal kcal','Daily kcal','Minimum protein (g)'][i],node)))),
+    card(title('File safety'),field('Daily backups to keep',keep),muted('Zero keeps all backups. Cleanup runs only after a successful whole-form write.'),
+      link('Screen lock',device.lock?'Enabled':'Disabled','lock',toggleLock)),
+    button('Save preferences',()=>{
+      const nums=[boundary,keep,...thresholds].map(n=>Number(n.value));
+      if(!reference.value.trim()||nums.some(n=>!Number.isFinite(n)||n<0)||nums[0]>23||!Number.isInteger(nums[0])||!Number.isSafeInteger(nums[1])||nums[1]>2147483647)throw new Error('Check the reference unit, hour (0–23) and backup count.');
+      Object.assign(prefs,{reference:reference.value.trim().toUpperCase(),firstDay:Number(first.value),boundary:nums[0],
+        keep:nums[1],launch:launch.value,large:large.checked,cards:order});
+      numeric.forEach((key,i)=>prefs[key]=nums[i+2]);
+      localStorage.setItem('eh.display.1',JSON.stringify(prefs));document.documentElement.classList.toggle('large',prefs.large);
+      toast('Preferences saved');
+    },'primary'),
+    card(title('Database'),muted(device.folder+'/'+session!.name),pair('Opened',opened),pair('Session dates',profile.firstDate?profile.firstDate+' – '+profile.lastDate:'No sessions'),
+      button('Check schema',async()=>{
+        const review=await session!.query('upgrade');
+        if(!review.needed){toast('Schema is up to date');return;}
+        confirm('Update schema',box(warn('Keep a separate copy before updating. This changes the database schema.'),muted(Object.entries(review).filter(([k,v])=>k.startsWith('needs')&&v).map(([k])=>k.slice(5)).join(', '))),
+          ()=>save({kind:'upgrade'},'Schema updated'),'Update',true);
+      }),button('Close database',close),button('Forget folder',forget,'quiet')),
+    button('License and acknowledgments',async()=>sheet('Acknowledgments',el('p','pre',await (await fetch('notices.txt')).text())),'quiet'));
+}
+async function draw(top=0,left?:number) {
+  if(!session)return;
+  const ticket=++generation,page=current();
+  const refresh=button(icon('refresh'),()=>load(session!.name,true),'square');refresh.ariaLabel='Refresh database';
+  header.replaceChildren(row(history.length?button(icon('back'),back,'square'):icon('brand'),
+    el('h1','',route==='home'?'Examined Human':names[route]),refresh));
+  nav.replaceChildren(...tabs.map(tab=>button(box(icon(tab),el('span','',names[tab])),()=>navigate(tab,undefined,true),navTarget()===tab?'active':'')));
+  const body=box();main.replaceChildren(body);
+  if(route==='daily'||route==='calendar')body.append(dateBar());
+  if(reports.some(r=>r===route))body.append(range());
+  const loading=muted('Loading…');body.append(loading);
+  try {
+    const content=await (async()=>{
+      switch(route) {
+        case 'home':return home(page);
+        case 'daily':return daily(page);
+        case 'calendar':return calendar(page);
+        case 'reports':return box(label('Explore your records'),card(...reports.map((key,i)=>link(names[key],descriptions[i],key,()=>navigate(key)))));
+        case 'more':return box(card(link('Command Center','Catalogs, commitments and batch commands','engagements',()=>navigate('catalog')),
+          link('Import Markdown','Daily and Medical Forms','import',()=>navigate('imports')),link('Settings','Home, dates, backup retention and screen lock','settings',()=>navigate('settings'))),
+          card(label('Current database'),title(session!.name),muted(device.folder+' · Opened at '+opened),
+            button('Close or switch database',close)),small('Examined Human · 0.1.0 preview'));
+        case 'imports':return imports(page);
+        case 'catalog':return catalogs(page);
+        case 'settings':return settingsPage();
+        default:return dashboard(page,route);
+      }
+    })();
+    if(ticket!==generation)return;
+    loading.replaceWith(content);
+    const pan=main.querySelector<HTMLElement>('.pan');
+    if(pan)pan.scrollLeft=left??Math.max(0,(pan.scrollWidth-pan.clientWidth-44)/2);
+    main.scrollTop=top;
+  }catch(e){if(ticket===generation)loading.replaceWith(warn(e instanceof Error?e.message:'Report unavailable.'));}
+}
+async function check(){
+  const active=session;
+  if(!active||checking||working||document.hidden||notice.childElementCount)return;
+  checking=true;
+  const update=(text:string)=>{if(session===active)notice.replaceChildren(row(small(text),button('Refresh',()=>load(active.name,true),'quiet')));};
+  try{
+    const stamp=await host<string>('fingerprint',{name:active.name});
+    if(today()!==lastDay)update('A new day has started.');
+    else if(stamp!==active.stamp||Date.now()>=nextFull) {
+      const digest=await host<string>('hash',{name:active.name});
+      if(active!==session)return;
+      if(digest!==active.checksum)update('Updated data available.');
+      else{active.stamp=stamp;nextFull=Date.now()+600000;}
+    }
+  }catch{update('Source unavailable or busy.');}finally{checking=false;}
+}
+setInterval(check,10000);
+document.addEventListener('visibilitychange',()=>void check());
+void connected.then(async()=>{
+  try{
+    device=await host<Device>('state');
+    if(device.name && device.files?.includes(device.name))await load(device.name);else sourceScreen();
+  }catch(e){
+    device.folder??='Previous folder unavailable';
+    sourceScreen(e instanceof Error?e.message:'Choose the folder again.');
+  }
+});
