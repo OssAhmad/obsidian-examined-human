@@ -515,12 +515,16 @@
   line-height: 10px;
 }
 
-.examined-human-event:hover,
-.examined-human-event:focus-visible {
+.examined-human-event:not(.examined-human-event--segmented):hover {
   z-index: 4;
   border-color: var(--examined-human-event-color);
   background: color-mix(in srgb, var(--examined-human-event-color) 34%, var(--background-primary));
   box-shadow: 0 2px 7px rgb(0 0 0 / 22%);
+}
+
+.examined-human-event:not(.examined-human-event--segmented):focus-visible {
+  outline: 2px solid var(--text-normal);
+  outline-offset: -2px;
 }
 
 button.examined-human-event.examined-human-event--segmented {
@@ -619,7 +623,12 @@ button.examined-human-event.examined-human-event--segmented {
   padding-left: 7px;
 }
 
-.examined-human-event:is(:hover, :focus-visible) .examined-human-event-piece {
+/* Only a hit-tested piece activates its session; focus keeps a separate ring. */
+.examined-human-event--segmented:has(> .examined-human-event-piece:hover) {
+  z-index: 4;
+}
+
+.examined-human-event--segmented:has(> .examined-human-event-piece:hover) > .examined-human-event-piece {
   --eh-piece-fill: color-mix(in srgb, var(--examined-human-event-color) 34%, var(--background-primary));
   --eh-piece-edge: var(--examined-human-event-color);
 }
