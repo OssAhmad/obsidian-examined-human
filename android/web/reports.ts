@@ -1,3 +1,4 @@
+import { financeDashboard } from './dashboard-finance.ts';
 import { nutritionDashboard } from './dashboard-nutrition.ts';
 import type { Page } from './app.ts';
 import { addIsoDays } from '../../src/domain/date.ts';
@@ -78,29 +79,7 @@ export async function dashboard(page:Page,key:'nutrition'|'exercise'|'finance'|'
       },'plain'))),
       card(title('Recent workouts'),pages(x.recentWorkouts,w=>button(record(w.engagementName,w.date+' · '+w.setCount+' sets',clock(w.durationMinutes)),()=>page.navigate('daily',w.date),'plain'))));
   }
-  if(key==='finance'){
-    const account=select([['','All accounts']]),result=box();
-    let run=0;
-    async function show(){
-      const token=++run;
-      const f=await db.query('finance',Number(account.value)||null);
-      if(token!==run)return;
-      if(account.length===1)for(const a of f.accounts)account.add(new Option(a.accountName,String(a.accountId)));
-      const e=f.explorer,ref=f.valuation.referenceUnit;
-      result.replaceChildren(card(title('Period flow'),label(e.accountName),
-        pair('Converted net',money(e.valuationNet,ref)),pair('Converted balance · '+end,e.valuationBalance===null?'—':money(e.valuationBalance,ref)),
-        e.nativeCurrency&&pair('Native net',money(e.nativeNet??0,e.nativeCurrency)),
-        !!e.missingFlowValuationTransactionCount&&warn(e.missingFlowValuationTransactionCount+' transactions lack dated rates.'),
-        !!e.missingCurrentValuationAccountCount&&warn(e.missingCurrentValuationAccountCount+' balances have no applicable rate.'),
-        !!f.unresolvedTransactionCount&&warn(f.unresolvedTransactionCount+' entries lack a linked engagement.')),
-        card(title('All accounts by currency'),...f.currencies.map(c=>record(c.currency,'In '+amount(c.inflow)+' · Out '+amount(c.outflow),amount(c.net)))),
-        card(title('Balances at '+end),...f.accounts.map(a=>pair(a.accountName,money(a.balance,a.currency)))),
-        card(title('Ledger · '+f.recentTransactions.length),pages(f.recentTransactions,t=>record(t.description||t.engagementName||t.kind,
-          [t.date,t.accountName,t.kind==='normal'?'':t.kind].filter(Boolean).join(' · '),money(t.amount,t.currency)))));
-    }
-    account.onchange=()=>void show().catch(report);await show();
-    return box(field('Account',account),result);
-  }
+  if(key==='finance')return financeDashboard(page);
   if(key==='engagements'){
     const search=input('','search','Search name or alias'),list=box(),result=box();
     const recursive=input('','checkbox');recursive.checked=true;
