@@ -1,0 +1,197 @@
+import type { Page } from './app.ts';
+import { DAILY_EDIT_SECTIONS, DAILY_METRIC_KEYS, type DailyEditSection, type DailyMetricValues } from '../../src/logger/daily-row-edit.ts';
+import type { DirectDailyRow } from '../../src/logger/daily-direct.ts';
+import { calendarPeriod } from '../../src/commitments/schedule.ts';
+import { manualWindows, matchingConfirmationRows } from '../../src/commitments/manual-interaction.ts';
+import { formatMinutesAsClock } from '../../src/events.ts';
+import { amount, area, badge, box, button, card, confirm, el, field, fold, grid, icon, input, label, link, muted, pages,
+  pair, pretty, row, select, sheet, small, stat, suggest, title, warn, type Child } from './ui.ts';
+import type { ImportMode, QueryResult } from './model.ts';
+export { catalogs } from './catalogs.ts';
+
+const now=()=>new Date().toTimeString().slice(0,5);
+const hints:Record<DailyEditSection,string>={
+  Sessions:'09:00-10:00 | study | Course | Notes',
+  Breakfast:'Food | grams',Lunch:'Food | grams',Dinner:'Food | grams',Snacks:'Food | grams',
+  Transactions:'Amount | Account | Engagement | Description',
+  'Exercise Details':'Exercise | [BWx10, BWx8] | Notes | session: #1',
+  Symptoms:'HH:mm | Symptom | Notes',Medication:'HH:mm | Medication | Amount | Notes',
+  Commitments:'Commitment | HH:mm',
+};
+function checkLine(line:string) {
+  if(!line.trim()||/[\r\n]/.test(line))throw new Error('Enter one observation.');
+  return line;
+}
+export async function addRow(page:Page,section:DailyEditSection,existing?:DirectDailyRow,commitment?:string) {
+  const {date}=page.ctx();
+  const raw=input(existing?.text??'', 'text',hints[section]);
+  const save=(line:string|null)=>page.save({kind:'row',section,key:existing?.key,line},'Saved to '+date+' draft',date);
+  const items:Child[]=[badge(pretty(date,{dateStyle:'medium'}))];
+  if(existing) {
+    items.push(field('Observation',raw),muted(hints[section]),button('Save change',()=>save(checkLine(raw.value)),'primary'),
+      button('Remove from draft',()=>confirm('Remove observation?',muted(existing.text),()=>save(null),'Remove'),'danger-text'));
+  }else{
+    const catalog=await page.db.query('catalog');
+    const names=(entries:{name:string}[])=>entries.map(e=>e.name);
+    const values:Record<string,HTMLInputElement>={};
+    function entry(name:string,choices?:string[],type='text',value='',placeholder='') {
+      const node=values[name]=input(value,type,placeholder);
+      if(type==='number')node.step='any';
+      return field(name,choices?suggest(node,choices):node);
+    }
+    const value=(key:string)=>{
+      const text=values[key].value.trim();
+      if(/[|\r\n]/.test(text))throw new Error('Use the raw row editor for special characters.');
+      return text;
+    };
+    const note=()=>entry('Notes');
+    const time=()=>entry('Time',undefined,'time',now());
+    const engagement=()=>entry('Engagement',names(catalog.engagements));
+    let line:()=>string;
+    switch(section) {
+      case 'Sessions': {
+        if(!catalog.engagements.length)items.push(warn('Create your first engagement in Command Center.'),button('Open Command Center',()=>page.navigate('catalog')));
+        items.push(grid(entry('From',undefined,'time'),entry('Until',undefined,'time',now())),engagement(),entry('Session type',catalog.sessionTypes,'text','','Optional'),note());
+        line=()=>[value('From')+'-'+value('Until'),...(value('Session type')?[value('Session type')]:[]),value('Engagement'),value('Notes')].join(' | ');
+        break;
+      }
+      case 'Transactions':
+        items.push(entry('Amount',undefined,'number','','Negative for spending'),entry('Account',names(catalog.accounts)),engagement(),entry('Description'));
+        line=()=>['Amount','Account','Engagement','Description'].map(value).join(' | ');break;
+      case 'Exercise Details':{
+        const {editor}=await page.db.query('daily');
+        const owner=select([['','Automatic'],...editor.sections.Sessions.map((s,i):[string,string]=>[String(i+1),'#'+(i+1)+' · '+s.text])]);
+        items.push(entry('Exercise',names(catalog.exercises)),entry('Sets',undefined,'text','','BWx10, BWx8 or 30min, 5km'),note(),field('Workout session',owner));
+        line=()=>[value('Exercise'),'['+value('Sets').replace(/^\[|\]$/g,'')+']',value('Notes'),...(owner.value?['session: #'+owner.value]:[])].join(' | ');break;
+      }
+      case 'Medication':case 'Symptoms':{
+        const meds=section==='Medication';
+        items.push(time(),entry(section,names(catalog.health.entries[meds?'medication':'symptom'])),
+          meds&&entry('Dose',undefined,'number'),note(),button('Record none',()=>save('none'),'quiet'));
+        line=()=>[value('Time'),value(section),...(meds?[value('Dose')]:[]),value('Notes')||'-'].join(' | ');break;
+      }
+      case 'Commitments':
+        items.push(entry('Commitment',names(catalog.commitmentDefinitions??[]),'text',commitment),time());
+        line=()=>[value('Commitment'),value('Time')].join(' | ');break;
+      default:
+        items.push(entry('Food',names(catalog.foods)),entry('Grams',undefined,'number'));
+        line=()=>[value('Food'),value('Grams')].join(' | ');
+    }
+    items.push(button('Save to draft',()=>save(checkLine(line())),'primary'),
+      fold('Use EH row syntax',field(hints[section],raw),button('Save raw row',()=>save(checkLine(raw.value)))));
+  }
+  sheet((existing?'Edit ':'Add ')+section,...items);
+}
+function metrics(page:Page,m:DailyMetricValues){
+  const values={...m};
+  sheet('Daily metrics',...DAILY_METRIC_KEYS.map(key=>{
+    const node=key==='notes'?area(m[key],3):input(m[key],'number');
+    node.oninput=()=>values[key]=node.value;
+    return field(key==='weight_kg'?'Weight (kg)':key[0].toUpperCase()+key.slice(1),node);
+  }),button('Save metrics',()=>page.save({kind:'metrics',values}),'primary'));
+}
+async function bulk(page:Page) {
+  const {text}=await page.db.query('bulk');
+  const source=area(text,17);
+  sheet('Bulk edit',muted('Merge EH Markdown into this working draft. Omitting an existing row keeps it. Remove individual rows from Daily.'),source,
+    button('Merge into draft',()=>page.save({kind:'bulk',text:source.value},'Draft merged'),'primary'));
+}
+function snippet(page:Page) {
+  const section=select([...DAILY_EDIT_SECTIONS]);
+  const lines=area('',6);
+  sheet('Add multiple entries',field('Section',section),field('One EH observation per line',lines),button('Add to draft',()=>{
+    const entries=lines.value.split(/\r?\n/).filter(v=>v.trim());
+    if(!entries.length)throw new Error('Enter at least one observation.');
+    return page.save({kind:'snippet',entries:[{section:section.value as DailyEditSection,lines:entries}]});
+  },'primary'));
+}
+function checks(page:Page,day:QueryResult<'daily'>,catalog:QueryResult<'catalog'>) {
+  const {date}=page.ctx();
+  const visible=(catalog.commitmentDefinitions??[]).filter(def=>manualWindows(def.condition).length&&def.start<=date&&
+    (!def.end||def.end>=date)&&(!def.discontinued||def.discontinued>date)&&calendarPeriod(def.schedule,date,def.weekStart,def));
+  if(!visible.length)return null;
+  return card(title('Manual checkoffs'),...visible.map(def=>{
+    const found=matchingConfirmationRows(day.editor.sections.Commitments,def.id,def.name);
+    const valid=found.some(r=>!r.draft||day.editor.display?.confirmations.some(saved=>saved.key===r.key));
+    return button(pair(def.name,badge(valid?'✓ Checked':'Check off')),()=>{
+      if(found.length>1)throw new Error('There are several confirmations. Edit the individual rows in Commitments.');
+      if(found.length===1)return addRow(page,'Commitments',found[0]);
+      return addRow(page,'Commitments',undefined,'#'+def.id);
+    },'plain');
+  }));
+}
+export async function daily(page:Page) {
+  const day=await page.db.query('daily'),{editor,recorded}=day;
+  const {date,today}=page.ctx();
+  const catalog=await page.db.query('catalog').catch(()=>undefined);
+  const inspection=editor.display?.inspection;
+  const assessment=editor.display?.assessment??recorded;
+  const m=assessment.metrics;
+  const issues=[...new Set([...(inspection?.errors??[]),...(editor.display?.issues.map(i=>i.message)??[])])];
+  const editSection=(key:DailyEditSection)=>{
+    const rows=editor.sections[key];
+    return card(row(title(key),button(row(icon('plus'),'Add'),()=>addRow(page,key),'quiet')),
+      ...rows.map((entry,i)=>button(pair(box(small((entry.draft?'Draft · ':'')+'#'+(i+1)),el('span','pre',entry.text)),icon('next')),()=>addRow(page,key,entry),'plain')));
+  };
+  return box(card(row(title(pretty(date)),badge(editor.hasDrafts?'Working draft':editor.validated?'Validated':'Open day')),
+      grid(stat(m?.sleepHours==null?'—':formatMinutesAsClock(m.sleepHours*60),'Sleep'),stat(amount(m?.calories),'Calories · kcal'),
+        stat(amount(m?.proteinG),'Protein · g'),stat(editor.sections.Sessions.length,'Session rows')),
+      editor.hasDrafts&&muted(editor.display?.assessment?'Preview includes valid draft entries.':'Summary shows the recorded day. Draft entries appear below.'),
+      ...issues.map(warn),...(inspection?.warnings??[]).map(warn),
+      date>today?muted('Future entries stay in draft until their date.'):
+        editor.hasDrafts&&button('Validate day',()=>confirm('Validate '+date+'?',box(
+          muted('Finalize the draft and evaluate commitments closing on this date.'),
+          ...DAILY_EDIT_SECTIONS.filter(s=>editor.sections[s].length).map(s=>pair(s,editor.sections[s].length)),
+          editor.hasMarkdownDraft&&muted('A verified copy of the database will be saved first.'),
+          ...issues.map(warn)),()=>page.save({kind:'validate'},'Day validated'),'Validate'),'primary'),
+      grid(button('Bulk edit',()=>bulk(page)),button('Add rows',()=>snippet(page)))),
+    catalog&&checks(page,day,catalog),editSection('Sessions'),
+    card(row(title('Daily metrics'),button('Edit',()=>metrics(page,editor.metrics),'quiet')),
+      ...DAILY_METRIC_KEYS.filter(key=>editor.metrics[key]).map(key=>pair(key,editor.metrics[key])),
+      m&&muted(['studied','worked','exercised'].filter(k=>m[k as keyof typeof m]===1).join(' · '))),
+    ...DAILY_EDIT_SECTIONS.slice(1).map(editSection),
+    link('Import Markdown','Merge a form or review replacement','import',()=>page.navigate('imports')));
+}
+
+async function preview(page:Page,mode:ImportMode) {
+  const result=await page.db.preview(mode);
+  const run=(date?:string,choices:Record<string,string>={})=>page.save({kind:'import',choices},mode==='draft'?'Merged into draft':'Import complete',date);
+  if(result.mode==='medical'){
+    const r=result.review;
+    confirm(r.reportId?'Replace report #'+r.reportId+'?':'Import Medical Form?',box(title(r.title),
+      r.reportId&&warn('This removes '+r.previousMeasurements+' previous measurements and '+r.previousProcedures+' procedures from this report.'),
+      pair('Measurements',r.measurementState),...r.measurements.map(x=>pair(x.name,[x.value,x.unit,x.notes].filter(Boolean).join(' · '))),
+      pair('Procedures',r.procedureState),...r.procedures.map(x=>pair(x.name,x.notes))),()=>run(),r.reportId?'Replace':'Import',!!r.reportId);
+    return;
+  }
+  if(result.mode==='whole'){
+    const r=result.review,removed=Object.entries(r.replacement?.records??{}).filter(([,n])=>n>0);
+    const review=box(warn('Whole-day import replaces dated records, including rows omitted from this note. A verified backup is created first.'),
+      removed.length>0&&label('To be removed'),...removed.map(([key,n])=>pair(key,n)),
+      label('Incoming form'),...Object.entries(r.completeness).filter(([,n])=>typeof n==='number').map(([key,n])=>pair(key,String(n))),
+      ...r.preview.sessions.map(e=>pair(e.interval,e.engagement)),...r.preview.transactions.map(t=>pair(t.description,t.amount+' '+t.currency)),
+      ...r.warnings.map(warn),...r.errors.map(warn));
+    if(!r.ready){sheet('Cannot import '+r.date,review);return;}
+    confirm('Whole day · '+r.date,review,()=>run(r.date),'Import day',true);return;
+  }
+  const {plan,inspection}=result.review,choices:Record<string,string>={};
+  const items=plan.rows.map(r=>{
+    const options=select([['','Choose match'],['@add','Append a separate row'],...r.candidates.map(c=>[c.key,'Replace · '+c.text] as [string,string])],r.candidates.length===1?r.candidates[0].key:'');
+    if(r.candidates.length){choices[r.id]=options.value;options.onchange=()=>choices[r.id]=options.value;}
+    return card(label(r.section+' · '+(r.unchangedKey?'Unchanged':r.candidates.length?'Review':'Add')),el('p','pre',r.line),
+      r.candidates.length>0&&options);
+  });
+  sheet('Merge · '+inspection.date,muted('Omitted observations stay in place. Changes are saved as a draft.'),
+    plan.wholeNewDraft&&warn('The complete form will become the working draft for this empty date.'),
+    ...plan.blockers.map(warn),...plan.unchangedOnMerge.map(x=>muted('Kept as is · '+x)),
+    ...plan.metrics.map(m=>pair(m.field,(m.before||'—')+' → '+m.after)),...items,
+    ...inspection.errors.map(warn),...inspection.warnings.map(warn),
+    !plan.blockers.length&&button('Merge into draft',()=>run(inspection.date,choices),'primary'));
+}
+export function imports(page:Page) {
+  return box(muted('Choose one local Markdown note. EH reads it again before saving and leaves the note intact.'),
+    card(link('Daily Form','Review each row and merge into a draft','daily',()=>preview(page,'draft')),
+      link('Medical Form','Import or replace one report','medical',()=>preview(page,'medical'))),
+    card(label('Advanced'),title('Whole-day replacement'),warn('A complete historical Daily Form can remove existing observations. Review all affected records before confirming.'),
+      button('Review whole-day import',()=>preview(page,'whole'),'danger-text')));
+}
