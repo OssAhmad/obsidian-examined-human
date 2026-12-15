@@ -12,24 +12,22 @@
   --shadow-s: 0 2px 6px #0002; --shadow-l: 0 10px 24px #0004;
   --background-primary: #fff; --background-primary-alt: #fafafa; --background-secondary: #f6f6f6;
   --background-modifier-border: #dedede; --background-modifier-border-hover: #c7c7c7;
-  --background-modifier-hover: #0000000c; --background-modifier-active-hover: #775add20;
+  --background-modifier-hover: #0000000c; --background-modifier-active-hover: #ae213620;
   --text-normal: #222; --text-muted: #555; --text-faint: #777;
-  --interactive-accent: #7852db; --text-on-accent: #fff; --text-accent: #6540cb;
+  --interactive-accent: #a91f33; --text-on-accent: #fff; --text-accent: #a91f33;
   --link-color: var(--text-accent); --link-color-hover: var(--interactive-accent);
   --color-blue: #086ddd; --color-cyan: #0089a1; --color-green: #17823e;
   --color-orange: #c35600; --color-red: #d33f49; --color-yellow: #926900;
   --text-success: var(--color-green); --text-error: var(--color-red); --text-warning: var(--color-orange);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background-primary: #1e1e1e; --background-primary-alt: #242424; --background-secondary: #262626;
+:root[data-theme='dark'] {
+    --background-primary: #121214; --background-primary-alt: #19191b; --background-secondary: #1d1b1e;
     --background-modifier-border: #3e3e3e; --background-modifier-border-hover: #606060;
-    --background-modifier-hover: #ffffff10; --background-modifier-active-hover: #a68af42b;
+    --background-modifier-hover: #ffffff10; --background-modifier-active-hover: #ff8c9c24;
     --text-normal: #dadada; --text-muted: #b3b3b3; --text-faint: #909090;
-    --interactive-accent: #a88af9; --text-on-accent: #191121; --text-accent: #bea8fc;
+    --interactive-accent: #b92a41; --text-on-accent: #fff; --text-accent: #ff8c9c;
     --color-blue: #53a6fd; --color-cyan: #58c4dc; --color-green: #55b86a;
     --color-orange: #f28a45; --color-red: #ff6876; --color-yellow: #e5ba56;
-  }
 }
 :root.large {
   --font-ui-large: 22px; --font-ui-medium: 19px; --font-ui-small: 16px;

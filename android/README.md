@@ -8,6 +8,8 @@ This offline preview opens and edits a local Examined Human SQLite database. It 
 
 Once a database opens, the app starts in **Daily Assessment** on today. Open the **EH sidebar** from the top left to switch to Calendar, Command Center, or another dashboard. **Settings → Programmable sidebar** uses the same YAML format as the Obsidian plugin; validate or reset the text there and choose **Save preferences** to apply it. Obsidian vault links are not available in the standalone app.
 
+Choose **Dark** or **Light** in **Settings → Appearance**. Both use a black-and-red palette, and your choice is saved on the device.
+
 ## First use
 
 1. Transfer only **Examined-Human-0.1.0.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.

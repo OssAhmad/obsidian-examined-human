@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
         prefs = getSharedPreferences("device", MODE_PRIVATE);
         locked = prefs.getBoolean("lock", false);
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(20,46,42));
+        root.setBackgroundColor(Color.rgb(17,17,17));
         if (Build.VERSION.SDK_INT >= 35) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
             });
         }
         web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(20,46,42));
+        web.setBackgroundColor(Color.rgb(17,17,17));
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         web.setSaveEnabled(false);
         WebSettings settings = web.getSettings();

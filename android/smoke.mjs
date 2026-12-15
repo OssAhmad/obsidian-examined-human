@@ -70,7 +70,10 @@ const fit=async()=>{
 };
 try{
   await page.goto(origin+'index.html');
-  await see('Choose a folder');await screen('welcome');
+  await see('Choose a folder');
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--text-accent').trim()),'#ff8c9c');
+  await screen('welcome');
   await click('Choose a folder');await click('Create database');await click('Create in this folder');
   await page.getByRole('heading',{name:'Daily Assessment',exact:true}).waitFor();
   await see('Daily metrics');
@@ -118,8 +121,11 @@ try{
   await yaml.fill('version: 2');await click('Validate / Preview');await page.getByText(/Use version: 1/).waitFor();
   await click('Save preferences');
   assert.equal(await page.getByText('Preferences saved',{exact:true}).count(),0);
+  await page.getByLabel('Theme',{exact:true}).selectOption('light');
   await yaml.fill(defaults.replace('This day so far','Today, my way'));
   await click('Validate / Preview');await see('Valid configuration.');await click('Save preferences');
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--text-accent').trim()),'#a91f33');
   await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
   await click('Close sidebar',drawer);await drawer.waitFor({state:'hidden'});
   await click('Close database');await see('Reopen database');
@@ -127,6 +133,8 @@ try{
   await page.getByRole('button',{name:/EH\.db.*Reopen database/i}).click();
   await page.getByRole('heading',{name:'Daily Assessment',exact:true}).waitFor();
   assert.equal(await page.getByLabel('Selected date').inputValue(),currentDate);
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--text-accent').trim()),'#a91f33');
   await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
   console.log('Offline Chromium smoke passed: Daily startup and reopen, sidebar navigation and YAML, draft, validation, Calendar, six reports and Markdown preview.');

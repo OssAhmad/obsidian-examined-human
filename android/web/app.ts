@@ -14,11 +14,16 @@ const names={home:'Home',calendar:'Calendar',daily:'Daily Assessment',reports:'R
 type Route=keyof typeof names;
 const reports=['engagements','commitments','nutrition','exercise','finance','medical'] as const;
 const descriptions=['Sessions, milestones and money','History and checkoffs','Recorded meals and nutrients','Workouts, sets and muscles','Flow, balances and ledger','Reports and observations'];
-interface Prefs extends Settings { keep:number; large:boolean; cards:string[]; sidebarConfiguration:string }
+type Theme = 'dark' | 'light';
+interface Prefs extends Settings { keep:number; large:boolean; cards:string[]; sidebarConfiguration:string; theme:Theme }
 const defaults:Prefs={reference:'USD',boundary:21,firstDay:1,mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0,
-  keep:0,large:false,sidebarConfiguration:'',cards:['week','drafts','totals'],forecasts:true,earliest:7,latest:22};
+  keep:0,large:false,theme:'dark',sidebarConfiguration:'',cards:['week','drafts','totals'],forecasts:true,earliest:7,latest:22};
 const prefs:Prefs={...defaults,...JSON.parse(localStorage.getItem('eh.display.1')??'{}')};
-document.documentElement.classList.toggle('large',prefs.large);
+applyAppearance();
+function applyAppearance(){
+  document.documentElement.dataset.theme=prefs.theme==='light'?'light':'dark';
+  document.documentElement.classList.toggle('large',prefs.large);
+}
 const header=document.querySelector('header')!, busy=document.getElementById('busy')!;
 const drawer=document.querySelector<HTMLDialogElement>('#eh-drawer')!;
 const drawerContent=drawer.querySelector<HTMLElement>('.eh-drawer-content')!;
@@ -200,6 +205,7 @@ function range() {
 function settingsPage(){
   const reference=input(prefs.reference), boundary=input(String(prefs.boundary),'number'), keep=input(String(prefs.keep),'number');
   const first=select(['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[String(i),day]),String(prefs.firstDay));
+  const theme=select([['dark','Dark'],['light','Light']],prefs.theme);
   const large=input('','checkbox');large.checked=prefs.large;
   const forecasts=input('','checkbox');forecasts.checked=!!prefs.forecasts;
   const earliest=input(String(prefs.earliest),'number'),latest=input(String(prefs.latest),'number');
@@ -228,7 +234,7 @@ function settingsPage(){
         ...section.blocks.map(block=>small(block.type+('range' in block?' · '+block.range:''))))));
     } catch (error) {details.replaceChildren(warn(error instanceof Error?error.message:String(error)));}
   };
-  return box(card(title('Appearance'),el('label','check',large,'Larger text'),label('Overview cards'),list),
+  return box(card(title('Appearance'),field('Theme',theme),el('label','check',large,'Larger text'),label('Overview cards'),list),
     card(title('Programmable sidebar'),muted('Use the same YAML as Obsidian. Preview it, then save preferences to apply.'),field('Sidebar YAML',yaml),
       row(button('Validate / Preview',preview),button('Reset to default',()=>{yaml.value=DEFAULT_SIDEBAR_CONFIGURATION;preview();})),details),
     card(title('Day and valuation'),grid(field('Week begins',first),field('Sleep cutoff hour',boundary)),
@@ -244,9 +250,9 @@ function settingsPage(){
       if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b>24||a>=b)throw new Error('Choose a projection window between 0 and 24 hours.');
       try {parseYaml();}catch {preview();details.scrollIntoView({block:'nearest'});return;}
       Object.assign(prefs,{sidebarConfiguration:yaml.value===DEFAULT_SIDEBAR_CONFIGURATION?'':yaml.value,forecasts:forecasts.checked,earliest:a,latest:b,reference:reference.value.trim().toUpperCase(),firstDay:Number(first.value),boundary:nums[0],
-        keep:nums[1],large:large.checked,cards:order});
+        keep:nums[1],theme:theme.value==='light'?'light':'dark',large:large.checked,cards:order});
       numeric.forEach((key,i)=>prefs[key]=nums[i+2]);
-      localStorage.setItem('eh.display.1',JSON.stringify(prefs));document.documentElement.classList.toggle('large',prefs.large);
+      localStorage.setItem('eh.display.1',JSON.stringify(prefs));applyAppearance();
       toast('Preferences saved');
     },'primary'),
     card(title('Database'),muted(device.folder+'/'+session!.name),pair('Opened',opened),pair('Session dates',profile.firstDate?profile.firstDate+' – '+profile.lastDate:'No sessions'),
