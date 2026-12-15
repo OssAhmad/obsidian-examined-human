@@ -4,7 +4,19 @@ The standalone Android app gives you a quicker way to log sessions, transactions
 
 This offline preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. The app does not request Android's Internet or broad storage permissions. Reports run in a local WebView worker. Only device preferences and the chosen folder and database name persist in app storage.
 
-## What’s new in v0.1.1
+## What’s new in v0.1.2
+
+- On the Exercise dashboard, choose **Both**, **Front** or **Back** and tap a muscle to see its workload. Select a workout and filter by exercise to see what each movement contributed. The map uses the same workload calculations as Obsidian. Switching exercises reuses the loaded history.
+- Use **Edit muscle mappings** next to an exercise to change its groups across all workouts. Review the primary, secondary and stabilizer roles before saving. Stabilizers retain the same workload weighting as secondary muscles. **Use bundled defaults** removes a saved override. Saving an empty list disables tracking for that exercise. Groups without a matching shape remain visible in text.
+- **Edit workout**, **Add exercise** and **Edit sets** write to the selected day’s draft. Enter resistance or endurance sets and individual notes. If a day is already a Markdown draft, choose the exact row or session when prompted. Validate the day in Daily Assessment to update the recorded workout and map.
+- Nutrition, Finance and Medical have dated entry controls. Each dashboard remembers its own date range. Medical includes undated reports when **all time** is selected.
+- **Settings → Database** includes **Close database** and **Forget folder**. Closing returns to the file list and keeps the remembered database. Forgetting releases the folder permission and clears that selection. Both leave the database and backups in place.
+
+## Updating from a previous preview
+
+Back up the database separately. Open **Examined-Human-0.1.2.apk** and choose **Update**. The update uses the existing preview signing identity. If Android rejects the update, keep the installed version and verify that both builds came from the same signer.
+
+## Changes in v0.1.1
 
 - Black-and-red Light and Dark themes, plus a programmable sidebar that remembers open sections.
 - Daily Assessment opens on today; Calendar scrolls backward and forward in bounded windows.
@@ -19,11 +31,11 @@ Choose **Dark** or **Light** in **Settings → Appearance**. Both use a black-an
 
 ## First use
 
-1. Transfer only **Examined-Human-0.1.1.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
+1. Transfer only **Examined-Human-0.1.2.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
 2. Start with **Documents/EH** or a similar dedicated local subfolder. Choose the folder in the Android picker and allow access. Android gives the app access to that folder, so keep unrelated private files elsewhere. The picker accepts the system's internal storage and removable volumes. Cloud providers and virtual files are excluded.
-3. Pick an existing **.db** file or choose **Create database**. A new database comes with EH's food and exercise catalogs and no personal history. Add your first engagement in **More → Command Center**. The first launch on another person's phone has no connection to your records.
-4. Save observations in **Daily**, then use **Validate day** to finalize them. **More → Import Markdown** previews one local Daily or Medical Form. The normal Daily import merges into a draft. Whole-day import is a separate historical operation that can remove omitted facts. Source notes stay unchanged. A Medical Form outside the selected folder receives a device-local source identifier. Use its report ID to associate a moved source with an existing report.
-5. Under **More → Settings**, configure the sidebar and overview cards, sleep cutoff, currency reference, projection hours and backup retention. Turn on the optional screen lock there or on the initial screen. Android verifies your existing screen credential. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
+3. Pick an existing **.db** file or choose **Create database**. A new database comes with EH's food and exercise catalogs and no personal history. Add your first engagement in **EH sidebar → Dashboards → Command Center**. The first launch on another person's phone has no connection to your records.
+4. Save observations in **Daily Assessment**, then use **Validate Day** to finalize them. **EH sidebar → Import Markdown** previews one local Daily or Medical Form. The normal Daily import merges into a draft. Whole-day import is a separate historical operation that can remove omitted facts. Source notes stay unchanged. A Medical Form outside the selected folder receives a device-local source identifier. Use its report ID to associate a moved source with an existing report.
+5. Under **EH sidebar → Settings**, configure the sidebar and overview cards, sleep cutoff, currency reference, projection hours and backup retention. Turn on the optional screen lock there or on the initial screen. Android verifies your existing screen credential. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
 6. The app remembers the folder and database and reopens them on launch. Change either from **Settings → Database**. If Android revokes access or a file is moved, the app offers setup again. Changing folders does not delete any files.
 
 ## Safe trial with existing records
@@ -47,10 +59,10 @@ npm run build
 pwsh -File android/build.ps1
 ```
 
-The Windows build runs storage tests and type checking, bundles only local resources and builds a non-debuggable APK at `android/build/Examined-Human-0.1.1.apk`. It verifies signing and prints the permissions and SHA-256. The Android package name is `org.examinedhuman.app`. Increase both `versionCode` and `versionName` in `AndroidManifest.xml` for future updates. The build takes the APK filename and in-app version label from the manifest.
+The Windows build runs storage tests and type checking, bundles only local resources and builds a non-debuggable APK at `android/build/Examined-Human-0.1.2.apk`. It verifies signing and prints the permissions and SHA-256. The Android package name is `org.examinedhuman.app`. Increase both `versionCode` and `versionName` in `AndroidManifest.xml` for future updates. The build takes the APK filename and in-app version label from the manifest.
 
 The first build creates a sideload signing identity in `%LOCALAPPDATA%\ExaminedHuman\signing`. Preserve the original private key and its password securely. The password file is protected by Windows DPAPI for this Windows user. Copying that file to a different machine alone will not unlock it. Keep signing materials out of Git and out of shared downloads. Subsequent installs over this preview require the same signing identity. No Play signing or public release has been configured.
 
 The browser smoke test uses synthetic data and a simulated Android message port. Set EH_PLAYWRIGHT to a local playwright-core package and EH_CHROMIUM to a Chromium executable, then run `node android/smoke.mjs` after building. Test the actual APK separately on Android. Tests and generated APKs are separate from the Obsidian release.
 
-The Android interface is purpose-built. It shares the plugin's logger, calculations, draft grammar and commitment evaluator. Obsidian note navigation, arbitrary embedded reports, desktop bridges, historical Weekly/Budget importers and automatic synchronization are outside this preview. Calendar uses a seven-day scroll window. Daily rows support field-based creation and raw EH text editing. Advanced catalog operations are available through Command Center batch commands.
+The Android interface shares the plugin’s dashboard renderers, logger, calculations, draft grammar and commitment evaluator. Obsidian note navigation, arbitrary embedded reports, desktop bridges, historical Weekly/Budget importers and automatic synchronization are outside this preview. Calendar moves its 21-day window in seven-day steps. Daily rows support field-based editing and raw EH text. Advanced catalog operations are available through Command Center batch commands.
