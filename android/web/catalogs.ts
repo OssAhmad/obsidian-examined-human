@@ -1,5 +1,6 @@
 import { renderCommandTabs, renderCommandBatch, renderCommandCatalogRow, type CommandCenterTab } from '../../src/commands/command-center-presentation.ts';
 import type { Page } from './app.ts';
+import { editMuscles } from './muscle-editor.ts';
 import { formatNamedCommand } from '../../src/forms/command-fields.ts';
 import { formatConditionSyntax } from '../../src/commitments/conditions.ts';
 import { formatWeeklyFixedSlots } from '../../src/commitments/fixed-slots.ts';
@@ -25,21 +26,6 @@ async function review(page:Page,commands:string[]){
     ...preview.commands.map(line=>el('p','code',line)),
     ...preview.changes.map(c=>pair(c.entity+' · '+c.field,(c.before??'—')+' → '+(c.after??'—')))),
     ()=>page.save({kind:'admin',commands:[...preview.commands]},'Catalog updated'),'Save changes');
-}
-async function muscles(page:Page,id:number){
-  const item=await page.db.query('muscles',id);
-  const text=area(item.ownMappings.map(m=>[m.muscleName,m.bodyRegion,m.role].join(' | ')).join('\n'));
-  const save=(reset:boolean)=>{
-    const mappings=reset?null:text.value.split(/\r?\n/).filter(v=>v.trim()).map(line=>{
-      const [muscleName,bodyRegion,role]=line.split('|').map(v=>v.trim());
-      if(role!=='primary'&&role!=='secondary')throw new Error('Use primary or secondary for each muscle.');
-      return {muscleName,bodyRegion,role} as const;
-    });
-    confirm('Update muscles?',muted(reset?'Restore the reference mapping.':text.value||'Remove all mappings.'),
-      ()=>page.save({kind:'muscles',edit:{exerciseId:id,mappings}},'Muscles updated'),'Save');
-  };
-  sheet('Muscle mapping',title(item.name),muted('One per line · Muscle | Region | primary or secondary'),text,
-    grid(button('Reset',()=>save(true)),button('Review',()=>save(false),'primary')));
 }
 function commitment(page:Page,catalog:Catalog,item?:CommitmentDefinition){
   const date=page.ctx().date;
@@ -124,7 +110,7 @@ function editor(page:Page,catalog:Catalog,kind:Kind,item?:Item) {
     }
     return [[...parts,next.aliases].join(' | ')];
   };
-  sheet((item?'Edit ':'New ')+kind,...entries,item&&kind==='exercise'&&button('Muscle mappings',()=>muscles(page,item.id)),
+  sheet((item?'Edit ':'New ')+kind,...entries,item&&kind==='exercise'&&button('Muscle mappings',()=>editMuscles(page,item.id)),
     button('Review changes',()=>review(page,commands()),'primary'));
 }
 

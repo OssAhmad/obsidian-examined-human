@@ -73,3 +73,7 @@
 .eh-exercise-muscle-legend { font-size: var(--font-ui-smaller); }
 .eh-exercise-navigation-workouts:empty { display: none; }
 .eh-exercise-nav button[aria-pressed=false] { background: var(--background-secondary); color: var(--text-normal); }
+.eh-exercise-detail label.eh-command-inline-controls select { flex-basis: 100%; }
+.eh-exercise-set-group > .eh-exercise-set-heading > h4 { flex-basis: 100%; margin-bottom: 0; }
+.eh-exercise-set-group > .eh-exercise-set-heading { gap: 6px; margin-bottom: 8px; }
+.eh-exercise-set-group > .eh-exercise-set-heading button { padding: 8px 10px; font-size: var(--font-ui-small); }

@@ -102,9 +102,19 @@ try{
   await sheet.getByLabel('From',{exact:true}).fill('09:00');
   await sheet.getByLabel('Until',{exact:true}).fill('10:30');
   await sheet.getByLabel('Engagement',{exact:true}).fill('Practice');
+  await sheet.getByLabel('Session type',{exact:true}).fill('exercise');
   await sheet.getByLabel('Notes',{exact:true}).fill('<b>literal</b>');
   await screen('entry');
   await click('Save to draft');await see(/Working draft/);await see('Validate Day');await screen('daily');
+  for(const name of ['Push-up','Standing Calf Raise']){
+    await click('Add exercise');
+    await sheet.getByLabel('Exercise',{exact:true}).fill(name);
+    await sheet.getByLabel('Sets',{exact:true}).fill('BWx10, BWx8');
+    await sheet.getByLabel('Workout session').selectOption('1');
+    await click('Save to draft');
+    await sheet.waitFor({state:'hidden'});
+    await see(/Working draft/);
+  }
   await click('Validate Day');await click('Validate');await see('Day validated');
   assert.doesNotMatch(await sheet.innerText(),/no decision/);
   await click('Done');await see(/Validated/);
@@ -161,6 +171,33 @@ try{
       await figures.getByRole('group',{name:'Back muscle map'}).waitFor();
       await click('Both');
       assert.equal(await figures.locator('svg:visible').count(),2);
+      await click('Edit muscle mappings');
+      await sheet.getByLabel('Exercise',{exact:true}).selectOption({label:'Push-up'});
+      await sheet.getByRole('heading',{name:'Push-up'}).waitFor();
+      await click('Close',sheet);
+      await page.getByRole('navigation',{name:'Workouts'}).getByRole('button',{name:/Practice/}).click();
+      const filter=page.getByLabel('Show muscle workload for');
+      await filter.selectOption({label:'Standing Calf Raise'});
+      await see('Muscles targeted: Calves');
+      await figures.scrollIntoViewIfNeeded();
+      await screen('exercise-filter');
+      const calf=page.locator('.eh-exercise-set-group').filter({hasText:'Standing Calf Raise'});
+      await click('Edit muscle mappings',calf);
+      await sheet.getByRole('heading',{name:'Standing Calf Raise'}).waitFor();
+      assert.equal(await sheet.getByLabel('Muscle group').inputValue(),'Calves');
+      await sheet.getByLabel('Muscle group').fill('Quadriceps');
+      await sheet.getByLabel('Role').selectOption('secondary');
+      await click('Save custom mapping');await click('Save',sheet);
+      await see('Muscles targeted: Quadriceps');
+      await click('Edit muscle mappings',calf);
+      assert.equal(await sheet.getByLabel('Role').inputValue(),'secondary');
+      await click('Use bundled defaults');await click('Save',sheet);
+      await see('Muscles targeted: Calves');
+      await click('Refresh database');
+      await see('Muscles targeted: Calves');
+      await filter.selectOption({label:'Push-up'});
+      await page.getByText(/^Muscles targeted: .*Pectorals/).waitFor();
+      await fit();
     }
     if(name==='Commitments'){
       await page.getByText('Sample rule',{exact:true}).first().waitFor();

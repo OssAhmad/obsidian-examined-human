@@ -192,6 +192,7 @@ export class Model {
       },
       catalog: () => queryCommandCatalog(db),
       foods: () => queryFoodLibrary(db),
+      muscleChoices: () => logger.listExercisesForMuscleEditor(name),
       muscles: (id: number) => logger.inspectExerciseMuscleMappings(name, id),
       upgrade: () => logger.inspectSchemaV1Upgrade(name),
       nutrition: () => queryNutritionDashboard(db, start, end),

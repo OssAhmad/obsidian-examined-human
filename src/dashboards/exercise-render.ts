@@ -4,7 +4,7 @@ import type { ExerciseReport, ExerciseWorkoutRecord } from '../read-models/exerc
 import type { LoggedExercise, LoggedSet, WorkloadSummary } from '../read-models/exercise-workload.ts';
 
 const PAGE_SIZE = 30;
-export interface ExerciseRenderState { selectedWorkout: number|null; visibleCount: number }
+export interface ExerciseRenderState { selectedWorkout: number|null; visibleCount: number; exerciseId?: number }
 export const exerciseRenderState = (): ExerciseRenderState => ({selectedWorkout:null,visibleCount:PAGE_SIZE});
 type ExerciseRenderData = Omit<ExerciseReport,'workoutWorkload'>;
 interface ExerciseRenderActions {
@@ -21,6 +21,7 @@ export function renderExerciseDashboard(host:HTMLElement,result:ExerciseRenderDa
     const navigation = dashboardElement(layout, 'nav', { cls: 'eh-exercise-nav', attr: { 'aria-label': 'Workouts' } });
     const detail = dashboardElement(layout, 'section', { cls: 'eh-exercise-detail', attr: { 'aria-label': 'Exercise details' } });
     const matchingWorkout = result.recentWorkouts.find((workout) => workout.id === state.selectedWorkout);
+    if (!matchingWorkout) state.exerciseId = undefined;
     state.selectedWorkout = matchingWorkout?.id ?? null;
     const buttons = new Map<number | null, HTMLButtonElement>();
     function addNavigationButton(date: string, label: string, workoutId: number | null) {
@@ -31,12 +32,13 @@ export function renderExerciseDashboard(host:HTMLElement,result:ExerciseRenderDa
       return button;
     }
     const select = (workout: ExerciseWorkoutRecord | null) => {
+      if (state.selectedWorkout !== (workout?.id ?? null)) state.exerciseId = undefined;
       state.selectedWorkout = workout?.id ?? null;
       detail.replaceChildren();
       for (const [id, button] of buttons) {
         button.setAttribute('aria-pressed', String(id === state.selectedWorkout));
       }
-      if (workout) renderWorkout(detail, workout, result, actions);
+      if (workout) renderWorkout(detail, workout, result, actions, state);
       else renderRecentMuscles(detail, result);
     };
     addNavigationButton('', 'My Muscles Today', null).addEventListener('click', () => select(null));
@@ -75,7 +77,7 @@ function renderRecentMuscles(container: HTMLElement, result: ExerciseRenderData)
     renderExerciseMuscles(container, result.recentWorkload);
   }
 
-function renderWorkout(container: HTMLElement, workout: ExerciseWorkoutRecord, result: ExerciseRenderData, actions: ExerciseRenderActions): void {
+function renderWorkout(container: HTMLElement, workout: ExerciseWorkoutRecord, result: ExerciseRenderData, actions: ExerciseRenderActions, state: ExerciseRenderState): void {
     dashboardElement(container, 'h3', { text: workout.engagementName });
     const duration = workout.durationMinutes > 0 ? ' · ' + formatDashboardDuration(workout.durationMinutes) : '';
     dashboardElement(container, 'p', { cls: 'eh-exercise-muted', text: formatDashboardDate(workout.date) + duration });
@@ -103,22 +105,24 @@ function renderWorkout(container: HTMLElement, workout: ExerciseWorkoutRecord, r
       for (const [id, name] of options) {
         dashboardElement(selectExercise, 'option', { value: String(id), text: name });
       }
+      if (state.exerciseId !== undefined && options.has(state.exerciseId)) selectExercise.value = String(state.exerciseId);
     }
     const map = dashboardElement(container, 'div');
     let revision = 0;
     const drawMap = () => {
       const current = ++revision;
       const selection = selectExercise?.value;
-      const workload = actions.workoutWorkload(workout.id, selection ? Number(selection) : undefined);
+      state.exerciseId = selection ? Number(selection) : undefined;
+      const workload = actions.workoutWorkload(workout.id, state.exerciseId);
       map.replaceChildren();
       if (workload instanceof Promise) {
         const placeholder = dashboardElement(map, 'p', { cls: 'eh-exercise-muted', text: 'Loading muscle workload…' });
         void workload.then(value => {
-          if (current !== revision || !placeholder.isConnected) return;
+          if (current !== revision || placeholder.parentNode !== map) return;
           placeholder.remove();
           renderExerciseMuscles(map, value);
         }).catch(error => {
-          if (current === revision && placeholder.isConnected) placeholder.textContent = String(error);
+          if (current === revision && placeholder.parentNode === map) placeholder.textContent = String(error);
         });
       } else renderExerciseMuscles(map, workload);
     };
@@ -146,6 +150,10 @@ function renderExerciseSets(host: HTMLElement, exercise: LoggedExercise, editMap
   dashboardElement(headingRow, 'h4', { text: exercise.name });
   if (editMapping) dashboardElement(headingRow, 'button', {type:'button',text:'Edit muscle mappings'}).addEventListener('click', editMapping);
   if (editEntry) dashboardElement(headingRow, 'button', { type: 'button', text: 'Edit sets' }).addEventListener('click', editEntry);
+  for (const [role, label] of [['primary','Primary'],['secondary','Secondary']]) {
+    const names = exercise.muscles.filter(m => m.role?.toLowerCase() === role).map(m => m.muscleName);
+    if (names.length) dashboardElement(group, 'p', { cls: 'eh-exercise-muted', text: label + ' · ' + names.join(', ') });
+  }
   if (!exercise.sets.length) dashboardElement(group, 'p', { cls: 'eh-exercise-muted', text: 'No sets logged.' });
   if (exercise.sets.length) {
     const list = dashboardElement(group, 'ol', { cls: 'eh-exercise-sets' });

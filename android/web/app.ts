@@ -5,6 +5,7 @@ import { box, button, card, el, field, fold, grid, icon, input, label, link, mai
   select, sheet, sheets, small, title, toast, today, warn, confirm, dismiss } from './ui.ts';
 import { calendar, home, dashboard } from './reports.ts';
 import { disposeHeatmaps } from '../../src/heatmap/render.ts';
+import { exerciseRenderState } from '../../src/dashboards/exercise-render.ts';
 import { daily, imports, catalogs, addRow } from './edit.ts';
 import { mountAndroidSidebar } from './sidebar.ts';
 import { DEFAULT_SIDEBAR_CONFIGURATION, parseSidebarConfiguration } from '../../src/sidebar/config.ts';
@@ -34,6 +35,7 @@ let sidebar:ReturnType<typeof mountAndroidSidebar>|undefined;
 let device:Device={name:'',lock:false};
 let profile:Awaited<ReturnType<Session['open']>>;
 let session:Session|undefined;
+let exerciseState=exerciseRenderState();
 let date=today(),route:Route='daily',start=addIsoDays(date,-13),end=date,opened='',generation=0,working=false;
 let lastDay=today(),nextFull=0,checking=false;
 const viewCleanups=new Set<()=>void>();
@@ -120,6 +122,7 @@ async function open(name:string,preserve:boolean) {
   session?.close();session=temp;
   generation++;closeSidebar();sheets.replaceChildren();notice.replaceChildren();
   if(!preserve){
+    exerciseState=exerciseRenderState();
     route='daily';history.length=0;date=today();start=addIsoDays(date,-13);end=date;
   }
   opened=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
@@ -179,7 +182,7 @@ async function openDashboardTransaction(day:string, options:{id?:number;prefill?
 }
 function current(){
   const active=session!,ticket=generation,day=date;
-  return {...actions,db:active,openDashboardTransaction,onDispose:(cleanup:()=>void)=>{
+  return {...actions,db:active,exerciseState,openDashboardTransaction,onDispose:(cleanup:()=>void)=>{
     if(generation!==ticket||session!==active)cleanup();else viewCleanups.add(cleanup);
   },save:(edit:Edit,message?:string,target?:string)=>{
     if(session!==active||ticket!==generation||day!==date)throw new Error('The active day or database changed. Reopen this action.');
