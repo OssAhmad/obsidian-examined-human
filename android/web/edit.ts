@@ -126,6 +126,7 @@ export async function daily(page:Page) {
   const {date,today}=page.ctx();
   const catalog=await page.db.query('catalog').catch(()=>undefined);
   const inspection=editor.display?.inspection;
+  const replacesDay=editor.hasMarkdownDraft && (recorded.imported || !!inspection?.replacement);
   const assessment=editor.display?.assessment??recorded;
   const m=assessment.metrics;
   const issues=[...new Set([...(inspection?.errors??[]),...(editor.display?.issues.map(i=>i.message)??[])])];
@@ -140,11 +141,12 @@ export async function daily(page:Page) {
       editor.hasDrafts&&muted(editor.display?.assessment?'Preview includes valid draft entries.':'Summary shows the recorded day. Draft entries appear below.'),
       ...issues.map(warn),...(inspection?.warnings??[]).map(warn),
       date>today?muted('Future entries stay in draft until their date.'):
-        editor.hasDrafts&&button('Validate day',()=>confirm('Validate '+date+'?',box(
+        !editor.validated&&button('Validate day',()=>confirm('Validate '+date+'?',box(
+          replacesDay&&warn('This draft replaces the finalized day. Any omitted observations will be removed.'),
           muted('Finalize the draft and evaluate commitments closing on this date.'),
           ...DAILY_EDIT_SECTIONS.filter(s=>editor.sections[s].length).map(s=>pair(s,editor.sections[s].length)),
           editor.hasMarkdownDraft&&muted('A verified copy of the database will be saved first.'),
-          ...issues.map(warn)),()=>page.save({kind:'validate'},'Day validated'),'Validate'),'primary'),
+          ...issues.map(warn)),()=>page.save({kind:'validate'},'Day validated'),replacesDay?'Replace day':'Validate',replacesDay),'primary'),
       grid(button('Bulk edit',()=>bulk(page)),button('Add rows',()=>snippet(page)))),
     catalog&&checks(page,day,catalog),editSection('Sessions'),
     card(row(title('Daily metrics'),button('Edit',()=>metrics(page,editor.metrics),'quiet')),

@@ -64,6 +64,9 @@ try{
   await click('New engagement');await sheet.getByLabel('Name',{exact:true}).fill('Practice');
   await click('Review changes');await click('Save changes');await click('Other writers are paused');
   await see('Practice');
+  await page.getByText('Batch commands and taxonomy').click();
+  await page.locator('textarea').fill('COMMITMENT_CREATE | Sample rule | 2025-01-01.. | Practice | daily | sql("SELECT 1")');
+  await click('Review commands');await click('Save changes');await see('Practice');
   await tab('Daily');await see('Daily metrics');
   await page.locator('section').filter({has:page.getByText('Sessions',{exact:true})}).getByRole('button',{name:'Add',exact:true}).click();
   await sheet.getByLabel('From',{exact:true}).fill('09:00');
@@ -72,16 +75,26 @@ try{
   await sheet.getByLabel('Notes',{exact:true}).fill('<b>literal</b>');
   await screen('entry');
   await click('Save to draft');await see('Working draft');await see('Validate day');await screen('daily');
-  await click('Validate day');await click('Validate');await click('Done');await see('Validated');
+  await click('Validate day');await click('Validate');await see('Day validated');
+  assert.doesNotMatch(await sheet.innerText(),/no decision/);
+  await click('Done');await see('Validated');
   await tab('Home');await see('01:30');await screen('recorded');
   await tab('Calendar');await see('Week view');await screen('calendar');await page.locator('.segment').first().click();
   await see('<b>literal</b>');await click('Close',sheet);
   for(const [name,heading] of [['Nutrition','Daily averages'],['Finance','Period flow'],['Exercise','Training'],['Medical','Daily observations'],['Engagements','Milestones'],['Commitments','Open today’s checkoffs']]){
     await tab('Reports');await page.getByText(name,{exact:true}).click();await see(heading);await fit();
+    if(name==='Commitments'){
+      await page.getByText('Sample rule').click();
+      await page.locator('summary').filter({hasText:'Periods'}).click();await see('passed');
+    }
     if(name==='Nutrition')await screen('nutrition');
   }
   await tab('More');await page.getByText('Import Markdown').click();await page.getByText('Daily Form',{exact:true}).click();
   await see('Merge · 2026-03-02');await click('Close',sheet);
+  await tab('Daily');await click('Edit');await sheet.getByLabel('Mood').fill('3');await click('Save metrics');
+  await see('Working draft');await click('Validate day');
+  assert.equal(await sheet.getByRole('button',{name:'Replace day'}).isDisabled(),true);
+  await click('Cancel');
   await tab('More');await page.getByText('Settings',{exact:true}).click();await see('Appearance');await fit();
   await click('Close database');await see('Reopen database');
   assert.equal(await page.getByText('Practice',{exact:true}).count(),0);

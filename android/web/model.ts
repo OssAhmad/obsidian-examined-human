@@ -91,7 +91,7 @@ export class Model {
     const date = mode === 'medical' ? ctx.today : /^date:[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/mi.exec(forms[0].body)?.[1] ?? '';
     requireIsoDate(date, 'Daily Form date');
     return { ...this.daily(ctx, date), filePath: path, fileName: path.split('/').pop()!, sourceText: text,
-      activeMarkdownOnly: true, replaceExisting: mode !== 'draft', expectedDatabaseChecksum: this.data.checksum };
+      activeMarkdownOnly: true, replaceExisting: true, expectedDatabaseChecksum: this.data.checksum };
   }
 
   async edit(ctx: Context, checksum: string, edit: Edit) {

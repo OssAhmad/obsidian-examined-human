@@ -1,6 +1,7 @@
 param([switch] $TestOnly)
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Push-Location $PSScriptRoot
+try {
 function Invoke-EhTool([string] $program, [string[]] $arguments) {
     & $program @arguments
     if ($LASTEXITCODE -ne 0) {throw "$program failed (exit $LASTEXITCODE)"}
@@ -61,3 +62,4 @@ try {
 } finally {
     Remove-Item Env:EH_KEY_PASS -ErrorAction SilentlyContinue
 }
+} finally { Pop-Location }

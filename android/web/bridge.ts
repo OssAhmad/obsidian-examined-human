@@ -102,7 +102,8 @@ export class Session {
     return this.request<Preview>({kind:'preview',mode,source:{path,bytes}},[bytes.buffer]);
   }
   edit(edit:Edit) {
-    return this.request<{stage:Stage;result?:{value?:{commitmentSqlNotes?:unknown[]};ambiguous?:number}}>({
+    return this.request<{stage:Stage;result?:{value?:{commitmentSqlNotes?:unknown[]};commitmentSqlNotes?:unknown[];
+      ambiguous?:number;overridden?:number;unchangedSections?:string[]}}>({
       kind:'edit',edit,checksum:this.checksum,
     });
   }

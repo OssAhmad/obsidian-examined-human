@@ -129,8 +129,10 @@ function save(edit:Edit,message='Draft saved',day?:string):Promise<void>|void {
       sourceScreen('The save was verified, but the file could not be reopened. Check the folder before retrying.');
       return;
     }
-    const warnings=[saved.warning,result?.value?.commitmentSqlNotes?.length?'Some SQL conditions had no decision. Review the commitment history.':'',
-      result?.ambiguous?'Some rows were ambiguous and were appended. Review the draft.':''].filter(Boolean);
+    const warnings=[saved.warning,(result?.value?.commitmentSqlNotes??result?.commitmentSqlNotes)?.length?'Some SQL conditions had no decision. Review the commitment history.':'',
+      result?.ambiguous?'Some rows were ambiguous and were appended. Review the draft.':'',
+      result?.overridden?result.overridden+' matching draft rows were updated.':'',
+      result?.unchangedSections?.length?'Kept existing sections · '+result.unchangedSections.join(', '):''].filter(Boolean);
     if(saved.backup || warnings.length) sheet(message,saved.backup&&muted('Verified backup in .examined-human-backups/'+saved.backup),
       ...warnings.map(warn),button('Done',dismiss,'primary'));
     else toast(message);
@@ -144,7 +146,13 @@ function save(edit:Edit,message='Draft saved',day?:string):Promise<void>|void {
 const actions={navigate,save,ctx,draw, setDay:(day:string)=>{date=day;return draw();},
   entry:(section:'Sessions'|'Commitments')=>addRow(current(),section),
   settings:prefs};
-function current(){return {...actions,db:session!};}
+function current(){
+  const active=session!,ticket=generation,day=date;
+  return {...actions,db:active,save:(edit:Edit,message?:string,target?:string)=>{
+    if(session!==active||ticket!==generation||day!==date)throw new Error('The active day or database changed. Reopen this action.');
+    return save(edit,message,target);
+  }};
+}
 export type Page=ReturnType<typeof current>;
 function dateBar() {
   const day=input(date,'date');
