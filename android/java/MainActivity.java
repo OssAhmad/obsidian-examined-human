@@ -213,8 +213,19 @@ public final class MainActivity extends Activity {
             if (request == FOLDER) {
                 new LocalFolder(getContentResolver(),uri).list();
                 getContentResolver().takePersistableUriPermission(uri,GRANTS);
-                forget(uri);
-                prefs.edit().putString("tree",uri.toString()).commit();
+                String previous = prefs.getString("tree", null);
+                if (!uri.toString().equals(previous)) {
+                    if (!prefs.edit().putString("tree",uri.toString()).remove("name").commit()) {
+                        getContentResolver().releasePersistableUriPermission(uri,GRANTS);
+                        throw new IOException("Could not remember this folder. Please check device storage.");
+                    }
+                    if (previous != null) {
+                        try { getContentResolver().releasePersistableUriPermission(Uri.parse(previous),GRANTS); }
+                        catch (SecurityException ignored) { /* The previous folder may already have lost access. */ }
+                    }
+                    transfer=null;
+                    note=null;
+                }
                 return state();
             }
             String docId = DocumentsContract.getDocumentId(uri);
@@ -269,6 +280,7 @@ public final class MainActivity extends Activity {
                 transfer = files.read(name);
                 return new JSONObject().put("length",transfer.length).put("stamp",files.fingerprint(name));
             case "remember":
+                if (name.equals(prefs.getString("name",null))) return true;
                 files.fingerprint(name);
                 return prefs.edit().putString("name",name).commit();
             case "part":

@@ -17,7 +17,7 @@ Choose **Dark** or **Light** in **Settings → Appearance**. Both use a black-an
 3. Pick an existing **.db** file or choose **Create database**. A new database comes with EH's food and exercise catalogs and no personal history. Add your first engagement in **More → Command Center**. The first launch on another person's phone has no connection to your records.
 4. Save observations in **Daily**, then use **Validate day** to finalize them. **More → Import Markdown** previews one local Daily or Medical Form. The normal Daily import merges into a draft. Whole-day import is a separate historical operation that can remove omitted facts. Source notes stay unchanged. A Medical Form outside the selected folder receives a device-local source identifier. Use its report ID to associate a moved source with an existing report.
 5. Under **More → Settings**, configure the sidebar and overview cards, sleep cutoff, currency reference, projection hours and backup retention. Turn on the optional screen lock there or on the initial screen. Android verifies your existing screen credential. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
-6. **Close or switch database** clears the current session. The last selected file reopens on the next launch. **Forget folder** releases the saved folder grant and clears the path. Neither action removes your files.
+6. The app remembers the folder and database and reopens them on launch. Change either from **Settings → Database**. If Android revokes access or a file is moved, the app offers setup again. Changing folders does not delete any files.
 
 ## Safe trial with existing records
 

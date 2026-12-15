@@ -22,25 +22,29 @@ await page.context().route('**/*',async route=>{
 });
 await page.addInitScript(note=>{
   const pair=new MessageChannel();
-  let selected='',folder='',upload='',source='',file='',digest='';
-  const state=()=>({name:selected,folder,lock:false,files:file?[selected]:[]});
+  const saved=JSON.parse(localStorage.getItem('eh.mock.files')??'{}');
+  let selected=saved.selected??'',folder=saved.folder??'',upload='',source='';
+  const files=saved.files??{};
+  const persistMock=()=>localStorage.setItem('eh.mock.files',JSON.stringify({selected,folder,files}));
+  const state=()=>({name:selected,folder,lock:false,files:Object.keys(files)});
   pair.port1.onmessage=({data})=>{
     const m=JSON.parse(data);
     let value=true;
     switch(m.action) {
       case 'state':value=state();break;
-      case 'folder':folder='Documents/EH';value=state();break;
+      case 'folder':folder='Documents/EH';persistMock();value=state();break;
       case 'note':source=btoa(unescape(encodeURIComponent(note)));value={length:atob(source).length,path:'Example.md'};break;
       case 'begin':upload='';break;
       case 'chunk':upload+=m.data;break;
       case 'save':
-        if(m.expected!==digest)throw Error('Stale save');
-        digest=m.checksum;file=upload;selected=m.name;
+        if(m.expected!==(files[m.name]?.digest??''))throw Error('Stale save');
+        files[m.name]={digest:m.checksum,data:upload};persistMock();
         value={backup:m.dailyBackup?'backup.db':'',warning:''};break;
-      case 'open':source=file;value={length:atob(file).length,stamp:digest};break;
-      case 'hash':case 'fingerprint':value=digest;break;
+      case 'open':source=files[m.name].data;value={length:atob(source).length,stamp:files[m.name].digest};break;
+      case 'hash':case 'fingerprint':value=files[m.name].digest;break;
       case 'part':value=btoa(atob(source).slice(m.offset,m.offset+196608));break;
-      case 'remember':case 'close':break;
+      case 'remember':selected=m.name;persistMock();break;
+      case 'close':break;
       default:throw Error('Unexpected request '+m.action);
     }
     pair.port1.postMessage(JSON.stringify({id:m.id,value}));
@@ -150,9 +154,17 @@ try{
   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--text-accent').trim()),'#a91f33');
   await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
   await click('Close sidebar',drawer);await drawer.waitFor({state:'hidden'});
-  await click('Close database');await see('Reopen database');
-  assert.equal(await page.getByText('Practice',{exact:true}).count(),0);
-  await page.getByRole('button',{name:/EH\.db.*Reopen database/i}).click();
+  await click('Change folder');await page.getByText('Appearance',{exact:true}).waitFor();
+  await click('Change database');await sheet.getByRole('button',{name:/EH\.db.*Current database/i}).waitFor();
+  await click('Create database',sheet);await sheet.getByLabel('File name').fill('Second.db');await click('Create in this folder',sheet);
+  await see('Daily metrics');
+  await tab('Settings');await click('Change database');await sheet.getByRole('button',{name:/Second\.db.*Current database/i}).waitFor();
+  await sheet.getByRole('button',{name:/^EH\.db.*Open this database/i}).click();
+  await see('Daily metrics');
+  await page.reload();
+  await see('Daily metrics');
+  assert.equal(await page.getByRole('button',{name:'Choose a folder'}).count(),0);
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('eh.mock.files')).selected),'EH.db');
   await page.getByRole('heading',{name:'Daily Assessment',exact:true}).waitFor();
   assert.equal(await page.getByLabel('Selected date').inputValue(),currentDate);
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');

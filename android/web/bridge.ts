@@ -89,7 +89,7 @@ export class Session {
     const loaded=await this.request<Profile>({kind:'open',bytes,name:this.name},[bytes.buffer]);
     this.checksum=loaded.checksum;
     this.stamp=file.stamp;
-    await host('remember',{name:this.name});
+    if(!await host<boolean>('remember',{name:this.name}))throw new Error('Could not remember this database. Please check device storage.');
     return loaded.profile;
   }
   create(){return this.request<{stage:Stage}>({kind:'create',name:this.name});}

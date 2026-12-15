@@ -4,6 +4,7 @@ import type { Context, Edit, Settings } from './model.ts';
 import { box, button, card, el, field, fold, grid, icon, input, label, link, main, muted, notice, pair, row,
   select, sheet, sheets, small, title, toast, today, warn, confirm, dismiss } from './ui.ts';
 import { calendar, home, dashboard } from './reports.ts';
+import { disposeHeatmaps } from '../../src/heatmap/render.ts';
 import { daily, imports, catalogs, addRow } from './edit.ts';
 import { mountAndroidSidebar } from './sidebar.ts';
 import { DEFAULT_SIDEBAR_CONFIGURATION, parseSidebarConfiguration } from '../../src/sidebar/config.ts';
@@ -125,11 +126,20 @@ async function open(name:string,preserve:boolean) {
   await draw(preserve?top:0,preserve?left:undefined);
 }
 function load(name:string,preserve=false){return exclusive(()=>open(name,preserve));}
-async function close(){
-  sourceScreen();
-  await host('close');
-  device=await host<Device>('state');
-  sourceScreen();
+async function changeDatabase(){
+  const available=await host<Device>('state');
+  if(!available.folder)throw new Error('Choose a folder in Settings first.');
+  const active=session!.name;
+  sheet('Change database',muted(available.folder),...(available.files??[]).map(name=>
+    link(name,name===active?'Current database':'Open this database','daily',()=>name===active?dismiss():load(name))),
+    button('Create database',create,'quiet'));
+}
+async function changeFolder(){
+  const before=device;
+  const selected=await host<Device>('folder');
+  device=selected;
+  if(selected.folder===before.folder&&selected.name===before.name)return;
+  if(selected.name)await load(selected.name);else sourceScreen();
 }
 function save(edit:Edit,message='Draft saved',day?:string):Promise<void>|void {
   const active=session!;
@@ -276,7 +286,7 @@ function settingsPage(){
         if(!review.needed){toast('Schema is up to date');return;}
         confirm('Update schema',box(warn('Keep a separate copy before updating. This changes the database schema.'),muted(Object.entries(review).filter(([k,v])=>k.startsWith('needs')&&v).map(([k])=>k.slice(5)).join(', '))),
           ()=>save({kind:'upgrade'},'Schema updated'),'Update',true);
-      }),button('Close database',close),button('Forget folder',forget,'quiet')),
+      }),button('Change database',changeDatabase),button('Change folder',changeFolder,'quiet')),
     button('License and acknowledgments',async()=>sheet('Acknowledgments',el('p','pre',await (await fetch('notices.txt')).text())),'quiet'));
 }
 async function draw(top=0,left?:number) {
@@ -290,6 +300,7 @@ async function draw(top=0,left?:number) {
   if(previous)previous.ariaLabel='Go back';
   header.replaceChildren(row(menu,previous,el('h1','',route==='home'?'Examined Human':names[route]),refresh));
   const body=box();main.replaceChildren(body);
+  page.onDispose(()=>disposeHeatmaps(body));
   if(route==='daily'||route==='calendar')body.append(dateBar());
   if(reports.some(r=>r===route))body.append(range());
   const loading=muted('Loading…');body.append(loading);
@@ -303,7 +314,7 @@ async function draw(top=0,left?:number) {
         case 'more':return box(card(link('Command Center','Catalogs, commitments and batch commands','engagements',()=>navigate('catalog')),
           link('Import Markdown','Daily and Medical Forms','import',()=>navigate('imports')),link('Settings','Home, dates, backup retention and screen lock','settings',()=>navigate('settings'))),
           card(label('Current database'),title(session!.name),muted(device.folder+' · Opened at '+opened),
-            button('Close or switch database',close)),small('Examined Human · 0.1.0 preview'));
+            button('Database settings',()=>navigate('settings'))),small('Examined Human · 0.1.0 preview'));
         case 'imports':return imports(page);
         case 'catalog':return catalogs(page);
         case 'settings':return settingsPage();
@@ -338,7 +349,7 @@ document.addEventListener('visibilitychange',()=>void check());
 void connected.then(async()=>{
   try{
     device=await host<Device>('state');
-    if(device.name && device.files?.includes(device.name))await load(device.name);else sourceScreen();
+    if(device.folder && device.name)await load(device.name);else sourceScreen();
   }catch(e){
     device.folder??='Previous folder unavailable';
     sourceScreen(e instanceof Error?e.message:'Choose the folder again.');
