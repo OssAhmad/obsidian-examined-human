@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TestElement } from '../../test-support/obsidian-dom.mjs';
 import { queryEngagementDashboard } from './engagement.ts';
-const { renderSessions, renderTransactions } = await import('../engagements/engagement-panels.ts');
+const { renderSessions, renderTransactions } = await import('../engagements/portable-report.ts');
 const { EngagementDashboardView } = await import('../engagements/EngagementDashboardView.ts');
 
 
