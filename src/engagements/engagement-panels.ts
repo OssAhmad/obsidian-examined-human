@@ -7,7 +7,7 @@ import { colorForSession } from '../events.ts';
 import { renderSharedHeatmap } from '../heatmap/render.ts';
 import { renderMilestoneDetails, renderPortableEngagementReport } from './portable-report.ts';
 import type {
-  EngagementDashboardQueryResult, EngagementDashboardSummaryRecord, EngagementMilestoneRecord, EngagementRecentSessionRecord,
+  EngagementDashboardQueryResult, EngagementDashboardSummaryRecord, EngagementMilestoneRecord,
 } from '../read-models/engagement.ts';
 
 class MilestoneDetails extends Modal {
