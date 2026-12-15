@@ -2701,7 +2701,7 @@ __export(main_exports, {
 module.exports = __toCommonJS(main_exports);
 
 // src/medical/MedicalDashboardView.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/refresh/reading-view.ts
 var import_obsidian = require("obsidian");
@@ -2887,100 +2887,290 @@ var ReadingView = class extends import_obsidian.ItemView {
   }
 };
 
-// src/medical/MedicalForms.ts
-var import_obsidian2 = require("obsidian");
-
-// src/ui/record-table.ts
-function createRecordTable(host, headings, options2) {
-  const table2 = host.createEl("table", options2);
-  const header = table2.createEl("thead").createEl("tr");
-  for (const text2 of headings) header.createEl("th", { text: text2, attr: { scope: "col" } });
+// src/dashboards/dashboard-render.ts
+function dashboardElement(parent4, tag, options2 = {}) {
+  var _a;
+  const child = parent4.ownerDocument.createElement(tag);
+  if (options2.cls) child.className = options2.cls;
+  if (options2.text !== void 0) child.textContent = options2.text;
+  if (options2.type !== void 0) child.setAttribute("type", options2.type);
+  if (options2.value !== void 0) child.setAttribute("value", options2.value);
+  for (const [key, value] of Object.entries((_a = options2.attr) != null ? _a : {})) child.setAttribute(key, value);
+  parent4.appendChild(child);
+  return child;
+}
+function formatDashboardDateLabel(value, format) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const parsed = /* @__PURE__ */ new Date(value + "T12:00:00Z");
+  if (Number.isNaN(parsed.getTime()) || !parsed.toISOString().startsWith(value)) return value;
+  const month = new Intl.DateTimeFormat(void 0, { month: "short", timeZone: "UTC" }).format(parsed);
+  const day = parsed.getUTCDate();
+  return format === "MMM D" ? `${month} ${day}` : format === "MMM YYYY" ? `${month} ${parsed.getUTCFullYear()}` : `${month} ${day}, ${parsed.getUTCFullYear()}`;
+}
+function dashboardTable(host, headings, options2) {
+  const table2 = dashboardElement(host, "table", options2);
+  const header = dashboardElement(dashboardElement(table2, "thead"), "tr");
+  for (const text2 of headings) dashboardElement(header, "th", { text: text2, attr: { scope: "col" } });
   return table2;
 }
-function appendTextCells(row, values) {
-  for (const text2 of values) row.createEl("td", { text: text2 });
+function dashboardCells(row, values) {
+  for (const text2 of values) dashboardElement(row, "td", { text: text2 });
+}
+function formatDashboardDate(value) {
+  if (!value) return "\u2014";
+  return formatDashboardDateLabel(value, "MMM D, YYYY");
+}
+function formatDashboardDuration(totalMinutes) {
+  const minutes = Math.max(0, Math.round(totalMinutes));
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+function formatDashboardNumber(value, maximumFractionDigits = 1) {
+  return new Intl.NumberFormat(void 0, { maximumFractionDigits }).format(value);
+}
+function formatDashboardAmount(value, currency) {
+  const maximumFractionDigits = value !== 0 && Math.abs(value) < 0.01 ? 8 : 2;
+  return `${formatDashboardNumber(value, maximumFractionDigits)} ${currency}`;
+}
+function humanizeDashboardCode(value) {
+  if (!value) return "Unspecified";
+  return value.split("_").join(" ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+function createDashboardMetric(container2, label, value, detail, tone) {
+  const card = dashboardElement(container2, "div", { cls: `examined-human-domain-metric${tone ? ` is-${tone}` : ""}` });
+  dashboardElement(card, "div", { cls: "examined-human-domain-metric-label", text: label });
+  dashboardElement(card, "div", { cls: "examined-human-domain-metric-value", text: value });
+  dashboardElement(card, "div", { cls: "examined-human-domain-metric-detail", text: detail });
+  return card;
+}
+function createDashboardPanel(container2, title, subtitle, wide = false) {
+  const panel2 = dashboardElement(container2, "section", { cls: `examined-human-domain-panel${wide ? " is-wide" : ""}` });
+  const header = dashboardElement(panel2, "div", { cls: "examined-human-domain-panel-header" });
+  dashboardElement(header, "h3", { text: title });
+  dashboardElement(header, "div", { cls: "examined-human-domain-panel-subtitle", text: subtitle });
+  return panel2;
+}
+function renderDashboardBars(container2, records) {
+  if (records.length === 0) {
+    dashboardElement(container2, "div", { cls: "examined-human-domain-empty", text: "No data was recorded in this period." });
+    return;
+  }
+  const max5 = Math.max(...records.map((record) => Math.abs(record.value)), 1);
+  const list = dashboardElement(container2, "div", { cls: "examined-human-domain-bars" });
+  for (const record of records) {
+    const row = dashboardElement(list, "div", { cls: "examined-human-domain-bar-row" });
+    const heading = dashboardElement(row, "div", { cls: "examined-human-domain-bar-heading" });
+    dashboardElement(heading, "span", { text: record.label });
+    dashboardElement(heading, "strong", { text: record.displayValue });
+    const track = dashboardElement(row, "div", { cls: "examined-human-domain-bar-track" });
+    const fill2 = dashboardElement(track, "div", { cls: "examined-human-domain-bar-fill" });
+    fill2.style.width = `${Math.max(2, Math.abs(record.value) / max5 * 100)}%`;
+    if (record.detail) dashboardElement(row, "div", { cls: "examined-human-domain-bar-detail", text: record.detail });
+  }
+}
+function svgElement(parent4, name, attributes = {}) {
+  const child = parent4.ownerDocument.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attributes)) child.setAttribute(key, value);
+  parent4.appendChild(child);
+  return child;
+}
+function renderDashboardLine(container2, records, ariaLabel) {
+  const values = records.map((record) => record.value).filter((value) => value != null && Number.isFinite(value));
+  if (values.length === 0) {
+    dashboardElement(container2, "div", { cls: "examined-human-domain-empty", text: "No valued balance history is available in this period." });
+    return;
+  }
+  const width2 = 760;
+  const height2 = 250;
+  const padding = { top: 18, right: 18, bottom: 38, left: 68 };
+  const plotWidth = width2 - padding.left - padding.right;
+  const plotHeight = height2 - padding.top - padding.bottom;
+  let minimum = Math.min(...values);
+  let maximum = Math.max(...values);
+  if (minimum === maximum) {
+    const breathingRoom = Math.max(Math.abs(minimum) * 0.05, 1);
+    minimum -= breathingRoom;
+    maximum += breathingRoom;
+  }
+  const x2 = (index2) => padding.left + (records.length === 1 ? plotWidth / 2 : index2 / (records.length - 1) * plotWidth);
+  const y2 = (value) => padding.top + (maximum - value) / (maximum - minimum) * plotHeight;
+  const svg = svgElement(container2, "svg", {
+    class: "examined-human-domain-line-chart",
+    viewBox: `0 0 ${width2} ${height2}`,
+    role: "img",
+    "aria-label": ariaLabel
+  });
+  svgElement(svg, "line", {
+    class: "examined-human-domain-line-axis",
+    x1: String(padding.left),
+    y1: String(padding.top + plotHeight),
+    x2: String(width2 - padding.right),
+    y2: String(padding.top + plotHeight)
+  });
+  if (minimum <= 0 && maximum >= 0) {
+    svgElement(svg, "line", {
+      class: "examined-human-domain-line-zero",
+      x1: String(padding.left),
+      y1: String(y2(0)),
+      x2: String(width2 - padding.right),
+      y2: String(y2(0))
+    });
+  }
+  let segment = [];
+  const flushSegment = () => {
+    if (segment.length === 0) return;
+    svgElement(svg, "polyline", {
+      class: "examined-human-domain-line-series",
+      points: segment.join(" ")
+    });
+    segment = [];
+  };
+  records.forEach((record, index2) => {
+    if (record.value == null || !Number.isFinite(record.value)) {
+      flushSegment();
+      return;
+    }
+    segment.push(`${x2(index2)},${y2(record.value)}`);
+  });
+  flushSegment();
+  records.forEach((record, index2) => {
+    if (record.value == null || !Number.isFinite(record.value)) return;
+    const point = svgElement(svg, "circle", {
+      class: "examined-human-domain-line-point",
+      cx: String(x2(index2)),
+      cy: String(y2(record.value)),
+      r: records.length <= 60 ? "3.2" : "2.2",
+      tabindex: "0",
+      "aria-label": `${record.ariaLabel}: ${record.displayValue}`
+    });
+    const title = svgElement(point, "title");
+    title.textContent = `${record.ariaLabel}: ${record.displayValue}`;
+  });
+  const axisLabels = [
+    { x: padding.left - 8, y: padding.top + 4, text: formatDashboardNumber(maximum, 2), anchor: "end" },
+    { x: padding.left - 8, y: padding.top + plotHeight, text: formatDashboardNumber(minimum, 2), anchor: "end" }
+  ];
+  const dateIndexes = [.../* @__PURE__ */ new Set([0, Math.floor((records.length - 1) / 2), records.length - 1])];
+  for (const index2 of dateIndexes) {
+    axisLabels.push({
+      x: x2(index2),
+      y: height2 - 12,
+      text: records[index2].label,
+      anchor: index2 === 0 ? "start" : index2 === records.length - 1 ? "end" : "middle"
+    });
+  }
+  for (const label of axisLabels) {
+    const text2 = svgElement(svg, "text", {
+      class: "examined-human-domain-line-label",
+      x: String(label.x),
+      y: String(label.y),
+      "text-anchor": label.anchor
+    });
+    text2.textContent = label.text;
+  }
+}
+function renderDashboardTrend(container2, records) {
+  if (records.length === 0) {
+    dashboardElement(container2, "div", { cls: "examined-human-domain-empty", text: "No trend data was recorded in this period." });
+    return;
+  }
+  const max5 = Math.max(...records.map((record) => record.value), 1);
+  const chart2 = dashboardElement(container2, "ol", { cls: "examined-human-domain-trend" });
+  for (const record of records) {
+    const item = dashboardElement(chart2, "li", {
+      cls: "examined-human-domain-trend-item",
+      attr: { "aria-label": `${record.ariaLabel}: ${record.displayValue}`, title: `${record.ariaLabel}: ${record.displayValue}` }
+    });
+    dashboardElement(item, "div", {
+      cls: "examined-human-domain-trend-value",
+      text: record.displayValue,
+      attr: { style: `--examined-human-domain-height:${Math.max(4, record.value / max5 * 100)}%` }
+    });
+    dashboardElement(item, "div", { cls: "examined-human-domain-trend-label", text: record.label });
+  }
 }
 
-// src/medical/MedicalForms.ts
+// src/medical/medical-render.ts
 function recordsTable(container2, headings, rows) {
-  const wrapper = container2.createDiv({ cls: "examined-human-records-scroll" });
-  const table2 = createRecordTable(wrapper, headings, { cls: "examined-human-records-table" });
-  const body = table2.createEl("tbody");
-  for (const row of rows) appendTextCells(body.createEl("tr"), row);
-  if (!rows.length) body.createEl("tr").createEl("td", { text: "No recorded entries.", attr: { colspan: String(headings.length) } });
+  const wrapper = dashboardElement(container2, "div", { cls: "examined-human-records-scroll" });
+  const table2 = dashboardTable(wrapper, headings, { cls: "examined-human-records-table" });
+  const body = dashboardElement(table2, "tbody");
+  for (const row of rows) dashboardCells(dashboardElement(body, "tr"), row);
+  if (!rows.length) dashboardElement(dashboardElement(body, "tr"), "td", { text: "No recorded entries.", attr: { colspan: String(headings.length) } });
 }
-function confirmMedical(app, preview) {
-  return new Promise((resolve3) => new MedicalConfirmation(app, preview, resolve3).open());
-}
-var MedicalConfirmation = class extends import_obsidian2.Modal {
-  constructor(app, preview, choose) {
-    super(app);
-    this.preview = preview;
-    this.choose = choose;
-    this.resolved = false;
+function renderMedicalDashboard(host, index2, observations, item, report, page, actions) {
+  var _a, _b;
+  if (observations) {
+    const summary = dashboardElement(host, "details", { cls: "eh-portfolio-card" });
+    dashboardElement(summary, "summary", { text: `Daily observations \xB7 ${observations.days} recorded days` });
+    dashboardElement(summary, "h4", { text: "Recorded medication entries" });
+    recordsTable(summary, ["Medication", "Entries"], observations.medication.map((r) => [r.name, String(r.count)]));
+    dashboardElement(summary, "h4", { text: "Recorded symptom entries" });
+    recordsTable(summary, ["Symptom", "Entries"], observations.symptoms.map((r) => [r.name, String(r.count)]));
   }
-  onOpen() {
-    var _a, _b, _c;
-    const p2 = this.preview;
-    this.contentEl.createEl("h2", { text: p2.reportId ? "Replace imported Medical Form" : "Import Medical Form" });
-    this.contentEl.createEl("p", { text: p2.title });
-    this.contentEl.createEl("p", { text: `Performed: ${(_a = p2.performed) != null ? _a : "unknown"}; Reported: ${(_b = p2.reported) != null ? _b : "unknown"}; Source document: ${(_c = p2.source) != null ? _c : "not attached"}` });
-    this.contentEl.createEl("p", { text: `Measurements: ${p2.measurementState}; Procedures: ${p2.procedureState}` });
-    recordsTable(this.contentEl, ["Measurement", "Value", "Unit", "Notes"], p2.measurements.map((m) => {
+  const layout4 = dashboardElement(host, "div", { cls: "examined-human-medical-layout" });
+  const sidebar = dashboardElement(layout4, "aside", { cls: "examined-human-medical-sidebar", attr: { "aria-label": "Imported medical records, newest first" } });
+  const main = dashboardElement(layout4, "main", { cls: "examined-human-medical-report", attr: { "aria-label": "Selected medical record" } });
+  main.dataset.ehScrollKey = "medical-report";
+  if (!item) {
+    dashboardElement(main, "p", { text: "No imported medical records yet. Import an EH Medical Form to begin." });
+  } else {
+    dashboardElement(main, "h3", { text: item.title });
+    dashboardElement(main, "p", { cls: "examined-human-medical-meta", text: item.date || "Unknown date" });
+    if (actions.openSource) dashboardElement(main, "button", { text: "Open source note", cls: "examined-human-toolbar-button" }).addEventListener("click", () => {
       var _a2;
-      return [m.name, m.value, (_a2 = m.unit) != null ? _a2 : "\u2014", m.notes];
-    }));
-    recordsTable(this.contentEl, ["Procedure", "Notes"], p2.procedures.map((p3) => [p3.name, p3.notes]));
-    const actions = this.contentEl.createDiv({ cls: "modal-button-container" });
-    const cancel = actions.createEl("button", { text: "Cancel" });
-    cancel.addEventListener("click", () => this.finish(false));
-    const submit = actions.createEl("button", { text: p2.reportId ? "Delete old entries and reimport" : "Import report", cls: "mod-cta" });
-    if (p2.reportId) {
-      this.contentEl.createEl("p", { cls: "examined-human-daily-confirm-warning", text: `Report ${p2.reportId}: ${p2.previousMeasurements} old measurements and ${p2.previousProcedures} old procedures will be replaced. Omitted entries are deleted. Shared catalogs and other reports are retained.` });
-      submit.disabled = true;
-      new import_obsidian2.Setting(this.contentEl).setName("I understand this replaces the complete report").addToggle((t) => t.onChange((v) => {
-        submit.disabled = !v;
+      return (_a2 = actions.openSource) == null ? void 0 : _a2.call(actions, item.sourcePath);
+    });
+    if (report) {
+      dashboardElement(main, "p", { cls: "examined-human-medical-meta", text: `Report ID: ${String(report.report.report_id)} \xB7 Performed: ${String((_a = report.report.performed) != null ? _a : "unknown")} \xB7 Reported: ${String((_b = report.report.reported) != null ? _b : "unknown")}` });
+      dashboardElement(main, "h4", { text: "Measurements" });
+      dashboardElement(main, "p", { text: `Recording state: ${String(report.report.measurements_state)}` });
+      recordsTable(main, ["Measurement", "Value", "Unit", "Notes"], report.measurements.map((m) => {
+        var _a2, _b2;
+        return [String(m.name), String(m.value_text), String((_a2 = m.unit_at_time) != null ? _a2 : "\u2014"), String((_b2 = m.notes) != null ? _b2 : "")];
       }));
-    } else this.contentEl.createEl("p", { text: "Confirmation saves the report to the database. The source form is retained." });
-    submit.addEventListener("click", () => this.finish(true));
-  }
-  finish(value) {
-    this.resolved = true;
-    this.choose(value);
-    this.close();
-  }
-  onClose() {
-    this.contentEl.empty();
-    if (!this.resolved) this.choose(false);
-  }
-};
-async function importMedicalActiveFile(plugin) {
-  try {
-    const file = plugin.app.workspace.getActiveFile();
-    if (!(file instanceof import_obsidian2.TFile) || file.extension !== "md") throw new Error("Open the Markdown note containing one Medical Form.");
-    const request = { databasePath: plugin.settings.databasePath, filePath: file.path, sourceText: await plugin.app.vault.read(file), replaceExisting: true };
-    const preview = await plugin.logger.inspectMedical(request);
-    if (!await confirmMedical(plugin.app, preview)) return;
-    const result = await plugin.logger.importMedical({ ...request, expectedDatabaseChecksum: preview.databaseChecksum });
-    new import_obsidian2.Notice(`Medical report ${result.value.reportId} ${result.value.replaced ? "replaced" : "imported"}. Source note retained.`, 8e3);
-    try {
-      await plugin.refreshViews();
-    } catch (error3) {
-      new import_obsidian2.Notice(`Medical import succeeded, but refreshing views failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      dashboardElement(main, "h4", { text: "Procedures" });
+      dashboardElement(main, "p", { text: `Recording state: ${String(report.report.procedures_state)}` });
+      recordsTable(main, ["Procedure", "Notes"], report.procedures.map((p2) => [String(p2.name), String(p2.notes)]));
     }
-  } catch (error3) {
-    new import_obsidian2.Notice(`Medical import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+  }
+  sidebar.dataset.ehScrollKey = "medical-list";
+  dashboardElement(sidebar, "h3", { text: "Imported records" });
+  dashboardElement(sidebar, "p", { text: `${index2.total} records` });
+  for (const entry of index2.items) {
+    const button = dashboardElement(sidebar, "button", {
+      cls: `examined-human-daily-date-button${entry.key === (item == null ? void 0 : item.key) ? " is-selected" : ""}`,
+      attr: { "aria-pressed": String(entry.key === (item == null ? void 0 : item.key)) }
+    });
+    dashboardElement(button, "span", { cls: "examined-human-daily-date-primary", text: entry.title });
+    dashboardElement(button, "span", { cls: "examined-human-daily-date-secondary", text: `${entry.date || "Unknown date"} \xB7 Medical report` });
+    button.addEventListener("click", () => {
+      if (entry.key === (item == null ? void 0 : item.key)) return;
+      actions.select(entry.key);
+    });
+  }
+  if (index2.total > 50) {
+    const paging = dashboardElement(sidebar, "div", { cls: "examined-human-medical-paging" });
+    const previous = dashboardElement(paging, "button", { text: "Newer" });
+    previous.disabled = page === 0;
+    previous.addEventListener("click", () => {
+      actions.turnPage(page - 1);
+    });
+    const next = dashboardElement(paging, "button", { text: "Older" });
+    next.disabled = (page + 1) * 50 >= index2.total;
+    next.addEventListener("click", () => {
+      actions.turnPage(page + 1);
+    });
   }
 }
 
 // src/dashboards/dashboard-range.ts
-var PRESETS = ["today", "this-week", "last-week", "this-month", "last-month", "this-year", "last-year", "past-7-days", "past-30-days", "past-365-days", "all-time"];
+var DASHBOARD_PRESETS = ["today", "this-week", "last-week", "this-month", "last-month", "this-year", "last-year", "past-7-days", "past-30-days", "past-365-days", "all-time"];
 function renderPeriodControl(parent4, app, key, fallback, onChange) {
   var _a;
   const stored = (_a = app.loadLocalStorage) == null ? void 0 : _a.call(app, "eh-dashboard-range:" + key);
   const current = typeof stored === "string" ? stored : fallback;
   const selector = parent4.createEl("select", { attr: { "aria-label": "Date range" } });
-  const options2 = [.../* @__PURE__ */ new Set([...PRESETS, current])];
+  const options2 = [.../* @__PURE__ */ new Set([...DASHBOARD_PRESETS, current])];
   for (const value of options2) selector.createEl("option", { value, text: value.replace(/-/g, " ") });
   selector.createEl("option", { value: "custom", text: "Custom range\u2026" });
   selector.createEl("option", { value: "past-n", text: "Past N days\u2026" });
@@ -3010,10 +3200,10 @@ function renderPeriodControl(parent4, app, key, fallback, onChange) {
 }
 
 // src/dashboards/contextual-capture.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/daily/daily-entry-ui.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian3 = require("obsidian");
 
 // src/forms/form-document.ts
 var FORM_LABELS = {
@@ -3615,7 +3805,7 @@ function formatDailyNoteRelativePath(journalFolder, nameFormat, date) {
 }
 
 // src/ui/staging-feedback.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian2 = require("obsidian");
 var FEEDBACK_TIMEOUT_MS = 3800;
 function stagedDraftMessage(label, fileName, removed = false) {
   return removed ? `Removed staged row from Daily Form (${fileName} \u2014 draft only, EH.db unchanged).` : `Staged to Daily Form (${label} draft in ${fileName} \u2014 not yet imported to EH.db).`;
@@ -3636,7 +3826,7 @@ function announceStagingFeedback(message, host) {
       if (banner.isConnected) banner.remove();
     }, FEEDBACK_TIMEOUT_MS);
   }
-  new import_obsidian3.Notice(message, FEEDBACK_TIMEOUT_MS);
+  new import_obsidian2.Notice(message, FEEDBACK_TIMEOUT_MS);
 }
 
 // src/events.ts
@@ -6017,2203 +6207,146 @@ function reviewDailyBody(sourceText, date) {
   }
 }
 
-// src/logger/daily/resolve.ts
-function validateFacts(db, parsed, errors, warnings3, review = false) {
-  var _a, _b;
-  if (parsed.valuationRates.length > 0) {
-    try {
-      assertValuationHistorySchema(db);
-    } catch (error3) {
-      errors.push(error3 instanceof Error ? error3.message : String(error3));
+// src/ui/portable-dom.ts
+function appendElement(parent4, tag, options2 = {}) {
+  var _a;
+  const node = parent4.ownerDocument.createElement(tag);
+  if (options2.cls) node.className = options2.cls;
+  if (options2.text !== void 0) node.textContent = options2.text;
+  if (options2.type !== void 0) node.setAttribute("type", options2.type);
+  if (options2.value !== void 0) {
+    node.setAttribute("value", options2.value);
+    if (node instanceof Object && "value" in node) node.value = options2.value;
+  }
+  for (const [name, value] of Object.entries((_a = options2.attr) != null ? _a : {})) node.setAttribute(name, value);
+  parent4.appendChild(node);
+  return node;
+}
+var reportDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+function portableReportDate(value) {
+  if (!value) return "-";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = /* @__PURE__ */ new Date(value + "T00:00:00Z");
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? value : reportDate.format(date);
+}
+
+// src/daily/entry-fields.ts
+function encodeExerciseSets(rows) {
+  const parts = [];
+  const nonempty2 = rows.filter((values) => values.some((value) => value.trim()));
+  for (const values of nonempty2) {
+    const [weight8, reps, minutes, distance] = values.map((value) => value.trim());
+    if ([weight8, reps, minutes, distance].some((s) => s && (Number(s) < 0 || !Number.isFinite(Number(s))))) throw new Error("Use nonnegative recorded set values.");
+    if (weight8 || reps) {
+      if (!reps || !Number.isInteger(Number(reps)) || distance) throw new Error("Enter whole repetitions with optional weight and duration, or enter an endurance set \u2014 not both.");
+      parts.push((weight8 || "BW") + "x" + reps + (minutes ? "@" + minutes + "min" : ""));
+    } else {
+      if (minutes) parts.push(minutes + "min");
+      if (distance) parts.push(distance + "km");
     }
   }
-  for (const metric of ["mood", "energy", "stress"]) {
-    const value = parsed.metrics[metric];
-    if (value != null && (typeof value !== "number" || value < -2 || value > 2)) {
-      errors.push(rowError((_a = parsed.metricLocations) == null ? void 0 : _a.get(metric), `${metric} must be between -2 and 2.`));
-      if (review) parsed.metrics[metric] = null;
-    }
-  }
-  for (const metric of ["weight_kg", "sleep_hours", "calories", "protein_g"]) {
-    const value = parsed.metrics[metric];
-    if (value != null && (typeof value !== "number" || value < 0)) {
-      errors.push(rowError((_b = parsed.metricLocations) == null ? void 0 : _b.get(metric), `${metric} cannot be negative.`));
-      if (review) parsed.metrics[metric] = null;
-    }
-  }
-  const intervals = [];
-  for (const session of parsed.sessions) {
-    checkRow(errors, session.location, () => {
-      resolveSession(db, session, errors, review);
-      if (session.parsedInterval) intervals.push({ start: session.parsedInterval.start, end: session.parsedInterval.end, ordinal: session.ordinal });
+  const raw = "[" + parts.join(", ") + "]";
+  if (parseExerciseSets(raw).length !== nonempty2.length)
+    throw new Error("These endurance sets cannot be expressed separately with the current EH row grammar. Use raw editing or separate exercise rows.");
+  return raw;
+}
+function exerciseSetField(host, initial, initialNotes) {
+  var _a;
+  const wrap = appendElement(host, "div", { cls: "eh-entry-field eh-entry-set-field" });
+  appendElement(wrap, "label", { text: "Recorded sets" });
+  appendElement(wrap, "div", { cls: "eh-commitment-muted", text: "Resistance: enter reps, with optional weight and duration. Endurance: enter duration, distance, or both." });
+  const list = appendElement(wrap, "div", { cls: "eh-entry-set-list" });
+  let valid2 = true;
+  const rows = [];
+  const add4 = (values = [], initialNote = null, initialMode = "resistance") => {
+    const node = appendElement(list, "div", { cls: "eh-entry-set-row" });
+    const kind = appendElement(node, "div", { cls: "eh-entry-field" });
+    appendElement(kind, "label", { text: "Set type" });
+    const mode = appendElement(kind, "select", { attr: { "aria-label": "Set type" } });
+    appendElement(mode, "option", { value: "resistance", text: "Resistance" });
+    appendElement(mode, "option", { value: "endurance", text: "Endurance" });
+    mode.value = initialMode;
+    const fields = ["Weight", "Reps", "Duration (min)", "Distance (km)"].map((label, i) => {
+      var _a2;
+      const field2 = appendElement(node, "div", { cls: "eh-entry-field" });
+      appendElement(field2, "label", { text: label });
+      return { field: field2, input: appendElement(field2, "input", { type: "number", value: (_a2 = values[i]) != null ? _a2 : "", attr: { min: "0", step: i === 1 ? "1" : "any", "aria-label": label } }) };
     });
-  }
-  intervals.sort((left, right) => left.start.localeCompare(right.start));
-  for (let index2 = 1; index2 < intervals.length; index2 += 1) {
-    if (intervals[index2].start < intervals[index2 - 1].end) {
-      warnings3.push(`Overlapping sessions #${intervals[index2 - 1].ordinal} and #${intervals[index2].ordinal} (allowed).`);
-    }
-  }
-  for (const transaction of parsed.transactions) {
-    checkRow(errors, transaction.location, () => {
-      transaction.amount = optionalNumber(transaction.amountRaw, `Transaction #${transaction.ordinal} amount`, errors);
-      if (!transaction.amountRaw) errors.push(`Transaction #${transaction.ordinal} amount is empty.`);
-      transaction.resolvedAccount = resolveDailyEntity(db, transaction.account, "accounts", review);
-      if (!transaction.account) errors.push(`Transaction #${transaction.ordinal} account is empty.`);
-      else if (!transaction.resolvedAccount) errors.push(`Unknown account in transaction #${transaction.ordinal}: '${transaction.account}'.`);
-      transaction.resolvedEngagement = resolveDailyEntity(db, transaction.engagement, "engagements", review);
-      if (!transaction.engagement) {
-        errors.push(`Transaction #${transaction.ordinal} engagement is empty; provide an engagement name or alias.`);
-      } else if (!transaction.resolvedEngagement) {
-        errors.push(`Unknown engagement in transaction #${transaction.ordinal}: '${transaction.engagement}'.`);
-      }
+    const showFields = () => {
+      fields[0].field.hidden = fields[1].field.hidden = mode.value === "endurance";
+      fields[3].field.hidden = mode.value === "resistance";
+    };
+    mode.addEventListener("change", showFields);
+    showFields();
+    const noteField = appendElement(node, "div", { cls: "eh-entry-field eh-entry-set-note" });
+    appendElement(noteField, "label", { text: "Set note" });
+    const note = appendElement(noteField, "textarea", { value: initialNote != null ? initialNote : "", attr: { placeholder: "Optional", "aria-label": "Set note", rows: "2" } });
+    const row = { node, fields, note, mode };
+    rows.push(row);
+    appendElement(node, "button", { text: "Remove", attr: { "aria-label": "Remove recorded set" } }).addEventListener("click", () => {
+      rows.splice(rows.indexOf(row), 1);
+      node.remove();
     });
+  };
+  try {
+    const noteValues = initialNotes ? JSON.parse(initialNotes) : void 0;
+    if (noteValues !== void 0 && (!Array.isArray(noteValues) || !noteValues.every((value) => value === null || typeof value === "string"))) throw new Error("Invalid set notes.");
+    for (const set4 of parseExerciseSets(initial, noteValues)) {
+      add4(
+        [set4.weight, set4.reps, set4.duration_minutes, set4.distance].map((value) => value == null ? "" : String(value)),
+        (_a = set4.notes) != null ? _a : null,
+        set4.reps != null || set4.weight != null ? "resistance" : "endurance"
+      );
+    }
+  } catch (e) {
+    valid2 = false;
   }
-  if (review) {
-    parsed.sessions = parsed.sessions.filter(validReviewSession);
-    parsed.transactions = parsed.transactions.filter((row) => row.amount != null && row.resolvedAccount && row.resolvedEngagement);
-  }
-  const exerciseSessions = parsed.sessions.flatMap((session, index2) => {
+  if (!rows.length) add4();
+  appendElement(wrap, "button", { text: "\uFF0B Set" }).addEventListener("click", () => {
     var _a2;
-    return ((_a2 = session.sessionType) == null ? void 0 : _a2.code) === "exercise" && validReviewSession(session) ? [index2] : [];
+    return add4([], null, (_a2 = rows.at(-1)) == null ? void 0 : _a2.mode.value);
   });
-  for (const exercise2 of parsed.exercises) {
-    checkRow(errors, exercise2.location, () => {
-      const owner = exercise2.ownerOrdinal == null ? exerciseSessions.length === 1 ? exerciseSessions[0] : -1 : parsed.sessions.findIndex((session) => session.ordinal === exercise2.ownerOrdinal && validReviewSession(session));
-      if (owner < 0) errors.push(exercise2.ownerOrdinal == null ? "Exercise Details need an owning session. Choose it with | session: #N, where N is the session row number." : `Exercise Details reference unavailable same-day session #${exercise2.ownerOrdinal}.`);
-      else exercise2.sessionIndex = owner;
-      exercise2.resolvedExercise = resolveDailyEntity(db, exercise2.exercise, "exercises", review);
-      if (!exercise2.resolvedExercise) errors.push(`Unknown exercise: '${exercise2.exercise}'.`);
-      try {
-        exercise2.sets = parseExerciseSets(exercise2.setsRaw, exercise2.setNotes);
-      } catch (error3) {
-        errors.push(`Exercise '${exercise2.exercise}': ${error3 instanceof Error ? error3.message : String(error3)}`);
-      }
-    });
-  }
-  if (review) {
-    parsed.exercises = parsed.exercises.filter((row) => row.sessionIndex !== void 0 && row.resolvedExercise && row.sets.length > 0);
-  }
-  for (const milestone of parsed.milestones) {
-    checkRow(errors, milestone.location, () => {
-      milestone.resolvedEngagement = resolveDailyEntity(db, milestone.engagement, "engagements", review);
-      if (!milestone.resolvedEngagement) {
-        errors.push(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);
-        return;
-      }
-      if (!milestone.sessionInterval) {
-        errors.push(`Milestone '${milestone.milestone}' requires an owner session interval.`);
-        return;
-      }
-      const target2 = parseSessionInterval(milestone.sessionInterval);
-      if (!target2) {
-        errors.push(`Milestone '${milestone.milestone}' has invalid session interval '${milestone.sessionInterval}'.`);
-        return;
-      }
-      const matches33 = parsed.sessions.map((session, index2) => ({ session, index: index2 })).filter(({ session }) => {
-        var _a2, _b2, _c, _d;
-        return ((_a2 = session.resolvedEngagement) == null ? void 0 : _a2.id) === ((_b2 = milestone.resolvedEngagement) == null ? void 0 : _b2.id) && ((_c = session.parsedInterval) == null ? void 0 : _c.start) === target2.start && ((_d = session.parsedInterval) == null ? void 0 : _d.end) === target2.end;
-      });
-      if (matches33.length !== 1) {
-        errors.push(`Milestone '${milestone.milestone}' must reference exactly one same-engagement session at '${milestone.sessionInterval}'; found ${matches33.length}.`);
-      } else milestone.sessionIndex = matches33[0].index;
-    });
-  }
-  errors.push(...parsed.mealInspection.errors);
-  warnings3.push(...parsed.mealInspection.warnings);
-}
-function resolveDailyEntity(db, name, table2, review) {
-  try {
-    return resolveEntity(db, name, table2);
-  } catch (error3) {
-    if (review && error3 instanceof Error && error3.message.startsWith("Ambiguous ")) return null;
-    throw error3;
-  }
-}
-function resolveSession(db, session, errors, review = false) {
-  var _a;
-  session.parsedInterval = parseSessionInterval(session.interval);
-  if (!session.parsedInterval) errors == null ? void 0 : errors.push(`Session #${session.ordinal} has an invalid interval '${session.interval}'.`);
-  session.sessionType = session.type ? resolveTaxonomy(db, "session_types", session.type) : null;
-  if (session.type && !session.sessionType) errors == null ? void 0 : errors.push(`Unknown session type '${session.type}'. Supported: ${taxonomyCodes(db, "session_types").join(", ")}.`);
-  session.resolvedEngagement = resolveDailyEntity(db, session.engagement, "engagements", review);
-  if (!session.engagement) errors == null ? void 0 : errors.push(`Session #${session.ordinal} has an empty engagement.`);
-  else if (!session.resolvedEngagement) errors == null ? void 0 : errors.push(`Unknown engagement in session #${session.ordinal}: '${session.engagement}'.`);
-  else {
-    const row = queryRows(db, `
-      SELECT engagement_type.code
-      FROM engagements AS engagement
-      JOIN engagement_types AS engagement_type ON engagement_type.id = engagement.type_id
-      WHERE engagement.id = ?
-    `, [session.resolvedEngagement.id])[0];
-    session.engagementType = String((_a = row == null ? void 0 : row.code) != null ? _a : "");
-  }
-}
-function validReviewSession(session) {
-  return session.parsedInterval != null && session.resolvedEngagement != null && (!session.type || session.sessionType != null);
-}
-function reviewSessionRow(db, line, ordinal) {
-  const fields = parseSessionRowFields(line);
-  if (!fields) return null;
-  const session = {
-    ...fields,
-    ordinal,
-    parsedInterval: null,
-    sessionType: null,
-    resolvedEngagement: null,
-    engagementType: ""
+  const read = () => {
+    const active = rows.map(({ fields, note, mode }) => ({ values: fields.map(({ input, field: field2 }) => field2.hidden ? "" : input.value), note: note.value.trim() || null, mode: mode.value })).filter((row) => row.note !== null || row.values.some((value) => value.trim()));
+    if (active.some((row) => !row.values.some((value) => value.trim()))) throw new Error("Enter measurements for the set that has a note.");
+    if (active.some((row) => row.mode === "resistance" && !row.values[1].trim())) throw new Error("Enter repetitions for a resistance set, or select Endurance for duration and distance only.");
+    return { sets: encodeExerciseSets(active.map((row) => row.values)), setNotes: active.map((row) => row.note) };
   };
-  resolveSession(db, session, void 0, true);
-  return validReviewSession(session) ? session : null;
+  return { read, valid: valid2 };
 }
-function sessionDeletionBlocked(db, id2) {
-  return queryRows(db, "SELECT 1 FROM session_exercises WHERE session_id=? UNION ALL SELECT 1 FROM engagement_milestones WHERE session_id=? LIMIT 1", [id2, id2]).length > 0;
-}
-function reviewDailySessions(db, date, sourceText) {
-  const body = reviewDailyBody(sourceText, date);
-  if (body == null) return [];
-  const sessions2 = dailyFormSections(body, []).get("sessions");
-  return entries(sessions2 == null ? void 0 : sessions2.content).flatMap((line, index2) => {
-    var _a, _b;
-    const session = reviewSessionRow(db, line, index2 + 1);
-    if (!session) return [];
-    const interval = session.parsedInterval;
-    const name = session.resolvedEngagement.name;
-    return [{
-      id: `pending:${date}:${session.ordinal}`,
-      date,
-      title: name,
-      engagementName: name,
-      engagementType: session.engagementType,
-      sessionType: (_b = (_a = session.sessionType) == null ? void 0 : _a.code) != null ? _b : "",
-      notes: session.notes || null,
-      kind: "timed",
-      sourceKind: "planned",
-      planningSource: "daily-note",
-      pendingReview: true,
-      startMinutes: parseDatabaseTime(interval.start),
-      endMinutes: parseDatabaseTime(interval.end),
-      durationMinutes: interval.durationMinutes
-    }];
-  });
-}
-
-// src/logger/daily-health.ts
-function inspectDailyHealth(db, body, reviewErrors, diagnostics) {
-  var _a, _b;
-  const sections = dailyFormSections(body, diagnostics ? [] : reviewErrors);
-  const tryRead = (read, location) => {
+function rawValues(section, text2) {
+  if (section === "Sessions") {
+    const s = parseSessionRowFields(text2.trim());
+    if (!s) return null;
+    const split = s.interval.split("-");
+    return split.length === 2 ? [split[0], split[1], s.type, s.engagement, s.notes] : null;
+  }
+  if (section === "Exercise Details") {
     try {
-      return read();
-    } catch (error3) {
-      if (!reviewErrors) throw error3;
-      reviewErrors.push(rowError(location, error3 instanceof Error ? error3.message : String(error3)));
-      return void 0;
-    }
-  };
-  const hasSections = sections.has("medication") || sections.has("symptoms");
-  const schemaReady = !hasSections || tryRead(() => {
-    assertMedicalSchema(db);
-    return true;
-  });
-  const readSection = (name) => {
-    const section = sections.get(name);
-    if (!schemaReady) return void 0;
-    const rows = diagnostics == null ? void 0 : diagnostics.entries(section);
-    const result = tryRead(() => healthSection(section == null ? void 0 : section.content), section && (diagnostics == null ? void 0 : diagnostics.line(section.name, section.headingStart)));
-    if (result || !rows) return result;
-    return { state: "recorded", lines: rows.map((row) => row.text.trim()) };
-  };
-  const medication = readSection("medication");
-  const symptoms = readSection("symptoms");
-  const medicationRows = diagnostics == null ? void 0 : diagnostics.entries(sections.get("medication"));
-  const symptomRows = diagnostics == null ? void 0 : diagnostics.entries(sections.get("symptoms"));
-  function time2(value) {
-    const normalized = normalizeInputTime(value);
-    if (!normalized) throw new Error(`Health time must be HH:mm or HHmm: ${value}`);
-    return normalized;
-  }
-  const intakes = ((_a = medication == null ? void 0 : medication.lines) != null ? _a : []).map((line, index2) => tryRead(() => {
-    const [rawTime, name, rawAmount, notes] = healthFields(line, 4);
-    const medication2 = resolveHealth(db, "medication", name);
-    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(rawAmount) || !Number.isFinite(Number(rawAmount)) || Number(rawAmount) <= 0) throw new Error("Medication amount must be a positive number in its canonical dose unit.");
-    return { time: time2(rawTime), medicationId: medication2.id, name: medication2.name, amount: Number(rawAmount), unit: medication2.unit, notes };
-  }, medicationRows == null ? void 0 : medicationRows[index2])).filter((row) => row !== void 0);
-  const occurrences = ((_b = symptoms == null ? void 0 : symptoms.lines) != null ? _b : []).map((line, index2) => tryRead(() => {
-    const [rawTime, name, notes] = healthFields(line, 3);
-    const symptom = resolveHealth(db, "symptom", name);
-    return { time: time2(rawTime), symptomId: symptom.id, name: symptom.name, notes };
-  }, symptomRows == null ? void 0 : symptomRows[index2])).filter((row) => row !== void 0);
-  return {
-    medicationState: intakes.length ? "recorded" : (medication == null ? void 0 : medication.state) === "none" ? "none" : "unrecorded",
-    symptomsState: occurrences.length ? "recorded" : (symptoms == null ? void 0 : symptoms.state) === "none" ? "none" : "unrecorded",
-    intakes,
-    occurrences
-  };
-}
-function writeDailyHealth(db, date, health) {
-  if (!hasMedicalSchema(db)) return;
-  db.run("INSERT INTO daily_health (date,medication_state,symptoms_state) VALUES (?,?,?)", [date, health.medicationState, health.symptomsState]);
-  health.intakes.forEach((i, ordinal) => db.run(`INSERT INTO medication_intakes
-    (date,time,medication_id,amount,unit_at_time,notes,source_ordinal) VALUES (?,?,?,?,?,?,?)`, [date, i.time, i.medicationId, i.amount, i.unit, i.notes, ordinal]));
-  health.occurrences.forEach((s, ordinal) => db.run("INSERT INTO symptom_entries (date,time,symptom_id,notes,source_ordinal) VALUES (?,?,?,?,?)", [date, s.time, s.symptomId, s.notes, ordinal]));
-}
-
-// src/domain/daily-inference.ts
-function code(value) {
-  return value.trim().toLocaleLowerCase();
-}
-function isSleepSession(session) {
-  return code(session.sessionType) === "sleep" || code(session.engagementType) === "sleep" || code(session.engagementName) === "sleep";
-}
-function inferDailyActivity(sessions2) {
-  const studied = sessions2.some((session) => {
-    const sessionType = code(session.sessionType);
-    const engagementType = code(session.engagementType);
-    return sessionType === "study" || engagementType === "study" || engagementType === "course";
-  });
-  const worked = sessions2.some((session) => code(session.sessionType) === "work" || code(session.engagementType) === "work");
-  const exercised = sessions2.some((session) => {
-    const sessionType = code(session.sessionType);
-    const engagementType = code(session.engagementType);
-    return session.hasExerciseDetails === true || sessionType === "exercise" || engagementType === "exercise" || engagementType === "fitness";
-  });
-  return { studied: studied ? 1 : 0, worked: worked ? 1 : 0, exercised: exercised ? 1 : 0 };
-}
-function previousIsoDate(date) {
-  const [year, month, day] = date.split("-").map(Number);
-  const previous = new Date(Date.UTC(year, month - 1, day - 1));
-  return [
-    previous.getUTCFullYear(),
-    String(previous.getUTCMonth() + 1).padStart(2, "0"),
-    String(previous.getUTCDate()).padStart(2, "0")
-  ].join("-");
-}
-function inferSleepHours(assessmentDate, sessions2, boundaryHour = 21) {
-  if (!Number.isSafeInteger(boundaryHour) || boundaryHour < 0 || boundaryHour > 23) {
-    throw new Error("Sleep day boundary must be a whole hour from 0 through 23.");
-  }
-  const previousDate = previousIsoDate(assessmentDate);
-  const windowStart = boundaryHour * 60;
-  const windowEnd = 24 * 60 + boundaryHour * 60;
-  const intervals = sessions2.flatMap((session) => {
-    if (!isSleepSession(session)) return [];
-    const dayOffset = session.date === previousDate ? 0 : session.date === assessmentDate ? 24 * 60 : null;
-    if (dayOffset == null) return [];
-    const adjustedEnd = session.endMinutes === 23 * 60 + 59 ? 24 * 60 : session.endMinutes;
-    const start = Math.max(windowStart, dayOffset + session.startMinutes);
-    const end = Math.min(windowEnd, dayOffset + adjustedEnd);
-    return end > start ? [[start, end]] : [];
-  }).sort((left, right) => left[0] - right[0] || left[1] - right[1]);
-  let totalMinutes = 0;
-  let current = null;
-  for (const interval of intervals) {
-    if (!current) current = [...interval];
-    else if (interval[0] <= current[1]) current[1] = Math.max(current[1], interval[1]);
-    else {
-      totalMinutes += current[1] - current[0];
-      current = [...interval];
-    }
-  }
-  if (current) totalMinutes += current[1] - current[0];
-  return totalMinutes / 60;
-}
-function eventSignal(event3) {
-  var _a, _b;
-  return {
-    date: event3.date,
-    startMinutes: event3.startMinutes,
-    endMinutes: event3.endMinutes,
-    sessionType: event3.sessionType,
-    engagementType: event3.engagementType,
-    engagementName: event3.engagementName,
-    hasExerciseDetails: ((_b = (_a = event3.exerciseDetails) == null ? void 0 : _a.length) != null ? _b : 0) > 0
-  };
-}
-
-// src/commitments/manual.ts
-function parseConfirmations(db, lines, date, onError) {
-  if (!lines.length)
-    return [];
-  ensureSchema(db);
-  const defs2 = definitions(db);
-  const result = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const [index2, line] of lines.entries()) {
-    try {
-      const parts = splitQuotedFields(line, "|");
-      if (parts.length !== 2)
-        throw new Error(`Invalid commitment confirmation '${line}'; use commitment | HH:mm.`);
-      const id2 = resolveCommitment(db, parts[0]), time2 = normalizeInputTime(parts[1]);
-      const def = defs2.find((d) => d.id === id2);
-      if (!hasManualCondition(def.condition))
-        throw new Error(`Commitment '${def.name}' has no manual condition.`);
-      if (!time2)
-        throw new Error(`Invalid confirmation time: ${parts[1]}`);
-      if (date < def.start || def.end && date > def.end || def.discontinued && date >= def.discontinued || !calendarPeriod(def.schedule, date, def.weekStart, def))
-        throw new Error(`Commitment '${def.name}' is not scheduled for ${date}.`);
-      const key = id2 + ":" + time2;
-      if (seen.has(key))
-        throw new Error(`Duplicate manual confirmation: ${line}`);
-      seen.add(key);
-      result.push({ id: id2, time: time2 });
-    } catch (error3) {
-      if (!onError)
-        throw error3;
-      onError(index2, error3 instanceof Error ? error3.message : String(error3));
-    }
-  }
-  return result;
-}
-function writeConfirmations(db, date, confirmations) {
-  if (!hasCommitmentSchema(db))
-    return;
-  db.run("DELETE FROM commitment_confirmations WHERE date=?", [date]);
-  for (const row of confirmations)
-    db.run("INSERT INTO commitment_confirmations VALUES(?,?,?)", [row.id, date, row.time]);
-}
-
-// src/commitments/exercise-evidence.ts
-function exerciseSetValue(metric, set4) {
-  var _a, _b, _c, _d, _e, _f;
-  switch (metric) {
-    case "sets":
-      return 1;
-    case "reps":
-      return (_a = set4.reps) != null ? _a : 0;
-    case "distance":
-      return (_b = set4.distance) != null ? _b : 0;
-    case "duration":
-      return (_d = set4.duration_minutes) != null ? _d : ((_c = set4.duration_seconds) != null ? _c : 0) / 60;
-    case "volume":
-      return ((_e = set4.weight) != null ? _e : 0) * ((_f = set4.reps) != null ? _f : 0);
-  }
-}
-
-// src/commitments/streaks.ts
-init_date();
-function updateStreak(db, def, through) {
-  const rows = queryRows(db, "SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? ORDER BY period_end", [def.id]);
-  if (def.schedule.kind === "once" || def.schedule.kind === "anniversary")
-    return;
-  let local = 0, longest = 0, last2 = null, continuousFromStart = true;
-  for (const row of rows) {
-    const start = String(row.period_start), end = String(row.period_end);
-    const gapStart = last2 ? addIsoDays(last2, 1) : def.start;
-    for (let d = gapStart; d < start; d = addIsoDays(d, 1)) {
-      if (closingPeriod(def.schedule, d, def.weekStart, def.start, def.end, def.discontinued)) {
-        local = 0;
-        continuousFromStart = false;
-        break;
-      }
-    }
-    if (Number(row.passed) === 1)
-      local++;
-    else {
-      local = 0;
-      continuousFromStart = false;
-    }
-    longest = Math.max(longest, local);
-    last2 = end;
-  }
-  const scanStart = last2 ? addIsoDays(last2, 1) : def.start;
-  let missing = false;
-  for (let d = scanStart; d <= through; d = addIsoDays(d, 1))
-    if (closingPeriod(def.schedule, d, def.weekStart, def.start, def.end, def.discontinued)) {
-      missing = true;
-      break;
-    }
-  if (missing)
-    local = 0;
-  const continuous = continuousFromStart && !missing ? local + def.inherited : local;
-  db.run("UPDATE commitments SET local_streak=?,longest_streak=?,continuous_streak=? WHERE id=?", [local, longest, continuous, def.id]);
-}
-function inheritedDays(db, def, transition) {
-  if (def.schedule.kind === "once" || def.schedule.kind === "anniversary" || def.end && def.end < addIsoDays(transition, -1))
-    return 0;
-  const rows = queryRows(db, "SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? AND period_end<? ORDER BY period_end DESC", [def.id, transition]);
-  if (!rows.length)
-    return 0;
-  let days = 0, expected = addIsoDays(transition, -1);
-  for (const row of rows) {
-    const period = { start: String(row.period_start), end: String(row.period_end) };
-    if (Number(row.passed) !== 1)
-      break;
-    while (expected > period.end && !closingPeriod(def.schedule, expected, def.weekStart, def.start, def.end, def.discontinued))
-      expected = addIsoDays(expected, -1);
-    if (period.end !== expected)
-      break;
-    days += daysInPeriod(period);
-    expected = addIsoDays(period.start, -1);
-  }
-  if (days > 0) {
-    let earlier = false;
-    for (let d = def.start; d <= expected; d = addIsoDays(d, 1))
-      if (closingPeriod(def.schedule, d, def.weekStart, def.start, def.end, def.discontinued)) {
-        earlier = true;
-        break;
-      }
-    if (!earlier)
-      days += def.inheritedDays;
-  }
-  return days;
-}
-function convertDays(days, successor, transition) {
-  if (successor.schedule.kind === "once" || successor.schedule.kind === "anniversary") return 0;
-  let count = 0, date = addIsoDays(transition, -1);
-  while (days > 0) {
-    const period = calendarPeriod(successor.schedule, date, successor.weekStart, { start: "0001-01-01", end: null });
-    if (!period) {
-      date = addIsoDays(date, -1);
-      continue;
-    }
-    const length = daysInPeriod(period);
-    if (length > days)
-      break;
-    days -= length;
-    count++;
-    date = addIsoDays(period.start, -1);
-  }
-  return count;
-}
-function previewInheritedStreak(db, successor) {
-  const predecessors = definitions(db).filter((def) => def.successor === successor.id && def.inherit);
-  if (!predecessors.length) return { count: successor.inherited, days: successor.inheritedDays };
-  const days = Math.max(...predecessors.map((def) => inheritedDays(db, def, successor.start)));
-  return { count: convertDays(days, successor, successor.start), days };
-}
-function captureInitialInheritance(db, successor) {
-  if (queryRows(db, "SELECT 1 FROM commitment_results WHERE commitment_id=? LIMIT 1", [successor.id]).length) return;
-  const { count, days } = previewInheritedStreak(db, successor);
-  if (!count && !days && !successor.inherited && !successor.inheritedDays) return;
-  db.run(
-    "UPDATE commitments SET inherited_streak=?,inherited_days=?,continuous_streak=? WHERE id=?",
-    [count, days, count, successor.id]
-  );
-  successor.inherited = count;
-  successor.inheritedDays = days;
-}
-function supersedeCommitments(db, args, weekStart) {
-  db.run("SAVEPOINT commitment_succession");
-  try {
-    applySuccession(db, args, weekStart);
-  } catch (error3) {
-    db.run("ROLLBACK TO commitment_succession");
-    throw error3;
-  } finally {
-    db.run("RELEASE commitment_succession");
-  }
-}
-function applySuccession(db, args, weekStart) {
-  ensureSchema(db);
-  const [selectors, inherit, ...creation] = args;
-  if (inherit !== "inherit=true" && inherit !== "inherit=false")
-    throw new Error("Specify inherit=true or inherit=false.");
-  const names2 = selectors.startsWith("[") && selectors.endsWith("]") ? splitQuotedFields(selectors.slice(1, -1), ",") : [selectors];
-  const ids = [...new Set(names2.map((name) => resolveCommitment(db, name.trim())))];
-  const previous = definitions(db).filter((def) => ids.includes(def.id));
-  const transition = parseLifetime(creation[1]).start;
-  if (!previous.length || previous.some((def) => def.discontinued || transition < def.start))
-    throw new Error("Cannot supersede a discontinued or invalid predecessor.");
-  const id2 = createCommitment(db, creation, weekStart);
-  const successor = definitions(db).find((def) => def.id === id2);
-  const days = inherit === "inherit=true" ? Math.max(...previous.map((def) => inheritedDays(db, def, transition))) : 0;
-  const inherited = convertDays(days, successor, transition);
-  for (const def of previous) {
-    discontinueCommitment(db, "#" + def.id, transition);
-    db.run("UPDATE commitments SET successor_id=?,inherit_streak=? WHERE id=?", [id2, Number(inherit === "inherit=true"), def.id]);
-  }
-  db.run("UPDATE commitments SET inherited_streak=?,inherited_days=?,continuous_streak=? WHERE id=?", [inherited, days, inherited, id2]);
-}
-
-// src/commitments/session-evidence.ts
-function importedSessionObservations(db, period, imported) {
-  return queryRows(db, `SELECT s.id,s.date,s.engagement_id,e.name,s.start_time,s.end_time,st.code AS session_type
-    FROM sessions s LEFT JOIN session_types st ON st.id=s.session_type_id LEFT JOIN engagements e ON e.id=s.engagement_id
-    WHERE s.date BETWEEN ? AND ?`, [period.start, period.end]).flatMap((row) => {
-    const date = String(row.date);
-    const start = inputTimeMinutes(String(row.start_time));
-    const end = inputTimeMinutes(String(row.end_time), true);
-    if (!imported.has(date) || start == null || end == null || end <= start) return [];
-    return [{ id: "stored:" + String(row.id), date, engagementName: row.name == null ? void 0 : String(row.name), engagement: Number(row.engagement_id), start, end, sessionType: row.session_type == null ? null : String(row.session_type) }];
-  });
-}
-function unionMinutes(intervals) {
-  let right = 0, minutes = 0;
-  for (const row of intervals.sort((a, b) => a.start - b.start)) {
-    minutes += Math.max(0, row.end - Math.max(row.start, right));
-    right = Math.max(right, row.end);
-  }
-  return minutes;
-}
-function measureSessionEvidence(activity, ids, period, predicate) {
-  var _a, _b, _c, _d, _e;
-  const days = /* @__PURE__ */ new Map();
-  const sessions2 = [];
-  for (const row of activity) {
-    if (row.date < period.start || row.date > period.end || predicate.scope !== "all" && !ids.has(row.engagement)) continue;
-    if (predicate.sessionType && row.sessionType !== predicate.sessionType) continue;
-    const start = Math.max(row.start, (_b = (_a = predicate.window) == null ? void 0 : _a.start) != null ? _b : 0);
-    const end = Math.min(row.end, (_d = (_c = predicate.window) == null ? void 0 : _c.end) != null ? _d : 1440);
-    if (end <= start) continue;
-    if (row.id) sessions2.push({
-      id: row.id,
-      date: row.date,
-      engagementId: row.engagement,
-      engagementName: row.engagementName,
-      start: row.start,
-      end: row.end,
-      includedStart: start,
-      includedEnd: end,
-      sessionType: row.sessionType
-    });
-    const existing = days.get(row.date);
-    if (existing) existing.push({ ...row, start, end });
-    else days.set(row.date, [{ ...row, start, end }]);
-  }
-  const measure = (rows) => predicate.kind === "count" ? rows.length : predicate.kind === "distinct_days" ? Number(rows.length > 0) : unionMinutes(rows);
-  let value = 0;
-  const contributions = {};
-  for (const day of days.values()) {
-    value += measure(day);
-    const groups = /* @__PURE__ */ new Map();
-    for (const row of day) {
-      const own = groups.get(row.engagement);
-      if (own) own.push(row);
-      else groups.set(row.engagement, [row]);
-    }
-    for (const [id2, rows] of groups) contributions[id2] = ((_e = contributions[id2]) != null ? _e : 0) + measure(rows);
-  }
-  return { value, contributions, dates: new Set(days.keys()), sessions: sessions2 };
-}
-
-// src/commitments/evidence-details.ts
-var NUTRITION_COLUMNS = {
-  "nutrition.calories": "calories",
-  "nutrition.protein": "protein_g",
-  "nutrition.carbs": "carbs_g",
-  "nutrition.fat": "fat_g",
-  "nutrition.salt": "salt_g",
-  "nutrition.fiber": "fiber_g",
-  "nutrition.cholesterol": "cholesterol_mg"
-};
-function importedServingEvidence(db, field2, period, includedDates) {
-  const column = NUTRITION_COLUMNS[field2];
-  if (!column || !includedDates.size || !hasTableColumns(db, "daily_meals", ["id", "day", "food", "meal_event_id", "amount_g", column]) || !hasTableColumns(db, "meal_events", ["id", "meal_type"])) return [];
-  return queryRows(
-    db,
-    "SELECT m.id,m.day,m.food,m.amount_g,e.meal_type,m." + column + " AS amount FROM daily_meals m LEFT JOIN meal_events e ON e.id=m.meal_event_id WHERE m.day BETWEEN ? AND ? ORDER BY m.day,m.id",
-    [period.start, period.end]
-  ).flatMap((row) => {
-    if (!includedDates.has(String(row.day)) || typeof row.amount !== "number" || !Number.isFinite(row.amount)) return [];
-    return [{
-      id: "stored:" + String(row.id),
-      date: String(row.day),
-      food: String(row.food),
-      meal: row.meal_type == null ? null : String(row.meal_type),
-      grams: typeof row.amount_g === "number" ? row.amount_g : null,
-      value: row.amount
-    }];
-  });
-}
-
-// src/commitments/evaluation.ts
-function rate(db, unit, date, reference, closing) {
-  var _a, _b;
-  const key = normalizeValuationUnit(unit);
-  if (key === normalizeValuationUnit(reference))
-    return 1;
-  const lookup2 = (asOf) => queryRows(db, `SELECT r.value FROM valuation_rates r JOIN valuation_rate_sets s ON s.id=r.rate_set_id
-  WHERE r.unit_key=? AND s.rate_date<=? ORDER BY s.rate_date DESC LIMIT 1`, [key, asOf])[0];
-  const value = Number((_b = (_a = lookup2(date)) != null ? _a : lookup2(closing)) == null ? void 0 : _b.value);
-  if (!(value > 0))
-    throw new Error(`Commitment evaluation needs a valuation rate for ${unit} on ${date}. Add it to the closing Daily Form's Valuation Rates.`);
-  return value;
-}
-function factValue(db, p2, period, imported) {
-  const fields = { "nutrition.calories": "calories", "nutrition.protein": "protein_g", "nutrition.carbs": "carbs_g", "nutrition.fat": "fat_g", "nutrition.salt": "salt_g", "nutrition.fiber": "fiber_g", "nutrition.cholesterol": "cholesterol_mg" };
-  const nutrition = p2.field.startsWith("nutrition.") && !["nutrition.calories", "nutrition.protein"].includes(p2.field);
-  const column = p2.field.startsWith("nutrition.") ? fields[p2.field] : p2.field.slice(6);
-  if (!column)
-    throw new Error("Unknown observation field.");
-  const rows = queryRows(db, `SELECT ${nutrition ? "day" : "date"} AS day,${column} AS value FROM ${nutrition ? "daily_meals" : "daily_metrics"} WHERE ${nutrition ? "day" : "date"} BETWEEN ? AND ?`, [period.start, period.end]);
-  const known = rows.filter((r) => imported.has(String(r.day)) && r.value != null);
-  const value = known.reduce((s, r) => s + Number(r.value), 0);
-  const coveredDays = new Set(known.map((row) => String(row.day)));
-  if (nutrition) {
-    for (const row of queryRows(db, "SELECT day FROM daily_meal_assessments WHERE day BETWEEN ? AND ?", [period.start, period.end])) {
-      const day = String(row.day);
-      if (imported.has(day) && !rows.some((item) => String(item.day) === day))
-        coveredDays.add(day);
-    }
-  }
-  return { value, observedDates: coveredDays, complete: [...imported].every((day) => coveredDays.has(day)) && !rows.some((r) => imported.has(String(r.day)) && r.value == null) };
-}
-function evaluatePredicate(db, p2, def, period, ids, imported, reference) {
-  var _a, _b, _c, _d;
-  if (p2.kind === "sql") throw new Error("Advanced SQL must be evaluated by the isolated worker.");
-  const complete = imported.size === daysInPeriod(period);
-  let value = 0, covered = complete;
-  let contributions = {};
-  let sessions2;
-  let servings;
-  if (p2.kind === "manual") {
-    const rows = queryRows(db, "SELECT date,time FROM commitment_confirmations WHERE commitment_id=? AND date BETWEEN ? AND ?", [def.id, period.start, period.end]);
-    value = rows.filter((r) => imported.has(String(r.date)) && (!p2.window || inWindow(String(r.time), p2.window))).length;
-    return { predicate: p2, value, passed: value > 0 };
-  }
-  if (p2.kind === "duration" || p2.kind === "count" || p2.kind === "distinct_days") {
-    const result = measureSessionEvidence(importedSessionObservations(db, period, imported), ids, period, p2);
-    value = result.value;
-    contributions = result.contributions;
-    sessions2 = result.sessions;
-  } else if (p2.kind === "money") {
-    for (const row of queryRows(db, `SELECT t.date,t.category,t.amount,a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.date BETWEEN ? AND ?`, [period.start, period.end])) {
-      const date = String(row.date), amount = Number(row.amount);
-      if (!imported.has(date) || !ids.has(Number(row.category)) || !amount)
-        continue;
-      if (p2.direction === "outflow" && amount > 0 || p2.direction === "inflow" && amount < 0)
-        continue;
-      const currency = normalizeValuationUnit(String((_a = row.currency) != null ? _a : ""));
-      if (!currency)
-        throw new Error("Commitment evaluation needs an account currency.");
-      const converted = currency === p2.currency ? amount : amount * rate(db, currency, date, reference, period.end) / rate(db, p2.currency, date, reference, period.end);
-      const measured = p2.direction === "outflow" ? -converted : converted;
-      value += measured;
-      const id2 = Number(row.category);
-      contributions[id2] = ((_b = contributions[id2]) != null ? _b : 0) + measured;
-    }
-  } else if (p2.kind === "exercise") {
-    if (hasTableColumns(db, "exercise_sets", ["session_exercise_id", "weight", "reps", "distance"])) {
-      const hasMinutes = hasTableColumns(db, "exercise_sets", ["duration_minutes"]);
-      const hasSeconds = hasTableColumns(db, "exercise_sets", ["duration_seconds"]);
-      for (const row of queryRows(db, `SELECT s.date,s.engagement_id,e.id AS exercise_id,e.name,x.weight,x.reps,x.distance,
-        ${hasMinutes ? "x.duration_minutes" : "NULL"} AS minutes, ${hasSeconds ? "x.duration_seconds" : "NULL"} AS seconds
-        FROM sessions s JOIN session_exercises se ON se.session_id=s.id
-        JOIN exercises e ON e.id=se.exercise_id JOIN exercise_sets x ON x.session_exercise_id=se.id
-        WHERE s.date BETWEEN ? AND ?`, [period.start, period.end])) {
-        const engagement = Number(row.engagement_id);
-        if (!imported.has(String(row.date)) || !ids.has(engagement) || (p2.exerciseId != null ? Number(row.exercise_id) !== p2.exerciseId : p2.exercise != null && String(row.name).toLowerCase() !== p2.exercise.toLowerCase())) continue;
-        const amount = exerciseSetValue(p2.metric, {
-          weight: Number(row.weight),
-          reps: Number(row.reps),
-          distance: Number(row.distance),
-          duration_minutes: row.minutes == null ? null : Number(row.minutes),
-          duration_seconds: Number(row.seconds)
-        });
-        value += amount;
-        if (amount) contributions[engagement] = ((_c = contributions[engagement]) != null ? _c : 0) + amount;
-      }
-    }
-  } else if (p2.kind === "fact") {
-    const fact = factValue(db, p2, period, imported);
-    value = fact.value;
-    covered && (covered = fact.complete);
-    if (p2.field.startsWith("nutrition.")) servings = importedServingEvidence(db, p2.field, period, fact.observedDates);
-  } else if (p2.kind === "milestone") {
-    value = queryRows(db, "SELECT date,engagement_id FROM engagement_milestones WHERE name=? COLLATE NOCASE AND date BETWEEN ? AND ?", [p2.name, period.start, period.end]).filter((r) => imported.has(String(r.date)) && ids.has(Number(r.engagement_id))).length;
-  } else if (p2.kind === "medication") {
-    const id2 = (_d = p2.catalogId) != null ? _d : resolveHealth(db, "medication", p2.name).id;
-    value = queryRows(db, "SELECT date,time FROM medication_intakes WHERE medication_id=? AND date BETWEEN ? AND ?", [id2, period.start, period.end]).filter((r) => imported.has(String(r.date)) && (!p2.window || inWindow(String(r.time), p2.window))).length;
-    const known = new Set(queryRows(db, "SELECT date FROM daily_health WHERE medication_state<>'unrecorded' AND date BETWEEN ? AND ?", [period.start, period.end]).map((row) => String(row.date)));
-    covered && (covered = [...imported].every((date) => known.has(date)));
-  }
-  const monotonic = p2.kind !== "money" || p2.direction !== "net";
-  return {
-    predicate: p2,
-    value,
-    passed: compareValue(value, p2.compare, p2.target) && (covered || monotonic && (p2.compare === ">=" || p2.compare === ">")),
-    ...Object.keys(contributions).length ? { contributions } : {},
-    ...sessions2 ? { sessions: sessions2 } : {},
-    ...servings ? { servings } : {}
-  };
-}
-function inWindow(raw, window3) {
-  const minute = inputTimeMinutes(raw);
-  return minute !== null && minute >= window3.start && minute < window3.end;
-}
-function canonicalDayDates(db, start, end) {
-  const saved = queryRows(db, "SELECT note_date AS day FROM imported_notes WHERE note_date BETWEEN ? AND ? UNION SELECT date AS day FROM daily_metrics WHERE date BETWEEN ? AND ?", [start, end, start, end]);
-  if (hasTableColumns(db, "eh_daily_review", ["date", "validated"])) {
-    saved.push(...queryRows(db, "SELECT date AS day FROM eh_daily_review WHERE validated=1 AND date BETWEEN ? AND ?", [start, end]));
-  }
-  return new Set(saved.map((row) => String(row.day)));
-}
-function evaluate(db, def, period, reference, sqlPassed, options2) {
-  var _a, _b;
-  const imported = canonicalDayDates(db, period.start, (_a = options2 == null ? void 0 : options2.through) != null ? _a : period.end);
-  for (const date of (_b = options2 == null ? void 0 : options2.excludeDates) != null ? _b : []) imported.delete(date);
-  const ids = new Set(engagementScopeIds(db, def.scopes)), evidence = [];
-  function walk(node) {
-    if ("left" in node) {
-      const left = walk(node.left), right = walk(node.right);
-      return node.kind === "and" ? left && right : left || right;
-    }
-    if (node.kind === "sql" && sqlPassed !== void 0) {
-      evidence.push({ predicate: node, value: Number(sqlPassed), passed: sqlPassed });
-      return sqlPassed;
-    }
-    const result = evaluatePredicate(db, node, def, period, ids, imported, reference);
-    evidence.push(result);
-    return result.passed;
-  }
-  return {
-    commitmentId: def.id,
-    name: def.name,
-    period,
-    passed: walk(def.condition),
-    evidence,
-    scopeIds: [...ids],
-    importedDays: imported.size,
-    expectedDays: daysInPeriod(period)
-  };
-}
-function evaluateClosingCommitments(db, date, reference = "USD", sqlResults) {
-  if (!hasCommitmentSchema(db))
-    return [];
-  const outcomes = [];
-  for (const def of definitions(db)) {
-    const period = closingPeriod(def.schedule, date, def.weekStart, def.start, def.end, def.discontinued);
-    if (!period)
-      continue;
-    if (def.condition.kind !== "sql" && sqlResults) continue;
-    const sql = sqlResults == null ? void 0 : sqlResults.get(def.id);
-    if (def.condition.kind === "sql") {
-      if (!sql) continue;
-      if (sql.status !== "pass" && sql.status !== "fail") {
-        db.run("DELETE FROM commitment_results WHERE commitment_id=? AND period_start=? AND period_end=?", [def.id, period.start, period.end]);
-        updateStreak(db, def, date);
-        continue;
-      }
-    }
-    captureInitialInheritance(db, def);
-    const result = evaluate(db, def, period, normalizeValuationUnit(reference), sql && sql.status === "pass");
-    const previous = queryRows(
-      db,
-      "SELECT passed FROM commitment_results WHERE commitment_id=? AND period_start=? AND period_end=?",
-      [def.id, period.start, period.end]
-    )[0];
-    if (previous) result.previousPassed = Number(previous.passed) === 1;
-    db.run(`INSERT INTO commitment_results(commitment_id,period_start,period_end,passed,evidence) VALUES(?,?,?,?,?)
-   ON CONFLICT(commitment_id,period_start,period_end) DO UPDATE SET passed=excluded.passed,evidence=excluded.evidence,recorded_at=CURRENT_TIMESTAMP`, [def.id, period.start, period.end, Number(result.passed), JSON.stringify({ predicates: result.evidence, scopeIds: result.scopeIds, importedDays: result.importedDays, expectedDays: result.expectedDays })]);
-    outcomes.push(result);
-    updateStreak(db, def, date);
-  }
-  return outcomes;
-}
-
-// src/logger/admin/command-registry.ts
-function command(...argumentCounts) {
-  return { argumentCounts };
-}
-var ADMIN_COMMANDS = {
-  COMMITMENT_CREATE: command(5, 6, 7, 8, 9, 10, 11, 12, 13),
-  COMMITMENT_UPDATE: command(2),
-  COMMITMENT_DISCONTINUE: command(1, 2),
-  COMMITMENT_SUPERSEDE: command(7, 8, 9, 10, 11, 12, 13, 14, 15),
-  MEASUREMENT_CREATE: command(3, 4),
-  MEASUREMENT_UPDATE: command(5),
-  PROCEDURE_CREATE: command(1, 2),
-  PROCEDURE_UPDATE: command(3),
-  MEDICATION_CREATE: command(2, 3),
-  MEDICATION_UPDATE: command(4),
-  SYMPTOM_CREATE: command(1, 2),
-  SYMPTOM_UPDATE: command(3),
-  SESSION_TYPE_ADD: command(2, 3),
-  SESSION_TYPE_REMOVE: command(1),
-  SESSION_TYPE_UPDATE: command(2),
-  ENGAGEMENT_TYPE_ADD: command(2, 3),
-  ENGAGEMENT_TYPE_REMOVE: command(1),
-  ENGAGEMENT_TYPE_UPDATE: command(2),
-  ENGAGEMENT_STATUS_UPDATE: command(2),
-  ENGAGEMENT_CREATE: command(4),
-  ENGAGEMENT_COMPLETE: command(1),
-  ENGAGEMENT_PAUSE: command(1),
-  ENGAGEMENT_RENAME: command(2),
-  ENGAGEMENT_UPDATE: command(9),
-  ENGAGEMENT_ALIAS: command(2),
-  ENGAGEMENT_ALIAS_ADD: command(2),
-  ENGAGEMENT_ALIAS_REMOVE: command(2),
-  ENGAGEMENT_ALIAS_MOVE: command(2),
-  ENGAGEMENT_SET_STATUS: command(2),
-  ENGAGEMENT_SET_DATES: command(3),
-  ENGAGEMENT_SET_NOTES: command(2),
-  ENGAGEMENT_REOPEN: command(1),
-  EXERCISE_CREATE: command(2),
-  EXERCISE_UPDATE: command(4),
-  EXERCISE_RENAME: command(2),
-  EXERCISE_ALIAS: command(2),
-  EXERCISE_ALIAS_ADD: command(2),
-  EXERCISE_ALIAS_REMOVE: command(2),
-  EXERCISE_ALIAS_MOVE: command(2),
-  ACCOUNT_CREATE: command(3, 4),
-  ACCOUNT_ALIAS: command(2),
-  ACCOUNT_ALIAS_ADD: command(2),
-  ACCOUNT_ALIAS_REMOVE: command(2),
-  ACCOUNT_ALIAS_MOVE: command(2),
-  ACCOUNT_UPDATE: command(4),
-  ACCOUNT_RENAME: command(2),
-  ACCOUNT_SET_TYPE: command(2),
-  ACCOUNT_SET_CURRENCY: command(2),
-  ACCOUNT_SET_ADDRESS: command(2),
-  FOOD_CREATE: command(10, 11),
-  FOOD_UPDATE: command(10),
-  FOOD_RENAME: command(2),
-  FOOD_DELETE: command(1),
-  FOOD_ALIAS_ADD: command(2),
-  FOOD_ALIAS_REMOVE: command(2),
-  FOOD_ALIAS_MOVE: command(2)
-};
-function supportedAdminCommands() {
-  return Object.keys(ADMIN_COMMANDS);
-}
-function adminCommandDefinition(name) {
-  return Object.prototype.hasOwnProperty.call(ADMIN_COMMANDS, name) ? ADMIN_COMMANDS[name] : null;
-}
-function validateAdminCommandArguments(name, received) {
-  const definition2 = adminCommandDefinition(name);
-  if (!definition2) return `Unknown admin command '${name}'. Supported commands: ${supportedAdminCommands().join(", ")}.`;
-  if (definition2.argumentCounts.includes(received)) return null;
-  return `${name} expects ${definition2.argumentCounts.join(" or ")} arguments; received ${received}.`;
-}
-
-// src/logger/admin/health-commands.ts
-var HEALTH_COMMAND_KINDS = {
-  MEASUREMENT: "measurement",
-  PROCEDURE: "procedure",
-  MEDICATION: "medication",
-  SYMPTOM: "symptom"
-};
-function applyHealthAdminCommand(db, command2, args) {
-  var _a, _b;
-  const match2 = /^(MEASUREMENT|PROCEDURE|MEDICATION|SYMPTOM)_(CREATE|UPDATE)$/.exec(command2);
-  if (!match2) return false;
-  const kind = HEALTH_COMMAND_KINDS[match2[1]];
-  const update = match2[2] === "UPDATE";
-  const catalog = queryHealthCatalog(db, kind);
-  const previous = update ? catalog.filter((row) => [row.name, ...row.aliases].some((name2) => name2.toLowerCase() === args[0].trim().toLowerCase())) : [];
-  if (update && previous.length !== 1) throw new Error(`Expected one existing ${kind}: ${args[0]}.`);
-  const fields = update ? args.slice(1) : args;
-  const name = fields[0];
-  const valueType = kind === "measurement" ? fields[1] : "";
-  const unit = kind === "measurement" ? fields[2] : kind === "medication" ? fields[1] : "";
-  const aliasesIndex = kind === "measurement" ? 3 : kind === "medication" ? 2 : 1;
-  const aliases2 = parseAliases((_a = fields[aliasesIndex]) != null ? _a : "");
-  writeHealthCatalog(db, {
-    kind,
-    id: (_b = previous[0]) == null ? void 0 : _b.id,
-    name,
-    unit,
-    valueType,
-    aliases: aliases2
-  });
-  return true;
-}
-
-// src/logger/admin/command-handlers.ts
-function addType(db, table2, args, command2) {
-  var _a;
-  const code2 = args[0].trim().toLowerCase();
-  const label = args[1].trim();
-  const description2 = ((_a = args[2]) == null ? void 0 : _a.trim()) || null;
-  if (!code2) throw new Error(`${command2} code is empty.`);
-  if (!label) throw new Error(`${command2} label is empty.`);
-  const existing = queryRows(db, `SELECT id FROM ${table2} WHERE code = ? COLLATE NOCASE`, [code2])[0];
-  if (existing) {
-    db.run(`UPDATE ${table2} SET label = ?, description = ?, is_active = 1 WHERE id = ?`, [
-      label,
-      description2,
-      Number(existing.id)
-    ]);
-    return;
-  }
-  db.run(`INSERT INTO ${table2} (code, label, description, is_active, sort_order)
-    VALUES (?, ?, ?, 1, COALESCE((SELECT MAX(sort_order) + 10 FROM ${table2}), 10))`, [
-    code2,
-    label,
-    description2
-  ]);
-}
-function removeType(db, table2, rawCode, command2) {
-  const code2 = rawCode.trim().toLowerCase();
-  if (!code2) throw new Error(`${command2} code is empty.`);
-  const existing = queryRows(db, `SELECT id, is_active FROM ${table2} WHERE code = ? COLLATE NOCASE`, [code2])[0];
-  if (!existing) throw new Error(`Unknown type '${rawCode}'.`);
-  if (Number(existing.is_active) === 0) throw new Error(`Type '${code2}' is already inactive.`);
-  db.run(`UPDATE ${table2} SET is_active = 0 WHERE id = ?`, [Number(existing.id)]);
-}
-function optionalIsoDate(value, label) {
-  if (!value.trim()) return null;
-  requireIsoDate(value, label);
-  return value;
-}
-function requiredNonNegativeNumber(value, label) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${label} must be a non-negative number.`);
-  return parsed;
-}
-function optionalNonNegativeNumber(value, label) {
-  if (!value.trim()) return null;
-  return requiredNonNegativeNumber(value, label);
-}
-function assertFoodNameAvailable(db, name, exceptId = null) {
-  const normalized = name.trim();
-  if (!normalized) throw new Error("Food name is empty.");
-  const rows = queryRows(db, `
-    SELECT id, name FROM foods WHERE name = ? COLLATE NOCASE
-    UNION ALL
-    SELECT food.id, food.name FROM food_aliases AS alias
-      JOIN foods AS food ON food.id = alias.food_id
-      WHERE alias.alias = ? COLLATE NOCASE
-  `, [normalized, normalized]);
-  if (rows.some((row) => Number(row.id) !== exceptId)) {
-    throw new Error(`Food name '${normalized}' is already used by a canonical food or food alias.`);
-  }
-}
-function assertFoodAliasDoesNotShadowCanonicalName(db, alias2) {
-  const canonical = queryRows(db, "SELECT name FROM foods WHERE name = ? COLLATE NOCASE LIMIT 1", [alias2.trim()])[0];
-  if (canonical) throw new Error(`Food alias '${alias2.trim()}' conflicts with canonical food '${String(canonical.name)}'.`);
-}
-function applyAdminEvents(db, events, noteDate, errors, weekStart = 1, todayDate = noteDate, changes) {
-  var _a;
-  for (const event3 of events) {
-    const named = isNamedUpdate(event3.command, event3.args);
-    const namedCreate = event3.command === "ENGAGEMENT_CREATE" && event3.args.length > 1 && /^[a-z_][a-z0-9_]*\s*=/i.test(event3.args[1]);
-    const argumentError = named || namedCreate ? null : validateAdminCommandArguments(event3.command, event3.args.length);
-    if (argumentError) {
-      errors.push(argumentError);
-      continue;
-    }
-    db.run("SAVEPOINT admin_event");
-    try {
-      const args = event3.args;
-      if (named) {
-        const diff2 = applyNamedUpdate(db, event3.command, args, todayDate);
-        changes == null ? void 0 : changes.push(...diff2);
-      } else if (namedCreate) {
-        const fields = parseNamedFields(args.slice(1)), type = fields.get("type"), status = (_a = fields.get("status")) != null ? _a : "active";
-        const name = decodeSelector(args[0]);
-        if (!type) throw new Error("ENGAGEMENT_CREATE requires type.");
-        if (!name || resolveEntity(db, name, "engagements")) throw new Error("Engagement name is empty or already exists.");
-        const t = resolveTaxonomy(db, "engagement_types", type), s = resolveTaxonomy(db, "engagement_statuses", status);
-        if (!t || !s) throw new Error("Unknown engagement type or status.");
-        db.run("INSERT INTO engagements(name,type_id,status_id,start_date) VALUES(?,?,?,?)", [name, t.id, s.id, noteDate]);
-        applyNamedUpdate(db, "ENGAGEMENT_UPDATE", args, noteDate);
-      } else if (applyHealthAdminCommand(db, event3.command, args)) {
-        continue;
-      } else if (event3.command === "COMMITMENT_CREATE") {
-        createCommitment(db, args, weekStart);
-      } else if (event3.command === "COMMITMENT_DISCONTINUE") {
-        discontinueCommitment(db, args[0], args[1] || noteDate);
-      } else if (event3.command === "COMMITMENT_SUPERSEDE") {
-        supersedeCommitments(db, args, weekStart);
-      } else if (["COMMITMENT_UPDATE", "SESSION_TYPE_UPDATE", "ENGAGEMENT_TYPE_UPDATE", "ENGAGEMENT_STATUS_UPDATE"].includes(event3.command)) {
-        throw new Error("Use named field=value arguments for this command.");
-      } else if (event3.command === "SESSION_TYPE_ADD") {
-        addType(db, "session_types", args, event3.command);
-      } else if (event3.command === "SESSION_TYPE_REMOVE") {
-        removeType(db, "session_types", args[0], event3.command);
-      } else if (event3.command === "ENGAGEMENT_TYPE_ADD") {
-        addType(db, "engagement_types", args, event3.command);
-      } else if (event3.command === "ENGAGEMENT_TYPE_REMOVE") {
-        removeType(db, "engagement_types", args[0], event3.command);
-      } else if (event3.command === "ENGAGEMENT_CREATE") {
-        const [name, typeRaw, statusRaw, notes] = args;
-        if (!name) throw new Error("ENGAGEMENT_CREATE name is empty.");
-        if (resolveEntity(db, name, "engagements")) throw new Error(`Engagement already exists: ${name}`);
-        const type = resolveTaxonomy(db, "engagement_types", typeRaw);
-        const status = resolveTaxonomy(db, "engagement_statuses", statusRaw);
-        if (!type) throw new Error(`Unknown engagement type '${typeRaw}'. Supported: ${taxonomyCodes(db, "engagement_types").join(", ")}.`);
-        if (!status) throw new Error(`Unknown engagement status '${statusRaw}'. Supported: ${taxonomyCodes(db, "engagement_statuses").join(", ")}.`);
-        db.run("INSERT INTO engagements (name, type_id, status_id, notes, start_date) VALUES (?, ?, ?, ?, ?)", [name, type.id, status.id, notes, noteDate]);
-      } else if (event3.command === "ENGAGEMENT_COMPLETE" || event3.command === "ENGAGEMENT_PAUSE") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        const code2 = event3.command === "ENGAGEMENT_COMPLETE" ? "completed" : "paused";
-        const status = resolveTaxonomy(db, "engagement_statuses", code2);
-        if (!status) throw new Error(`Database has no active '${code2}' engagement status.`);
-        db.run(
-          event3.command === "ENGAGEMENT_COMPLETE" ? "UPDATE engagements SET status_id = ?, completion_date = ? WHERE id = ?" : "UPDATE engagements SET status_id = ? WHERE id = ?",
-          event3.command === "ENGAGEMENT_COMPLETE" ? [status.id, noteDate, engagement.id] : [status.id, engagement.id]
-        );
-      } else if (event3.command === "ENGAGEMENT_RENAME") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        if (!args[1]) throw new Error("ENGAGEMENT_RENAME new name is empty.");
-        db.run("UPDATE engagements SET name = ? WHERE id = ?", [args[1], engagement.id]);
-      } else if (event3.command === "ENGAGEMENT_UPDATE") {
-        const [raw, newName, typeRaw, statusRaw, startDate, targetDate, completionDate, notes, aliases2] = args;
-        const engagement = resolveEntity(db, raw, "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${raw}`);
-        const type = resolveTaxonomy(db, "engagement_types", typeRaw);
-        const status = resolveTaxonomy(db, "engagement_statuses", statusRaw);
-        if (!type) throw new Error(`Unknown engagement type '${typeRaw}'.`);
-        if (!status) throw new Error(`Unknown engagement status '${statusRaw}'.`);
-        const finalName = newName || engagement.name;
-        db.run(`UPDATE engagements SET name = ?, type_id = ?, status_id = ?, start_date = ?, target_date = ?, completion_date = ?, notes = ? WHERE id = ?`, [
-          finalName,
-          type.id,
-          status.id,
-          startDate || null,
-          targetDate || null,
-          completionDate || null,
-          notes,
-          engagement.id
-        ]);
-        const updated = { id: engagement.id, name: finalName };
-        for (const alias2 of parseAliases(aliases2)) ensureAlias(db, "engagements", updated, alias2);
-      } else if (event3.command === "ENGAGEMENT_ALIAS" || event3.command === "ENGAGEMENT_ALIAS_ADD") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        for (const alias2 of parseAliases(args[1])) ensureAlias(db, "engagements", engagement, alias2);
-      } else if (event3.command === "ENGAGEMENT_ALIAS_REMOVE") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        removeAlias(db, "engagements", engagement, args[1]);
-      } else if (event3.command === "ENGAGEMENT_ALIAS_MOVE") {
-        const destination = resolveEntity(db, args[1], "engagements");
-        if (!destination) throw new Error(`Unknown destination engagement: ${args[1]}`);
-        moveAlias(db, "engagements", args[0], destination);
-      } else if (event3.command === "ENGAGEMENT_SET_STATUS") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        const status = resolveTaxonomy(db, "engagement_statuses", args[1]);
-        if (!status) throw new Error(`Unknown engagement status '${args[1]}'. Supported: ${taxonomyCodes(db, "engagement_statuses").join(", ")}.`);
-        db.run("UPDATE engagements SET status_id = ? WHERE id = ?", [status.id, engagement.id]);
-      } else if (event3.command === "ENGAGEMENT_SET_DATES") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        const startDate = optionalIsoDate(args[1], "Engagement start date");
-        const targetDate = optionalIsoDate(args[2], "Engagement target date");
-        db.run("UPDATE engagements SET start_date = ?, target_date = ? WHERE id = ?", [startDate, targetDate, engagement.id]);
-      } else if (event3.command === "ENGAGEMENT_SET_NOTES") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        db.run("UPDATE engagements SET notes = ? WHERE id = ?", [args[1] || null, engagement.id]);
-      } else if (event3.command === "ENGAGEMENT_REOPEN") {
-        const engagement = resolveEntity(db, args[0], "engagements");
-        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
-        const status = resolveTaxonomy(db, "engagement_statuses", "active");
-        if (!status) throw new Error("Database has no active 'active' engagement status.");
-        db.run("UPDATE engagements SET status_id = ?, completion_date = NULL WHERE id = ?", [status.id, engagement.id]);
-      } else if (event3.command === "EXERCISE_CREATE") {
-        if (!args[0]) throw new Error("EXERCISE_CREATE name is empty.");
-        if (resolveEntity(db, args[0], "exercises")) throw new Error(`Exercise already exists: ${args[0]}`);
-        db.run("INSERT INTO exercises (name, category) VALUES (?, ?)", [args[0], args[1] || null]);
-      } else if (event3.command === "EXERCISE_UPDATE") {
-        const [raw, newName, category, aliases2] = args;
-        const exercise2 = resolveEntity(db, raw, "exercises");
-        if (!exercise2) throw new Error(`Unknown exercise: ${raw}`);
-        const finalName = newName || exercise2.name;
-        db.run("UPDATE exercises SET name = ?, category = ? WHERE id = ?", [finalName, category || null, exercise2.id]);
-        const updated = { id: exercise2.id, name: finalName };
-        for (const alias2 of parseAliases(aliases2)) ensureAlias(db, "exercises", updated, alias2);
-      } else if (event3.command === "EXERCISE_RENAME") {
-        const exercise2 = resolveEntity(db, args[0], "exercises");
-        if (!exercise2) throw new Error(`Unknown exercise: ${args[0]}`);
-        if (!args[1]) throw new Error("EXERCISE_RENAME new name is empty.");
-        db.run("UPDATE exercises SET name = ? WHERE id = ?", [args[1], exercise2.id]);
-      } else if (event3.command === "EXERCISE_ALIAS" || event3.command === "EXERCISE_ALIAS_ADD") {
-        const exercise2 = resolveEntity(db, args[0], "exercises");
-        if (!exercise2) throw new Error(`Unknown exercise: ${args[0]}`);
-        for (const alias2 of parseAliases(args[1])) ensureAlias(db, "exercises", exercise2, alias2);
-      } else if (event3.command === "EXERCISE_ALIAS_REMOVE") {
-        const exercise2 = resolveEntity(db, args[0], "exercises");
-        if (!exercise2) throw new Error(`Unknown exercise: ${args[0]}`);
-        removeAlias(db, "exercises", exercise2, args[1]);
-      } else if (event3.command === "EXERCISE_ALIAS_MOVE") {
-        const destination = resolveEntity(db, args[1], "exercises");
-        if (!destination) throw new Error(`Unknown destination exercise: ${args[1]}`);
-        moveAlias(db, "exercises", args[0], destination);
-      } else if (event3.command === "ACCOUNT_CREATE") {
-        if (!args[0]) throw new Error("ACCOUNT_CREATE name is empty.");
-        if (resolveEntity(db, args[0], "accounts")) throw new Error(`Account already exists: ${args[0]}`);
-        if (args.length === 3) {
-          db.run("INSERT INTO accounts (name, type, address) VALUES (?, ?, ?)", args);
-        } else {
-          db.run("INSERT INTO accounts (name, type, currency, address) VALUES (?, ?, ?, ?)", [args[0], args[1] || null, args[2] ? normalizeValuationUnit(args[2]) : null, args[3] || null]);
-        }
-      } else if (event3.command === "ACCOUNT_ALIAS" || event3.command === "ACCOUNT_ALIAS_ADD") {
-        const account = resolveEntity(db, args[0], "accounts");
-        if (!account) throw new Error(`Unknown account: ${args[0]}`);
-        for (const alias2 of parseAliases(args[1])) ensureAlias(db, "accounts", account, alias2);
-      } else if (event3.command === "ACCOUNT_ALIAS_REMOVE") {
-        const account = resolveEntity(db, args[0], "accounts");
-        if (!account) throw new Error(`Unknown account: ${args[0]}`);
-        removeAlias(db, "accounts", account, args[1]);
-      } else if (event3.command === "ACCOUNT_ALIAS_MOVE") {
-        const destination = resolveEntity(db, args[1], "accounts");
-        if (!destination) throw new Error(`Unknown destination account: ${args[1]}`);
-        moveAlias(db, "accounts", args[0], destination);
-      } else if (event3.command === "ACCOUNT_UPDATE") {
-        const [raw, newName, type, aliases2] = args;
-        const account = resolveEntity(db, raw, "accounts");
-        if (!account) throw new Error(`Unknown account: ${raw}`);
-        const finalName = newName || account.name;
-        db.run("UPDATE accounts SET name = ?, type = ? WHERE id = ?", [finalName, type || null, account.id]);
-        const updated = { id: account.id, name: finalName };
-        for (const alias2 of parseAliases(aliases2)) ensureAlias(db, "accounts", updated, alias2);
-      } else if (event3.command === "ACCOUNT_RENAME") {
-        const account = resolveEntity(db, args[0], "accounts");
-        if (!account) throw new Error(`Unknown account: ${args[0]}`);
-        if (!args[1]) throw new Error("ACCOUNT_RENAME new name is empty.");
-        db.run("UPDATE accounts SET name = ? WHERE id = ?", [args[1], account.id]);
-      } else if (event3.command === "ACCOUNT_SET_TYPE") {
-        const account = resolveEntity(db, args[0], "accounts");
-        if (!account) throw new Error(`Unknown account: ${args[0]}`);
-        db.run("UPDATE accounts SET type = ? WHERE id = ?", [args[1] || null, account.id]);
-      } else if (event3.command === "ACCOUNT_SET_CURRENCY") {
-        const account = resolveEntity(db, args[0], "accounts");
-        if (!account) throw new Error(`Unknown account: ${args[0]}`);
-        db.run("UPDATE accounts SET currency = ? WHERE id = ?", [args[1] ? normalizeValuationUnit(args[1]) : null, account.id]);
-      } else if (event3.command === "ACCOUNT_SET_ADDRESS") {
-        const account = resolveEntity(db, args[0], "accounts");
-        if (!account) throw new Error(`Unknown account: ${args[0]}`);
-        db.run("UPDATE accounts SET address = ? WHERE id = ?", [args[1] || null, account.id]);
-      } else if (event3.command === "FOOD_CREATE") {
-        const [name, category, calories, protein, carbs, fat, salt, fiber, cholesterol, notes, aliases2 = ""] = args;
-        assertFoodNameAvailable(db, name);
-        db.run(`
-          INSERT INTO foods (
-            name, category, calories_kcal_per_100g, protein_g_per_100g,
-            carbs_g_per_100g, fat_g_per_100g, salt_g_per_100g,
-            fiber_g_per_100g, cholesterol_mg_per_100g, notes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-          name.trim(),
-          category || null,
-          requiredNonNegativeNumber(calories, "Food calories per 100 g"),
-          requiredNonNegativeNumber(protein, "Food protein per 100 g"),
-          requiredNonNegativeNumber(carbs, "Food carbs per 100 g"),
-          requiredNonNegativeNumber(fat, "Food fat per 100 g"),
-          requiredNonNegativeNumber(salt, "Food salt per 100 g"),
-          optionalNonNegativeNumber(fiber, "Food fiber per 100 g"),
-          optionalNonNegativeNumber(cholesterol, "Food cholesterol per 100 g"),
-          notes || null
-        ]);
-        const food = { id: lastInsertId(db), name: name.trim() };
-        for (const alias2 of parseAliases(aliases2)) {
-          assertFoodAliasDoesNotShadowCanonicalName(db, alias2);
-          ensureAlias(db, "foods", food, alias2);
-        }
-      } else if (event3.command === "FOOD_UPDATE") {
-        const [raw, category, calories, protein, carbs, fat, salt, fiber, cholesterol, notes] = args;
-        const food = resolveEntity(db, raw, "foods");
-        if (!food) throw new Error(`Unknown food: ${raw}`);
-        db.run(`
-          UPDATE foods SET
-            category = ?, calories_kcal_per_100g = ?, protein_g_per_100g = ?,
-            carbs_g_per_100g = ?, fat_g_per_100g = ?, salt_g_per_100g = ?,
-            fiber_g_per_100g = ?, cholesterol_mg_per_100g = ?, notes = ?,
-            updated_at = datetime('now')
-          WHERE id = ?
-        `, [
-          category || null,
-          requiredNonNegativeNumber(calories, "Food calories per 100 g"),
-          requiredNonNegativeNumber(protein, "Food protein per 100 g"),
-          requiredNonNegativeNumber(carbs, "Food carbs per 100 g"),
-          requiredNonNegativeNumber(fat, "Food fat per 100 g"),
-          requiredNonNegativeNumber(salt, "Food salt per 100 g"),
-          optionalNonNegativeNumber(fiber, "Food fiber per 100 g"),
-          optionalNonNegativeNumber(cholesterol, "Food cholesterol per 100 g"),
-          notes || null,
-          food.id
-        ]);
-      } else if (event3.command === "FOOD_RENAME") {
-        const food = resolveEntity(db, args[0], "foods");
-        if (!food) throw new Error(`Unknown food: ${args[0]}`);
-        assertFoodNameAvailable(db, args[1], food.id);
-        db.run("UPDATE foods SET name = ?, updated_at = datetime('now') WHERE id = ?", [args[1].trim(), food.id]);
-      } else if (event3.command === "FOOD_DELETE") {
-        const food = resolveEntity(db, args[0], "foods");
-        if (!food) throw new Error(`Unknown food: ${args[0]}`);
-        db.run("DELETE FROM foods WHERE id = ?", [food.id]);
-      } else if (event3.command === "FOOD_ALIAS_ADD") {
-        const food = resolveEntity(db, args[0], "foods");
-        if (!food) throw new Error(`Unknown food: ${args[0]}`);
-        for (const alias2 of parseAliases(args[1])) {
-          assertFoodAliasDoesNotShadowCanonicalName(db, alias2);
-          ensureAlias(db, "foods", food, alias2);
-        }
-      } else if (event3.command === "FOOD_ALIAS_REMOVE") {
-        const food = resolveEntity(db, args[0], "foods");
-        if (!food) throw new Error(`Unknown food: ${args[0]}`);
-        for (const alias2 of parseAliases(args[1])) removeAlias(db, "foods", food, alias2);
-      } else if (event3.command === "FOOD_ALIAS_MOVE") {
-        const destination = resolveEntity(db, args[1], "foods");
-        if (!destination) throw new Error(`Unknown destination food: ${args[1]}`);
-        for (const alias2 of parseAliases(args[0])) moveAlias(db, "foods", alias2, destination);
-      }
-    } catch (error3) {
-      db.run("ROLLBACK TO admin_event");
-      errors.push(`${event3.command}: ${error3 instanceof Error ? error3.message : String(error3)}`);
-    } finally {
-      db.run("RELEASE admin_event");
-    }
-  }
-}
-
-// src/logger/daily-replacement.ts
-var sessions = "SELECT id FROM sessions WHERE date = ?1";
-var milestones = `SELECT id FROM engagement_milestones WHERE date = ?1 OR session_id IN (${sessions})`;
-var REPLACEMENT_RECORDS = {
-  commitment_confirmations: "date = ?1",
-  medication_intakes: "date = ?1",
-  symptom_entries: "date = ?1",
-  daily_health: "date = ?1",
-  exercise_sets: `session_exercise_id IN (SELECT id FROM session_exercises WHERE session_id IN (${sessions}))`,
-  session_exercises: `session_id IN (${sessions})`,
-  engagement_measurements: `measurement_date = ?1 OR milestone_id IN (${milestones})`,
-  engagement_milestones: `id IN (${milestones})`,
-  sessions: "date = ?1",
-  transactions: "date = ?1",
-  stoicism_entries: "date = ?1",
-  daily_meals: "day = ?1 OR meal_event_id IN (SELECT id FROM meal_events WHERE day = ?1)",
-  meal_events: "day = ?1",
-  daily_meal_assessments: "day = ?1",
-  daily_metrics: "date = ?1",
-  valuation_rates: "rate_set_id IN (SELECT id FROM valuation_rate_sets WHERE rate_date = ?1)",
-  valuation_rate_sets: "rate_date = ?1",
-  note_import_components: "note_date = ?1",
-  planned_sessions: "date = ?1 OR source_note_id IN (SELECT id FROM note_sources WHERE note_date = ?1)",
-  note_sources: "note_date = ?1",
-  imported_notes: "note_date = ?1"
-};
-function previewDailyReplacement(db, date) {
-  return {
-    date,
-    records: Object.fromEntries(Object.entries(REPLACEMENT_RECORDS).filter(([table2]) => table2 === "commitment_confirmations" ? hasTableColumns(db, table2, ["date"]) : !["medication_intakes", "symptom_entries", "daily_health"].includes(table2) || hasMedicalSchema(db)).map(([table2, predicate]) => [
-      table2,
-      Number(queryRows(db, `SELECT COUNT(*) AS count FROM ${table2} WHERE ${predicate}`, [date])[0].count)
-    ]))
-  };
-}
-function assertDailyOwnership(db, date) {
-  if (queryRows(db, `SELECT 1 FROM engagement_measurements WHERE milestone_id IN (${milestones})
-      AND (measurement_date IS NULL OR measurement_date <> ?1) LIMIT 1`, [date]).length) {
-    throw new Error("Replacement blocked: a milestone owned by this day has measurements from another or unknown date. Resolve those links before replacing the day.");
-  }
-  if (queryRows(db, `SELECT 1 FROM engagement_milestones AS milestone
-      JOIN sessions AS session ON session.id = milestone.session_id
-      WHERE (milestone.date = ?1 OR session.date = ?1) AND milestone.date IS NOT session.date LIMIT 1`, [date]).length) {
-    throw new Error("Replacement blocked: a milestone and its owning session disagree about the date, or the milestone date is unknown. Resolve that link first.");
-  }
-  if (queryRows(db, `SELECT 1 FROM daily_meals AS item
-      JOIN meal_events AS event ON event.id = item.meal_event_id
-      WHERE (item.day = ?1 OR event.day = ?1) AND item.day <> event.day LIMIT 1`, [date]).length) {
-    throw new Error("Replacement blocked: meal items and their meal event disagree about the date. Resolve those links first.");
-  }
-  if (queryRows(db, `SELECT 1 FROM planned_sessions AS session
-      JOIN note_sources AS source ON source.id = session.source_note_id
-      WHERE (session.date = ?1 OR source.note_date = ?1) AND session.date <> source.note_date LIMIT 1`, [date]).length) {
-    throw new Error("Replacement blocked: a planning projection and its owning note disagree about the date. Resolve that link first.");
-  }
-}
-function deleteDailyRecords(db, date) {
-  assertDailyOwnership(db, date);
-  for (const [table2, predicate] of Object.entries(REPLACEMENT_RECORDS)) {
-    if (table2 === "commitment_confirmations" && !hasTableColumns(db, table2, ["date"])) continue;
-    if (["medication_intakes", "symptom_entries", "daily_health"].includes(table2) && !hasMedicalSchema(db)) continue;
-    db.run(`DELETE FROM ${table2} WHERE ${predicate}`, [date]);
-  }
-}
-
-// src/logger/meal-import.ts
-var REQUIRED_COLUMNS = {
-  daily_meals: [
-    "id",
-    "day",
-    "food",
-    "food_id",
-    "amount_g",
-    "calories",
-    "protein_g",
-    "carbs_g",
-    "fat_g",
-    "salt_g",
-    "fiber_g",
-    "cholesterol_mg",
-    "meal_event_id",
-    "item_ordinal"
-  ],
-  daily_meal_assessments: [
-    "day",
-    "daily_calorie_limit_kcal",
-    "minimum_protein_g",
-    "daily_calories_kcal",
-    "daily_metrics_calories_kcal",
-    "meal_items_calories_kcal",
-    "daily_calorie_source",
-    "protein_g",
-    "recorded_dieted",
-    "evaluated_dieted"
-  ],
-  imported_notes: ["note_date"],
-  meal_events: [
-    "id",
-    "day",
-    "meal_type",
-    "is_leisure",
-    "classification_source",
-    "calorie_limit_kcal"
-  ],
-  note_import_components: [
-    "note_date",
-    "component",
-    "lifecycle_state",
-    "source_file_path",
-    "source_checksum",
-    "plugin_version",
-    "row_count",
-    "imported_at",
-    "updated_at"
-  ],
-  foods: [
-    "id",
-    "name",
-    "calories_kcal_per_100g",
-    "protein_g_per_100g",
-    "carbs_g_per_100g",
-    "fat_g_per_100g",
-    "salt_g_per_100g",
-    "fiber_g_per_100g",
-    "cholesterol_mg_per_100g"
-  ],
-  food_aliases: ["id", "food_id", "alias"]
-};
-function requireIsoDate2(value, label) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`${label} must use YYYY-MM-DD.`);
-}
-function assertMealImportSchema(db) {
-  var _a, _b;
-  const version4 = Number((_b = (_a = queryRows(db, "PRAGMA user_version")[0]) == null ? void 0 : _a.user_version) != null ? _b : 0);
-  if (version4 !== 1) {
-    throw new Error(`Native Meals import requires official Data Schema v1; this database reports v${version4}.`);
-  }
-  for (const [table2, required2] of Object.entries(REQUIRED_COLUMNS)) {
-    if (!hasTableColumns(db, table2, required2)) {
-      throw new Error(`Official Data Schema v1 is incomplete: ${table2} is missing required columns.`);
-    }
-  }
-}
-function queryMealComponentState(db, date) {
-  assertMealImportSchema(db);
-  const row = queryRows(db, `
-    SELECT note_date, lifecycle_state, source_file_path, source_checksum,
-           plugin_version, row_count, imported_at, updated_at
-    FROM note_import_components
-    WHERE note_date = ? AND component = 'meals'
-    LIMIT 1
-  `, [date])[0];
-  if (!row) return null;
-  return {
-    date: String(row.note_date),
-    lifecycleState: String(row.lifecycle_state),
-    sourceFilePath: String(row.source_file_path),
-    sourceChecksum: String(row.source_checksum),
-    pluginVersion: String(row.plugin_version),
-    rowCount: Number(row.row_count),
-    importedAt: String(row.imported_at),
-    updatedAt: String(row.updated_at)
-  };
-}
-function sameNullableNumber(actual, expected) {
-  if (actual == null || expected == null) return actual == null && expected == null;
-  const numeric2 = Number(actual);
-  return Number.isFinite(numeric2) && Math.abs(numeric2 - expected) < 1e-9;
-}
-function mealComponentMatchesInspection(db, date, inspection) {
-  assertMealImportSchema(db);
-  if (!inspection.ready) return false;
-  const events = queryRows(db, `
-    SELECT id, meal_type, is_leisure, classification_source, calorie_limit_kcal
-    FROM meal_events
-    WHERE day = ?
-    ORDER BY CASE meal_type
-      WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END
-  `, [date]);
-  if (events.length !== inspection.meals.length) return false;
-  for (let index2 = 0; index2 < inspection.meals.length; index2 += 1) {
-    const event3 = events[index2];
-    const meal = inspection.meals[index2];
-    if (String(event3.meal_type) !== meal.type || Number(event3.is_leisure) !== meal.recordedIsLeisure || String(event3.classification_source) !== meal.classificationSource || !sameNullableNumber(event3.calorie_limit_kcal, meal.calorieLimitKcal)) return false;
-    const items = queryRows(db, `
-      SELECT item_ordinal, food, food_id, amount_g, calories, protein_g,
-             carbs_g, fat_g, salt_g, fiber_g, cholesterol_mg
-      FROM daily_meals
-      WHERE meal_event_id = ?
-      ORDER BY item_ordinal, id
-    `, [event3.id]);
-    if (items.length !== meal.items.length) return false;
-    for (let itemIndex = 0; itemIndex < meal.items.length; itemIndex += 1) {
-      const actual = items[itemIndex];
-      const expected = meal.items[itemIndex];
-      if (Number(actual.item_ordinal) !== expected.ordinal || String(actual.food) !== expected.food || Number(actual.food_id) !== expected.foodId || !sameNullableNumber(actual.amount_g, expected.amountG) || !sameNullableNumber(actual.calories, expected.caloriesKcal) || !sameNullableNumber(actual.protein_g, expected.proteinG) || !sameNullableNumber(actual.carbs_g, expected.carbsG) || !sameNullableNumber(actual.fat_g, expected.fatG) || !sameNullableNumber(actual.salt_g, expected.saltG) || !sameNullableNumber(actual.fiber_g, expected.fiberG) || !sameNullableNumber(actual.cholesterol_mg, expected.cholesterolMg)) return false;
-    }
-  }
-  const assessment = queryRows(db, `
-    SELECT daily_calorie_limit_kcal, minimum_protein_g, daily_calories_kcal,
-           daily_metrics_calories_kcal, meal_items_calories_kcal,
-           daily_calorie_source, protein_g, recorded_dieted, evaluated_dieted
-    FROM daily_meal_assessments
-    WHERE day = ?
-    LIMIT 1
-  `, [date])[0];
-  if (!assessment) return false;
-  const nutrition = inspection.nutrition;
-  return sameNullableNumber(assessment.daily_calorie_limit_kcal, inspection.thresholds.dailyCalorieLimitKcal) && sameNullableNumber(assessment.minimum_protein_g, inspection.thresholds.minimumProteinG) && sameNullableNumber(assessment.daily_calories_kcal, nutrition.dailyCaloriesKcal) && sameNullableNumber(assessment.daily_metrics_calories_kcal, nutrition.dailyMetricsCaloriesKcal) && sameNullableNumber(assessment.meal_items_calories_kcal, nutrition.mealItemsCaloriesKcal) && String(assessment.daily_calorie_source) === nutrition.dailyCalorieSource && sameNullableNumber(assessment.protein_g, nutrition.proteinG) && sameNullableNumber(assessment.recorded_dieted, nutrition.recordedDieted) && sameNullableNumber(assessment.evaluated_dieted, nutrition.evaluatedDieted);
-}
-function writeMealInspection(db, input) {
-  var _a;
-  assertMealImportSchema(db);
-  requireIsoDate2(input.noteDate, "Note date");
-  requireIsoDate2(input.todayDate, "Today date");
-  if (!input.inspection.ready) throw new Error("Meals import cannot run while validation errors remain.");
-  if (!input.sourceFilePath.trim()) throw new Error("The source Daily Note path is required.");
-  if (!input.sourceChecksum.trim()) throw new Error("The source Daily Note checksum is required.");
-  if (!input.pluginVersion.trim()) throw new Error("The plugin version is required for import provenance.");
-  const isHistorical = input.noteDate < input.todayDate || input.finalizeCurrentDay === true && input.noteDate === input.todayDate;
-  const fullImportExists = queryRows(
-    db,
-    "SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1",
-    [input.noteDate]
-  ).length > 0;
-  if (fullImportExists) {
-    throw new Error(`${input.noteDate} is already finalized by the full Daily Note importer.`);
-  }
-  const existing = queryMealComponentState(db, input.noteDate);
-  if (isHistorical && (existing == null ? void 0 : existing.lifecycleState) === "finalized") {
-    throw new Error(`Meals for historical date ${input.noteDate} were already imported and cannot be replaced.`);
-  }
-  if (!isHistorical && (existing == null ? void 0 : existing.lifecycleState) === "finalized") {
-    throw new Error(`Meals for ${input.noteDate} are finalized and cannot be changed by an ephemeral import.`);
-  }
-  db.run("DELETE FROM meal_events WHERE day = ?", [input.noteDate]);
-  db.run("DELETE FROM daily_meal_assessments WHERE day = ?", [input.noteDate]);
-  for (const meal of input.inspection.meals) {
-    db.run(`
-      INSERT INTO meal_events (
-        day, meal_type, is_leisure, classification_source, calorie_limit_kcal
-      ) VALUES (?, ?, ?, ?, ?)
-    `, [
-      input.noteDate,
-      meal.type,
-      meal.recordedIsLeisure,
-      meal.classificationSource,
-      meal.calorieLimitKcal
-    ]);
-    const mealEventId = Number((_a = queryRows(db, "SELECT last_insert_rowid() AS id")[0]) == null ? void 0 : _a.id);
-    for (const item of meal.items) {
-      db.run(`
-        INSERT INTO daily_meals (
-          day, food, food_id, amount_g, calories, protein_g, carbs_g, fat_g,
-          salt_g, fiber_g, cholesterol_mg, meal_event_id, item_ordinal
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [
-        input.noteDate,
-        item.food,
-        item.foodId,
-        item.amountG,
-        item.caloriesKcal,
-        item.proteinG,
-        item.carbsG,
-        item.fatG,
-        item.saltG,
-        item.fiberG,
-        item.cholesterolMg,
-        mealEventId,
-        item.ordinal
-      ]);
-    }
-  }
-  const nutrition = input.inspection.nutrition;
-  db.run(`
-    INSERT INTO daily_meal_assessments (
-      day, daily_calorie_limit_kcal, minimum_protein_g, daily_calories_kcal,
-      daily_metrics_calories_kcal, meal_items_calories_kcal, daily_calorie_source,
-      protein_g, recorded_dieted, evaluated_dieted, evaluated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-  `, [
-    input.noteDate,
-    input.inspection.thresholds.dailyCalorieLimitKcal,
-    input.inspection.thresholds.minimumProteinG,
-    nutrition.dailyCaloriesKcal,
-    nutrition.dailyMetricsCaloriesKcal,
-    nutrition.mealItemsCaloriesKcal,
-    nutrition.dailyCalorieSource,
-    nutrition.proteinG,
-    nutrition.recordedDieted,
-    nutrition.evaluatedDieted
-  ]);
-  const lifecycleState = isHistorical ? "finalized" : "ephemeral";
-  db.run(`
-    INSERT INTO note_import_components (
-      note_date, component, lifecycle_state, source_file_path, source_checksum,
-      plugin_version, row_count, imported_at, updated_at
-    ) VALUES (?, 'meals', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-    ON CONFLICT(note_date, component) DO UPDATE SET
-      lifecycle_state = excluded.lifecycle_state,
-      source_file_path = excluded.source_file_path,
-      source_checksum = excluded.source_checksum,
-      plugin_version = excluded.plugin_version,
-      row_count = excluded.row_count,
-      updated_at = datetime('now')
-  `, [
-    input.noteDate,
-    lifecycleState,
-    input.sourceFilePath,
-    input.sourceChecksum,
-    input.pluginVersion,
-    input.inspection.foodRowCount
-  ]);
-  return {
-    lifecycleState,
-    replaced: existing != null,
-    mealEventCount: input.inspection.meals.length,
-    foodRowCount: input.inspection.foodRowCount,
-    leisureMeals: input.inspection.leisureMeals
-  };
-}
-
-// src/read-models/daily-valuation.ts
-function dailyValuationRates(db, date) {
-  const rates = /* @__PURE__ */ new Map();
-  let hasRates;
-  return (unit) => {
-    hasRates != null ? hasRates : hasRates = hasTableColumns(db, "valuation_rate_sets", ["id", "rate_date"]) && hasTableColumns(db, "valuation_rates", ["id", "rate_set_id", "unit_key", "value"]);
-    if (!hasRates) return null;
-    const key = normalizeValuationUnit(unit);
-    const cached = rates.get(key);
-    if (cached !== void 0) return cached;
-    const row = queryRows(db, `
-      SELECT rate.value
-      FROM valuation_rates AS rate
-      JOIN valuation_rate_sets AS rate_set ON rate_set.id = rate.rate_set_id
-      WHERE rate.unit_key = ? AND rate_set.rate_date <= ?
-      ORDER BY rate_set.rate_date DESC, rate.id DESC
-      LIMIT 1
-    `, [key, date])[0];
-    const rate2 = row == null ? null : Number(row.value);
-    rates.set(key, rate2);
-    return rate2;
-  };
-}
-
-// src/logger/daily-note.ts
-function canonicalPreviousSleepSignals(db, assessmentDate) {
-  return queryRows(db, `
-    SELECT session.date, session.start_time, session.end_time,
-           session_type.code AS session_type,
-           engagement_type.code AS engagement_type,
-           engagement.name AS engagement_name
-    FROM sessions AS session
-    JOIN engagements AS engagement ON engagement.id = session.engagement_id
-    JOIN engagement_types AS engagement_type ON engagement_type.id = engagement.type_id
-    LEFT JOIN session_types AS session_type ON session_type.id = session.session_type_id
-    WHERE session.date = date(?, '-1 day')
-  `, [assessmentDate]).flatMap((row) => {
-    var _a, _b, _c, _d, _e;
-    const start = parseDatabaseTime(String((_a = row.start_time) != null ? _a : ""));
-    const end = parseDatabaseTime(String((_b = row.end_time) != null ? _b : ""));
-    if (start == null || end == null || end <= start) return [];
-    return [{
-      date: String(row.date),
-      startMinutes: start,
-      endMinutes: end,
-      sessionType: String((_c = row.session_type) != null ? _c : ""),
-      engagementType: String((_d = row.engagement_type) != null ? _d : ""),
-      engagementName: String((_e = row.engagement_name) != null ? _e : "")
-    }];
-  });
-}
-function applyInferredMetrics(db, parsed, input, warnings3) {
-  var _a, _b, _c;
-  const currentSignals = parsed.sessions.flatMap((session, sessionIndex) => {
-    var _a2, _b2, _c2, _d;
-    if (!session.parsedInterval) return [];
-    return [{
-      date: input.noteDate,
-      startMinutes: Number(session.parsedInterval.start.slice(0, 2)) * 60 + Number(session.parsedInterval.start.slice(3, 5)),
-      endMinutes: Number(session.parsedInterval.end.slice(0, 2)) * 60 + Number(session.parsedInterval.end.slice(3, 5)),
-      sessionType: (_b2 = (_a2 = session.sessionType) == null ? void 0 : _a2.code) != null ? _b2 : session.type,
-      engagementType: session.engagementType,
-      engagementName: (_d = (_c2 = session.resolvedEngagement) == null ? void 0 : _c2.name) != null ? _d : session.engagement,
-      hasExerciseDetails: parsed.exercises.some((exercise2) => exercise2.sessionIndex === sessionIndex)
-    }];
-  });
-  const activity = inferDailyActivity(currentSignals);
-  const sleepHours = inferSleepHours(input.noteDate, [
-    ...canonicalPreviousSleepSignals(db, input.noteDate),
-    ...currentSignals
-  ], (_a = input.sleepDayBoundaryHour) != null ? _a : 21);
-  const derived = {
-    calories: (_b = parsed.mealInspection.nutrition.dailyCaloriesKcal) != null ? _b : 0,
-    protein_g: (_c = parsed.mealInspection.nutrition.proteinG) != null ? _c : 0,
-    sleep_hours: sleepHours,
-    studied: activity.studied,
-    worked: activity.worked,
-    exercised: activity.exercised
-  };
-  for (const [field2, value] of Object.entries(derived)) {
-    const manual = parsed.metrics[field2];
-    if (manual != null && Number(manual) !== value) {
-      warnings3.push(`${field2} was inferred as ${value}; the calculated value replaces the Daily Metrics entry.`);
-    }
-    parsed.metrics[field2] = value;
-  }
-}
-function inspectionFor(db, input, parsed, imported, errors, warnings3) {
-  var _a, _b;
-  const missing = METRIC_FIELDS.filter((field2) => parsed.metrics[field2] == null || parsed.metrics[field2] === "");
-  const referenceUnit = normalizeValuationUnit((_a = input.valuationReferenceUnit) != null ? _a : "USD");
-  const lookupRate = dailyValuationRates(db, input.noteDate);
-  const historicalRate = (unit) => {
-    try {
-      return lookupRate(unit);
+      return exerciseRowEditorValues(text2.trim());
     } catch (e) {
       return null;
     }
-  };
-  return {
-    date: input.noteDate,
-    filename: input.fileName,
-    file_path: input.filePath,
-    imported,
-    replacement: null,
-    ready: errors.length === 0,
-    errors,
-    warnings: warnings3,
-    completeness: {
-      missing_daily_metrics: missing,
-      session_count: parsed.sessions.length,
-      transaction_count: parsed.transactions.length,
-      exercise_count: parsed.exercises.length,
-      meal_count: parsed.mealInspection.foodRowCount,
-      milestone_count: parsed.milestones.length,
-      admin_event_count: parsed.adminEvents.length,
-      valuation_rate_count: parsed.valuationRates.length
-    },
-    preview: {
-      health: parsed.health,
-      daily_metrics: {
-        ...Object.fromEntries(METRIC_FIELDS.map((field2) => {
-          var _a2;
-          return [field2, (_a2 = parsed.metrics[field2]) != null ? _a2 : null];
-        })),
-        notes: (_b = parsed.metrics.notes) != null ? _b : null
-      },
-      meals: parsed.mealInspection.meals.flatMap((meal) => meal.items.map((item) => ({
-        meal_type: meal.type,
-        food: item.food,
-        amount_g: item.amountG,
-        calories: item.caloriesKcal,
-        protein_g: item.proteinG,
-        carbs_g: item.carbsG,
-        fat_g: item.fatG,
-        salt_g: item.saltG,
-        fiber_g: item.fiberG,
-        cholesterol_mg: item.cholesterolMg
-      }))),
-      sessions: parsed.sessions.map((session) => {
-        var _a2, _b2, _c, _d, _e, _f, _g, _h, _i, _j;
-        return {
-          ordinal: session.ordinal,
-          interval: session.interval,
-          start_time: (_b2 = (_a2 = session.parsedInterval) == null ? void 0 : _a2.start) != null ? _b2 : null,
-          end_time: (_d = (_c = session.parsedInterval) == null ? void 0 : _c.end) != null ? _d : null,
-          duration_minutes: (_f = (_e = session.parsedInterval) == null ? void 0 : _e.durationMinutes) != null ? _f : null,
-          session_type: (_h = (_g = session.sessionType) == null ? void 0 : _g.code) != null ? _h : session.type,
-          engagement: (_j = (_i = session.resolvedEngagement) == null ? void 0 : _i.name) != null ? _j : session.engagement,
-          engagement_type: session.engagementType,
-          notes: session.notes || null
-        };
-      }),
-      transactions: parsed.transactions.map((transaction) => {
-        var _a2, _b2, _c, _d, _e, _f, _g, _h, _i;
-        const account = transaction.resolvedAccount == null ? null : queryRows(
-          db,
-          "SELECT currency FROM accounts WHERE id = ?",
-          [transaction.resolvedAccount.id]
-        )[0];
-        const currency = normalizeValuationUnit(String((_a2 = account == null ? void 0 : account.currency) != null ? _a2 : "")) || "Unspecified";
-        const amount = transaction.amount;
-        const rate2 = normalizeValuationUnit(currency) === referenceUnit ? 1 : (_c = (_b2 = parsed.valuationRates.find((candidate) => candidate.unitKey === currency)) == null ? void 0 : _b2.value) != null ? _c : historicalRate(currency);
-        return {
-          ordinal: transaction.ordinal,
-          amount: amount != null ? amount : transaction.amountRaw,
-          account: (_e = (_d = transaction.resolvedAccount) == null ? void 0 : _d.name) != null ? _e : transaction.account,
-          engagement: (_g = (_f = transaction.resolvedEngagement) == null ? void 0 : _f.name) != null ? _g : transaction.engagement,
-          engagement_raw: transaction.engagement,
-          engagement_id: (_i = (_h = transaction.resolvedEngagement) == null ? void 0 : _h.id) != null ? _i : null,
-          description: transaction.description,
-          currency,
-          valuation_amount: amount == null || rate2 == null && amount !== 0 ? null : amount * (rate2 != null ? rate2 : 0)
-        };
-      }),
-      exercises: parsed.exercises.map((exercise2) => {
-        var _a2, _b2, _c, _d, _e, _f;
-        return {
-          ordinal: exercise2.ordinal,
-          exercise: (_b2 = (_a2 = exercise2.resolvedExercise) == null ? void 0 : _a2.name) != null ? _b2 : exercise2.exercise,
-          exerciseId: (_c = exercise2.resolvedExercise) == null ? void 0 : _c.id,
-          engagementId: exercise2.sessionIndex == null ? void 0 : (_e = (_d = parsed.sessions[exercise2.sessionIndex]) == null ? void 0 : _d.resolvedEngagement) == null ? void 0 : _e.id,
-          sessionOrdinal: exercise2.sessionIndex == null ? void 0 : (_f = parsed.sessions[exercise2.sessionIndex]) == null ? void 0 : _f.ordinal,
-          sets: exercise2.sets.map((set4, index2) => ({ set_number: index2 + 1, ...set4 })),
-          notes: exercise2.notes || null
-        };
-      }),
-      valuationRates: parsed.valuationRates.map((rate2) => ({ unit: rate2.unitLabel, value: rate2.value })),
-      milestones: parsed.milestones.flatMap((m) => m.resolvedEngagement && m.sessionIndex != null ? [{ engagementId: m.resolvedEngagement.id, name: m.milestone }] : [])
-    },
-    mealInspection: parsed.mealInspection
-  };
+  }
+  if (section === "Commitments") return splitQuotedFields(text2.trim(), "|").map((v) => v.trim());
+  return text2.trim().split("|").map((v) => v.trim());
 }
-function prepareDaily(db, input, collect = false) {
-  var _a;
-  assertOptionalSessionTypeSchema(db);
-  requireIsoDate(input.noteDate, "Note date");
-  requireIsoDate(input.todayDate, "Today date");
-  const errors = [];
-  const warnings3 = [];
-  const adminFieldChanges = [];
-  const receipt = queryRows(db, "SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1", [input.noteDate]).length > 0;
-  const datedRecords = input.activeMarkdownOnly || receipt && input.replaceExisting ? previewDailyReplacement(db, input.noteDate) : null;
-  const populated = receipt || input.activeMarkdownOnly && datedRecords != null && Object.values(datedRecords.records).some((count) => count > 0);
-  const imported = Boolean(populated);
-  const replacement = imported && input.replaceExisting && datedRecords ? { ...datedRecords, fromCurrentNote: input.activeMarkdownOnly } : null;
-  let parsed;
-  let reviewBody;
-  try {
-    if (replacement || input.activeMarkdownOnly) {
-      try {
-        validateReplacementForm(input.sourceText, input.noteDate);
-      } catch (error3) {
-        if (!collect) throw error3;
-        errors.push(error3 instanceof Error ? error3.message : String(error3));
-      }
-    }
-    parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors, false, collect);
-    if (collect) reviewBody = dailyFormBlock(input.sourceText, input.noteDate);
-  } catch (error3) {
-    let mealInspection;
-    try {
-      mealInspection = inspectMeals(db, dailyFormBody(input.sourceText, input.noteDate), input.nutritionThresholds);
-    } catch (e) {
-      mealInspection = inspectMeals(db, "", input.nutritionThresholds);
-    }
-    parsed = {
-      metrics: {},
-      sessions: [],
-      transactions: [],
-      exercises: [],
-      milestones: [],
-      valuationRates: [],
-      stoicism: { score: null, notes: null },
-      adminEvents: [],
-      mealInspection
-    };
-    errors.push(error3 instanceof Error ? error3.message : String(error3));
+function serialize(section, values, setNotes = [], draft = false) {
+  if (values.some((v, i) => !(section === "Exercise Details" && i === 2) && /[\r\n|]/.test(v))) throw new Error("Use one-line values without pipe delimiters. Use the raw row editor for advanced syntax.");
+  if (section === "Sessions") {
+    const [start, end, type, engagement, notes] = values;
+    if (!draft && (!start || !end || !engagement)) throw new Error("Enter start, end and engagement (unknown catalog names are allowed).");
+    return type ? [start + "-" + end, type, engagement, notes].join(" | ") : [start + "-" + end, engagement, notes].join(" | ");
   }
-  if (imported && !input.replaceExisting) errors.push(`${input.noteDate} is already represented by a canonical imported note.`);
-  if (input.validationDraft) {
-    const forbidden = parsed.adminEvents.filter((event3) => event3.command !== "ENGAGEMENT_CREATE");
-    for (const event3 of forbidden) errors.push(event3.command + ": only ENGAGEMENT_CREATE may run when validating a Markdown draft.");
-    parsed.adminEvents = parsed.adminEvents.filter((event3) => event3.command === "ENGAGEMENT_CREATE");
-  } else if ((replacement || input.activeMarkdownOnly) && parsed.adminEvents.length > 0) {
-    errors.push("Reimport requires an empty Admin Events section when the legacy section exists. Those commands change shared catalogs and cannot be undone or replayed as daily records. Remove the previously executed commands; shared foods, accounts, exercises, engagements, and aliases remain available.");
+  if (section === "Exercise Details") {
+    const [exercise2, sets, notes, owner] = values;
+    if (!draft && !/^[1-9]\d*$/.test(owner != null ? owner : "")) throw new Error("Choose which workout session owns these sets.");
+    const encoded = serializeExerciseNotes(notes || null, setNotes);
+    const cells = [exercise2, sets, encoded.notesCell, owner ? `session: #${owner}` : ""];
+    if (encoded.setNotesCell) cells.push(encoded.setNotesCell);
+    return cells.join(" | ");
   }
-  if (replacement && errors.length === 0) {
-    try {
-      deleteDailyRecords(db, input.noteDate);
-    } catch (error3) {
-      errors.push(error3 instanceof Error ? error3.message : String(error3));
-    }
-  }
-  if (reviewBody) {
-    const diagnostics = new RowDiagnostics(reviewBody.body, input.sourceText.slice(0, reviewBody.bodyStart).split("\n").length);
-    inspectAdminRows(db, parsed.adminEvents, input.noteDate, replacement != null && !input.validationDraft, errors, input.firstDayOfWeek, input.todayDate, adminFieldChanges);
-    try {
-      parseConfirmations(db, (_a = parsed.confirmationLines) != null ? _a : [], input.noteDate, (index2, message) => {
-        var _a2;
-        return errors.push(rowError((_a2 = parsed.confirmationLocations) == null ? void 0 : _a2[index2], message));
-      });
-    } catch (error3) {
-      errors.push(error3 instanceof Error ? error3.message : String(error3));
-    }
-    parsed.health = inspectDailyHealth(db, reviewBody.body, errors, diagnostics);
-    const sections = dailyFormSections(reviewBody.body, []);
-    const selectedSections = new Map([...sections].map(([name, section]) => [name, section.content]));
-    parsed.mealInspection = inspectMeals(db, reviewBody.body, input.nutritionThresholds, selectedSections, diagnostics);
-    validateFacts(db, parsed, errors, warnings3);
-  } else if (errors.length === 0) {
-    applyAdminEvents(db, parsed.adminEvents, input.noteDate, errors, input.firstDayOfWeek, input.todayDate);
-  }
-  if (!reviewBody && errors.length === 0) {
-    try {
-      parsed.health = inspectDailyHealth(db, dailyFormBody(input.sourceText, input.noteDate));
-    } catch (error3) {
-      errors.push(error3 instanceof Error ? error3.message : String(error3));
-    }
-  }
-  if (!reviewBody && errors.length === 0) {
-    parsed.mealInspection = inspectMeals(db, dailyFormBody(input.sourceText, input.noteDate), input.nutritionThresholds);
-    errors.push(...parsed.mealInspection.errors);
-    warnings3.push(...parsed.mealInspection.warnings);
-  }
-  if (!reviewBody && errors.length === 0) validateFacts(db, parsed, errors, warnings3);
-  if (parsed.exercises.some((exercise2) => exercise2.notes) && !hasTableColumns(db, "session_exercises", ["notes"])) {
-    errors.push("Upgrade the database layout in Examined Human settings before saving exercise notes.");
-  }
-  if (errors.length === 0) {
-    const existingMeals = queryMealComponentState(db, input.noteDate);
-    if ((existingMeals == null ? void 0 : existingMeals.lifecycleState) === "finalized" && !mealComponentMatchesInspection(db, input.noteDate, parsed.mealInspection)) {
-      errors.push(`Historical Meals for ${input.noteDate} differ from the finalized meal component and cannot be replaced.`);
-    }
-  }
-  if (errors.length === 0) applyInferredMetrics(db, parsed, input, warnings3);
-  return { parsed, inspection: { ...inspectionFor(db, input, parsed, imported, orderRowErrors(errors), warnings3), replacement, adminFieldChanges } };
-}
-function inspectAdminRows(db, events, date, replacing, errors, weekStart = 1, todayDate = date, changes) {
-  for (const event3 of events) {
-    if (replacing) {
-      errors.push(rowError(event3.location, "Remove this Admin Event before reimporting."));
-      continue;
-    }
-    const start = errors.length;
-    db.run("SAVEPOINT admin_row_inspection");
-    try {
-      checkRow(errors, event3.location, () => applyAdminEvents(db, [event3], date, errors, weekStart, todayDate, changes));
-    } finally {
-      if (errors.length > start) db.run("ROLLBACK TO admin_row_inspection");
-      db.run("RELEASE admin_row_inspection");
-    }
-  }
-}
-function validateReplacementForm(sourceText, date) {
-  if ([...sourceText.matchAll(/^####[ \t]+EH[ \t]+Daily[ \t]+Form[ \t]*$/gmi)].length !== 1) {
-    throw new Error("Reimport requires exactly one complete EH Daily Form in the source note.");
-  }
-  const body = dailyFormBody(sourceText, date);
-  const seen = /* @__PURE__ */ new Set();
-  const known = /* @__PURE__ */ new Set(["daily metrics", "sessions", "meals", "transactions", "exercise details", "milestones", "stoicism", "admin events", "valuation rates", "medication", "symptoms", "medical", "financial", "commitments"]);
-  const rowSections = /* @__PURE__ */ new Set(["sessions", "transactions", "exercise details", "milestones", "admin events", "valuation rates", "medication", "symptoms", "commitments"]);
-  for (const match2 of body.matchAll(/^#####(?!#)[ \t]+(.+?)[ \t]*$/gm)) {
-    const name = match2[1].trim().toLowerCase();
-    if (!known.has(name)) throw new Error(`Reimport has an unrecognized section '${match2[1]}'. Correct its heading so entries are not silently discarded.`);
-    if (seen.has(name)) throw new Error(`Reimport has duplicate '${match2[1]}' sections. Keep exactly one section to avoid losing entries.`);
-    seen.add(name);
-  }
-  for (const [name, section] of dailyFormSections(body)) {
-    if (rowSections.has(name) && !findEntriesMarker(section.content)) {
-      throw new Error(`Reimport section '${section.name}' requires an ENTRIES: marker, even when it is empty.`);
-    }
-  }
-}
-function inspectDailyNote(db, input, previewCommitments = true) {
-  db.run("SAVEPOINT daily_inspection");
-  let inspection;
-  try {
-    inspection = prepareDaily(db, input, true).inspection;
-  } finally {
-    db.run("ROLLBACK TO daily_inspection");
-    db.run("RELEASE daily_inspection");
-  }
-  if (previewCommitments && inspection.ready && input.noteDate < input.todayDate) {
-    db.run("SAVEPOINT commitment_preview");
-    try {
-      inspection.commitmentResults = writeHistoricalDailyNote(db, input).commitmentResults;
-    } catch (error3) {
-      inspection.ready = false;
-      inspection.errors.push(error3 instanceof Error ? error3.message : String(error3));
-    } finally {
-      db.run("ROLLBACK TO commitment_preview");
-      db.run("RELEASE commitment_preview");
-    }
-  }
-  return inspection;
-}
-function reviewDailyNote(db, input) {
-  const errors = [];
-  const warnings3 = [];
-  const body = reviewDailyBody(input.sourceText, input.noteDate);
-  if (body == null) return null;
-  const draft = { ...input, sourceChecksum: "", pluginVersion: "" };
-  const parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors, true);
-  validateFacts(db, parsed, errors, warnings3, true);
-  parsed.health = inspectDailyHealth(db, body, errors);
-  applyInferredMetrics(db, parsed, draft, warnings3);
-  return { ...inspectionFor(db, draft, parsed, false, errors, warnings3), ready: false };
-}
-function insertComponent(db, input, component2, rowCount) {
-  db.run(`
-    INSERT INTO note_import_components (
-      note_date, component, lifecycle_state, source_file_path, source_checksum,
-      plugin_version, row_count, imported_at, updated_at
-    ) VALUES (?, ?, 'finalized', ?, ?, ?, ?, datetime('now'), datetime('now'))
-    ON CONFLICT(note_date, component) DO UPDATE SET
-      lifecycle_state = 'finalized', source_file_path = excluded.source_file_path,
-      source_checksum = excluded.source_checksum, plugin_version = excluded.plugin_version,
-      row_count = excluded.row_count, updated_at = datetime('now')
-  `, [input.noteDate, component2, input.filePath, input.sourceChecksum, input.pluginVersion, rowCount]);
-}
-function writeHistoricalDailyNote(db, input) {
-  db.run("SAVEPOINT daily_import");
-  try {
-    const result = writeDailyNote(db, input.activeMarkdownOnly ? { ...input, fileName: input.noteDate, filePath: "@eh/days/" + input.noteDate } : input);
-    db.run("RELEASE daily_import");
-    return result;
-  } catch (error3) {
-    db.run("ROLLBACK TO daily_import");
-    db.run("RELEASE daily_import");
-    throw error3;
-  }
-}
-function writeDailyNote(db, input) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
-  if (input.noteDate > input.todayDate || input.noteDate === input.todayDate && !input.validationDraft) throw new Error("Today and future Daily Forms cannot be imported. Wait until the date has ended.");
-  const prepared = prepareDaily(db, input);
-  if (!prepared.inspection.ready) throw new Error(prepared.inspection.errors.join("\n\n"));
-  const parsed = prepared.parsed;
-  const confirmations = parseConfirmations(db, (_a = parsed.confirmationLines) != null ? _a : [], input.noteDate);
-  const existingMeals = queryMealComponentState(db, input.noteDate);
-  if ((existingMeals == null ? void 0 : existingMeals.lifecycleState) === "finalized" && !mealComponentMatchesInspection(db, input.noteDate, parsed.mealInspection)) {
-    throw new Error(`Historical Meals for ${input.noteDate} differ from the finalized meal component and cannot be replaced.`);
-  }
-  if (!existingMeals || existingMeals.lifecycleState === "ephemeral") {
-    db.run("DELETE FROM daily_meals WHERE day = ? AND meal_event_id IS NULL", [input.noteDate]);
-    writeMealInspection(db, {
-      noteDate: input.noteDate,
-      todayDate: input.todayDate,
-      sourceFilePath: input.filePath,
-      sourceChecksum: input.sourceChecksum,
-      pluginVersion: input.pluginVersion,
-      inspection: parsed.mealInspection,
-      finalizeCurrentDay: input.validationDraft === true
-    });
-  } else {
-    insertComponent(db, input, "meals", parsed.mealInspection.foodRowCount);
-  }
-  const metrics = parsed.metrics;
-  db.run(`
-    INSERT OR REPLACE INTO daily_metrics (
-      date, mood, energy, stress, weight_kg, sleep_hours, calories, protein_g,
-      fasted, dieted, studied, worked, exercised, notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, [
-    input.noteDate,
-    metrics.mood,
-    metrics.energy,
-    metrics.stress,
-    metrics.weight_kg,
-    metrics.sleep_hours,
-    parsed.mealInspection.nutrition.dailyCaloriesKcal,
-    parsed.mealInspection.nutrition.proteinG,
-    // No new false observations for fields omitted from today's templates.
-    (_b = metrics.fasted) != null ? _b : null,
-    (_d = (_c = parsed.mealInspection.nutrition.evaluatedDieted) != null ? _c : metrics.dieted) != null ? _d : null,
-    (_e = metrics.studied) != null ? _e : 0,
-    (_f = metrics.worked) != null ? _f : 0,
-    (_g = metrics.exercised) != null ? _g : 0,
-    typeof metrics.notes === "string" ? metrics.notes : null
-  ]);
-  if (parsed.health) writeDailyHealth(db, input.noteDate, parsed.health);
-  if (parsed.stoicism.score || parsed.stoicism.notes) {
-    db.run("INSERT INTO stoicism_entries (date, score, notes) VALUES (?, ?, ?)", [
-      input.noteDate,
-      parsed.stoicism.score ? Number(parsed.stoicism.score) : null,
-      parsed.stoicism.notes
-    ]);
-  }
-  const sessionIds = [];
-  for (const session of parsed.sessions) {
-    db.run(`INSERT INTO sessions (
-      engagement_id, date, start_time, end_time, duration_minutes, session_type_id, notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)`, [
-      session.resolvedEngagement.id,
-      input.noteDate,
-      session.parsedInterval.start,
-      session.parsedInterval.end,
-      session.parsedInterval.durationMinutes,
-      (_i = (_h = session.sessionType) == null ? void 0 : _h.id) != null ? _i : null,
-      session.notes || null
-    ]);
-    sessionIds.push(lastInsertId(db));
-  }
-  for (const transaction of parsed.transactions) {
-    db.run("INSERT INTO transactions (account_id, date, amount, category, description) VALUES (?, ?, ?, ?, ?)", [
-      transaction.resolvedAccount.id,
-      input.noteDate,
-      transaction.amount,
-      transaction.resolvedEngagement.id,
-      transaction.description || null
-    ]);
-  }
-  const valuationRateCount = writeHistoricalValuationRates(db, input, parsed.valuationRates);
-  let exerciseSetCount = 0;
-  const supportsExerciseNotes = parsed.exercises.length > 0 && hasTableColumns(db, "session_exercises", ["notes"]);
-  for (const exercise2 of parsed.exercises) {
-    const values = [sessionIds[exercise2.sessionIndex], exercise2.resolvedExercise.id, exercise2.ordinal];
-    if (supportsExerciseNotes) {
-      db.run("INSERT INTO session_exercises (session_id, exercise_id, order_index, notes) VALUES (?, ?, ?, ?)", [...values, exercise2.notes || null]);
-    } else {
-      db.run("INSERT INTO session_exercises (session_id, exercise_id, order_index) VALUES (?, ?, ?)", values);
-    }
-    const sessionExerciseId = lastInsertId(db);
-    exercise2.sets.forEach((set4, index2) => {
-      db.run(`INSERT INTO exercise_sets (
-        session_exercise_id, set_number, weight, reps, distance,
-        duration_minutes, pain_level, duration_seconds, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-        sessionExerciseId,
-        index2 + 1,
-        set4.weight,
-        set4.reps,
-        set4.distance,
-        set4.duration_minutes,
-        set4.pain_level,
-        set4.duration_seconds,
-        set4.notes || null
-      ]);
-      exerciseSetCount += 1;
-    });
-  }
-  for (const milestone of parsed.milestones) {
-    const sessionId = sessionIds[milestone.sessionIndex];
-    const rows = queryRows(db, `SELECT id, date, session_id FROM engagement_milestones
-      WHERE engagement_id = ? AND name = ? COLLATE NOCASE`, [milestone.resolvedEngagement.id, milestone.milestone]);
-    if (rows.length > 1) throw new Error(`Milestone '${milestone.milestone}' is duplicated in the database.`);
-    let milestoneId;
-    if (rows[0]) {
-      milestoneId = Number(rows[0].id);
-      if (rows[0].session_id != null && Number(rows[0].session_id) !== sessionId) {
-        throw new Error(`Milestone '${milestone.milestone}' is already linked to another session.`);
-      }
-      if (rows[0].session_id == null) {
-        db.run("UPDATE engagement_milestones SET session_id = ?, date = COALESCE(date, ?) WHERE id = ?", [sessionId, input.noteDate, milestoneId]);
-      }
-    } else {
-      db.run("INSERT INTO engagement_milestones (engagement_id, name, date, session_id) VALUES (?, ?, ?, ?)", [
-        milestone.resolvedEngagement.id,
-        milestone.milestone,
-        input.noteDate,
-        sessionId
-      ]);
-      milestoneId = lastInsertId(db);
-    }
-    db.run(`INSERT INTO engagement_measurements (
-      milestone_id, metric_name, metric_value, measurement_date
-    ) VALUES (?, ?, ?, ?)`, [milestoneId, milestone.metric, milestone.value, input.noteDate]);
-  }
-  db.run(`INSERT INTO imported_notes (
-    note_date, file_name, file_path, checksum
-  ) VALUES (?, ?, ?, ?)`, [input.noteDate, input.fileName, input.filePath, input.sourceChecksum]);
-  if (!input.activeMarkdownOnly) {
-    db.run(`
-      INSERT INTO note_sources (
-        note_date, file_name, file_path, content_checksum, lifecycle_state,
-        parse_status, last_error, last_scanned_at, last_import_attempt_at, finalized_at
-      ) VALUES (?, ?, ?, ?, 'finalized', 'ok', NULL, datetime('now'), datetime('now'), datetime('now'))
-      ON CONFLICT(note_date) DO UPDATE SET
-        file_name = excluded.file_name, file_path = excluded.file_path,
-        content_checksum = excluded.content_checksum, lifecycle_state = 'finalized',
-        parse_status = 'ok', last_error = NULL, last_scanned_at = datetime('now'),
-        last_import_attempt_at = datetime('now'), finalized_at = datetime('now')
-    `, [input.noteDate, input.fileName, input.filePath, input.sourceChecksum]);
-    const source = queryRows(db, "SELECT id FROM note_sources WHERE note_date = ?", [input.noteDate])[0];
-    if (source) db.run("DELETE FROM planned_sessions WHERE source_note_id = ?", [Number(source.id)]);
-  }
-  const rowCount = 1 + parsed.sessions.length + parsed.transactions.length + parsed.exercises.length + exerciseSetCount + parsed.milestones.length * 2 + parsed.mealInspection.foodRowCount + valuationRateCount;
-  insertComponent(db, input, "full_note", rowCount);
-  insertComponent(db, input, "daily_metrics", 1);
-  insertComponent(db, input, "sessions", parsed.sessions.length);
-  insertComponent(db, input, "transactions", parsed.transactions.length);
-  insertComponent(db, input, "exercises", parsed.exercises.length + exerciseSetCount);
-  insertComponent(db, input, "milestones", parsed.milestones.length * 2);
-  insertComponent(db, input, "valuation_rates", valuationRateCount);
-  writeConfirmations(db, input.noteDate, confirmations);
-  const commitmentResults = input.validationDraft ? [] : evaluateClosingCommitments(db, input.noteDate, input.valuationReferenceUnit);
-  return {
-    commitmentResults,
-    noteDate: input.noteDate,
-    replaced: prepared.inspection.replacement != null,
-    sessionCount: parsed.sessions.length,
-    transactionCount: parsed.transactions.length,
-    exerciseCount: parsed.exercises.length,
-    exerciseSetCount,
-    milestoneCount: parsed.milestones.length,
-    foodRowCount: parsed.mealInspection.foodRowCount,
-    adminEventCount: parsed.adminEvents.length,
-    valuationRateCount,
-    rowCount
-  };
-}
-function reconcileImportedMilestones(db, input) {
-  assertSchemaV1(db);
-  if (queryRows(db, "SELECT id FROM imported_notes WHERE note_date = ?", [input.noteDate]).length !== 1) {
-    throw new Error(`${input.noteDate} must be represented by exactly one imported note before milestone reconciliation.`);
-  }
-  const errors = [];
-  const parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors);
-  if (errors.length > 0) throw new Error(errors.join("\n\n"));
-  let createdMilestones = 0;
-  let linkedMilestones = 0;
-  let createdMeasurements = 0;
-  for (const milestone of parsed.milestones) {
-    const engagement = resolveEntity(db, milestone.engagement, "engagements");
-    if (!engagement) throw new Error(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);
-    if (!milestone.sessionInterval) throw new Error(`Milestone '${milestone.milestone}' requires an owner session interval.`);
-    const interval = parseSessionInterval(milestone.sessionInterval);
-    if (!interval) throw new Error(`Invalid milestone session interval '${milestone.sessionInterval}'.`);
-    const sessions2 = queryRows(db, `SELECT id FROM sessions WHERE date = ? AND engagement_id = ?
-      AND start_time = ? AND end_time = ?`, [input.noteDate, engagement.id, interval.start, interval.end]);
-    if (sessions2.length !== 1) throw new Error(`Milestone '${milestone.milestone}' must match exactly one imported session; found ${sessions2.length}.`);
-    const sessionId = Number(sessions2[0].id);
-    const rows = queryRows(db, `SELECT id, date, session_id FROM engagement_milestones
-      WHERE engagement_id = ? AND name = ? COLLATE NOCASE`, [engagement.id, milestone.milestone]);
-    if (rows.length > 1) throw new Error(`Milestone '${milestone.milestone}' is duplicated in the database.`);
-    let milestoneId;
-    if (!rows[0]) {
-      db.run("INSERT INTO engagement_milestones (engagement_id, name, date, session_id) VALUES (?, ?, ?, ?)", [
-        engagement.id,
-        milestone.milestone,
-        input.noteDate,
-        sessionId
-      ]);
-      milestoneId = lastInsertId(db);
-      createdMilestones += 1;
-      linkedMilestones += 1;
-    } else {
-      milestoneId = Number(rows[0].id);
-      if (rows[0].date != null && String(rows[0].date) !== input.noteDate) {
-        throw new Error(`Milestone '${milestone.milestone}' already belongs to ${String(rows[0].date)}.`);
-      }
-      if (rows[0].session_id != null && Number(rows[0].session_id) !== sessionId) {
-        throw new Error(`Milestone '${milestone.milestone}' is already linked to another session.`);
-      }
-      if (rows[0].session_id == null) {
-        db.run("UPDATE engagement_milestones SET session_id = ?, date = COALESCE(date, ?) WHERE id = ?", [sessionId, input.noteDate, milestoneId]);
-        linkedMilestones += 1;
-      }
-    }
-    const exists = queryRows(db, `SELECT 1 AS found FROM engagement_measurements
-      WHERE milestone_id = ? AND metric_name = ? COLLATE NOCASE
-        AND metric_value = ? AND measurement_date = ? LIMIT 1`, [
-      milestoneId,
-      milestone.metric,
-      milestone.value,
-      input.noteDate
-    ]).length > 0;
-    if (!exists) {
-      db.run("INSERT INTO engagement_measurements (milestone_id, metric_name, metric_value, measurement_date) VALUES (?, ?, ?, ?)", [
-        milestoneId,
-        milestone.metric,
-        milestone.value,
-        input.noteDate
-      ]);
-      createdMeasurements += 1;
-    }
-  }
-  return { milestoneCount: parsed.milestones.length, createdMilestones, linkedMilestones, createdMeasurements };
+  return values.join(" | ");
 }
 
 // src/commitments/manual-interaction.ts
@@ -8289,7 +6422,7 @@ async function targetFor(plugin, date, preferredPath) {
   if (preferredPath) paths.add(preferredPath);
   if (paths.size !== 1) throw new Error(paths.size ? "Multiple Daily Forms declare this date. Resolve the duplicates first." : "Create a Daily Form for this date first.");
   const file = plugin.app.vault.getAbstractFileByPath([...paths][0]);
-  if (!(file instanceof import_obsidian4.TFile)) throw new Error("Daily Form file not found.");
+  if (!(file instanceof import_obsidian3.TFile)) throw new Error("Daily Form file not found.");
   return { file, text: await plugin.app.vault.read(file) };
 }
 async function ensureVaultFolder(app, folderPath) {
@@ -8300,7 +6433,7 @@ async function ensureVaultFolder(app, folderPath) {
     current = current ? `${current}/${part}` : part;
     const existing = app.vault.getAbstractFileByPath(current);
     if (!existing) await app.vault.createFolder(current);
-    else if (!(existing instanceof import_obsidian4.TFolder)) throw new Error(`A note already exists at folder path ${current}.`);
+    else if (!(existing instanceof import_obsidian3.TFolder)) throw new Error(`A note already exists at folder path ${current}.`);
   }
 }
 async function createDailyForm(plugin, date) {
@@ -8308,8 +6441,8 @@ async function createDailyForm(plugin, date) {
   if (index2.importedNotes.some((n) => n.date === date)) throw new Error("An imported date cannot receive a new partial Daily Form.");
   if (plugin.knownForms().some((f) => f.kind === "daily" && f.date === date)) throw new Error("A Daily Form already exists for this date.");
   const folder = plugin.settings.journalFolder.trim();
-  if (folder && !(plugin.app.vault.getAbstractFileByPath(folder) instanceof import_obsidian4.TFolder)) throw new Error("The configured Journal folder does not exist. Create it or select a different folder in EH Settings.");
-  const path = (0, import_obsidian4.normalizePath)(formatDailyNoteRelativePath(folder, plugin.settings.dailyNoteNameFormat, date));
+  if (folder && !(plugin.app.vault.getAbstractFileByPath(folder) instanceof import_obsidian3.TFolder)) throw new Error("The configured Journal folder does not exist. Create it or select a different folder in EH Settings.");
+  const path = (0, import_obsidian3.normalizePath)(formatDailyNoteRelativePath(folder, plugin.settings.dailyNoteNameFormat, date));
   const parentDir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   if (parentDir && parentDir !== folder) await ensureVaultFolder(plugin.app, parentDir);
   if (plugin.app.vault.getAbstractFileByPath(path)) throw new Error("A note already exists at " + path + ". Add the EH Daily Form there using your template; it will not be overwritten.");
@@ -8339,123 +6472,6 @@ function optionsFor(catalog, foods, section) {
     case "Commitments":
       return [{ label: "Commitment" }, { label: "Confirmation time (HH:mm)" }];
   }
-}
-function encodeExerciseSets(rows) {
-  const parts = [];
-  const nonempty2 = rows.filter((values) => values.some((value) => value.trim()));
-  for (const values of nonempty2) {
-    const [weight8, reps, minutes, distance] = values.map((value) => value.trim());
-    if ([weight8, reps, minutes, distance].some((s) => s && (Number(s) < 0 || !Number.isFinite(Number(s))))) throw new Error("Use nonnegative recorded set values.");
-    if (weight8 || reps) {
-      if (!reps || !Number.isInteger(Number(reps)) || distance) throw new Error("Enter whole repetitions with optional weight and duration, or enter an endurance set \u2014 not both.");
-      parts.push((weight8 || "BW") + "x" + reps + (minutes ? "@" + minutes + "min" : ""));
-    } else {
-      if (minutes) parts.push(minutes + "min");
-      if (distance) parts.push(distance + "km");
-    }
-  }
-  const raw = "[" + parts.join(", ") + "]";
-  if (parseExerciseSets(raw).length !== nonempty2.length)
-    throw new Error("These endurance sets cannot be expressed separately with the current EH row grammar. Use raw editing or separate exercise rows.");
-  return raw;
-}
-function exerciseSetField(host, initial, initialNotes) {
-  var _a;
-  const wrap = host.createDiv({ cls: "eh-entry-field eh-entry-set-field" });
-  wrap.createEl("label", { text: "Recorded sets" });
-  wrap.createDiv({ cls: "eh-commitment-muted", text: "Resistance: enter reps, with optional weight and duration. Endurance: enter duration, distance, or both." });
-  const list = wrap.createDiv({ cls: "eh-entry-set-list" });
-  let valid2 = true;
-  const rows = [];
-  const add3 = (values = [], initialNote = null, initialMode = "resistance") => {
-    const node = list.createDiv({ cls: "eh-entry-set-row" });
-    const kind = node.createDiv({ cls: "eh-entry-field" });
-    kind.createEl("label", { text: "Set type" });
-    const mode = kind.createEl("select", { attr: { "aria-label": "Set type" } });
-    mode.createEl("option", { value: "resistance", text: "Resistance" });
-    mode.createEl("option", { value: "endurance", text: "Endurance" });
-    mode.value = initialMode;
-    const fields = ["Weight", "Reps", "Duration (min)", "Distance (km)"].map((label, i) => {
-      var _a2;
-      const field2 = node.createDiv({ cls: "eh-entry-field" });
-      field2.createEl("label", { text: label });
-      return { field: field2, input: field2.createEl("input", { type: "number", value: (_a2 = values[i]) != null ? _a2 : "", attr: { min: "0", step: i === 1 ? "1" : "any", "aria-label": label } }) };
-    });
-    const showFields = () => {
-      fields[0].field.hidden = fields[1].field.hidden = mode.value === "endurance";
-      fields[3].field.hidden = mode.value === "resistance";
-    };
-    mode.addEventListener("change", showFields);
-    showFields();
-    const noteField = node.createDiv({ cls: "eh-entry-field eh-entry-set-note" });
-    noteField.createEl("label", { text: "Set note" });
-    const note = noteField.createEl("textarea", { value: initialNote != null ? initialNote : "", placeholder: "Optional", attr: { "aria-label": "Set note", rows: "2" } });
-    const row = { node, fields, note, mode };
-    rows.push(row);
-    node.createEl("button", { text: "Remove", attr: { "aria-label": "Remove recorded set" } }).addEventListener("click", () => {
-      rows.splice(rows.indexOf(row), 1);
-      node.remove();
-    });
-  };
-  try {
-    const noteValues = initialNotes ? JSON.parse(initialNotes) : void 0;
-    if (noteValues !== void 0 && (!Array.isArray(noteValues) || !noteValues.every((value) => value === null || typeof value === "string"))) throw new Error("Invalid set notes.");
-    for (const set4 of parseExerciseSets(initial, noteValues)) {
-      add3(
-        [set4.weight, set4.reps, set4.duration_minutes, set4.distance].map((value) => value == null ? "" : String(value)),
-        (_a = set4.notes) != null ? _a : null,
-        set4.reps != null || set4.weight != null ? "resistance" : "endurance"
-      );
-    }
-  } catch (e) {
-    valid2 = false;
-  }
-  if (!rows.length) add3();
-  wrap.createEl("button", { text: "\uFF0B Set" }).addEventListener("click", () => {
-    var _a2;
-    return add3([], null, (_a2 = rows.at(-1)) == null ? void 0 : _a2.mode.value);
-  });
-  const read = () => {
-    const active = rows.map(({ fields, note, mode }) => ({ values: fields.map(({ input, field: field2 }) => field2.hidden ? "" : input.value), note: note.value.trim() || null, mode: mode.value })).filter((row) => row.note !== null || row.values.some((value) => value.trim()));
-    if (active.some((row) => !row.values.some((value) => value.trim()))) throw new Error("Enter measurements for the set that has a note.");
-    if (active.some((row) => row.mode === "resistance" && !row.values[1].trim())) throw new Error("Enter repetitions for a resistance set, or select Endurance for duration and distance only.");
-    return { sets: encodeExerciseSets(active.map((row) => row.values)), setNotes: active.map((row) => row.note) };
-  };
-  return { read, valid: valid2 };
-}
-function rawValues(section, text2) {
-  if (section === "Sessions") {
-    const s = parseSessionRowFields(text2.trim());
-    if (!s) return null;
-    const split = s.interval.split("-");
-    return split.length === 2 ? [split[0], split[1], s.type, s.engagement, s.notes] : null;
-  }
-  if (section === "Exercise Details") {
-    try {
-      return exerciseRowEditorValues(text2.trim());
-    } catch (e) {
-      return null;
-    }
-  }
-  if (section === "Commitments") return splitQuotedFields(text2.trim(), "|").map((v) => v.trim());
-  return text2.trim().split("|").map((v) => v.trim());
-}
-function serialize(section, values, setNotes = [], draft = false) {
-  if (values.some((v, i) => !(section === "Exercise Details" && i === 2) && /[\r\n|]/.test(v))) throw new Error("Use one-line values without pipe delimiters. Use the raw row editor for advanced syntax.");
-  if (section === "Sessions") {
-    const [start, end, type, engagement, notes] = values;
-    if (!draft && (!start || !end || !engagement)) throw new Error("Enter start, end and engagement (unknown catalog names are allowed).");
-    return type ? [start + "-" + end, type, engagement, notes].join(" | ") : [start + "-" + end, engagement, notes].join(" | ");
-  }
-  if (section === "Exercise Details") {
-    const [exercise2, sets, notes, owner] = values;
-    if (!draft && !/^[1-9]\d*$/.test(owner != null ? owner : "")) throw new Error("Choose which workout session owns these sets.");
-    const encoded = serializeExerciseNotes(notes || null, setNotes);
-    const cells = [exercise2, sets, encoded.notesCell, owner ? `session: #${owner}` : ""];
-    if (encoded.setNotesCell) cells.push(encoded.setNotesCell);
-    return cells.join(" | ");
-  }
-  return values.join(" | ");
 }
 var suggestionListSeq = 0;
 function suggestionField(host, field2, initial) {
@@ -8600,7 +6616,7 @@ function suggestionField(host, field2, initial) {
   if (initial && !selected(initial)) warning.setText("This value is not in the database. Resolve through Command Center before validating this day.");
   return input;
 }
-var DailyRowModal = class _DailyRowModal extends import_obsidian4.Modal {
+var DailyRowModal = class _DailyRowModal extends import_obsidian3.Modal {
   constructor(app, plugin, date, target2, section, fields, options2, row, chooseRows) {
     super(app);
     this.plugin = plugin;
@@ -8699,7 +6715,7 @@ var DailyRowModal = class _DailyRowModal extends import_obsidian4.Modal {
       try {
         const { file, direct } = this.target;
         if (direct) {
-          const result = await this.plugin.logger.saveDailyEntry(reviewedDraftPath(this.plugin, direct), direct.checksum, { date: this.date, today: (0, import_obsidian4.moment)().format("YYYY-MM-DD"), section: this.section, key: (_a2 = this.row) == null ? void 0 : _a2.key, line, thresholds: dailyNutritionThresholds(this.plugin.settings) }, this.plugin.settings.valuationReferenceUnit);
+          const result = await this.plugin.logger.saveDailyEntry(reviewedDraftPath(this.plugin, direct), direct.checksum, { date: this.date, today: (0, import_obsidian3.moment)().format("YYYY-MM-DD"), section: this.section, key: (_a2 = this.row) == null ? void 0 : _a2.key, line, thresholds: dailyNutritionThresholds(this.plugin.settings) }, this.plugin.settings.valuationReferenceUnit);
           this.close();
           await this.plugin.refreshDraftViews({ date: this.date, section: this.section, commitmentId: this.options.commitmentId, databaseChecksum: result == null ? void 0 : result.databaseChecksum });
         } else {
@@ -8740,7 +6756,7 @@ var METRIC_LABELS = {
   weight_kg: { label: "Weight (kg)", type: "number", step: "any", placeholder: "e.g. 72.5" },
   notes: { label: "Daily notes", type: "text", placeholder: "Optional one-line note" }
 };
-var DailyMetricsModal = class extends import_obsidian4.Modal {
+var DailyMetricsModal = class extends import_obsidian3.Modal {
   constructor(app, plugin, date, target2, options2) {
     super(app);
     this.plugin = plugin;
@@ -8781,7 +6797,7 @@ var DailyMetricsModal = class extends import_obsidian4.Modal {
           reviewedDraftPath(this.plugin, direct),
           direct.checksum,
           this.date,
-          (0, import_obsidian4.moment)().format("YYYY-MM-DD"),
+          (0, import_obsidian3.moment)().format("YYYY-MM-DD"),
           values,
           this.plugin.settings.valuationReferenceUnit
         )).then(async (result) => {
@@ -8830,7 +6846,7 @@ async function openDailyMetricsEditor(plugin, date, options2 = {}) {
     }
     new DailyMetricsModal(plugin.app, plugin, date, target2, options2).open();
   } catch (error3) {
-    new import_obsidian4.Notice(String(error3), 8e3);
+    new import_obsidian3.Notice(String(error3), 8e3);
   }
 }
 async function openDailyEntryEditor(plugin, date, section, options2 = {}) {
@@ -8872,7 +6888,7 @@ async function openDailyEntryEditor(plugin, date, section, options2 = {}) {
     if (chooseRows && !chooseRows.length) throw new Error("No entries in this section.");
     new DailyRowModal(plugin.app, plugin, date, target2, section, fields, options2, row, chooseRows).open();
   } catch (error3) {
-    new import_obsidian4.Notice(String(error3), 8e3);
+    new import_obsidian3.Notice(String(error3), 8e3);
   }
 }
 function makeDailyEntryActions(plugin, date, preferredPath, onSaved, expectedSource, onManualSaved = onSaved) {
@@ -8884,7 +6900,7 @@ function makeDailyEntryActions(plugin, date, preferredPath, onSaved, expectedSou
       void openDailyMetricsEditor(plugin, date, { preferredPath, onSaved, expectedSource });
     },
     create: () => {
-      void createDailyForm(plugin, date).catch((e) => new import_obsidian4.Notice(String(e), 8e3));
+      void createDailyForm(plugin, date).catch((e) => new import_obsidian3.Notice(String(e), 8e3));
     },
     manual: (id2, name, condition) => recordManualConfirmation(plugin, date, id2, name, preferredPath, onManualSaved, condition)
   };
@@ -8907,7 +6923,7 @@ async function performManualConfirmation(plugin, date, id2, name, preferredPath,
     const target2 = await editorTarget(plugin, date, preferredPath);
     const rows = editorRows(target2, date, "Commitments");
     const matching2 = rows.filter((row) => matchingConfirmationRows([row], id2, name).length > 0);
-    const today = (0, import_obsidian4.moment)().format("YYYY-MM-DD"), time2 = (0, import_obsidian4.moment)().format("HH:mm");
+    const today = (0, import_obsidian3.moment)().format("YYYY-MM-DD"), time2 = (0, import_obsidian3.moment)().format("HH:mm");
     if (target2.direct && date === today && (matching2.length === 1 || matching2.length === 0 && (!condition || manualTimeAllowed(condition, time2)))) {
       const result = await plugin.logger.saveDailyEntry(reviewedDraftPath(plugin, target2.direct), target2.direct.checksum, { date, today, section: "Commitments", key: (_a = matching2[0]) == null ? void 0 : _a.key, line: matching2.length ? null : "#" + id2 + " | " + time2, thresholds: dailyNutritionThresholds(plugin.settings) }, plugin.settings.valuationReferenceUnit);
       await plugin.refreshDraftViews({ date, section: "Commitments", commitmentId: id2, databaseChecksum: result == null ? void 0 : result.databaseChecksum });
@@ -8929,7 +6945,7 @@ async function performManualConfirmation(plugin, date, id2, name, preferredPath,
     }
     if (date !== today || matching2.length > 1 || condition && !manualTimeAllowed(condition, time2)) {
       const fields = [{ label: "Commitment", value: "#" + id2 }, { label: "Confirmation time (HH:mm)", value: "" }];
-      if (date === today && !matching2.length) new import_obsidian4.Notice("Enter the actual confirmation time. The rule will determine whether it passes.");
+      if (date === today && !matching2.length) new import_obsidian3.Notice("Enter the actual confirmation time. The rule will determine whether it passes.");
       new DailyRowModal(plugin.app, plugin, date, target2, "Commitments", fields, { onSaved, commitmentId: id2 }, matching2.length === 1 ? matching2[0] : void 0, matching2.length > 1 ? matching2 : void 0).open();
       return;
     }
@@ -8945,7 +6961,7 @@ async function performManualConfirmation(plugin, date, id2, name, preferredPath,
     await plugin.refreshDraftViews({ date, sourcePath: target2.file.path, commitmentId: id2 });
     await (onSaved == null ? void 0 : onSaved());
   } catch (e) {
-    new import_obsidian4.Notice(String(e), 8e3);
+    new import_obsidian3.Notice(String(e), 8e3);
   }
 }
 
@@ -8957,8 +6973,8 @@ var mealCaptureActions = [
   { section: "Snacks", label: "Snacks" }
 ];
 function openDashboardEntry(app, plugin, date, section, options2) {
-  if (!(0, import_obsidian5.moment)(date, "YYYY-MM-DD", true).isValid() || date > (0, import_obsidian5.moment)().format("YYYY-MM-DD")) {
-    new import_obsidian5.Notice("Select a recorded date no later than today.");
+  if (!(0, import_obsidian4.moment)(date, "YYYY-MM-DD", true).isValid() || date > (0, import_obsidian4.moment)().format("YYYY-MM-DD")) {
+    new import_obsidian4.Notice("Select a recorded date no later than today.");
     return;
   }
   void openDailyEntryEditor({
@@ -8973,7 +6989,7 @@ function openDashboardEntry(app, plugin, date, section, options2) {
 }
 function renderDashboardCapture(parent4, app, plugin, config) {
   const block = parent4.createDiv({ cls: "eh-command-inline-controls" });
-  const today = (0, import_obsidian5.moment)().format("YYYY-MM-DD");
+  const today = (0, import_obsidian4.moment)().format("YYYY-MM-DD");
   const dateInput = config.fixedDate == null ? block.createEl("input", {
     type: "date",
     value: today,
@@ -8988,7 +7004,7 @@ function renderDashboardCapture(parent4, app, plugin, config) {
     var _a, _b;
     const action = section ? config.actions.find((candidate) => candidate.section === section.value) : config.actions[0];
     if (!action) {
-      new import_obsidian5.Notice("Select an entry type.");
+      new import_obsidian4.Notice("Select an entry type.");
       return;
     }
     openDashboardEntry(
@@ -10808,7 +8824,7 @@ var YAMLMap = class extends Collection {
   static from(schema4, obj, ctx) {
     const { keepUndefined, replacer } = ctx;
     const map5 = new this(schema4);
-    const add3 = (key, value) => {
+    const add4 = (key, value) => {
       if (typeof replacer === "function")
         value = replacer.call(obj, key, value);
       else if (Array.isArray(replacer) && !replacer.includes(key))
@@ -10818,10 +8834,10 @@ var YAMLMap = class extends Collection {
     };
     if (obj instanceof Map) {
       for (const [key, value] of obj)
-        add3(key, value);
+        add4(key, value);
     } else if (obj && typeof obj === "object") {
       for (const key of Object.keys(obj))
-        add3(key, obj[key]);
+        add4(key, obj[key]);
     }
     if (typeof schema4.sortMapEntries === "function") {
       map5.items.sort(schema4.sortMapEntries);
@@ -15502,10 +13518,10 @@ var MedicalDashboardView = class extends ReadingView {
     this.contentEl.empty();
   }
   async refreshContent() {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     const generation = ++this.generation;
     try {
-      const today = (0, import_obsidian6.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian5.moment)().format("YYYY-MM-DD");
       const saved = (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-dashboard-range:medical");
       if (typeof saved === "string") this.range = saved;
       const scope = resolveDateRange(this.range, today, this.plugin.settings.firstDayOfWeek);
@@ -15543,72 +13559,18 @@ var MedicalDashboardView = class extends ReadingView {
       });
       const observations = await this.plugin.database.healthObservations(this.plugin.settings.databasePath, from2, through).catch(() => null);
       if (generation !== this.generation) return;
-      if (observations) {
-        const summary = this.contentEl.createEl("details", { cls: "eh-portfolio-card" });
-        summary.createEl("summary", { text: `Daily observations \xB7 ${observations.days} recorded days` });
-        summary.createEl("h4", { text: "Recorded medication entries" });
-        recordsTable(summary, ["Medication", "Entries"], observations.medication.map((r) => [r.name, String(r.count)]));
-        summary.createEl("h4", { text: "Recorded symptom entries" });
-        recordsTable(summary, ["Symptom", "Entries"], observations.symptoms.map((r) => [r.name, String(r.count)]));
-      }
-      const layout4 = this.contentEl.createDiv({ cls: "examined-human-medical-layout" });
-      const sidebar = layout4.createEl("aside", { cls: "examined-human-medical-sidebar", attr: { "aria-label": "Imported medical records, newest first" } });
-      const main = layout4.createEl("main", { cls: "examined-human-medical-report", attr: { "aria-label": "Selected medical record" } });
-      main.dataset.ehScrollKey = "medical-report";
-      if (!item) {
-        main.createEl("p", { text: "No imported medical records yet. Import an EH Medical Form to begin." });
-      } else {
-        main.createEl("h3", { text: item.title });
-        main.createEl("p", { cls: "examined-human-medical-meta", text: item.date || "Unknown date" });
-        main.createEl("button", { text: "Open source note", cls: "examined-human-toolbar-button" }).addEventListener("click", () => {
-          void this.app.workspace.openLinkText(item.sourcePath, "");
-        });
-        if (report) {
-          main.createEl("p", { cls: "examined-human-medical-meta", text: `Report ID: ${String(report.report.report_id)} \xB7 Performed: ${String((_j = report.report.performed) != null ? _j : "unknown")} \xB7 Reported: ${String((_k = report.report.reported) != null ? _k : "unknown")}` });
-          main.createEl("h4", { text: "Measurements" });
-          main.createEl("p", { text: `Recording state: ${String(report.report.measurements_state)}` });
-          recordsTable(main, ["Measurement", "Value", "Unit", "Notes"], report.measurements.map((m) => {
-            var _a2, _b2;
-            return [String(m.name), String(m.value_text), String((_a2 = m.unit_at_time) != null ? _a2 : "\u2014"), String((_b2 = m.notes) != null ? _b2 : "")];
-          }));
-          main.createEl("h4", { text: "Procedures" });
-          main.createEl("p", { text: `Recording state: ${String(report.report.procedures_state)}` });
-          recordsTable(main, ["Procedure", "Notes"], report.procedures.map((p2) => [String(p2.name), String(p2.notes)]));
+      renderMedicalDashboard(this.contentEl, index2, observations, item, report, this.page, {
+        openSource: (path) => this.app.workspace.openLinkText(path, ""),
+        select: (key) => {
+          this.selectedKey = key;
+          void this.refresh();
+        },
+        turnPage: (page) => {
+          this.page = page;
+          this.selectedKey = null;
+          void this.refresh();
         }
-      }
-      sidebar.dataset.ehScrollKey = "medical-list";
-      sidebar.createEl("h3", { text: "Imported records" });
-      sidebar.createEl("p", { text: `${index2.total} records` });
-      for (const entry of index2.items) {
-        const button = sidebar.createEl("button", {
-          cls: `examined-human-daily-date-button${entry.key === this.selectedKey ? " is-selected" : ""}`,
-          attr: { "aria-pressed": String(entry.key === this.selectedKey) }
-        });
-        button.createSpan({ cls: "examined-human-daily-date-primary", text: entry.title });
-        button.createSpan({ cls: "examined-human-daily-date-secondary", text: `${entry.date || "Unknown date"} \xB7 Medical report` });
-        button.addEventListener("click", () => {
-          if (entry.key === this.selectedKey) return;
-          this.selectedKey = entry.key;
-          void this.refresh();
-        });
-      }
-      if (index2.total > 50) {
-        const paging = sidebar.createDiv({ cls: "examined-human-medical-paging" });
-        const previous = paging.createEl("button", { text: "Newer" });
-        previous.disabled = this.page === 0;
-        previous.addEventListener("click", () => {
-          this.page--;
-          this.selectedKey = null;
-          void this.refresh();
-        });
-        const next = paging.createEl("button", { text: "Older" });
-        next.disabled = (this.page + 1) * 50 >= index2.total;
-        next.addEventListener("click", () => {
-          this.page++;
-          this.selectedKey = null;
-          void this.refresh();
-        });
-      }
+      });
     } catch (error3) {
       if (generation !== this.generation) return;
       this.contentEl.empty();
@@ -15618,7 +13580,7 @@ var MedicalDashboardView = class extends ReadingView {
 };
 
 // src/ui/ReleaseNotesModal.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var RELEASE_NOTES_ID = "0.10.4";
 var RELEASE_NOTES = [
   "Log without a Markdown note. Daily Assessment, Calendar\u2019s Daily Log, and the EH Sidebar share one saved draft. Valid entries appear in the report immediately; unfinished entries stay editable. Use Validate Day to finalize a past or current day.",
@@ -15630,7 +13592,7 @@ var RELEASE_NOTES = [
   "On desktop, enable Agent Draft Bridge in Settings to let a local MCP client read, preview, or edit drafts. It is off by default, uses a device-local credential, and rejects stale edits. Validate Day remains a separate action in Obsidian.",
   "Settings opens directly to Storage, Assessment defaults, and the other controls. Styling has its own section on the same screen. Open Medical Dashboard, Command Center, What\u2019s New, and the schema update under Tools and maintenance."
 ];
-var ReleaseNotesModal = class extends import_obsidian7.Modal {
+var ReleaseNotesModal = class extends import_obsidian6.Modal {
   constructor(app, dismissed) {
     super(app);
     this.dismissed = dismissed;
@@ -15654,7 +13616,7 @@ var ReleaseNotesModal = class extends import_obsidian7.Modal {
 };
 
 // src/main.ts
-var import_obsidian46 = require("obsidian");
+var import_obsidian45 = require("obsidian");
 
 // src/read-models/live-sql-progress.ts
 async function attachLiveSqlProgress(snapshot, today, records, execute3) {
@@ -15693,6 +13655,2205 @@ async function attachLiveSqlProgress(snapshot, today, records, execute3) {
       warning: decided ? void 0 : result && "message" in result ? result.message : "SQL preview returned no data."
     };
   });
+}
+
+// src/logger/daily/resolve.ts
+function validateFacts(db, parsed, errors, warnings3, review = false) {
+  var _a, _b;
+  if (parsed.valuationRates.length > 0) {
+    try {
+      assertValuationHistorySchema(db);
+    } catch (error3) {
+      errors.push(error3 instanceof Error ? error3.message : String(error3));
+    }
+  }
+  for (const metric of ["mood", "energy", "stress"]) {
+    const value = parsed.metrics[metric];
+    if (value != null && (typeof value !== "number" || value < -2 || value > 2)) {
+      errors.push(rowError((_a = parsed.metricLocations) == null ? void 0 : _a.get(metric), `${metric} must be between -2 and 2.`));
+      if (review) parsed.metrics[metric] = null;
+    }
+  }
+  for (const metric of ["weight_kg", "sleep_hours", "calories", "protein_g"]) {
+    const value = parsed.metrics[metric];
+    if (value != null && (typeof value !== "number" || value < 0)) {
+      errors.push(rowError((_b = parsed.metricLocations) == null ? void 0 : _b.get(metric), `${metric} cannot be negative.`));
+      if (review) parsed.metrics[metric] = null;
+    }
+  }
+  const intervals = [];
+  for (const session of parsed.sessions) {
+    checkRow(errors, session.location, () => {
+      resolveSession(db, session, errors, review);
+      if (session.parsedInterval) intervals.push({ start: session.parsedInterval.start, end: session.parsedInterval.end, ordinal: session.ordinal });
+    });
+  }
+  intervals.sort((left, right) => left.start.localeCompare(right.start));
+  for (let index2 = 1; index2 < intervals.length; index2 += 1) {
+    if (intervals[index2].start < intervals[index2 - 1].end) {
+      warnings3.push(`Overlapping sessions #${intervals[index2 - 1].ordinal} and #${intervals[index2].ordinal} (allowed).`);
+    }
+  }
+  for (const transaction of parsed.transactions) {
+    checkRow(errors, transaction.location, () => {
+      transaction.amount = optionalNumber(transaction.amountRaw, `Transaction #${transaction.ordinal} amount`, errors);
+      if (!transaction.amountRaw) errors.push(`Transaction #${transaction.ordinal} amount is empty.`);
+      transaction.resolvedAccount = resolveDailyEntity(db, transaction.account, "accounts", review);
+      if (!transaction.account) errors.push(`Transaction #${transaction.ordinal} account is empty.`);
+      else if (!transaction.resolvedAccount) errors.push(`Unknown account in transaction #${transaction.ordinal}: '${transaction.account}'.`);
+      transaction.resolvedEngagement = resolveDailyEntity(db, transaction.engagement, "engagements", review);
+      if (!transaction.engagement) {
+        errors.push(`Transaction #${transaction.ordinal} engagement is empty; provide an engagement name or alias.`);
+      } else if (!transaction.resolvedEngagement) {
+        errors.push(`Unknown engagement in transaction #${transaction.ordinal}: '${transaction.engagement}'.`);
+      }
+    });
+  }
+  if (review) {
+    parsed.sessions = parsed.sessions.filter(validReviewSession);
+    parsed.transactions = parsed.transactions.filter((row) => row.amount != null && row.resolvedAccount && row.resolvedEngagement);
+  }
+  const exerciseSessions = parsed.sessions.flatMap((session, index2) => {
+    var _a2;
+    return ((_a2 = session.sessionType) == null ? void 0 : _a2.code) === "exercise" && validReviewSession(session) ? [index2] : [];
+  });
+  for (const exercise2 of parsed.exercises) {
+    checkRow(errors, exercise2.location, () => {
+      const owner = exercise2.ownerOrdinal == null ? exerciseSessions.length === 1 ? exerciseSessions[0] : -1 : parsed.sessions.findIndex((session) => session.ordinal === exercise2.ownerOrdinal && validReviewSession(session));
+      if (owner < 0) errors.push(exercise2.ownerOrdinal == null ? "Exercise Details need an owning session. Choose it with | session: #N, where N is the session row number." : `Exercise Details reference unavailable same-day session #${exercise2.ownerOrdinal}.`);
+      else exercise2.sessionIndex = owner;
+      exercise2.resolvedExercise = resolveDailyEntity(db, exercise2.exercise, "exercises", review);
+      if (!exercise2.resolvedExercise) errors.push(`Unknown exercise: '${exercise2.exercise}'.`);
+      try {
+        exercise2.sets = parseExerciseSets(exercise2.setsRaw, exercise2.setNotes);
+      } catch (error3) {
+        errors.push(`Exercise '${exercise2.exercise}': ${error3 instanceof Error ? error3.message : String(error3)}`);
+      }
+    });
+  }
+  if (review) {
+    parsed.exercises = parsed.exercises.filter((row) => row.sessionIndex !== void 0 && row.resolvedExercise && row.sets.length > 0);
+  }
+  for (const milestone of parsed.milestones) {
+    checkRow(errors, milestone.location, () => {
+      milestone.resolvedEngagement = resolveDailyEntity(db, milestone.engagement, "engagements", review);
+      if (!milestone.resolvedEngagement) {
+        errors.push(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);
+        return;
+      }
+      if (!milestone.sessionInterval) {
+        errors.push(`Milestone '${milestone.milestone}' requires an owner session interval.`);
+        return;
+      }
+      const target2 = parseSessionInterval(milestone.sessionInterval);
+      if (!target2) {
+        errors.push(`Milestone '${milestone.milestone}' has invalid session interval '${milestone.sessionInterval}'.`);
+        return;
+      }
+      const matches33 = parsed.sessions.map((session, index2) => ({ session, index: index2 })).filter(({ session }) => {
+        var _a2, _b2, _c, _d;
+        return ((_a2 = session.resolvedEngagement) == null ? void 0 : _a2.id) === ((_b2 = milestone.resolvedEngagement) == null ? void 0 : _b2.id) && ((_c = session.parsedInterval) == null ? void 0 : _c.start) === target2.start && ((_d = session.parsedInterval) == null ? void 0 : _d.end) === target2.end;
+      });
+      if (matches33.length !== 1) {
+        errors.push(`Milestone '${milestone.milestone}' must reference exactly one same-engagement session at '${milestone.sessionInterval}'; found ${matches33.length}.`);
+      } else milestone.sessionIndex = matches33[0].index;
+    });
+  }
+  errors.push(...parsed.mealInspection.errors);
+  warnings3.push(...parsed.mealInspection.warnings);
+}
+function resolveDailyEntity(db, name, table2, review) {
+  try {
+    return resolveEntity(db, name, table2);
+  } catch (error3) {
+    if (review && error3 instanceof Error && error3.message.startsWith("Ambiguous ")) return null;
+    throw error3;
+  }
+}
+function resolveSession(db, session, errors, review = false) {
+  var _a;
+  session.parsedInterval = parseSessionInterval(session.interval);
+  if (!session.parsedInterval) errors == null ? void 0 : errors.push(`Session #${session.ordinal} has an invalid interval '${session.interval}'.`);
+  session.sessionType = session.type ? resolveTaxonomy(db, "session_types", session.type) : null;
+  if (session.type && !session.sessionType) errors == null ? void 0 : errors.push(`Unknown session type '${session.type}'. Supported: ${taxonomyCodes(db, "session_types").join(", ")}.`);
+  session.resolvedEngagement = resolveDailyEntity(db, session.engagement, "engagements", review);
+  if (!session.engagement) errors == null ? void 0 : errors.push(`Session #${session.ordinal} has an empty engagement.`);
+  else if (!session.resolvedEngagement) errors == null ? void 0 : errors.push(`Unknown engagement in session #${session.ordinal}: '${session.engagement}'.`);
+  else {
+    const row = queryRows(db, `
+      SELECT engagement_type.code
+      FROM engagements AS engagement
+      JOIN engagement_types AS engagement_type ON engagement_type.id = engagement.type_id
+      WHERE engagement.id = ?
+    `, [session.resolvedEngagement.id])[0];
+    session.engagementType = String((_a = row == null ? void 0 : row.code) != null ? _a : "");
+  }
+}
+function validReviewSession(session) {
+  return session.parsedInterval != null && session.resolvedEngagement != null && (!session.type || session.sessionType != null);
+}
+function reviewSessionRow(db, line, ordinal) {
+  const fields = parseSessionRowFields(line);
+  if (!fields) return null;
+  const session = {
+    ...fields,
+    ordinal,
+    parsedInterval: null,
+    sessionType: null,
+    resolvedEngagement: null,
+    engagementType: ""
+  };
+  resolveSession(db, session, void 0, true);
+  return validReviewSession(session) ? session : null;
+}
+function sessionDeletionBlocked(db, id2) {
+  return queryRows(db, "SELECT 1 FROM session_exercises WHERE session_id=? UNION ALL SELECT 1 FROM engagement_milestones WHERE session_id=? LIMIT 1", [id2, id2]).length > 0;
+}
+function reviewDailySessions(db, date, sourceText) {
+  const body = reviewDailyBody(sourceText, date);
+  if (body == null) return [];
+  const sessions2 = dailyFormSections(body, []).get("sessions");
+  return entries(sessions2 == null ? void 0 : sessions2.content).flatMap((line, index2) => {
+    var _a, _b;
+    const session = reviewSessionRow(db, line, index2 + 1);
+    if (!session) return [];
+    const interval = session.parsedInterval;
+    const name = session.resolvedEngagement.name;
+    return [{
+      id: `pending:${date}:${session.ordinal}`,
+      date,
+      title: name,
+      engagementName: name,
+      engagementType: session.engagementType,
+      sessionType: (_b = (_a = session.sessionType) == null ? void 0 : _a.code) != null ? _b : "",
+      notes: session.notes || null,
+      kind: "timed",
+      sourceKind: "planned",
+      planningSource: "daily-note",
+      pendingReview: true,
+      startMinutes: parseDatabaseTime(interval.start),
+      endMinutes: parseDatabaseTime(interval.end),
+      durationMinutes: interval.durationMinutes
+    }];
+  });
+}
+
+// src/logger/daily-health.ts
+function inspectDailyHealth(db, body, reviewErrors, diagnostics) {
+  var _a, _b;
+  const sections = dailyFormSections(body, diagnostics ? [] : reviewErrors);
+  const tryRead = (read, location) => {
+    try {
+      return read();
+    } catch (error3) {
+      if (!reviewErrors) throw error3;
+      reviewErrors.push(rowError(location, error3 instanceof Error ? error3.message : String(error3)));
+      return void 0;
+    }
+  };
+  const hasSections = sections.has("medication") || sections.has("symptoms");
+  const schemaReady = !hasSections || tryRead(() => {
+    assertMedicalSchema(db);
+    return true;
+  });
+  const readSection = (name) => {
+    const section = sections.get(name);
+    if (!schemaReady) return void 0;
+    const rows = diagnostics == null ? void 0 : diagnostics.entries(section);
+    const result = tryRead(() => healthSection(section == null ? void 0 : section.content), section && (diagnostics == null ? void 0 : diagnostics.line(section.name, section.headingStart)));
+    if (result || !rows) return result;
+    return { state: "recorded", lines: rows.map((row) => row.text.trim()) };
+  };
+  const medication = readSection("medication");
+  const symptoms = readSection("symptoms");
+  const medicationRows = diagnostics == null ? void 0 : diagnostics.entries(sections.get("medication"));
+  const symptomRows = diagnostics == null ? void 0 : diagnostics.entries(sections.get("symptoms"));
+  function time2(value) {
+    const normalized = normalizeInputTime(value);
+    if (!normalized) throw new Error(`Health time must be HH:mm or HHmm: ${value}`);
+    return normalized;
+  }
+  const intakes = ((_a = medication == null ? void 0 : medication.lines) != null ? _a : []).map((line, index2) => tryRead(() => {
+    const [rawTime, name, rawAmount, notes] = healthFields(line, 4);
+    const medication2 = resolveHealth(db, "medication", name);
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(rawAmount) || !Number.isFinite(Number(rawAmount)) || Number(rawAmount) <= 0) throw new Error("Medication amount must be a positive number in its canonical dose unit.");
+    return { time: time2(rawTime), medicationId: medication2.id, name: medication2.name, amount: Number(rawAmount), unit: medication2.unit, notes };
+  }, medicationRows == null ? void 0 : medicationRows[index2])).filter((row) => row !== void 0);
+  const occurrences = ((_b = symptoms == null ? void 0 : symptoms.lines) != null ? _b : []).map((line, index2) => tryRead(() => {
+    const [rawTime, name, notes] = healthFields(line, 3);
+    const symptom = resolveHealth(db, "symptom", name);
+    return { time: time2(rawTime), symptomId: symptom.id, name: symptom.name, notes };
+  }, symptomRows == null ? void 0 : symptomRows[index2])).filter((row) => row !== void 0);
+  return {
+    medicationState: intakes.length ? "recorded" : (medication == null ? void 0 : medication.state) === "none" ? "none" : "unrecorded",
+    symptomsState: occurrences.length ? "recorded" : (symptoms == null ? void 0 : symptoms.state) === "none" ? "none" : "unrecorded",
+    intakes,
+    occurrences
+  };
+}
+function writeDailyHealth(db, date, health) {
+  if (!hasMedicalSchema(db)) return;
+  db.run("INSERT INTO daily_health (date,medication_state,symptoms_state) VALUES (?,?,?)", [date, health.medicationState, health.symptomsState]);
+  health.intakes.forEach((i, ordinal) => db.run(`INSERT INTO medication_intakes
+    (date,time,medication_id,amount,unit_at_time,notes,source_ordinal) VALUES (?,?,?,?,?,?,?)`, [date, i.time, i.medicationId, i.amount, i.unit, i.notes, ordinal]));
+  health.occurrences.forEach((s, ordinal) => db.run("INSERT INTO symptom_entries (date,time,symptom_id,notes,source_ordinal) VALUES (?,?,?,?,?)", [date, s.time, s.symptomId, s.notes, ordinal]));
+}
+
+// src/domain/daily-inference.ts
+function code(value) {
+  return value.trim().toLocaleLowerCase();
+}
+function isSleepSession(session) {
+  return code(session.sessionType) === "sleep" || code(session.engagementType) === "sleep" || code(session.engagementName) === "sleep";
+}
+function inferDailyActivity(sessions2) {
+  const studied = sessions2.some((session) => {
+    const sessionType = code(session.sessionType);
+    const engagementType = code(session.engagementType);
+    return sessionType === "study" || engagementType === "study" || engagementType === "course";
+  });
+  const worked = sessions2.some((session) => code(session.sessionType) === "work" || code(session.engagementType) === "work");
+  const exercised = sessions2.some((session) => {
+    const sessionType = code(session.sessionType);
+    const engagementType = code(session.engagementType);
+    return session.hasExerciseDetails === true || sessionType === "exercise" || engagementType === "exercise" || engagementType === "fitness";
+  });
+  return { studied: studied ? 1 : 0, worked: worked ? 1 : 0, exercised: exercised ? 1 : 0 };
+}
+function previousIsoDate(date) {
+  const [year, month, day] = date.split("-").map(Number);
+  const previous = new Date(Date.UTC(year, month - 1, day - 1));
+  return [
+    previous.getUTCFullYear(),
+    String(previous.getUTCMonth() + 1).padStart(2, "0"),
+    String(previous.getUTCDate()).padStart(2, "0")
+  ].join("-");
+}
+function inferSleepHours(assessmentDate, sessions2, boundaryHour = 21) {
+  if (!Number.isSafeInteger(boundaryHour) || boundaryHour < 0 || boundaryHour > 23) {
+    throw new Error("Sleep day boundary must be a whole hour from 0 through 23.");
+  }
+  const previousDate = previousIsoDate(assessmentDate);
+  const windowStart = boundaryHour * 60;
+  const windowEnd = 24 * 60 + boundaryHour * 60;
+  const intervals = sessions2.flatMap((session) => {
+    if (!isSleepSession(session)) return [];
+    const dayOffset = session.date === previousDate ? 0 : session.date === assessmentDate ? 24 * 60 : null;
+    if (dayOffset == null) return [];
+    const adjustedEnd = session.endMinutes === 23 * 60 + 59 ? 24 * 60 : session.endMinutes;
+    const start = Math.max(windowStart, dayOffset + session.startMinutes);
+    const end = Math.min(windowEnd, dayOffset + adjustedEnd);
+    return end > start ? [[start, end]] : [];
+  }).sort((left, right) => left[0] - right[0] || left[1] - right[1]);
+  let totalMinutes = 0;
+  let current = null;
+  for (const interval of intervals) {
+    if (!current) current = [...interval];
+    else if (interval[0] <= current[1]) current[1] = Math.max(current[1], interval[1]);
+    else {
+      totalMinutes += current[1] - current[0];
+      current = [...interval];
+    }
+  }
+  if (current) totalMinutes += current[1] - current[0];
+  return totalMinutes / 60;
+}
+function eventSignal(event3) {
+  var _a, _b;
+  return {
+    date: event3.date,
+    startMinutes: event3.startMinutes,
+    endMinutes: event3.endMinutes,
+    sessionType: event3.sessionType,
+    engagementType: event3.engagementType,
+    engagementName: event3.engagementName,
+    hasExerciseDetails: ((_b = (_a = event3.exerciseDetails) == null ? void 0 : _a.length) != null ? _b : 0) > 0
+  };
+}
+
+// src/commitments/manual.ts
+function parseConfirmations(db, lines, date, onError) {
+  if (!lines.length)
+    return [];
+  ensureSchema(db);
+  const defs2 = definitions(db);
+  const result = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const [index2, line] of lines.entries()) {
+    try {
+      const parts = splitQuotedFields(line, "|");
+      if (parts.length !== 2)
+        throw new Error(`Invalid commitment confirmation '${line}'; use commitment | HH:mm.`);
+      const id2 = resolveCommitment(db, parts[0]), time2 = normalizeInputTime(parts[1]);
+      const def = defs2.find((d) => d.id === id2);
+      if (!hasManualCondition(def.condition))
+        throw new Error(`Commitment '${def.name}' has no manual condition.`);
+      if (!time2)
+        throw new Error(`Invalid confirmation time: ${parts[1]}`);
+      if (date < def.start || def.end && date > def.end || def.discontinued && date >= def.discontinued || !calendarPeriod(def.schedule, date, def.weekStart, def))
+        throw new Error(`Commitment '${def.name}' is not scheduled for ${date}.`);
+      const key = id2 + ":" + time2;
+      if (seen.has(key))
+        throw new Error(`Duplicate manual confirmation: ${line}`);
+      seen.add(key);
+      result.push({ id: id2, time: time2 });
+    } catch (error3) {
+      if (!onError)
+        throw error3;
+      onError(index2, error3 instanceof Error ? error3.message : String(error3));
+    }
+  }
+  return result;
+}
+function writeConfirmations(db, date, confirmations) {
+  if (!hasCommitmentSchema(db))
+    return;
+  db.run("DELETE FROM commitment_confirmations WHERE date=?", [date]);
+  for (const row of confirmations)
+    db.run("INSERT INTO commitment_confirmations VALUES(?,?,?)", [row.id, date, row.time]);
+}
+
+// src/commitments/exercise-evidence.ts
+function exerciseSetValue(metric, set4) {
+  var _a, _b, _c, _d, _e, _f;
+  switch (metric) {
+    case "sets":
+      return 1;
+    case "reps":
+      return (_a = set4.reps) != null ? _a : 0;
+    case "distance":
+      return (_b = set4.distance) != null ? _b : 0;
+    case "duration":
+      return (_d = set4.duration_minutes) != null ? _d : ((_c = set4.duration_seconds) != null ? _c : 0) / 60;
+    case "volume":
+      return ((_e = set4.weight) != null ? _e : 0) * ((_f = set4.reps) != null ? _f : 0);
+  }
+}
+
+// src/commitments/streaks.ts
+init_date();
+function updateStreak(db, def, through) {
+  const rows = queryRows(db, "SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? ORDER BY period_end", [def.id]);
+  if (def.schedule.kind === "once" || def.schedule.kind === "anniversary")
+    return;
+  let local = 0, longest = 0, last2 = null, continuousFromStart = true;
+  for (const row of rows) {
+    const start = String(row.period_start), end = String(row.period_end);
+    const gapStart = last2 ? addIsoDays(last2, 1) : def.start;
+    for (let d = gapStart; d < start; d = addIsoDays(d, 1)) {
+      if (closingPeriod(def.schedule, d, def.weekStart, def.start, def.end, def.discontinued)) {
+        local = 0;
+        continuousFromStart = false;
+        break;
+      }
+    }
+    if (Number(row.passed) === 1)
+      local++;
+    else {
+      local = 0;
+      continuousFromStart = false;
+    }
+    longest = Math.max(longest, local);
+    last2 = end;
+  }
+  const scanStart = last2 ? addIsoDays(last2, 1) : def.start;
+  let missing = false;
+  for (let d = scanStart; d <= through; d = addIsoDays(d, 1))
+    if (closingPeriod(def.schedule, d, def.weekStart, def.start, def.end, def.discontinued)) {
+      missing = true;
+      break;
+    }
+  if (missing)
+    local = 0;
+  const continuous = continuousFromStart && !missing ? local + def.inherited : local;
+  db.run("UPDATE commitments SET local_streak=?,longest_streak=?,continuous_streak=? WHERE id=?", [local, longest, continuous, def.id]);
+}
+function inheritedDays(db, def, transition) {
+  if (def.schedule.kind === "once" || def.schedule.kind === "anniversary" || def.end && def.end < addIsoDays(transition, -1))
+    return 0;
+  const rows = queryRows(db, "SELECT period_start,period_end,passed FROM commitment_results WHERE commitment_id=? AND period_end<? ORDER BY period_end DESC", [def.id, transition]);
+  if (!rows.length)
+    return 0;
+  let days = 0, expected = addIsoDays(transition, -1);
+  for (const row of rows) {
+    const period = { start: String(row.period_start), end: String(row.period_end) };
+    if (Number(row.passed) !== 1)
+      break;
+    while (expected > period.end && !closingPeriod(def.schedule, expected, def.weekStart, def.start, def.end, def.discontinued))
+      expected = addIsoDays(expected, -1);
+    if (period.end !== expected)
+      break;
+    days += daysInPeriod(period);
+    expected = addIsoDays(period.start, -1);
+  }
+  if (days > 0) {
+    let earlier = false;
+    for (let d = def.start; d <= expected; d = addIsoDays(d, 1))
+      if (closingPeriod(def.schedule, d, def.weekStart, def.start, def.end, def.discontinued)) {
+        earlier = true;
+        break;
+      }
+    if (!earlier)
+      days += def.inheritedDays;
+  }
+  return days;
+}
+function convertDays(days, successor, transition) {
+  if (successor.schedule.kind === "once" || successor.schedule.kind === "anniversary") return 0;
+  let count = 0, date = addIsoDays(transition, -1);
+  while (days > 0) {
+    const period = calendarPeriod(successor.schedule, date, successor.weekStart, { start: "0001-01-01", end: null });
+    if (!period) {
+      date = addIsoDays(date, -1);
+      continue;
+    }
+    const length = daysInPeriod(period);
+    if (length > days)
+      break;
+    days -= length;
+    count++;
+    date = addIsoDays(period.start, -1);
+  }
+  return count;
+}
+function previewInheritedStreak(db, successor) {
+  const predecessors = definitions(db).filter((def) => def.successor === successor.id && def.inherit);
+  if (!predecessors.length) return { count: successor.inherited, days: successor.inheritedDays };
+  const days = Math.max(...predecessors.map((def) => inheritedDays(db, def, successor.start)));
+  return { count: convertDays(days, successor, successor.start), days };
+}
+function captureInitialInheritance(db, successor) {
+  if (queryRows(db, "SELECT 1 FROM commitment_results WHERE commitment_id=? LIMIT 1", [successor.id]).length) return;
+  const { count, days } = previewInheritedStreak(db, successor);
+  if (!count && !days && !successor.inherited && !successor.inheritedDays) return;
+  db.run(
+    "UPDATE commitments SET inherited_streak=?,inherited_days=?,continuous_streak=? WHERE id=?",
+    [count, days, count, successor.id]
+  );
+  successor.inherited = count;
+  successor.inheritedDays = days;
+}
+function supersedeCommitments(db, args, weekStart) {
+  db.run("SAVEPOINT commitment_succession");
+  try {
+    applySuccession(db, args, weekStart);
+  } catch (error3) {
+    db.run("ROLLBACK TO commitment_succession");
+    throw error3;
+  } finally {
+    db.run("RELEASE commitment_succession");
+  }
+}
+function applySuccession(db, args, weekStart) {
+  ensureSchema(db);
+  const [selectors, inherit, ...creation] = args;
+  if (inherit !== "inherit=true" && inherit !== "inherit=false")
+    throw new Error("Specify inherit=true or inherit=false.");
+  const names2 = selectors.startsWith("[") && selectors.endsWith("]") ? splitQuotedFields(selectors.slice(1, -1), ",") : [selectors];
+  const ids = [...new Set(names2.map((name) => resolveCommitment(db, name.trim())))];
+  const previous = definitions(db).filter((def) => ids.includes(def.id));
+  const transition = parseLifetime(creation[1]).start;
+  if (!previous.length || previous.some((def) => def.discontinued || transition < def.start))
+    throw new Error("Cannot supersede a discontinued or invalid predecessor.");
+  const id2 = createCommitment(db, creation, weekStart);
+  const successor = definitions(db).find((def) => def.id === id2);
+  const days = inherit === "inherit=true" ? Math.max(...previous.map((def) => inheritedDays(db, def, transition))) : 0;
+  const inherited = convertDays(days, successor, transition);
+  for (const def of previous) {
+    discontinueCommitment(db, "#" + def.id, transition);
+    db.run("UPDATE commitments SET successor_id=?,inherit_streak=? WHERE id=?", [id2, Number(inherit === "inherit=true"), def.id]);
+  }
+  db.run("UPDATE commitments SET inherited_streak=?,inherited_days=?,continuous_streak=? WHERE id=?", [inherited, days, inherited, id2]);
+}
+
+// src/commitments/session-evidence.ts
+function importedSessionObservations(db, period, imported) {
+  return queryRows(db, `SELECT s.id,s.date,s.engagement_id,e.name,s.start_time,s.end_time,st.code AS session_type
+    FROM sessions s LEFT JOIN session_types st ON st.id=s.session_type_id LEFT JOIN engagements e ON e.id=s.engagement_id
+    WHERE s.date BETWEEN ? AND ?`, [period.start, period.end]).flatMap((row) => {
+    const date = String(row.date);
+    const start = inputTimeMinutes(String(row.start_time));
+    const end = inputTimeMinutes(String(row.end_time), true);
+    if (!imported.has(date) || start == null || end == null || end <= start) return [];
+    return [{ id: "stored:" + String(row.id), date, engagementName: row.name == null ? void 0 : String(row.name), engagement: Number(row.engagement_id), start, end, sessionType: row.session_type == null ? null : String(row.session_type) }];
+  });
+}
+function unionMinutes(intervals) {
+  let right = 0, minutes = 0;
+  for (const row of intervals.sort((a, b) => a.start - b.start)) {
+    minutes += Math.max(0, row.end - Math.max(row.start, right));
+    right = Math.max(right, row.end);
+  }
+  return minutes;
+}
+function measureSessionEvidence(activity, ids, period, predicate) {
+  var _a, _b, _c, _d, _e;
+  const days = /* @__PURE__ */ new Map();
+  const sessions2 = [];
+  for (const row of activity) {
+    if (row.date < period.start || row.date > period.end || predicate.scope !== "all" && !ids.has(row.engagement)) continue;
+    if (predicate.sessionType && row.sessionType !== predicate.sessionType) continue;
+    const start = Math.max(row.start, (_b = (_a = predicate.window) == null ? void 0 : _a.start) != null ? _b : 0);
+    const end = Math.min(row.end, (_d = (_c = predicate.window) == null ? void 0 : _c.end) != null ? _d : 1440);
+    if (end <= start) continue;
+    if (row.id) sessions2.push({
+      id: row.id,
+      date: row.date,
+      engagementId: row.engagement,
+      engagementName: row.engagementName,
+      start: row.start,
+      end: row.end,
+      includedStart: start,
+      includedEnd: end,
+      sessionType: row.sessionType
+    });
+    const existing = days.get(row.date);
+    if (existing) existing.push({ ...row, start, end });
+    else days.set(row.date, [{ ...row, start, end }]);
+  }
+  const measure = (rows) => predicate.kind === "count" ? rows.length : predicate.kind === "distinct_days" ? Number(rows.length > 0) : unionMinutes(rows);
+  let value = 0;
+  const contributions = {};
+  for (const day of days.values()) {
+    value += measure(day);
+    const groups = /* @__PURE__ */ new Map();
+    for (const row of day) {
+      const own = groups.get(row.engagement);
+      if (own) own.push(row);
+      else groups.set(row.engagement, [row]);
+    }
+    for (const [id2, rows] of groups) contributions[id2] = ((_e = contributions[id2]) != null ? _e : 0) + measure(rows);
+  }
+  return { value, contributions, dates: new Set(days.keys()), sessions: sessions2 };
+}
+
+// src/commitments/evidence-details.ts
+var NUTRITION_COLUMNS = {
+  "nutrition.calories": "calories",
+  "nutrition.protein": "protein_g",
+  "nutrition.carbs": "carbs_g",
+  "nutrition.fat": "fat_g",
+  "nutrition.salt": "salt_g",
+  "nutrition.fiber": "fiber_g",
+  "nutrition.cholesterol": "cholesterol_mg"
+};
+function importedServingEvidence(db, field2, period, includedDates) {
+  const column = NUTRITION_COLUMNS[field2];
+  if (!column || !includedDates.size || !hasTableColumns(db, "daily_meals", ["id", "day", "food", "meal_event_id", "amount_g", column]) || !hasTableColumns(db, "meal_events", ["id", "meal_type"])) return [];
+  return queryRows(
+    db,
+    "SELECT m.id,m.day,m.food,m.amount_g,e.meal_type,m." + column + " AS amount FROM daily_meals m LEFT JOIN meal_events e ON e.id=m.meal_event_id WHERE m.day BETWEEN ? AND ? ORDER BY m.day,m.id",
+    [period.start, period.end]
+  ).flatMap((row) => {
+    if (!includedDates.has(String(row.day)) || typeof row.amount !== "number" || !Number.isFinite(row.amount)) return [];
+    return [{
+      id: "stored:" + String(row.id),
+      date: String(row.day),
+      food: String(row.food),
+      meal: row.meal_type == null ? null : String(row.meal_type),
+      grams: typeof row.amount_g === "number" ? row.amount_g : null,
+      value: row.amount
+    }];
+  });
+}
+
+// src/commitments/evaluation.ts
+function rate(db, unit, date, reference, closing) {
+  var _a, _b;
+  const key = normalizeValuationUnit(unit);
+  if (key === normalizeValuationUnit(reference))
+    return 1;
+  const lookup2 = (asOf) => queryRows(db, `SELECT r.value FROM valuation_rates r JOIN valuation_rate_sets s ON s.id=r.rate_set_id
+  WHERE r.unit_key=? AND s.rate_date<=? ORDER BY s.rate_date DESC LIMIT 1`, [key, asOf])[0];
+  const value = Number((_b = (_a = lookup2(date)) != null ? _a : lookup2(closing)) == null ? void 0 : _b.value);
+  if (!(value > 0))
+    throw new Error(`Commitment evaluation needs a valuation rate for ${unit} on ${date}. Add it to the closing Daily Form's Valuation Rates.`);
+  return value;
+}
+function factValue(db, p2, period, imported) {
+  const fields = { "nutrition.calories": "calories", "nutrition.protein": "protein_g", "nutrition.carbs": "carbs_g", "nutrition.fat": "fat_g", "nutrition.salt": "salt_g", "nutrition.fiber": "fiber_g", "nutrition.cholesterol": "cholesterol_mg" };
+  const nutrition = p2.field.startsWith("nutrition.") && !["nutrition.calories", "nutrition.protein"].includes(p2.field);
+  const column = p2.field.startsWith("nutrition.") ? fields[p2.field] : p2.field.slice(6);
+  if (!column)
+    throw new Error("Unknown observation field.");
+  const rows = queryRows(db, `SELECT ${nutrition ? "day" : "date"} AS day,${column} AS value FROM ${nutrition ? "daily_meals" : "daily_metrics"} WHERE ${nutrition ? "day" : "date"} BETWEEN ? AND ?`, [period.start, period.end]);
+  const known = rows.filter((r) => imported.has(String(r.day)) && r.value != null);
+  const value = known.reduce((s, r) => s + Number(r.value), 0);
+  const coveredDays = new Set(known.map((row) => String(row.day)));
+  if (nutrition) {
+    for (const row of queryRows(db, "SELECT day FROM daily_meal_assessments WHERE day BETWEEN ? AND ?", [period.start, period.end])) {
+      const day = String(row.day);
+      if (imported.has(day) && !rows.some((item) => String(item.day) === day))
+        coveredDays.add(day);
+    }
+  }
+  return { value, observedDates: coveredDays, complete: [...imported].every((day) => coveredDays.has(day)) && !rows.some((r) => imported.has(String(r.day)) && r.value == null) };
+}
+function evaluatePredicate(db, p2, def, period, ids, imported, reference) {
+  var _a, _b, _c, _d;
+  if (p2.kind === "sql") throw new Error("Advanced SQL must be evaluated by the isolated worker.");
+  const complete = imported.size === daysInPeriod(period);
+  let value = 0, covered = complete;
+  let contributions = {};
+  let sessions2;
+  let servings;
+  if (p2.kind === "manual") {
+    const rows = queryRows(db, "SELECT date,time FROM commitment_confirmations WHERE commitment_id=? AND date BETWEEN ? AND ?", [def.id, period.start, period.end]);
+    value = rows.filter((r) => imported.has(String(r.date)) && (!p2.window || inWindow(String(r.time), p2.window))).length;
+    return { predicate: p2, value, passed: value > 0 };
+  }
+  if (p2.kind === "duration" || p2.kind === "count" || p2.kind === "distinct_days") {
+    const result = measureSessionEvidence(importedSessionObservations(db, period, imported), ids, period, p2);
+    value = result.value;
+    contributions = result.contributions;
+    sessions2 = result.sessions;
+  } else if (p2.kind === "money") {
+    for (const row of queryRows(db, `SELECT t.date,t.category,t.amount,a.currency FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.date BETWEEN ? AND ?`, [period.start, period.end])) {
+      const date = String(row.date), amount = Number(row.amount);
+      if (!imported.has(date) || !ids.has(Number(row.category)) || !amount)
+        continue;
+      if (p2.direction === "outflow" && amount > 0 || p2.direction === "inflow" && amount < 0)
+        continue;
+      const currency = normalizeValuationUnit(String((_a = row.currency) != null ? _a : ""));
+      if (!currency)
+        throw new Error("Commitment evaluation needs an account currency.");
+      const converted = currency === p2.currency ? amount : amount * rate(db, currency, date, reference, period.end) / rate(db, p2.currency, date, reference, period.end);
+      const measured = p2.direction === "outflow" ? -converted : converted;
+      value += measured;
+      const id2 = Number(row.category);
+      contributions[id2] = ((_b = contributions[id2]) != null ? _b : 0) + measured;
+    }
+  } else if (p2.kind === "exercise") {
+    if (hasTableColumns(db, "exercise_sets", ["session_exercise_id", "weight", "reps", "distance"])) {
+      const hasMinutes = hasTableColumns(db, "exercise_sets", ["duration_minutes"]);
+      const hasSeconds = hasTableColumns(db, "exercise_sets", ["duration_seconds"]);
+      for (const row of queryRows(db, `SELECT s.date,s.engagement_id,e.id AS exercise_id,e.name,x.weight,x.reps,x.distance,
+        ${hasMinutes ? "x.duration_minutes" : "NULL"} AS minutes, ${hasSeconds ? "x.duration_seconds" : "NULL"} AS seconds
+        FROM sessions s JOIN session_exercises se ON se.session_id=s.id
+        JOIN exercises e ON e.id=se.exercise_id JOIN exercise_sets x ON x.session_exercise_id=se.id
+        WHERE s.date BETWEEN ? AND ?`, [period.start, period.end])) {
+        const engagement = Number(row.engagement_id);
+        if (!imported.has(String(row.date)) || !ids.has(engagement) || (p2.exerciseId != null ? Number(row.exercise_id) !== p2.exerciseId : p2.exercise != null && String(row.name).toLowerCase() !== p2.exercise.toLowerCase())) continue;
+        const amount = exerciseSetValue(p2.metric, {
+          weight: Number(row.weight),
+          reps: Number(row.reps),
+          distance: Number(row.distance),
+          duration_minutes: row.minutes == null ? null : Number(row.minutes),
+          duration_seconds: Number(row.seconds)
+        });
+        value += amount;
+        if (amount) contributions[engagement] = ((_c = contributions[engagement]) != null ? _c : 0) + amount;
+      }
+    }
+  } else if (p2.kind === "fact") {
+    const fact = factValue(db, p2, period, imported);
+    value = fact.value;
+    covered && (covered = fact.complete);
+    if (p2.field.startsWith("nutrition.")) servings = importedServingEvidence(db, p2.field, period, fact.observedDates);
+  } else if (p2.kind === "milestone") {
+    value = queryRows(db, "SELECT date,engagement_id FROM engagement_milestones WHERE name=? COLLATE NOCASE AND date BETWEEN ? AND ?", [p2.name, period.start, period.end]).filter((r) => imported.has(String(r.date)) && ids.has(Number(r.engagement_id))).length;
+  } else if (p2.kind === "medication") {
+    const id2 = (_d = p2.catalogId) != null ? _d : resolveHealth(db, "medication", p2.name).id;
+    value = queryRows(db, "SELECT date,time FROM medication_intakes WHERE medication_id=? AND date BETWEEN ? AND ?", [id2, period.start, period.end]).filter((r) => imported.has(String(r.date)) && (!p2.window || inWindow(String(r.time), p2.window))).length;
+    const known = new Set(queryRows(db, "SELECT date FROM daily_health WHERE medication_state<>'unrecorded' AND date BETWEEN ? AND ?", [period.start, period.end]).map((row) => String(row.date)));
+    covered && (covered = [...imported].every((date) => known.has(date)));
+  }
+  const monotonic = p2.kind !== "money" || p2.direction !== "net";
+  return {
+    predicate: p2,
+    value,
+    passed: compareValue(value, p2.compare, p2.target) && (covered || monotonic && (p2.compare === ">=" || p2.compare === ">")),
+    ...Object.keys(contributions).length ? { contributions } : {},
+    ...sessions2 ? { sessions: sessions2 } : {},
+    ...servings ? { servings } : {}
+  };
+}
+function inWindow(raw, window3) {
+  const minute = inputTimeMinutes(raw);
+  return minute !== null && minute >= window3.start && minute < window3.end;
+}
+function canonicalDayDates(db, start, end) {
+  const saved = queryRows(db, "SELECT note_date AS day FROM imported_notes WHERE note_date BETWEEN ? AND ? UNION SELECT date AS day FROM daily_metrics WHERE date BETWEEN ? AND ?", [start, end, start, end]);
+  if (hasTableColumns(db, "eh_daily_review", ["date", "validated"])) {
+    saved.push(...queryRows(db, "SELECT date AS day FROM eh_daily_review WHERE validated=1 AND date BETWEEN ? AND ?", [start, end]));
+  }
+  return new Set(saved.map((row) => String(row.day)));
+}
+function evaluate(db, def, period, reference, sqlPassed, options2) {
+  var _a, _b;
+  const imported = canonicalDayDates(db, period.start, (_a = options2 == null ? void 0 : options2.through) != null ? _a : period.end);
+  for (const date of (_b = options2 == null ? void 0 : options2.excludeDates) != null ? _b : []) imported.delete(date);
+  const ids = new Set(engagementScopeIds(db, def.scopes)), evidence = [];
+  function walk(node) {
+    if ("left" in node) {
+      const left = walk(node.left), right = walk(node.right);
+      return node.kind === "and" ? left && right : left || right;
+    }
+    if (node.kind === "sql" && sqlPassed !== void 0) {
+      evidence.push({ predicate: node, value: Number(sqlPassed), passed: sqlPassed });
+      return sqlPassed;
+    }
+    const result = evaluatePredicate(db, node, def, period, ids, imported, reference);
+    evidence.push(result);
+    return result.passed;
+  }
+  return {
+    commitmentId: def.id,
+    name: def.name,
+    period,
+    passed: walk(def.condition),
+    evidence,
+    scopeIds: [...ids],
+    importedDays: imported.size,
+    expectedDays: daysInPeriod(period)
+  };
+}
+function evaluateClosingCommitments(db, date, reference = "USD", sqlResults) {
+  if (!hasCommitmentSchema(db))
+    return [];
+  const outcomes = [];
+  for (const def of definitions(db)) {
+    const period = closingPeriod(def.schedule, date, def.weekStart, def.start, def.end, def.discontinued);
+    if (!period)
+      continue;
+    if (def.condition.kind !== "sql" && sqlResults) continue;
+    const sql = sqlResults == null ? void 0 : sqlResults.get(def.id);
+    if (def.condition.kind === "sql") {
+      if (!sql) continue;
+      if (sql.status !== "pass" && sql.status !== "fail") {
+        db.run("DELETE FROM commitment_results WHERE commitment_id=? AND period_start=? AND period_end=?", [def.id, period.start, period.end]);
+        updateStreak(db, def, date);
+        continue;
+      }
+    }
+    captureInitialInheritance(db, def);
+    const result = evaluate(db, def, period, normalizeValuationUnit(reference), sql && sql.status === "pass");
+    const previous = queryRows(
+      db,
+      "SELECT passed FROM commitment_results WHERE commitment_id=? AND period_start=? AND period_end=?",
+      [def.id, period.start, period.end]
+    )[0];
+    if (previous) result.previousPassed = Number(previous.passed) === 1;
+    db.run(`INSERT INTO commitment_results(commitment_id,period_start,period_end,passed,evidence) VALUES(?,?,?,?,?)
+   ON CONFLICT(commitment_id,period_start,period_end) DO UPDATE SET passed=excluded.passed,evidence=excluded.evidence,recorded_at=CURRENT_TIMESTAMP`, [def.id, period.start, period.end, Number(result.passed), JSON.stringify({ predicates: result.evidence, scopeIds: result.scopeIds, importedDays: result.importedDays, expectedDays: result.expectedDays })]);
+    outcomes.push(result);
+    updateStreak(db, def, date);
+  }
+  return outcomes;
+}
+
+// src/logger/admin/command-registry.ts
+function command(...argumentCounts) {
+  return { argumentCounts };
+}
+var ADMIN_COMMANDS = {
+  COMMITMENT_CREATE: command(5, 6, 7, 8, 9, 10, 11, 12, 13),
+  COMMITMENT_UPDATE: command(2),
+  COMMITMENT_DISCONTINUE: command(1, 2),
+  COMMITMENT_SUPERSEDE: command(7, 8, 9, 10, 11, 12, 13, 14, 15),
+  MEASUREMENT_CREATE: command(3, 4),
+  MEASUREMENT_UPDATE: command(5),
+  PROCEDURE_CREATE: command(1, 2),
+  PROCEDURE_UPDATE: command(3),
+  MEDICATION_CREATE: command(2, 3),
+  MEDICATION_UPDATE: command(4),
+  SYMPTOM_CREATE: command(1, 2),
+  SYMPTOM_UPDATE: command(3),
+  SESSION_TYPE_ADD: command(2, 3),
+  SESSION_TYPE_REMOVE: command(1),
+  SESSION_TYPE_UPDATE: command(2),
+  ENGAGEMENT_TYPE_ADD: command(2, 3),
+  ENGAGEMENT_TYPE_REMOVE: command(1),
+  ENGAGEMENT_TYPE_UPDATE: command(2),
+  ENGAGEMENT_STATUS_UPDATE: command(2),
+  ENGAGEMENT_CREATE: command(4),
+  ENGAGEMENT_COMPLETE: command(1),
+  ENGAGEMENT_PAUSE: command(1),
+  ENGAGEMENT_RENAME: command(2),
+  ENGAGEMENT_UPDATE: command(9),
+  ENGAGEMENT_ALIAS: command(2),
+  ENGAGEMENT_ALIAS_ADD: command(2),
+  ENGAGEMENT_ALIAS_REMOVE: command(2),
+  ENGAGEMENT_ALIAS_MOVE: command(2),
+  ENGAGEMENT_SET_STATUS: command(2),
+  ENGAGEMENT_SET_DATES: command(3),
+  ENGAGEMENT_SET_NOTES: command(2),
+  ENGAGEMENT_REOPEN: command(1),
+  EXERCISE_CREATE: command(2),
+  EXERCISE_UPDATE: command(4),
+  EXERCISE_RENAME: command(2),
+  EXERCISE_ALIAS: command(2),
+  EXERCISE_ALIAS_ADD: command(2),
+  EXERCISE_ALIAS_REMOVE: command(2),
+  EXERCISE_ALIAS_MOVE: command(2),
+  ACCOUNT_CREATE: command(3, 4),
+  ACCOUNT_ALIAS: command(2),
+  ACCOUNT_ALIAS_ADD: command(2),
+  ACCOUNT_ALIAS_REMOVE: command(2),
+  ACCOUNT_ALIAS_MOVE: command(2),
+  ACCOUNT_UPDATE: command(4),
+  ACCOUNT_RENAME: command(2),
+  ACCOUNT_SET_TYPE: command(2),
+  ACCOUNT_SET_CURRENCY: command(2),
+  ACCOUNT_SET_ADDRESS: command(2),
+  FOOD_CREATE: command(10, 11),
+  FOOD_UPDATE: command(10),
+  FOOD_RENAME: command(2),
+  FOOD_DELETE: command(1),
+  FOOD_ALIAS_ADD: command(2),
+  FOOD_ALIAS_REMOVE: command(2),
+  FOOD_ALIAS_MOVE: command(2)
+};
+function supportedAdminCommands() {
+  return Object.keys(ADMIN_COMMANDS);
+}
+function adminCommandDefinition(name) {
+  return Object.prototype.hasOwnProperty.call(ADMIN_COMMANDS, name) ? ADMIN_COMMANDS[name] : null;
+}
+function validateAdminCommandArguments(name, received) {
+  const definition2 = adminCommandDefinition(name);
+  if (!definition2) return `Unknown admin command '${name}'. Supported commands: ${supportedAdminCommands().join(", ")}.`;
+  if (definition2.argumentCounts.includes(received)) return null;
+  return `${name} expects ${definition2.argumentCounts.join(" or ")} arguments; received ${received}.`;
+}
+
+// src/logger/admin/health-commands.ts
+var HEALTH_COMMAND_KINDS = {
+  MEASUREMENT: "measurement",
+  PROCEDURE: "procedure",
+  MEDICATION: "medication",
+  SYMPTOM: "symptom"
+};
+function applyHealthAdminCommand(db, command2, args) {
+  var _a, _b;
+  const match2 = /^(MEASUREMENT|PROCEDURE|MEDICATION|SYMPTOM)_(CREATE|UPDATE)$/.exec(command2);
+  if (!match2) return false;
+  const kind = HEALTH_COMMAND_KINDS[match2[1]];
+  const update = match2[2] === "UPDATE";
+  const catalog = queryHealthCatalog(db, kind);
+  const previous = update ? catalog.filter((row) => [row.name, ...row.aliases].some((name2) => name2.toLowerCase() === args[0].trim().toLowerCase())) : [];
+  if (update && previous.length !== 1) throw new Error(`Expected one existing ${kind}: ${args[0]}.`);
+  const fields = update ? args.slice(1) : args;
+  const name = fields[0];
+  const valueType = kind === "measurement" ? fields[1] : "";
+  const unit = kind === "measurement" ? fields[2] : kind === "medication" ? fields[1] : "";
+  const aliasesIndex = kind === "measurement" ? 3 : kind === "medication" ? 2 : 1;
+  const aliases2 = parseAliases((_a = fields[aliasesIndex]) != null ? _a : "");
+  writeHealthCatalog(db, {
+    kind,
+    id: (_b = previous[0]) == null ? void 0 : _b.id,
+    name,
+    unit,
+    valueType,
+    aliases: aliases2
+  });
+  return true;
+}
+
+// src/logger/admin/command-handlers.ts
+function addType(db, table2, args, command2) {
+  var _a;
+  const code2 = args[0].trim().toLowerCase();
+  const label = args[1].trim();
+  const description2 = ((_a = args[2]) == null ? void 0 : _a.trim()) || null;
+  if (!code2) throw new Error(`${command2} code is empty.`);
+  if (!label) throw new Error(`${command2} label is empty.`);
+  const existing = queryRows(db, `SELECT id FROM ${table2} WHERE code = ? COLLATE NOCASE`, [code2])[0];
+  if (existing) {
+    db.run(`UPDATE ${table2} SET label = ?, description = ?, is_active = 1 WHERE id = ?`, [
+      label,
+      description2,
+      Number(existing.id)
+    ]);
+    return;
+  }
+  db.run(`INSERT INTO ${table2} (code, label, description, is_active, sort_order)
+    VALUES (?, ?, ?, 1, COALESCE((SELECT MAX(sort_order) + 10 FROM ${table2}), 10))`, [
+    code2,
+    label,
+    description2
+  ]);
+}
+function removeType(db, table2, rawCode, command2) {
+  const code2 = rawCode.trim().toLowerCase();
+  if (!code2) throw new Error(`${command2} code is empty.`);
+  const existing = queryRows(db, `SELECT id, is_active FROM ${table2} WHERE code = ? COLLATE NOCASE`, [code2])[0];
+  if (!existing) throw new Error(`Unknown type '${rawCode}'.`);
+  if (Number(existing.is_active) === 0) throw new Error(`Type '${code2}' is already inactive.`);
+  db.run(`UPDATE ${table2} SET is_active = 0 WHERE id = ?`, [Number(existing.id)]);
+}
+function optionalIsoDate(value, label) {
+  if (!value.trim()) return null;
+  requireIsoDate(value, label);
+  return value;
+}
+function requiredNonNegativeNumber(value, label) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${label} must be a non-negative number.`);
+  return parsed;
+}
+function optionalNonNegativeNumber(value, label) {
+  if (!value.trim()) return null;
+  return requiredNonNegativeNumber(value, label);
+}
+function assertFoodNameAvailable(db, name, exceptId = null) {
+  const normalized = name.trim();
+  if (!normalized) throw new Error("Food name is empty.");
+  const rows = queryRows(db, `
+    SELECT id, name FROM foods WHERE name = ? COLLATE NOCASE
+    UNION ALL
+    SELECT food.id, food.name FROM food_aliases AS alias
+      JOIN foods AS food ON food.id = alias.food_id
+      WHERE alias.alias = ? COLLATE NOCASE
+  `, [normalized, normalized]);
+  if (rows.some((row) => Number(row.id) !== exceptId)) {
+    throw new Error(`Food name '${normalized}' is already used by a canonical food or food alias.`);
+  }
+}
+function assertFoodAliasDoesNotShadowCanonicalName(db, alias2) {
+  const canonical = queryRows(db, "SELECT name FROM foods WHERE name = ? COLLATE NOCASE LIMIT 1", [alias2.trim()])[0];
+  if (canonical) throw new Error(`Food alias '${alias2.trim()}' conflicts with canonical food '${String(canonical.name)}'.`);
+}
+function applyAdminEvents(db, events, noteDate, errors, weekStart = 1, todayDate = noteDate, changes) {
+  var _a;
+  for (const event3 of events) {
+    const named = isNamedUpdate(event3.command, event3.args);
+    const namedCreate = event3.command === "ENGAGEMENT_CREATE" && event3.args.length > 1 && /^[a-z_][a-z0-9_]*\s*=/i.test(event3.args[1]);
+    const argumentError = named || namedCreate ? null : validateAdminCommandArguments(event3.command, event3.args.length);
+    if (argumentError) {
+      errors.push(argumentError);
+      continue;
+    }
+    db.run("SAVEPOINT admin_event");
+    try {
+      const args = event3.args;
+      if (named) {
+        const diff2 = applyNamedUpdate(db, event3.command, args, todayDate);
+        changes == null ? void 0 : changes.push(...diff2);
+      } else if (namedCreate) {
+        const fields = parseNamedFields(args.slice(1)), type = fields.get("type"), status = (_a = fields.get("status")) != null ? _a : "active";
+        const name = decodeSelector(args[0]);
+        if (!type) throw new Error("ENGAGEMENT_CREATE requires type.");
+        if (!name || resolveEntity(db, name, "engagements")) throw new Error("Engagement name is empty or already exists.");
+        const t = resolveTaxonomy(db, "engagement_types", type), s = resolveTaxonomy(db, "engagement_statuses", status);
+        if (!t || !s) throw new Error("Unknown engagement type or status.");
+        db.run("INSERT INTO engagements(name,type_id,status_id,start_date) VALUES(?,?,?,?)", [name, t.id, s.id, noteDate]);
+        applyNamedUpdate(db, "ENGAGEMENT_UPDATE", args, noteDate);
+      } else if (applyHealthAdminCommand(db, event3.command, args)) {
+        continue;
+      } else if (event3.command === "COMMITMENT_CREATE") {
+        createCommitment(db, args, weekStart);
+      } else if (event3.command === "COMMITMENT_DISCONTINUE") {
+        discontinueCommitment(db, args[0], args[1] || noteDate);
+      } else if (event3.command === "COMMITMENT_SUPERSEDE") {
+        supersedeCommitments(db, args, weekStart);
+      } else if (["COMMITMENT_UPDATE", "SESSION_TYPE_UPDATE", "ENGAGEMENT_TYPE_UPDATE", "ENGAGEMENT_STATUS_UPDATE"].includes(event3.command)) {
+        throw new Error("Use named field=value arguments for this command.");
+      } else if (event3.command === "SESSION_TYPE_ADD") {
+        addType(db, "session_types", args, event3.command);
+      } else if (event3.command === "SESSION_TYPE_REMOVE") {
+        removeType(db, "session_types", args[0], event3.command);
+      } else if (event3.command === "ENGAGEMENT_TYPE_ADD") {
+        addType(db, "engagement_types", args, event3.command);
+      } else if (event3.command === "ENGAGEMENT_TYPE_REMOVE") {
+        removeType(db, "engagement_types", args[0], event3.command);
+      } else if (event3.command === "ENGAGEMENT_CREATE") {
+        const [name, typeRaw, statusRaw, notes] = args;
+        if (!name) throw new Error("ENGAGEMENT_CREATE name is empty.");
+        if (resolveEntity(db, name, "engagements")) throw new Error(`Engagement already exists: ${name}`);
+        const type = resolveTaxonomy(db, "engagement_types", typeRaw);
+        const status = resolveTaxonomy(db, "engagement_statuses", statusRaw);
+        if (!type) throw new Error(`Unknown engagement type '${typeRaw}'. Supported: ${taxonomyCodes(db, "engagement_types").join(", ")}.`);
+        if (!status) throw new Error(`Unknown engagement status '${statusRaw}'. Supported: ${taxonomyCodes(db, "engagement_statuses").join(", ")}.`);
+        db.run("INSERT INTO engagements (name, type_id, status_id, notes, start_date) VALUES (?, ?, ?, ?, ?)", [name, type.id, status.id, notes, noteDate]);
+      } else if (event3.command === "ENGAGEMENT_COMPLETE" || event3.command === "ENGAGEMENT_PAUSE") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        const code2 = event3.command === "ENGAGEMENT_COMPLETE" ? "completed" : "paused";
+        const status = resolveTaxonomy(db, "engagement_statuses", code2);
+        if (!status) throw new Error(`Database has no active '${code2}' engagement status.`);
+        db.run(
+          event3.command === "ENGAGEMENT_COMPLETE" ? "UPDATE engagements SET status_id = ?, completion_date = ? WHERE id = ?" : "UPDATE engagements SET status_id = ? WHERE id = ?",
+          event3.command === "ENGAGEMENT_COMPLETE" ? [status.id, noteDate, engagement.id] : [status.id, engagement.id]
+        );
+      } else if (event3.command === "ENGAGEMENT_RENAME") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        if (!args[1]) throw new Error("ENGAGEMENT_RENAME new name is empty.");
+        db.run("UPDATE engagements SET name = ? WHERE id = ?", [args[1], engagement.id]);
+      } else if (event3.command === "ENGAGEMENT_UPDATE") {
+        const [raw, newName, typeRaw, statusRaw, startDate, targetDate, completionDate, notes, aliases2] = args;
+        const engagement = resolveEntity(db, raw, "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${raw}`);
+        const type = resolveTaxonomy(db, "engagement_types", typeRaw);
+        const status = resolveTaxonomy(db, "engagement_statuses", statusRaw);
+        if (!type) throw new Error(`Unknown engagement type '${typeRaw}'.`);
+        if (!status) throw new Error(`Unknown engagement status '${statusRaw}'.`);
+        const finalName = newName || engagement.name;
+        db.run(`UPDATE engagements SET name = ?, type_id = ?, status_id = ?, start_date = ?, target_date = ?, completion_date = ?, notes = ? WHERE id = ?`, [
+          finalName,
+          type.id,
+          status.id,
+          startDate || null,
+          targetDate || null,
+          completionDate || null,
+          notes,
+          engagement.id
+        ]);
+        const updated = { id: engagement.id, name: finalName };
+        for (const alias2 of parseAliases(aliases2)) ensureAlias(db, "engagements", updated, alias2);
+      } else if (event3.command === "ENGAGEMENT_ALIAS" || event3.command === "ENGAGEMENT_ALIAS_ADD") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        for (const alias2 of parseAliases(args[1])) ensureAlias(db, "engagements", engagement, alias2);
+      } else if (event3.command === "ENGAGEMENT_ALIAS_REMOVE") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        removeAlias(db, "engagements", engagement, args[1]);
+      } else if (event3.command === "ENGAGEMENT_ALIAS_MOVE") {
+        const destination = resolveEntity(db, args[1], "engagements");
+        if (!destination) throw new Error(`Unknown destination engagement: ${args[1]}`);
+        moveAlias(db, "engagements", args[0], destination);
+      } else if (event3.command === "ENGAGEMENT_SET_STATUS") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        const status = resolveTaxonomy(db, "engagement_statuses", args[1]);
+        if (!status) throw new Error(`Unknown engagement status '${args[1]}'. Supported: ${taxonomyCodes(db, "engagement_statuses").join(", ")}.`);
+        db.run("UPDATE engagements SET status_id = ? WHERE id = ?", [status.id, engagement.id]);
+      } else if (event3.command === "ENGAGEMENT_SET_DATES") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        const startDate = optionalIsoDate(args[1], "Engagement start date");
+        const targetDate = optionalIsoDate(args[2], "Engagement target date");
+        db.run("UPDATE engagements SET start_date = ?, target_date = ? WHERE id = ?", [startDate, targetDate, engagement.id]);
+      } else if (event3.command === "ENGAGEMENT_SET_NOTES") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        db.run("UPDATE engagements SET notes = ? WHERE id = ?", [args[1] || null, engagement.id]);
+      } else if (event3.command === "ENGAGEMENT_REOPEN") {
+        const engagement = resolveEntity(db, args[0], "engagements");
+        if (!engagement) throw new Error(`Unknown engagement: ${args[0]}`);
+        const status = resolveTaxonomy(db, "engagement_statuses", "active");
+        if (!status) throw new Error("Database has no active 'active' engagement status.");
+        db.run("UPDATE engagements SET status_id = ?, completion_date = NULL WHERE id = ?", [status.id, engagement.id]);
+      } else if (event3.command === "EXERCISE_CREATE") {
+        if (!args[0]) throw new Error("EXERCISE_CREATE name is empty.");
+        if (resolveEntity(db, args[0], "exercises")) throw new Error(`Exercise already exists: ${args[0]}`);
+        db.run("INSERT INTO exercises (name, category) VALUES (?, ?)", [args[0], args[1] || null]);
+      } else if (event3.command === "EXERCISE_UPDATE") {
+        const [raw, newName, category, aliases2] = args;
+        const exercise2 = resolveEntity(db, raw, "exercises");
+        if (!exercise2) throw new Error(`Unknown exercise: ${raw}`);
+        const finalName = newName || exercise2.name;
+        db.run("UPDATE exercises SET name = ?, category = ? WHERE id = ?", [finalName, category || null, exercise2.id]);
+        const updated = { id: exercise2.id, name: finalName };
+        for (const alias2 of parseAliases(aliases2)) ensureAlias(db, "exercises", updated, alias2);
+      } else if (event3.command === "EXERCISE_RENAME") {
+        const exercise2 = resolveEntity(db, args[0], "exercises");
+        if (!exercise2) throw new Error(`Unknown exercise: ${args[0]}`);
+        if (!args[1]) throw new Error("EXERCISE_RENAME new name is empty.");
+        db.run("UPDATE exercises SET name = ? WHERE id = ?", [args[1], exercise2.id]);
+      } else if (event3.command === "EXERCISE_ALIAS" || event3.command === "EXERCISE_ALIAS_ADD") {
+        const exercise2 = resolveEntity(db, args[0], "exercises");
+        if (!exercise2) throw new Error(`Unknown exercise: ${args[0]}`);
+        for (const alias2 of parseAliases(args[1])) ensureAlias(db, "exercises", exercise2, alias2);
+      } else if (event3.command === "EXERCISE_ALIAS_REMOVE") {
+        const exercise2 = resolveEntity(db, args[0], "exercises");
+        if (!exercise2) throw new Error(`Unknown exercise: ${args[0]}`);
+        removeAlias(db, "exercises", exercise2, args[1]);
+      } else if (event3.command === "EXERCISE_ALIAS_MOVE") {
+        const destination = resolveEntity(db, args[1], "exercises");
+        if (!destination) throw new Error(`Unknown destination exercise: ${args[1]}`);
+        moveAlias(db, "exercises", args[0], destination);
+      } else if (event3.command === "ACCOUNT_CREATE") {
+        if (!args[0]) throw new Error("ACCOUNT_CREATE name is empty.");
+        if (resolveEntity(db, args[0], "accounts")) throw new Error(`Account already exists: ${args[0]}`);
+        if (args.length === 3) {
+          db.run("INSERT INTO accounts (name, type, address) VALUES (?, ?, ?)", args);
+        } else {
+          db.run("INSERT INTO accounts (name, type, currency, address) VALUES (?, ?, ?, ?)", [args[0], args[1] || null, args[2] ? normalizeValuationUnit(args[2]) : null, args[3] || null]);
+        }
+      } else if (event3.command === "ACCOUNT_ALIAS" || event3.command === "ACCOUNT_ALIAS_ADD") {
+        const account = resolveEntity(db, args[0], "accounts");
+        if (!account) throw new Error(`Unknown account: ${args[0]}`);
+        for (const alias2 of parseAliases(args[1])) ensureAlias(db, "accounts", account, alias2);
+      } else if (event3.command === "ACCOUNT_ALIAS_REMOVE") {
+        const account = resolveEntity(db, args[0], "accounts");
+        if (!account) throw new Error(`Unknown account: ${args[0]}`);
+        removeAlias(db, "accounts", account, args[1]);
+      } else if (event3.command === "ACCOUNT_ALIAS_MOVE") {
+        const destination = resolveEntity(db, args[1], "accounts");
+        if (!destination) throw new Error(`Unknown destination account: ${args[1]}`);
+        moveAlias(db, "accounts", args[0], destination);
+      } else if (event3.command === "ACCOUNT_UPDATE") {
+        const [raw, newName, type, aliases2] = args;
+        const account = resolveEntity(db, raw, "accounts");
+        if (!account) throw new Error(`Unknown account: ${raw}`);
+        const finalName = newName || account.name;
+        db.run("UPDATE accounts SET name = ?, type = ? WHERE id = ?", [finalName, type || null, account.id]);
+        const updated = { id: account.id, name: finalName };
+        for (const alias2 of parseAliases(aliases2)) ensureAlias(db, "accounts", updated, alias2);
+      } else if (event3.command === "ACCOUNT_RENAME") {
+        const account = resolveEntity(db, args[0], "accounts");
+        if (!account) throw new Error(`Unknown account: ${args[0]}`);
+        if (!args[1]) throw new Error("ACCOUNT_RENAME new name is empty.");
+        db.run("UPDATE accounts SET name = ? WHERE id = ?", [args[1], account.id]);
+      } else if (event3.command === "ACCOUNT_SET_TYPE") {
+        const account = resolveEntity(db, args[0], "accounts");
+        if (!account) throw new Error(`Unknown account: ${args[0]}`);
+        db.run("UPDATE accounts SET type = ? WHERE id = ?", [args[1] || null, account.id]);
+      } else if (event3.command === "ACCOUNT_SET_CURRENCY") {
+        const account = resolveEntity(db, args[0], "accounts");
+        if (!account) throw new Error(`Unknown account: ${args[0]}`);
+        db.run("UPDATE accounts SET currency = ? WHERE id = ?", [args[1] ? normalizeValuationUnit(args[1]) : null, account.id]);
+      } else if (event3.command === "ACCOUNT_SET_ADDRESS") {
+        const account = resolveEntity(db, args[0], "accounts");
+        if (!account) throw new Error(`Unknown account: ${args[0]}`);
+        db.run("UPDATE accounts SET address = ? WHERE id = ?", [args[1] || null, account.id]);
+      } else if (event3.command === "FOOD_CREATE") {
+        const [name, category, calories, protein, carbs, fat, salt, fiber, cholesterol, notes, aliases2 = ""] = args;
+        assertFoodNameAvailable(db, name);
+        db.run(`
+          INSERT INTO foods (
+            name, category, calories_kcal_per_100g, protein_g_per_100g,
+            carbs_g_per_100g, fat_g_per_100g, salt_g_per_100g,
+            fiber_g_per_100g, cholesterol_mg_per_100g, notes
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          name.trim(),
+          category || null,
+          requiredNonNegativeNumber(calories, "Food calories per 100 g"),
+          requiredNonNegativeNumber(protein, "Food protein per 100 g"),
+          requiredNonNegativeNumber(carbs, "Food carbs per 100 g"),
+          requiredNonNegativeNumber(fat, "Food fat per 100 g"),
+          requiredNonNegativeNumber(salt, "Food salt per 100 g"),
+          optionalNonNegativeNumber(fiber, "Food fiber per 100 g"),
+          optionalNonNegativeNumber(cholesterol, "Food cholesterol per 100 g"),
+          notes || null
+        ]);
+        const food = { id: lastInsertId(db), name: name.trim() };
+        for (const alias2 of parseAliases(aliases2)) {
+          assertFoodAliasDoesNotShadowCanonicalName(db, alias2);
+          ensureAlias(db, "foods", food, alias2);
+        }
+      } else if (event3.command === "FOOD_UPDATE") {
+        const [raw, category, calories, protein, carbs, fat, salt, fiber, cholesterol, notes] = args;
+        const food = resolveEntity(db, raw, "foods");
+        if (!food) throw new Error(`Unknown food: ${raw}`);
+        db.run(`
+          UPDATE foods SET
+            category = ?, calories_kcal_per_100g = ?, protein_g_per_100g = ?,
+            carbs_g_per_100g = ?, fat_g_per_100g = ?, salt_g_per_100g = ?,
+            fiber_g_per_100g = ?, cholesterol_mg_per_100g = ?, notes = ?,
+            updated_at = datetime('now')
+          WHERE id = ?
+        `, [
+          category || null,
+          requiredNonNegativeNumber(calories, "Food calories per 100 g"),
+          requiredNonNegativeNumber(protein, "Food protein per 100 g"),
+          requiredNonNegativeNumber(carbs, "Food carbs per 100 g"),
+          requiredNonNegativeNumber(fat, "Food fat per 100 g"),
+          requiredNonNegativeNumber(salt, "Food salt per 100 g"),
+          optionalNonNegativeNumber(fiber, "Food fiber per 100 g"),
+          optionalNonNegativeNumber(cholesterol, "Food cholesterol per 100 g"),
+          notes || null,
+          food.id
+        ]);
+      } else if (event3.command === "FOOD_RENAME") {
+        const food = resolveEntity(db, args[0], "foods");
+        if (!food) throw new Error(`Unknown food: ${args[0]}`);
+        assertFoodNameAvailable(db, args[1], food.id);
+        db.run("UPDATE foods SET name = ?, updated_at = datetime('now') WHERE id = ?", [args[1].trim(), food.id]);
+      } else if (event3.command === "FOOD_DELETE") {
+        const food = resolveEntity(db, args[0], "foods");
+        if (!food) throw new Error(`Unknown food: ${args[0]}`);
+        db.run("DELETE FROM foods WHERE id = ?", [food.id]);
+      } else if (event3.command === "FOOD_ALIAS_ADD") {
+        const food = resolveEntity(db, args[0], "foods");
+        if (!food) throw new Error(`Unknown food: ${args[0]}`);
+        for (const alias2 of parseAliases(args[1])) {
+          assertFoodAliasDoesNotShadowCanonicalName(db, alias2);
+          ensureAlias(db, "foods", food, alias2);
+        }
+      } else if (event3.command === "FOOD_ALIAS_REMOVE") {
+        const food = resolveEntity(db, args[0], "foods");
+        if (!food) throw new Error(`Unknown food: ${args[0]}`);
+        for (const alias2 of parseAliases(args[1])) removeAlias(db, "foods", food, alias2);
+      } else if (event3.command === "FOOD_ALIAS_MOVE") {
+        const destination = resolveEntity(db, args[1], "foods");
+        if (!destination) throw new Error(`Unknown destination food: ${args[1]}`);
+        for (const alias2 of parseAliases(args[0])) moveAlias(db, "foods", alias2, destination);
+      }
+    } catch (error3) {
+      db.run("ROLLBACK TO admin_event");
+      errors.push(`${event3.command}: ${error3 instanceof Error ? error3.message : String(error3)}`);
+    } finally {
+      db.run("RELEASE admin_event");
+    }
+  }
+}
+
+// src/logger/daily-replacement.ts
+var sessions = "SELECT id FROM sessions WHERE date = ?1";
+var milestones = `SELECT id FROM engagement_milestones WHERE date = ?1 OR session_id IN (${sessions})`;
+var REPLACEMENT_RECORDS = {
+  commitment_confirmations: "date = ?1",
+  medication_intakes: "date = ?1",
+  symptom_entries: "date = ?1",
+  daily_health: "date = ?1",
+  exercise_sets: `session_exercise_id IN (SELECT id FROM session_exercises WHERE session_id IN (${sessions}))`,
+  session_exercises: `session_id IN (${sessions})`,
+  engagement_measurements: `measurement_date = ?1 OR milestone_id IN (${milestones})`,
+  engagement_milestones: `id IN (${milestones})`,
+  sessions: "date = ?1",
+  transactions: "date = ?1",
+  stoicism_entries: "date = ?1",
+  daily_meals: "day = ?1 OR meal_event_id IN (SELECT id FROM meal_events WHERE day = ?1)",
+  meal_events: "day = ?1",
+  daily_meal_assessments: "day = ?1",
+  daily_metrics: "date = ?1",
+  valuation_rates: "rate_set_id IN (SELECT id FROM valuation_rate_sets WHERE rate_date = ?1)",
+  valuation_rate_sets: "rate_date = ?1",
+  note_import_components: "note_date = ?1",
+  planned_sessions: "date = ?1 OR source_note_id IN (SELECT id FROM note_sources WHERE note_date = ?1)",
+  note_sources: "note_date = ?1",
+  imported_notes: "note_date = ?1"
+};
+function previewDailyReplacement(db, date) {
+  return {
+    date,
+    records: Object.fromEntries(Object.entries(REPLACEMENT_RECORDS).filter(([table2]) => table2 === "commitment_confirmations" ? hasTableColumns(db, table2, ["date"]) : !["medication_intakes", "symptom_entries", "daily_health"].includes(table2) || hasMedicalSchema(db)).map(([table2, predicate]) => [
+      table2,
+      Number(queryRows(db, `SELECT COUNT(*) AS count FROM ${table2} WHERE ${predicate}`, [date])[0].count)
+    ]))
+  };
+}
+function assertDailyOwnership(db, date) {
+  if (queryRows(db, `SELECT 1 FROM engagement_measurements WHERE milestone_id IN (${milestones})
+      AND (measurement_date IS NULL OR measurement_date <> ?1) LIMIT 1`, [date]).length) {
+    throw new Error("Replacement blocked: a milestone owned by this day has measurements from another or unknown date. Resolve those links before replacing the day.");
+  }
+  if (queryRows(db, `SELECT 1 FROM engagement_milestones AS milestone
+      JOIN sessions AS session ON session.id = milestone.session_id
+      WHERE (milestone.date = ?1 OR session.date = ?1) AND milestone.date IS NOT session.date LIMIT 1`, [date]).length) {
+    throw new Error("Replacement blocked: a milestone and its owning session disagree about the date, or the milestone date is unknown. Resolve that link first.");
+  }
+  if (queryRows(db, `SELECT 1 FROM daily_meals AS item
+      JOIN meal_events AS event ON event.id = item.meal_event_id
+      WHERE (item.day = ?1 OR event.day = ?1) AND item.day <> event.day LIMIT 1`, [date]).length) {
+    throw new Error("Replacement blocked: meal items and their meal event disagree about the date. Resolve those links first.");
+  }
+  if (queryRows(db, `SELECT 1 FROM planned_sessions AS session
+      JOIN note_sources AS source ON source.id = session.source_note_id
+      WHERE (session.date = ?1 OR source.note_date = ?1) AND session.date <> source.note_date LIMIT 1`, [date]).length) {
+    throw new Error("Replacement blocked: a planning projection and its owning note disagree about the date. Resolve that link first.");
+  }
+}
+function deleteDailyRecords(db, date) {
+  assertDailyOwnership(db, date);
+  for (const [table2, predicate] of Object.entries(REPLACEMENT_RECORDS)) {
+    if (table2 === "commitment_confirmations" && !hasTableColumns(db, table2, ["date"])) continue;
+    if (["medication_intakes", "symptom_entries", "daily_health"].includes(table2) && !hasMedicalSchema(db)) continue;
+    db.run(`DELETE FROM ${table2} WHERE ${predicate}`, [date]);
+  }
+}
+
+// src/logger/meal-import.ts
+var REQUIRED_COLUMNS = {
+  daily_meals: [
+    "id",
+    "day",
+    "food",
+    "food_id",
+    "amount_g",
+    "calories",
+    "protein_g",
+    "carbs_g",
+    "fat_g",
+    "salt_g",
+    "fiber_g",
+    "cholesterol_mg",
+    "meal_event_id",
+    "item_ordinal"
+  ],
+  daily_meal_assessments: [
+    "day",
+    "daily_calorie_limit_kcal",
+    "minimum_protein_g",
+    "daily_calories_kcal",
+    "daily_metrics_calories_kcal",
+    "meal_items_calories_kcal",
+    "daily_calorie_source",
+    "protein_g",
+    "recorded_dieted",
+    "evaluated_dieted"
+  ],
+  imported_notes: ["note_date"],
+  meal_events: [
+    "id",
+    "day",
+    "meal_type",
+    "is_leisure",
+    "classification_source",
+    "calorie_limit_kcal"
+  ],
+  note_import_components: [
+    "note_date",
+    "component",
+    "lifecycle_state",
+    "source_file_path",
+    "source_checksum",
+    "plugin_version",
+    "row_count",
+    "imported_at",
+    "updated_at"
+  ],
+  foods: [
+    "id",
+    "name",
+    "calories_kcal_per_100g",
+    "protein_g_per_100g",
+    "carbs_g_per_100g",
+    "fat_g_per_100g",
+    "salt_g_per_100g",
+    "fiber_g_per_100g",
+    "cholesterol_mg_per_100g"
+  ],
+  food_aliases: ["id", "food_id", "alias"]
+};
+function requireIsoDate2(value, label) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`${label} must use YYYY-MM-DD.`);
+}
+function assertMealImportSchema(db) {
+  var _a, _b;
+  const version4 = Number((_b = (_a = queryRows(db, "PRAGMA user_version")[0]) == null ? void 0 : _a.user_version) != null ? _b : 0);
+  if (version4 !== 1) {
+    throw new Error(`Native Meals import requires official Data Schema v1; this database reports v${version4}.`);
+  }
+  for (const [table2, required2] of Object.entries(REQUIRED_COLUMNS)) {
+    if (!hasTableColumns(db, table2, required2)) {
+      throw new Error(`Official Data Schema v1 is incomplete: ${table2} is missing required columns.`);
+    }
+  }
+}
+function queryMealComponentState(db, date) {
+  assertMealImportSchema(db);
+  const row = queryRows(db, `
+    SELECT note_date, lifecycle_state, source_file_path, source_checksum,
+           plugin_version, row_count, imported_at, updated_at
+    FROM note_import_components
+    WHERE note_date = ? AND component = 'meals'
+    LIMIT 1
+  `, [date])[0];
+  if (!row) return null;
+  return {
+    date: String(row.note_date),
+    lifecycleState: String(row.lifecycle_state),
+    sourceFilePath: String(row.source_file_path),
+    sourceChecksum: String(row.source_checksum),
+    pluginVersion: String(row.plugin_version),
+    rowCount: Number(row.row_count),
+    importedAt: String(row.imported_at),
+    updatedAt: String(row.updated_at)
+  };
+}
+function sameNullableNumber(actual, expected) {
+  if (actual == null || expected == null) return actual == null && expected == null;
+  const numeric2 = Number(actual);
+  return Number.isFinite(numeric2) && Math.abs(numeric2 - expected) < 1e-9;
+}
+function mealComponentMatchesInspection(db, date, inspection) {
+  assertMealImportSchema(db);
+  if (!inspection.ready) return false;
+  const events = queryRows(db, `
+    SELECT id, meal_type, is_leisure, classification_source, calorie_limit_kcal
+    FROM meal_events
+    WHERE day = ?
+    ORDER BY CASE meal_type
+      WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END
+  `, [date]);
+  if (events.length !== inspection.meals.length) return false;
+  for (let index2 = 0; index2 < inspection.meals.length; index2 += 1) {
+    const event3 = events[index2];
+    const meal = inspection.meals[index2];
+    if (String(event3.meal_type) !== meal.type || Number(event3.is_leisure) !== meal.recordedIsLeisure || String(event3.classification_source) !== meal.classificationSource || !sameNullableNumber(event3.calorie_limit_kcal, meal.calorieLimitKcal)) return false;
+    const items = queryRows(db, `
+      SELECT item_ordinal, food, food_id, amount_g, calories, protein_g,
+             carbs_g, fat_g, salt_g, fiber_g, cholesterol_mg
+      FROM daily_meals
+      WHERE meal_event_id = ?
+      ORDER BY item_ordinal, id
+    `, [event3.id]);
+    if (items.length !== meal.items.length) return false;
+    for (let itemIndex = 0; itemIndex < meal.items.length; itemIndex += 1) {
+      const actual = items[itemIndex];
+      const expected = meal.items[itemIndex];
+      if (Number(actual.item_ordinal) !== expected.ordinal || String(actual.food) !== expected.food || Number(actual.food_id) !== expected.foodId || !sameNullableNumber(actual.amount_g, expected.amountG) || !sameNullableNumber(actual.calories, expected.caloriesKcal) || !sameNullableNumber(actual.protein_g, expected.proteinG) || !sameNullableNumber(actual.carbs_g, expected.carbsG) || !sameNullableNumber(actual.fat_g, expected.fatG) || !sameNullableNumber(actual.salt_g, expected.saltG) || !sameNullableNumber(actual.fiber_g, expected.fiberG) || !sameNullableNumber(actual.cholesterol_mg, expected.cholesterolMg)) return false;
+    }
+  }
+  const assessment = queryRows(db, `
+    SELECT daily_calorie_limit_kcal, minimum_protein_g, daily_calories_kcal,
+           daily_metrics_calories_kcal, meal_items_calories_kcal,
+           daily_calorie_source, protein_g, recorded_dieted, evaluated_dieted
+    FROM daily_meal_assessments
+    WHERE day = ?
+    LIMIT 1
+  `, [date])[0];
+  if (!assessment) return false;
+  const nutrition = inspection.nutrition;
+  return sameNullableNumber(assessment.daily_calorie_limit_kcal, inspection.thresholds.dailyCalorieLimitKcal) && sameNullableNumber(assessment.minimum_protein_g, inspection.thresholds.minimumProteinG) && sameNullableNumber(assessment.daily_calories_kcal, nutrition.dailyCaloriesKcal) && sameNullableNumber(assessment.daily_metrics_calories_kcal, nutrition.dailyMetricsCaloriesKcal) && sameNullableNumber(assessment.meal_items_calories_kcal, nutrition.mealItemsCaloriesKcal) && String(assessment.daily_calorie_source) === nutrition.dailyCalorieSource && sameNullableNumber(assessment.protein_g, nutrition.proteinG) && sameNullableNumber(assessment.recorded_dieted, nutrition.recordedDieted) && sameNullableNumber(assessment.evaluated_dieted, nutrition.evaluatedDieted);
+}
+function writeMealInspection(db, input) {
+  var _a;
+  assertMealImportSchema(db);
+  requireIsoDate2(input.noteDate, "Note date");
+  requireIsoDate2(input.todayDate, "Today date");
+  if (!input.inspection.ready) throw new Error("Meals import cannot run while validation errors remain.");
+  if (!input.sourceFilePath.trim()) throw new Error("The source Daily Note path is required.");
+  if (!input.sourceChecksum.trim()) throw new Error("The source Daily Note checksum is required.");
+  if (!input.pluginVersion.trim()) throw new Error("The plugin version is required for import provenance.");
+  const isHistorical = input.noteDate < input.todayDate || input.finalizeCurrentDay === true && input.noteDate === input.todayDate;
+  const fullImportExists = queryRows(
+    db,
+    "SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1",
+    [input.noteDate]
+  ).length > 0;
+  if (fullImportExists) {
+    throw new Error(`${input.noteDate} is already finalized by the full Daily Note importer.`);
+  }
+  const existing = queryMealComponentState(db, input.noteDate);
+  if (isHistorical && (existing == null ? void 0 : existing.lifecycleState) === "finalized") {
+    throw new Error(`Meals for historical date ${input.noteDate} were already imported and cannot be replaced.`);
+  }
+  if (!isHistorical && (existing == null ? void 0 : existing.lifecycleState) === "finalized") {
+    throw new Error(`Meals for ${input.noteDate} are finalized and cannot be changed by an ephemeral import.`);
+  }
+  db.run("DELETE FROM meal_events WHERE day = ?", [input.noteDate]);
+  db.run("DELETE FROM daily_meal_assessments WHERE day = ?", [input.noteDate]);
+  for (const meal of input.inspection.meals) {
+    db.run(`
+      INSERT INTO meal_events (
+        day, meal_type, is_leisure, classification_source, calorie_limit_kcal
+      ) VALUES (?, ?, ?, ?, ?)
+    `, [
+      input.noteDate,
+      meal.type,
+      meal.recordedIsLeisure,
+      meal.classificationSource,
+      meal.calorieLimitKcal
+    ]);
+    const mealEventId = Number((_a = queryRows(db, "SELECT last_insert_rowid() AS id")[0]) == null ? void 0 : _a.id);
+    for (const item of meal.items) {
+      db.run(`
+        INSERT INTO daily_meals (
+          day, food, food_id, amount_g, calories, protein_g, carbs_g, fat_g,
+          salt_g, fiber_g, cholesterol_mg, meal_event_id, item_ordinal
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        input.noteDate,
+        item.food,
+        item.foodId,
+        item.amountG,
+        item.caloriesKcal,
+        item.proteinG,
+        item.carbsG,
+        item.fatG,
+        item.saltG,
+        item.fiberG,
+        item.cholesterolMg,
+        mealEventId,
+        item.ordinal
+      ]);
+    }
+  }
+  const nutrition = input.inspection.nutrition;
+  db.run(`
+    INSERT INTO daily_meal_assessments (
+      day, daily_calorie_limit_kcal, minimum_protein_g, daily_calories_kcal,
+      daily_metrics_calories_kcal, meal_items_calories_kcal, daily_calorie_source,
+      protein_g, recorded_dieted, evaluated_dieted, evaluated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+  `, [
+    input.noteDate,
+    input.inspection.thresholds.dailyCalorieLimitKcal,
+    input.inspection.thresholds.minimumProteinG,
+    nutrition.dailyCaloriesKcal,
+    nutrition.dailyMetricsCaloriesKcal,
+    nutrition.mealItemsCaloriesKcal,
+    nutrition.dailyCalorieSource,
+    nutrition.proteinG,
+    nutrition.recordedDieted,
+    nutrition.evaluatedDieted
+  ]);
+  const lifecycleState = isHistorical ? "finalized" : "ephemeral";
+  db.run(`
+    INSERT INTO note_import_components (
+      note_date, component, lifecycle_state, source_file_path, source_checksum,
+      plugin_version, row_count, imported_at, updated_at
+    ) VALUES (?, 'meals', ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    ON CONFLICT(note_date, component) DO UPDATE SET
+      lifecycle_state = excluded.lifecycle_state,
+      source_file_path = excluded.source_file_path,
+      source_checksum = excluded.source_checksum,
+      plugin_version = excluded.plugin_version,
+      row_count = excluded.row_count,
+      updated_at = datetime('now')
+  `, [
+    input.noteDate,
+    lifecycleState,
+    input.sourceFilePath,
+    input.sourceChecksum,
+    input.pluginVersion,
+    input.inspection.foodRowCount
+  ]);
+  return {
+    lifecycleState,
+    replaced: existing != null,
+    mealEventCount: input.inspection.meals.length,
+    foodRowCount: input.inspection.foodRowCount,
+    leisureMeals: input.inspection.leisureMeals
+  };
+}
+
+// src/read-models/daily-valuation.ts
+function dailyValuationRates(db, date) {
+  const rates = /* @__PURE__ */ new Map();
+  let hasRates;
+  return (unit) => {
+    hasRates != null ? hasRates : hasRates = hasTableColumns(db, "valuation_rate_sets", ["id", "rate_date"]) && hasTableColumns(db, "valuation_rates", ["id", "rate_set_id", "unit_key", "value"]);
+    if (!hasRates) return null;
+    const key = normalizeValuationUnit(unit);
+    const cached = rates.get(key);
+    if (cached !== void 0) return cached;
+    const row = queryRows(db, `
+      SELECT rate.value
+      FROM valuation_rates AS rate
+      JOIN valuation_rate_sets AS rate_set ON rate_set.id = rate.rate_set_id
+      WHERE rate.unit_key = ? AND rate_set.rate_date <= ?
+      ORDER BY rate_set.rate_date DESC, rate.id DESC
+      LIMIT 1
+    `, [key, date])[0];
+    const rate2 = row == null ? null : Number(row.value);
+    rates.set(key, rate2);
+    return rate2;
+  };
+}
+
+// src/logger/daily-note.ts
+function canonicalPreviousSleepSignals(db, assessmentDate) {
+  return queryRows(db, `
+    SELECT session.date, session.start_time, session.end_time,
+           session_type.code AS session_type,
+           engagement_type.code AS engagement_type,
+           engagement.name AS engagement_name
+    FROM sessions AS session
+    JOIN engagements AS engagement ON engagement.id = session.engagement_id
+    JOIN engagement_types AS engagement_type ON engagement_type.id = engagement.type_id
+    LEFT JOIN session_types AS session_type ON session_type.id = session.session_type_id
+    WHERE session.date = date(?, '-1 day')
+  `, [assessmentDate]).flatMap((row) => {
+    var _a, _b, _c, _d, _e;
+    const start = parseDatabaseTime(String((_a = row.start_time) != null ? _a : ""));
+    const end = parseDatabaseTime(String((_b = row.end_time) != null ? _b : ""));
+    if (start == null || end == null || end <= start) return [];
+    return [{
+      date: String(row.date),
+      startMinutes: start,
+      endMinutes: end,
+      sessionType: String((_c = row.session_type) != null ? _c : ""),
+      engagementType: String((_d = row.engagement_type) != null ? _d : ""),
+      engagementName: String((_e = row.engagement_name) != null ? _e : "")
+    }];
+  });
+}
+function applyInferredMetrics(db, parsed, input, warnings3) {
+  var _a, _b, _c;
+  const currentSignals = parsed.sessions.flatMap((session, sessionIndex) => {
+    var _a2, _b2, _c2, _d;
+    if (!session.parsedInterval) return [];
+    return [{
+      date: input.noteDate,
+      startMinutes: Number(session.parsedInterval.start.slice(0, 2)) * 60 + Number(session.parsedInterval.start.slice(3, 5)),
+      endMinutes: Number(session.parsedInterval.end.slice(0, 2)) * 60 + Number(session.parsedInterval.end.slice(3, 5)),
+      sessionType: (_b2 = (_a2 = session.sessionType) == null ? void 0 : _a2.code) != null ? _b2 : session.type,
+      engagementType: session.engagementType,
+      engagementName: (_d = (_c2 = session.resolvedEngagement) == null ? void 0 : _c2.name) != null ? _d : session.engagement,
+      hasExerciseDetails: parsed.exercises.some((exercise2) => exercise2.sessionIndex === sessionIndex)
+    }];
+  });
+  const activity = inferDailyActivity(currentSignals);
+  const sleepHours = inferSleepHours(input.noteDate, [
+    ...canonicalPreviousSleepSignals(db, input.noteDate),
+    ...currentSignals
+  ], (_a = input.sleepDayBoundaryHour) != null ? _a : 21);
+  const derived = {
+    calories: (_b = parsed.mealInspection.nutrition.dailyCaloriesKcal) != null ? _b : 0,
+    protein_g: (_c = parsed.mealInspection.nutrition.proteinG) != null ? _c : 0,
+    sleep_hours: sleepHours,
+    studied: activity.studied,
+    worked: activity.worked,
+    exercised: activity.exercised
+  };
+  for (const [field2, value] of Object.entries(derived)) {
+    const manual = parsed.metrics[field2];
+    if (manual != null && Number(manual) !== value) {
+      warnings3.push(`${field2} was inferred as ${value}; the calculated value replaces the Daily Metrics entry.`);
+    }
+    parsed.metrics[field2] = value;
+  }
+}
+function inspectionFor(db, input, parsed, imported, errors, warnings3) {
+  var _a, _b;
+  const missing = METRIC_FIELDS.filter((field2) => parsed.metrics[field2] == null || parsed.metrics[field2] === "");
+  const referenceUnit = normalizeValuationUnit((_a = input.valuationReferenceUnit) != null ? _a : "USD");
+  const lookupRate = dailyValuationRates(db, input.noteDate);
+  const historicalRate = (unit) => {
+    try {
+      return lookupRate(unit);
+    } catch (e) {
+      return null;
+    }
+  };
+  return {
+    date: input.noteDate,
+    filename: input.fileName,
+    file_path: input.filePath,
+    imported,
+    replacement: null,
+    ready: errors.length === 0,
+    errors,
+    warnings: warnings3,
+    completeness: {
+      missing_daily_metrics: missing,
+      session_count: parsed.sessions.length,
+      transaction_count: parsed.transactions.length,
+      exercise_count: parsed.exercises.length,
+      meal_count: parsed.mealInspection.foodRowCount,
+      milestone_count: parsed.milestones.length,
+      admin_event_count: parsed.adminEvents.length,
+      valuation_rate_count: parsed.valuationRates.length
+    },
+    preview: {
+      health: parsed.health,
+      daily_metrics: {
+        ...Object.fromEntries(METRIC_FIELDS.map((field2) => {
+          var _a2;
+          return [field2, (_a2 = parsed.metrics[field2]) != null ? _a2 : null];
+        })),
+        notes: (_b = parsed.metrics.notes) != null ? _b : null
+      },
+      meals: parsed.mealInspection.meals.flatMap((meal) => meal.items.map((item) => ({
+        meal_type: meal.type,
+        food: item.food,
+        amount_g: item.amountG,
+        calories: item.caloriesKcal,
+        protein_g: item.proteinG,
+        carbs_g: item.carbsG,
+        fat_g: item.fatG,
+        salt_g: item.saltG,
+        fiber_g: item.fiberG,
+        cholesterol_mg: item.cholesterolMg
+      }))),
+      sessions: parsed.sessions.map((session) => {
+        var _a2, _b2, _c, _d, _e, _f, _g, _h, _i, _j;
+        return {
+          ordinal: session.ordinal,
+          interval: session.interval,
+          start_time: (_b2 = (_a2 = session.parsedInterval) == null ? void 0 : _a2.start) != null ? _b2 : null,
+          end_time: (_d = (_c = session.parsedInterval) == null ? void 0 : _c.end) != null ? _d : null,
+          duration_minutes: (_f = (_e = session.parsedInterval) == null ? void 0 : _e.durationMinutes) != null ? _f : null,
+          session_type: (_h = (_g = session.sessionType) == null ? void 0 : _g.code) != null ? _h : session.type,
+          engagement: (_j = (_i = session.resolvedEngagement) == null ? void 0 : _i.name) != null ? _j : session.engagement,
+          engagement_type: session.engagementType,
+          notes: session.notes || null
+        };
+      }),
+      transactions: parsed.transactions.map((transaction) => {
+        var _a2, _b2, _c, _d, _e, _f, _g, _h, _i;
+        const account = transaction.resolvedAccount == null ? null : queryRows(
+          db,
+          "SELECT currency FROM accounts WHERE id = ?",
+          [transaction.resolvedAccount.id]
+        )[0];
+        const currency = normalizeValuationUnit(String((_a2 = account == null ? void 0 : account.currency) != null ? _a2 : "")) || "Unspecified";
+        const amount = transaction.amount;
+        const rate2 = normalizeValuationUnit(currency) === referenceUnit ? 1 : (_c = (_b2 = parsed.valuationRates.find((candidate) => candidate.unitKey === currency)) == null ? void 0 : _b2.value) != null ? _c : historicalRate(currency);
+        return {
+          ordinal: transaction.ordinal,
+          amount: amount != null ? amount : transaction.amountRaw,
+          account: (_e = (_d = transaction.resolvedAccount) == null ? void 0 : _d.name) != null ? _e : transaction.account,
+          engagement: (_g = (_f = transaction.resolvedEngagement) == null ? void 0 : _f.name) != null ? _g : transaction.engagement,
+          engagement_raw: transaction.engagement,
+          engagement_id: (_i = (_h = transaction.resolvedEngagement) == null ? void 0 : _h.id) != null ? _i : null,
+          description: transaction.description,
+          currency,
+          valuation_amount: amount == null || rate2 == null && amount !== 0 ? null : amount * (rate2 != null ? rate2 : 0)
+        };
+      }),
+      exercises: parsed.exercises.map((exercise2) => {
+        var _a2, _b2, _c, _d, _e, _f;
+        return {
+          ordinal: exercise2.ordinal,
+          exercise: (_b2 = (_a2 = exercise2.resolvedExercise) == null ? void 0 : _a2.name) != null ? _b2 : exercise2.exercise,
+          exerciseId: (_c = exercise2.resolvedExercise) == null ? void 0 : _c.id,
+          engagementId: exercise2.sessionIndex == null ? void 0 : (_e = (_d = parsed.sessions[exercise2.sessionIndex]) == null ? void 0 : _d.resolvedEngagement) == null ? void 0 : _e.id,
+          sessionOrdinal: exercise2.sessionIndex == null ? void 0 : (_f = parsed.sessions[exercise2.sessionIndex]) == null ? void 0 : _f.ordinal,
+          sets: exercise2.sets.map((set4, index2) => ({ set_number: index2 + 1, ...set4 })),
+          notes: exercise2.notes || null
+        };
+      }),
+      valuationRates: parsed.valuationRates.map((rate2) => ({ unit: rate2.unitLabel, value: rate2.value })),
+      milestones: parsed.milestones.flatMap((m) => m.resolvedEngagement && m.sessionIndex != null ? [{ engagementId: m.resolvedEngagement.id, name: m.milestone }] : [])
+    },
+    mealInspection: parsed.mealInspection
+  };
+}
+function prepareDaily(db, input, collect = false) {
+  var _a;
+  assertOptionalSessionTypeSchema(db);
+  requireIsoDate(input.noteDate, "Note date");
+  requireIsoDate(input.todayDate, "Today date");
+  const errors = [];
+  const warnings3 = [];
+  const adminFieldChanges = [];
+  const receipt = queryRows(db, "SELECT 1 AS found FROM imported_notes WHERE note_date = ? LIMIT 1", [input.noteDate]).length > 0;
+  const datedRecords = input.activeMarkdownOnly || receipt && input.replaceExisting ? previewDailyReplacement(db, input.noteDate) : null;
+  const populated = receipt || input.activeMarkdownOnly && datedRecords != null && Object.values(datedRecords.records).some((count) => count > 0);
+  const imported = Boolean(populated);
+  const replacement = imported && input.replaceExisting && datedRecords ? { ...datedRecords, fromCurrentNote: input.activeMarkdownOnly } : null;
+  let parsed;
+  let reviewBody;
+  try {
+    if (replacement || input.activeMarkdownOnly) {
+      try {
+        validateReplacementForm(input.sourceText, input.noteDate);
+      } catch (error3) {
+        if (!collect) throw error3;
+        errors.push(error3 instanceof Error ? error3.message : String(error3));
+      }
+    }
+    parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors, false, collect);
+    if (collect) reviewBody = dailyFormBlock(input.sourceText, input.noteDate);
+  } catch (error3) {
+    let mealInspection;
+    try {
+      mealInspection = inspectMeals(db, dailyFormBody(input.sourceText, input.noteDate), input.nutritionThresholds);
+    } catch (e) {
+      mealInspection = inspectMeals(db, "", input.nutritionThresholds);
+    }
+    parsed = {
+      metrics: {},
+      sessions: [],
+      transactions: [],
+      exercises: [],
+      milestones: [],
+      valuationRates: [],
+      stoicism: { score: null, notes: null },
+      adminEvents: [],
+      mealInspection
+    };
+    errors.push(error3 instanceof Error ? error3.message : String(error3));
+  }
+  if (imported && !input.replaceExisting) errors.push(`${input.noteDate} is already represented by a canonical imported note.`);
+  if (input.validationDraft) {
+    const forbidden = parsed.adminEvents.filter((event3) => event3.command !== "ENGAGEMENT_CREATE");
+    for (const event3 of forbidden) errors.push(event3.command + ": only ENGAGEMENT_CREATE may run when validating a Markdown draft.");
+    parsed.adminEvents = parsed.adminEvents.filter((event3) => event3.command === "ENGAGEMENT_CREATE");
+  } else if ((replacement || input.activeMarkdownOnly) && parsed.adminEvents.length > 0) {
+    errors.push("Reimport requires an empty Admin Events section when the legacy section exists. Those commands change shared catalogs and cannot be undone or replayed as daily records. Remove the previously executed commands; shared foods, accounts, exercises, engagements, and aliases remain available.");
+  }
+  if (replacement && errors.length === 0) {
+    try {
+      deleteDailyRecords(db, input.noteDate);
+    } catch (error3) {
+      errors.push(error3 instanceof Error ? error3.message : String(error3));
+    }
+  }
+  if (reviewBody) {
+    const diagnostics = new RowDiagnostics(reviewBody.body, input.sourceText.slice(0, reviewBody.bodyStart).split("\n").length);
+    inspectAdminRows(db, parsed.adminEvents, input.noteDate, replacement != null && !input.validationDraft, errors, input.firstDayOfWeek, input.todayDate, adminFieldChanges);
+    try {
+      parseConfirmations(db, (_a = parsed.confirmationLines) != null ? _a : [], input.noteDate, (index2, message) => {
+        var _a2;
+        return errors.push(rowError((_a2 = parsed.confirmationLocations) == null ? void 0 : _a2[index2], message));
+      });
+    } catch (error3) {
+      errors.push(error3 instanceof Error ? error3.message : String(error3));
+    }
+    parsed.health = inspectDailyHealth(db, reviewBody.body, errors, diagnostics);
+    const sections = dailyFormSections(reviewBody.body, []);
+    const selectedSections = new Map([...sections].map(([name, section]) => [name, section.content]));
+    parsed.mealInspection = inspectMeals(db, reviewBody.body, input.nutritionThresholds, selectedSections, diagnostics);
+    validateFacts(db, parsed, errors, warnings3);
+  } else if (errors.length === 0) {
+    applyAdminEvents(db, parsed.adminEvents, input.noteDate, errors, input.firstDayOfWeek, input.todayDate);
+  }
+  if (!reviewBody && errors.length === 0) {
+    try {
+      parsed.health = inspectDailyHealth(db, dailyFormBody(input.sourceText, input.noteDate));
+    } catch (error3) {
+      errors.push(error3 instanceof Error ? error3.message : String(error3));
+    }
+  }
+  if (!reviewBody && errors.length === 0) {
+    parsed.mealInspection = inspectMeals(db, dailyFormBody(input.sourceText, input.noteDate), input.nutritionThresholds);
+    errors.push(...parsed.mealInspection.errors);
+    warnings3.push(...parsed.mealInspection.warnings);
+  }
+  if (!reviewBody && errors.length === 0) validateFacts(db, parsed, errors, warnings3);
+  if (parsed.exercises.some((exercise2) => exercise2.notes) && !hasTableColumns(db, "session_exercises", ["notes"])) {
+    errors.push("Upgrade the database layout in Examined Human settings before saving exercise notes.");
+  }
+  if (errors.length === 0) {
+    const existingMeals = queryMealComponentState(db, input.noteDate);
+    if ((existingMeals == null ? void 0 : existingMeals.lifecycleState) === "finalized" && !mealComponentMatchesInspection(db, input.noteDate, parsed.mealInspection)) {
+      errors.push(`Historical Meals for ${input.noteDate} differ from the finalized meal component and cannot be replaced.`);
+    }
+  }
+  if (errors.length === 0) applyInferredMetrics(db, parsed, input, warnings3);
+  return { parsed, inspection: { ...inspectionFor(db, input, parsed, imported, orderRowErrors(errors), warnings3), replacement, adminFieldChanges } };
+}
+function inspectAdminRows(db, events, date, replacing, errors, weekStart = 1, todayDate = date, changes) {
+  for (const event3 of events) {
+    if (replacing) {
+      errors.push(rowError(event3.location, "Remove this Admin Event before reimporting."));
+      continue;
+    }
+    const start = errors.length;
+    db.run("SAVEPOINT admin_row_inspection");
+    try {
+      checkRow(errors, event3.location, () => applyAdminEvents(db, [event3], date, errors, weekStart, todayDate, changes));
+    } finally {
+      if (errors.length > start) db.run("ROLLBACK TO admin_row_inspection");
+      db.run("RELEASE admin_row_inspection");
+    }
+  }
+}
+function validateReplacementForm(sourceText, date) {
+  if ([...sourceText.matchAll(/^####[ \t]+EH[ \t]+Daily[ \t]+Form[ \t]*$/gmi)].length !== 1) {
+    throw new Error("Reimport requires exactly one complete EH Daily Form in the source note.");
+  }
+  const body = dailyFormBody(sourceText, date);
+  const seen = /* @__PURE__ */ new Set();
+  const known = /* @__PURE__ */ new Set(["daily metrics", "sessions", "meals", "transactions", "exercise details", "milestones", "stoicism", "admin events", "valuation rates", "medication", "symptoms", "medical", "financial", "commitments"]);
+  const rowSections = /* @__PURE__ */ new Set(["sessions", "transactions", "exercise details", "milestones", "admin events", "valuation rates", "medication", "symptoms", "commitments"]);
+  for (const match2 of body.matchAll(/^#####(?!#)[ \t]+(.+?)[ \t]*$/gm)) {
+    const name = match2[1].trim().toLowerCase();
+    if (!known.has(name)) throw new Error(`Reimport has an unrecognized section '${match2[1]}'. Correct its heading so entries are not silently discarded.`);
+    if (seen.has(name)) throw new Error(`Reimport has duplicate '${match2[1]}' sections. Keep exactly one section to avoid losing entries.`);
+    seen.add(name);
+  }
+  for (const [name, section] of dailyFormSections(body)) {
+    if (rowSections.has(name) && !findEntriesMarker(section.content)) {
+      throw new Error(`Reimport section '${section.name}' requires an ENTRIES: marker, even when it is empty.`);
+    }
+  }
+}
+function inspectDailyNote(db, input, previewCommitments = true) {
+  db.run("SAVEPOINT daily_inspection");
+  let inspection;
+  try {
+    inspection = prepareDaily(db, input, true).inspection;
+  } finally {
+    db.run("ROLLBACK TO daily_inspection");
+    db.run("RELEASE daily_inspection");
+  }
+  if (previewCommitments && inspection.ready && input.noteDate < input.todayDate) {
+    db.run("SAVEPOINT commitment_preview");
+    try {
+      inspection.commitmentResults = writeHistoricalDailyNote(db, input).commitmentResults;
+    } catch (error3) {
+      inspection.ready = false;
+      inspection.errors.push(error3 instanceof Error ? error3.message : String(error3));
+    } finally {
+      db.run("ROLLBACK TO commitment_preview");
+      db.run("RELEASE commitment_preview");
+    }
+  }
+  return inspection;
+}
+function reviewDailyNote(db, input) {
+  const errors = [];
+  const warnings3 = [];
+  const body = reviewDailyBody(input.sourceText, input.noteDate);
+  if (body == null) return null;
+  const draft = { ...input, sourceChecksum: "", pluginVersion: "" };
+  const parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors, true);
+  validateFacts(db, parsed, errors, warnings3, true);
+  parsed.health = inspectDailyHealth(db, body, errors);
+  applyInferredMetrics(db, parsed, draft, warnings3);
+  return { ...inspectionFor(db, draft, parsed, false, errors, warnings3), ready: false };
+}
+function insertComponent(db, input, component2, rowCount) {
+  db.run(`
+    INSERT INTO note_import_components (
+      note_date, component, lifecycle_state, source_file_path, source_checksum,
+      plugin_version, row_count, imported_at, updated_at
+    ) VALUES (?, ?, 'finalized', ?, ?, ?, ?, datetime('now'), datetime('now'))
+    ON CONFLICT(note_date, component) DO UPDATE SET
+      lifecycle_state = 'finalized', source_file_path = excluded.source_file_path,
+      source_checksum = excluded.source_checksum, plugin_version = excluded.plugin_version,
+      row_count = excluded.row_count, updated_at = datetime('now')
+  `, [input.noteDate, component2, input.filePath, input.sourceChecksum, input.pluginVersion, rowCount]);
+}
+function writeHistoricalDailyNote(db, input) {
+  db.run("SAVEPOINT daily_import");
+  try {
+    const result = writeDailyNote(db, input.activeMarkdownOnly ? { ...input, fileName: input.noteDate, filePath: "@eh/days/" + input.noteDate } : input);
+    db.run("RELEASE daily_import");
+    return result;
+  } catch (error3) {
+    db.run("ROLLBACK TO daily_import");
+    db.run("RELEASE daily_import");
+    throw error3;
+  }
+}
+function writeDailyNote(db, input) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+  if (input.noteDate > input.todayDate || input.noteDate === input.todayDate && !input.validationDraft) throw new Error("Today and future Daily Forms cannot be imported. Wait until the date has ended.");
+  const prepared = prepareDaily(db, input);
+  if (!prepared.inspection.ready) throw new Error(prepared.inspection.errors.join("\n\n"));
+  const parsed = prepared.parsed;
+  const confirmations = parseConfirmations(db, (_a = parsed.confirmationLines) != null ? _a : [], input.noteDate);
+  const existingMeals = queryMealComponentState(db, input.noteDate);
+  if ((existingMeals == null ? void 0 : existingMeals.lifecycleState) === "finalized" && !mealComponentMatchesInspection(db, input.noteDate, parsed.mealInspection)) {
+    throw new Error(`Historical Meals for ${input.noteDate} differ from the finalized meal component and cannot be replaced.`);
+  }
+  if (!existingMeals || existingMeals.lifecycleState === "ephemeral") {
+    db.run("DELETE FROM daily_meals WHERE day = ? AND meal_event_id IS NULL", [input.noteDate]);
+    writeMealInspection(db, {
+      noteDate: input.noteDate,
+      todayDate: input.todayDate,
+      sourceFilePath: input.filePath,
+      sourceChecksum: input.sourceChecksum,
+      pluginVersion: input.pluginVersion,
+      inspection: parsed.mealInspection,
+      finalizeCurrentDay: input.validationDraft === true
+    });
+  } else {
+    insertComponent(db, input, "meals", parsed.mealInspection.foodRowCount);
+  }
+  const metrics = parsed.metrics;
+  db.run(`
+    INSERT OR REPLACE INTO daily_metrics (
+      date, mood, energy, stress, weight_kg, sleep_hours, calories, protein_g,
+      fasted, dieted, studied, worked, exercised, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `, [
+    input.noteDate,
+    metrics.mood,
+    metrics.energy,
+    metrics.stress,
+    metrics.weight_kg,
+    metrics.sleep_hours,
+    parsed.mealInspection.nutrition.dailyCaloriesKcal,
+    parsed.mealInspection.nutrition.proteinG,
+    // No new false observations for fields omitted from today's templates.
+    (_b = metrics.fasted) != null ? _b : null,
+    (_d = (_c = parsed.mealInspection.nutrition.evaluatedDieted) != null ? _c : metrics.dieted) != null ? _d : null,
+    (_e = metrics.studied) != null ? _e : 0,
+    (_f = metrics.worked) != null ? _f : 0,
+    (_g = metrics.exercised) != null ? _g : 0,
+    typeof metrics.notes === "string" ? metrics.notes : null
+  ]);
+  if (parsed.health) writeDailyHealth(db, input.noteDate, parsed.health);
+  if (parsed.stoicism.score || parsed.stoicism.notes) {
+    db.run("INSERT INTO stoicism_entries (date, score, notes) VALUES (?, ?, ?)", [
+      input.noteDate,
+      parsed.stoicism.score ? Number(parsed.stoicism.score) : null,
+      parsed.stoicism.notes
+    ]);
+  }
+  const sessionIds = [];
+  for (const session of parsed.sessions) {
+    db.run(`INSERT INTO sessions (
+      engagement_id, date, start_time, end_time, duration_minutes, session_type_id, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)`, [
+      session.resolvedEngagement.id,
+      input.noteDate,
+      session.parsedInterval.start,
+      session.parsedInterval.end,
+      session.parsedInterval.durationMinutes,
+      (_i = (_h = session.sessionType) == null ? void 0 : _h.id) != null ? _i : null,
+      session.notes || null
+    ]);
+    sessionIds.push(lastInsertId(db));
+  }
+  for (const transaction of parsed.transactions) {
+    db.run("INSERT INTO transactions (account_id, date, amount, category, description) VALUES (?, ?, ?, ?, ?)", [
+      transaction.resolvedAccount.id,
+      input.noteDate,
+      transaction.amount,
+      transaction.resolvedEngagement.id,
+      transaction.description || null
+    ]);
+  }
+  const valuationRateCount = writeHistoricalValuationRates(db, input, parsed.valuationRates);
+  let exerciseSetCount = 0;
+  const supportsExerciseNotes = parsed.exercises.length > 0 && hasTableColumns(db, "session_exercises", ["notes"]);
+  for (const exercise2 of parsed.exercises) {
+    const values = [sessionIds[exercise2.sessionIndex], exercise2.resolvedExercise.id, exercise2.ordinal];
+    if (supportsExerciseNotes) {
+      db.run("INSERT INTO session_exercises (session_id, exercise_id, order_index, notes) VALUES (?, ?, ?, ?)", [...values, exercise2.notes || null]);
+    } else {
+      db.run("INSERT INTO session_exercises (session_id, exercise_id, order_index) VALUES (?, ?, ?)", values);
+    }
+    const sessionExerciseId = lastInsertId(db);
+    exercise2.sets.forEach((set4, index2) => {
+      db.run(`INSERT INTO exercise_sets (
+        session_exercise_id, set_number, weight, reps, distance,
+        duration_minutes, pain_level, duration_seconds, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+        sessionExerciseId,
+        index2 + 1,
+        set4.weight,
+        set4.reps,
+        set4.distance,
+        set4.duration_minutes,
+        set4.pain_level,
+        set4.duration_seconds,
+        set4.notes || null
+      ]);
+      exerciseSetCount += 1;
+    });
+  }
+  for (const milestone of parsed.milestones) {
+    const sessionId = sessionIds[milestone.sessionIndex];
+    const rows = queryRows(db, `SELECT id, date, session_id FROM engagement_milestones
+      WHERE engagement_id = ? AND name = ? COLLATE NOCASE`, [milestone.resolvedEngagement.id, milestone.milestone]);
+    if (rows.length > 1) throw new Error(`Milestone '${milestone.milestone}' is duplicated in the database.`);
+    let milestoneId;
+    if (rows[0]) {
+      milestoneId = Number(rows[0].id);
+      if (rows[0].session_id != null && Number(rows[0].session_id) !== sessionId) {
+        throw new Error(`Milestone '${milestone.milestone}' is already linked to another session.`);
+      }
+      if (rows[0].session_id == null) {
+        db.run("UPDATE engagement_milestones SET session_id = ?, date = COALESCE(date, ?) WHERE id = ?", [sessionId, input.noteDate, milestoneId]);
+      }
+    } else {
+      db.run("INSERT INTO engagement_milestones (engagement_id, name, date, session_id) VALUES (?, ?, ?, ?)", [
+        milestone.resolvedEngagement.id,
+        milestone.milestone,
+        input.noteDate,
+        sessionId
+      ]);
+      milestoneId = lastInsertId(db);
+    }
+    db.run(`INSERT INTO engagement_measurements (
+      milestone_id, metric_name, metric_value, measurement_date
+    ) VALUES (?, ?, ?, ?)`, [milestoneId, milestone.metric, milestone.value, input.noteDate]);
+  }
+  db.run(`INSERT INTO imported_notes (
+    note_date, file_name, file_path, checksum
+  ) VALUES (?, ?, ?, ?)`, [input.noteDate, input.fileName, input.filePath, input.sourceChecksum]);
+  if (!input.activeMarkdownOnly) {
+    db.run(`
+      INSERT INTO note_sources (
+        note_date, file_name, file_path, content_checksum, lifecycle_state,
+        parse_status, last_error, last_scanned_at, last_import_attempt_at, finalized_at
+      ) VALUES (?, ?, ?, ?, 'finalized', 'ok', NULL, datetime('now'), datetime('now'), datetime('now'))
+      ON CONFLICT(note_date) DO UPDATE SET
+        file_name = excluded.file_name, file_path = excluded.file_path,
+        content_checksum = excluded.content_checksum, lifecycle_state = 'finalized',
+        parse_status = 'ok', last_error = NULL, last_scanned_at = datetime('now'),
+        last_import_attempt_at = datetime('now'), finalized_at = datetime('now')
+    `, [input.noteDate, input.fileName, input.filePath, input.sourceChecksum]);
+    const source = queryRows(db, "SELECT id FROM note_sources WHERE note_date = ?", [input.noteDate])[0];
+    if (source) db.run("DELETE FROM planned_sessions WHERE source_note_id = ?", [Number(source.id)]);
+  }
+  const rowCount = 1 + parsed.sessions.length + parsed.transactions.length + parsed.exercises.length + exerciseSetCount + parsed.milestones.length * 2 + parsed.mealInspection.foodRowCount + valuationRateCount;
+  insertComponent(db, input, "full_note", rowCount);
+  insertComponent(db, input, "daily_metrics", 1);
+  insertComponent(db, input, "sessions", parsed.sessions.length);
+  insertComponent(db, input, "transactions", parsed.transactions.length);
+  insertComponent(db, input, "exercises", parsed.exercises.length + exerciseSetCount);
+  insertComponent(db, input, "milestones", parsed.milestones.length * 2);
+  insertComponent(db, input, "valuation_rates", valuationRateCount);
+  writeConfirmations(db, input.noteDate, confirmations);
+  const commitmentResults = input.validationDraft ? [] : evaluateClosingCommitments(db, input.noteDate, input.valuationReferenceUnit);
+  return {
+    commitmentResults,
+    noteDate: input.noteDate,
+    replaced: prepared.inspection.replacement != null,
+    sessionCount: parsed.sessions.length,
+    transactionCount: parsed.transactions.length,
+    exerciseCount: parsed.exercises.length,
+    exerciseSetCount,
+    milestoneCount: parsed.milestones.length,
+    foodRowCount: parsed.mealInspection.foodRowCount,
+    adminEventCount: parsed.adminEvents.length,
+    valuationRateCount,
+    rowCount
+  };
+}
+function reconcileImportedMilestones(db, input) {
+  assertSchemaV1(db);
+  if (queryRows(db, "SELECT id FROM imported_notes WHERE note_date = ?", [input.noteDate]).length !== 1) {
+    throw new Error(`${input.noteDate} must be represented by exactly one imported note before milestone reconciliation.`);
+  }
+  const errors = [];
+  const parsed = parseDaily(db, input.sourceText, input.noteDate, input.nutritionThresholds, errors);
+  if (errors.length > 0) throw new Error(errors.join("\n\n"));
+  let createdMilestones = 0;
+  let linkedMilestones = 0;
+  let createdMeasurements = 0;
+  for (const milestone of parsed.milestones) {
+    const engagement = resolveEntity(db, milestone.engagement, "engagements");
+    if (!engagement) throw new Error(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);
+    if (!milestone.sessionInterval) throw new Error(`Milestone '${milestone.milestone}' requires an owner session interval.`);
+    const interval = parseSessionInterval(milestone.sessionInterval);
+    if (!interval) throw new Error(`Invalid milestone session interval '${milestone.sessionInterval}'.`);
+    const sessions2 = queryRows(db, `SELECT id FROM sessions WHERE date = ? AND engagement_id = ?
+      AND start_time = ? AND end_time = ?`, [input.noteDate, engagement.id, interval.start, interval.end]);
+    if (sessions2.length !== 1) throw new Error(`Milestone '${milestone.milestone}' must match exactly one imported session; found ${sessions2.length}.`);
+    const sessionId = Number(sessions2[0].id);
+    const rows = queryRows(db, `SELECT id, date, session_id FROM engagement_milestones
+      WHERE engagement_id = ? AND name = ? COLLATE NOCASE`, [engagement.id, milestone.milestone]);
+    if (rows.length > 1) throw new Error(`Milestone '${milestone.milestone}' is duplicated in the database.`);
+    let milestoneId;
+    if (!rows[0]) {
+      db.run("INSERT INTO engagement_milestones (engagement_id, name, date, session_id) VALUES (?, ?, ?, ?)", [
+        engagement.id,
+        milestone.milestone,
+        input.noteDate,
+        sessionId
+      ]);
+      milestoneId = lastInsertId(db);
+      createdMilestones += 1;
+      linkedMilestones += 1;
+    } else {
+      milestoneId = Number(rows[0].id);
+      if (rows[0].date != null && String(rows[0].date) !== input.noteDate) {
+        throw new Error(`Milestone '${milestone.milestone}' already belongs to ${String(rows[0].date)}.`);
+      }
+      if (rows[0].session_id != null && Number(rows[0].session_id) !== sessionId) {
+        throw new Error(`Milestone '${milestone.milestone}' is already linked to another session.`);
+      }
+      if (rows[0].session_id == null) {
+        db.run("UPDATE engagement_milestones SET session_id = ?, date = COALESCE(date, ?) WHERE id = ?", [sessionId, input.noteDate, milestoneId]);
+        linkedMilestones += 1;
+      }
+    }
+    const exists = queryRows(db, `SELECT 1 AS found FROM engagement_measurements
+      WHERE milestone_id = ? AND metric_name = ? COLLATE NOCASE
+        AND metric_value = ? AND measurement_date = ? LIMIT 1`, [
+      milestoneId,
+      milestone.metric,
+      milestone.value,
+      input.noteDate
+    ]).length > 0;
+    if (!exists) {
+      db.run("INSERT INTO engagement_measurements (milestone_id, metric_name, metric_value, measurement_date) VALUES (?, ?, ?, ?)", [
+        milestoneId,
+        milestone.metric,
+        milestone.value,
+        input.noteDate
+      ]);
+      createdMeasurements += 1;
+    }
+  }
+  return { milestoneCount: parsed.milestones.length, createdMilestones, linkedMilestones, createdMeasurements };
 }
 
 // src/read-models/values.ts
@@ -16876,7 +17037,7 @@ function projectCommitments(defs2, engagements, observed, options2) {
     for (const date of dates) bucket.dates.add(date);
   }
   let sequence = 0;
-  function append(def, period, date, interval, engagement, estimated, overflow = false, countAsSession = true, overnight) {
+  function append2(def, period, date, interval, engagement, estimated, overflow = false, countAsSession = true, overnight) {
     var _a2, _b2, _c2;
     const owner = byId.get(engagement);
     if (!owner) return;
@@ -16928,7 +17089,7 @@ function projectCommitments(defs2, engagements, observed, options2) {
         continue;
       }
       const detail = overnight && end > 0 ? { id: id2, label: `Overnight plan: ${date} ${formatMinutesAsClock(start)} to ${next} ${formatMinutesAsClock(end)} (part ${part + 1} of 2).` } : void 0;
-      append(def, period, segment.date, segment, owner, false, false, counts, detail);
+      append2(def, period, segment.date, segment, owner, false, false, counts, detail);
       const list = (_d2 = hard.get(segment.date)) != null ? _d2 : [];
       list.push(segment);
       hard.set(segment.date, list);
@@ -17040,7 +17201,7 @@ function projectCommitments(defs2, engagements, observed, options2) {
       const duration = Math.min(desired, chosen.slot.end - chosen.slot.start);
       const slack = chosen.slot.end - chosen.slot.start - duration;
       const start = chosen.slot.start + Math.floor(stableRandom(seed + "position") * Math.max(0, slack) / 5) * 5;
-      append(def, period, chosen.date, { start, end: start + duration }, owner, true, chosen.overflow);
+      append2(def, period, chosen.date, { start, end: start + duration }, owner, true, chosen.overflow);
       const next = required2 - sessionMeasure(activity, ids, period, predicate);
       remaining = chosen.overflow ? Math.min(next, remaining - (predicate.kind === "duration" ? duration : 1)) : next;
     }
@@ -17831,7 +17992,7 @@ function readExplicitExerciseMuscleOverrideIds(db) {
 
 // src/read-models/exercise-workload.ts
 var DAY = 864e5;
-var BASELINE_DAYS = 90;
+var EXERCISE_BASELINE_DAYS = 90;
 function dateMillis(date) {
   return Date.parse(date + "T00:00:00Z");
 }
@@ -17879,33 +18040,34 @@ function createWorkloadIndex(exercises) {
     scores.set(workoutId, workoutScores);
     for (const exercise2 of group3.values()) {
       const loads = summarize(exercise2);
-      workoutScores.set(exercise2.exerciseId, { exercise: exercise2, loads });
+      const date = dateMillis(exercise2.date);
+      workoutScores.set(exercise2.exerciseId, { name: exercise2.name, muscles: exercise2.muscles, date, loads });
       const series = (_a = history.get(exercise2.exerciseId)) != null ? _a : [];
       if (series.length === 0) history.set(exercise2.exerciseId, series);
-      series.push({ date: dateMillis(exercise2.date), loads });
+      series.push({ date, loads });
     }
   }
-  return (workouts) => {
-    var _a2, _b, _c, _d, _e, _f;
+  return (workouts, exerciseId) => {
+    var _a2, _b, _c, _d, _e;
     const result = /* @__PURE__ */ new Map();
     const unmapped = /* @__PURE__ */ new Set();
     for (const workout of workouts) {
-      for (const { exercise: exercise2, loads } of (_b = (_a2 = scores.get(workout.id)) == null ? void 0 : _a2.values()) != null ? _b : []) {
-        if (exercise2.muscles.length === 0) unmapped.add(exercise2.name);
-        const date = dateMillis(exercise2.date);
-        const earlier = ((_c = history.get(exercise2.exerciseId)) != null ? _c : []).filter((entry) => entry.date < date && entry.date >= date - BASELINE_DAYS * DAY);
+      for (const [id2, { name, muscles, date, loads }] of (_a2 = scores.get(workout.id)) != null ? _a2 : []) {
+        if (exerciseId !== void 0 && id2 !== exerciseId) continue;
+        if (muscles.length === 0) unmapped.add(name);
+        const earlier = ((_b = history.get(id2)) != null ? _b : []).filter((entry) => entry.date < date && entry.date >= date - EXERCISE_BASELINE_DAYS * DAY);
         let ratio = null;
         for (const [mode, total] of Object.entries(loads)) {
           const samples = earlier.map((entry) => entry.loads[mode]).filter((n) => n != null && n > 0);
           const baseline = middle(samples);
           if (baseline) ratio = Math.max(ratio != null ? ratio : 0, Math.min(3, total / baseline));
         }
-        for (const muscle of exercise2.muscles) {
+        for (const muscle of muscles) {
           const key = muscle.muscleName.toLowerCase();
-          const item = (_d = result.get(key)) != null ? _d : { muscleName: muscle.muscleName, bodyRegion: muscle.bodyRegion, ratio: null };
+          const item = (_c = result.get(key)) != null ? _c : { muscleName: muscle.muscleName, bodyRegion: muscle.bodyRegion, ratio: null };
           if (ratio != null) {
-            const roleWeight = ((_e = muscle.role) == null ? void 0 : _e.toLowerCase()) === "primary" ? 1 : 0.45;
-            item.ratio = ((_f = item.ratio) != null ? _f : 0) + ratio * roleWeight * workout.weight;
+            const roleWeight = ((_d = muscle.role) == null ? void 0 : _d.toLowerCase()) === "primary" ? 1 : 0.45;
+            item.ratio = ((_e = item.ratio) != null ? _e : 0) + ratio * roleWeight * workout.weight;
           }
           result.set(key, item);
         }
@@ -17919,7 +18081,7 @@ function queryLoggedExercises(db, firstDate, endDate) {
   const sets = tableColumns(db, "exercise_sets");
   const links = tableColumns(db, "session_exercises");
   const columns = (name, known, alias2) => known.has(name) ? alias2 + "." + name : "NULL";
-  const date = firstDate ? new Date(dateMillis(firstDate) - BASELINE_DAYS * DAY).toISOString().slice(0, 10) : null;
+  const date = firstDate ? new Date(dateMillis(firstDate) - EXERCISE_BASELINE_DAYS * DAY).toISOString().slice(0, 10) : null;
   const explicit = readExplicitExerciseMuscleOverrideIds(db);
   const mappings = /* @__PURE__ */ new Map();
   for (const row of queryRows(db, `SELECT exercise_id, muscle.name, muscle.body_region, link.role
@@ -17993,12 +18155,82 @@ var EXERCISE_DASHBOARD_COLUMNS = {
   muscles: ["id", "name", "body_region"],
   exercise_muscles: ["exercise_id", "muscle_id", "role"]
 };
-function queryExerciseDashboard(db, startDate, endDate, asOfDate = endDate) {
-  var _a, _b, _c, _d, _e, _f;
+var workoutPredicate = `(session_type.code = 'exercise'
+    OR EXISTS (SELECT 1 FROM session_exercises AS detail WHERE detail.session_id = session_row.id))`;
+function queryExerciseReport(db, startDate, endDate, asOfDate = endDate) {
+  var _a;
   validateDashboardSchema(db, "Exercise Dashboard", EXERCISE_DASHBOARD_COLUMNS);
   const rangeParams = [startDate, startDate, endDate];
-  const workoutPredicate = `(session_type.code = 'exercise'
-    OR EXISTS (SELECT 1 FROM session_exercises AS detail WHERE detail.session_id = session_row.id))`;
+  const recentWorkouts = queryRows(db, `
+    SELECT session_row.id,
+           session_row.date,
+           session_row.duration_minutes,
+           session_row.notes,
+           engagement.name AS engagement_name,
+           COUNT(DISTINCT link.exercise_id) AS exercise_count,
+           COUNT(set_row.id) AS set_count,
+           COALESCE(SUM(CASE
+             WHEN set_row.weight IS NOT NULL AND set_row.reps IS NOT NULL THEN set_row.weight * set_row.reps
+             ELSE 0 END), 0) AS load_volume,
+           COALESCE(SUM(set_row.distance), 0) AS total_distance,
+           COALESCE(SUM(COALESCE(set_row.duration_minutes, set_row.duration_seconds / 60.0, 0)), 0) AS measured_duration_minutes
+    FROM sessions AS session_row
+    LEFT JOIN session_types AS session_type ON session_type.id = session_row.session_type_id
+    JOIN engagements AS engagement ON engagement.id = session_row.engagement_id
+    LEFT JOIN session_exercises AS link ON link.session_id = session_row.id
+    LEFT JOIN exercise_sets AS set_row ON set_row.session_exercise_id = link.id
+    WHERE ${workoutPredicate}
+      AND (? IS NULL OR session_row.date >= ?)
+      AND session_row.date <= ?
+    GROUP BY session_row.id, session_row.date, session_row.duration_minutes, session_row.notes, engagement.name
+    ORDER BY session_row.date DESC, session_row.id DESC
+  `, rangeParams).map((row) => {
+    var _a2, _b, _c, _d, _e, _f;
+    return {
+      id: Number(row.id),
+      date: String(row.date),
+      engagementName: String(row.engagement_name),
+      durationMinutes: Math.max(0, Number((_a2 = row.duration_minutes) != null ? _a2 : 0)),
+      exerciseCount: Number((_b = row.exercise_count) != null ? _b : 0),
+      setCount: Number((_c = row.set_count) != null ? _c : 0),
+      loadVolume: Number((_d = row.load_volume) != null ? _d : 0),
+      totalDistance: Number((_e = row.total_distance) != null ? _e : 0),
+      measuredDurationMinutes: Number((_f = row.measured_duration_minutes) != null ? _f : 0),
+      notes: nullableText(row.notes)
+    };
+  });
+  const asOf = Date.parse(asOfDate);
+  const firstRecentDate = new Date(asOf - 2 * 864e5).toISOString().slice(0, 10);
+  const historyStart = startDate && startDate > firstRecentDate ? firstRecentDate : startDate;
+  const exerciseHistory = asOf - Date.parse(endDate) > (EXERCISE_BASELINE_DAYS + 2) * 864e5 ? queryLoggedExercises(db, startDate, endDate).concat(queryLoggedExercises(db, firstRecentDate, asOfDate)) : queryLoggedExercises(db, historyStart, endDate > asOfDate ? endDate : asOfDate);
+  const recentById = /* @__PURE__ */ new Map();
+  const workoutIds = new Set(recentWorkouts.map((workout) => workout.id));
+  const recentWeights = [1, 0.6, 0.3];
+  const details = /* @__PURE__ */ new Map();
+  for (const exercise2 of exerciseHistory) {
+    if (workoutIds.has(exercise2.workoutId)) {
+      const current = (_a = details.get(exercise2.workoutId)) != null ? _a : [];
+      current.push(exercise2);
+      details.set(exercise2.workoutId, current);
+    }
+    const ageDays = (asOf - Date.parse(exercise2.date)) / 864e5;
+    const weight8 = recentWeights[ageDays];
+    if (weight8 !== void 0) recentById.set(exercise2.workoutId, weight8);
+  }
+  const estimateWorkload = createWorkloadIndex(exerciseHistory);
+  const recentWorkload = estimateWorkload([...recentById].map(([id2, weight8]) => ({ id: id2, weight: weight8 })));
+  return {
+    details,
+    recentWorkload,
+    workoutWorkload: (id2, exerciseId) => estimateWorkload([{ id: id2, weight: 1 }], exerciseId),
+    recentWorkouts
+  };
+}
+function queryExerciseDashboard(db, startDate, endDate, asOfDate = endDate) {
+  var _a, _b, _c, _d, _e;
+  const report = queryExerciseReport(db, startDate, endDate, asOfDate);
+  const { recentWorkouts } = report;
+  const rangeParams = [startDate, startDate, endDate];
   const daily = queryRows(db, `
     SELECT session_row.date,
            COUNT(*) AS workout_count,
@@ -18090,44 +18322,6 @@ function queryExerciseDashboard(db, startDate, endDate, asOfDate = endDate) {
       workoutCount: Number((_b2 = row.workout_count) != null ? _b2 : 0)
     };
   });
-  const recentWorkouts = queryRows(db, `
-    SELECT session_row.id,
-           session_row.date,
-           session_row.duration_minutes,
-           session_row.notes,
-           engagement.name AS engagement_name,
-           COUNT(DISTINCT link.exercise_id) AS exercise_count,
-           COUNT(set_row.id) AS set_count,
-           COALESCE(SUM(CASE
-             WHEN set_row.weight IS NOT NULL AND set_row.reps IS NOT NULL THEN set_row.weight * set_row.reps
-             ELSE 0 END), 0) AS load_volume,
-           COALESCE(SUM(set_row.distance), 0) AS total_distance,
-           COALESCE(SUM(COALESCE(set_row.duration_minutes, set_row.duration_seconds / 60.0, 0)), 0) AS measured_duration_minutes
-    FROM sessions AS session_row
-    LEFT JOIN session_types AS session_type ON session_type.id = session_row.session_type_id
-    JOIN engagements AS engagement ON engagement.id = session_row.engagement_id
-    LEFT JOIN session_exercises AS link ON link.session_id = session_row.id
-    LEFT JOIN exercise_sets AS set_row ON set_row.session_exercise_id = link.id
-    WHERE ${workoutPredicate}
-      AND (? IS NULL OR session_row.date >= ?)
-      AND session_row.date <= ?
-    GROUP BY session_row.id, session_row.date, session_row.duration_minutes, session_row.notes, engagement.name
-    ORDER BY session_row.date DESC, session_row.id DESC
-  `, rangeParams).map((row) => {
-    var _a2, _b2, _c2, _d2, _e2, _f2;
-    return {
-      id: Number(row.id),
-      date: String(row.date),
-      engagementName: String(row.engagement_name),
-      durationMinutes: Math.max(0, Number((_a2 = row.duration_minutes) != null ? _a2 : 0)),
-      exerciseCount: Number((_b2 = row.exercise_count) != null ? _b2 : 0),
-      setCount: Number((_c2 = row.set_count) != null ? _c2 : 0),
-      loadVolume: Number((_d2 = row.load_volume) != null ? _d2 : 0),
-      totalDistance: Number((_e2 = row.total_distance) != null ? _e2 : 0),
-      measuredDurationMinutes: Number((_f2 = row.measured_duration_minutes) != null ? _f2 : 0),
-      notes: nullableText(row.notes)
-    };
-  });
   const quality = queryRows(db, `
     SELECT COUNT(set_row.id) AS total_sets,
            SUM(CASE WHEN set_row.weight IS NULL
@@ -18143,48 +18337,26 @@ function queryExerciseDashboard(db, startDate, endDate, asOfDate = endDate) {
       AND session_row.date <= ?
   `, rangeParams)[0];
   const workoutCount = daily.reduce((sum, day) => sum + day.workoutCount, 0);
-  const firstRecentDate = new Date(Date.parse(asOfDate) - 2 * 864e5).toISOString().slice(0, 10);
-  const historyStart = startDate && startDate > firstRecentDate ? firstRecentDate : startDate;
-  const exerciseHistory = queryLoggedExercises(db, historyStart, endDate > asOfDate ? endDate : asOfDate);
-  const recentById = /* @__PURE__ */ new Map();
-  const workoutIds = new Set(recentWorkouts.map((workout) => workout.id));
-  const recentWeights = [1, 0.6, 0.3];
-  const details = /* @__PURE__ */ new Map();
-  for (const exercise2 of exerciseHistory) {
-    if (workoutIds.has(exercise2.workoutId)) {
-      const current = (_a = details.get(exercise2.workoutId)) != null ? _a : [];
-      current.push(exercise2);
-      details.set(exercise2.workoutId, current);
-    }
-    const ageDays = (Date.parse(asOfDate) - Date.parse(exercise2.date)) / 864e5;
-    const weight8 = recentWeights[ageDays];
-    if (weight8 !== void 0) recentById.set(exercise2.workoutId, weight8);
-  }
-  const estimateWorkload = createWorkloadIndex(exerciseHistory);
-  const recentWorkload = estimateWorkload([...recentById].map(([id2, weight8]) => ({ id: id2, weight: weight8 })));
   return {
-    details,
-    recentWorkload,
-    workoutWorkload: (id2) => estimateWorkload([{ id: id2, weight: 1 }]),
+    ...report,
     startDate,
     endDate,
     workoutCount,
     trainingDays: daily.length,
     totalMinutes: daily.reduce((sum, day) => sum + day.totalMinutes, 0),
-    detailedWorkoutCount: recentWorkouts.length >= workoutCount ? recentWorkouts.filter((workout) => workout.exerciseCount > 0).length : Number((_c = (_b = queryRows(db, `
+    detailedWorkoutCount: recentWorkouts.length >= workoutCount ? recentWorkouts.filter((workout) => workout.exerciseCount > 0).length : Number((_b = (_a = queryRows(db, `
           SELECT COUNT(DISTINCT session_row.id) AS detailed_count
           FROM sessions AS session_row
           JOIN session_exercises AS link ON link.session_id = session_row.id
           WHERE (? IS NULL OR session_row.date >= ?)
             AND session_row.date <= ?
-        `, rangeParams)[0]) == null ? void 0 : _b.detailed_count) != null ? _c : 0),
-    totalSets: Number((_d = quality == null ? void 0 : quality.total_sets) != null ? _d : 0),
-    setsWithoutMeasurements: Number((_e = quality == null ? void 0 : quality.missing_measurement_sets) != null ? _e : 0),
-    painRecordedSets: Number((_f = quality == null ? void 0 : quality.pain_recorded_sets) != null ? _f : 0),
+        `, rangeParams)[0]) == null ? void 0 : _a.detailed_count) != null ? _b : 0),
+    totalSets: Number((_c = quality == null ? void 0 : quality.total_sets) != null ? _c : 0),
+    setsWithoutMeasurements: Number((_d = quality == null ? void 0 : quality.missing_measurement_sets) != null ? _d : 0),
+    painRecordedSets: Number((_e = quality == null ? void 0 : quality.pain_recorded_sets) != null ? _e : 0),
     daily,
     exercises,
-    muscles,
-    recentWorkouts
+    muscles
   };
 }
 
@@ -20515,8 +20687,311 @@ var ExaminedHumanDatabase = class {
   }
 };
 
+// src/daily/daily-time.ts
+function dailyTimeTotals(events, grouping) {
+  var _a;
+  const totals = /* @__PURE__ */ new Map();
+  for (const event3 of events) {
+    const label = grouping === "session-type" ? dailyTimeTypeLabel(event3) : event3.engagementName;
+    totals.set(label, ((_a = totals.get(label)) != null ? _a : 0) + event3.durationMinutes);
+  }
+  return [...totals].map(([label, minutes]) => ({ label, minutes })).sort((left, right) => right.minutes - left.minutes || left.label.localeCompare(right.label));
+}
+
+// src/daily/portable-panels.ts
+function append(parent4, tag, options2 = {}) {
+  var _a;
+  const element3 = parent4.ownerDocument.createElement(tag);
+  if (options2.cls) element3.className = options2.cls;
+  if (options2.text !== void 0) element3.textContent = options2.text;
+  if (options2.value !== void 0) element3.setAttribute("value", options2.value);
+  for (const [name, value] of Object.entries((_a = options2.attr) != null ? _a : {})) element3.setAttribute(name, value);
+  parent4.append(element3);
+  return element3;
+}
+function setText2(element3, text2) {
+  element3.textContent = text2;
+}
+function decimal(value) {
+  return value == null ? "\u2014" : value.toFixed(2);
+}
+function flag(value) {
+  return value == null ? "\u2014" : Number(value) === 1 ? "Yes" : "No";
+}
+function renderMetrics(container2, metrics, onEdit) {
+  var _a, _b, _c;
+  const section = append(container2, "section", { cls: "examined-human-daily-panel" });
+  const heading = append(section, "div", { cls: "examined-human-daily-section-heading" });
+  append(heading, "h3", { text: "Daily metrics" });
+  if (onEdit) append(heading, "button", { text: "+", attr: { type: "button", "aria-label": "Edit daily metrics" } }).addEventListener("click", onEdit);
+  const grid = append(section, "div", { cls: "examined-human-daily-metrics-grid" });
+  const definitions2 = [
+    ["Mood", (metrics == null ? void 0 : metrics.mood) == null ? "\u2014" : String(metrics.mood)],
+    ["Energy", (metrics == null ? void 0 : metrics.energy) == null ? "\u2014" : String(metrics.energy)],
+    ["Stress", (metrics == null ? void 0 : metrics.stress) == null ? "\u2014" : String(metrics.stress)],
+    ["Weight", (metrics == null ? void 0 : metrics.weightKg) == null ? "\u2014" : `${metrics.weightKg} kg`],
+    ["Sleep", (metrics == null ? void 0 : metrics.sleepHours) == null ? "\u2014" : `${decimal(metrics.sleepHours)} h`],
+    ["Calories", (metrics == null ? void 0 : metrics.calories) == null ? "\u2014" : `${decimal(metrics.calories)} kcal`],
+    ["Protein", (metrics == null ? void 0 : metrics.proteinG) == null ? "\u2014" : `${decimal(metrics.proteinG)} g`],
+    ["Studied", flag((_a = metrics == null ? void 0 : metrics.studied) != null ? _a : null)],
+    ["Worked", flag((_b = metrics == null ? void 0 : metrics.worked) != null ? _b : null)],
+    ["Exercised", flag((_c = metrics == null ? void 0 : metrics.exercised) != null ? _c : null)]
+  ];
+  for (const [label, value] of definitions2) {
+    const card = append(grid, "div", { cls: `examined-human-daily-metric-card ${value === "\u2014" ? "is-empty" : ""}` });
+    append(card, "div", { cls: "examined-human-weekly-eyebrow", text: label });
+    append(card, "div", { cls: "examined-human-daily-metric-value", text: value });
+  }
+}
+function renderTimeBreakdown(container2, events, options2 = {}) {
+  var _a;
+  const section = append(container2, "section", { cls: "examined-human-daily-panel" });
+  const heading = append(section, "div", { cls: "examined-human-daily-section-heading" });
+  const title = append(heading, "h3");
+  const selector = append(heading, "select", { cls: "dropdown", attr: { "aria-label": "Group daily time by" } });
+  append(selector, "option", { value: "engagement", text: "Engagement" });
+  append(selector, "option", { value: "session-type", text: "Session type" });
+  selector.value = (_a = options2.timeGrouping) != null ? _a : "engagement";
+  const chart2 = append(section, "div", { cls: "examined-human-daily-engagement-chart", attr: { tabindex: "0", "aria-label": "Daily time summary" } });
+  const render = () => {
+    const grouping = selector.value === "session-type" ? "session-type" : "engagement";
+    setText2(title, grouping === "session-type" ? "Time by session type" : "Time by engagement");
+    chart2.replaceChildren();
+    const rows = dailyTimeTotals(events, grouping);
+    if (rows.length === 0) {
+      append(chart2, "div", { cls: "examined-human-daily-empty-inline", text: "No session time is available." });
+      return;
+    }
+    const maximum = Math.max(...rows.map((row) => row.minutes));
+    for (const { label, minutes } of rows) {
+      const row = append(chart2, "div", { cls: "examined-human-daily-engagement-row" });
+      const labels2 = append(row, "div", { cls: "examined-human-daily-engagement-labels" });
+      append(labels2, "span", { text: label });
+      append(labels2, "strong", { text: formatMinutesAsClock(minutes) });
+      const track = append(row, "div", { cls: "examined-human-daily-engagement-track" });
+      const bar = append(track, "div", { cls: "examined-human-daily-engagement-bar" });
+      bar.style.width = `${maximum > 0 ? minutes / maximum * 100 : 0}%`;
+    }
+  };
+  selector.addEventListener("change", () => {
+    var _a2;
+    render();
+    (_a2 = options2.onTimeGroupingChange) == null ? void 0 : _a2.call(options2, selector.value === "session-type" ? "session-type" : "engagement");
+  });
+  render();
+}
+function renderDraftIssueList(host, issues, onEdit) {
+  if (!issues.length) return;
+  const panel2 = append(host, "section", { cls: "examined-human-daily-validation" });
+  append(panel2, "h3", { text: "Needs attention" });
+  for (const issue of issues) {
+    const row = append(panel2, "div");
+    append(row, "button", {
+      text: issue.section + (issue.text ? " \xB7 " + issue.text : ""),
+      cls: "eh-entry-row-choice",
+      attr: { type: "button" }
+    }).addEventListener("click", () => onEdit(issue));
+    append(row, "div", { text: issue.message, cls: "examined-human-daily-validation-note" });
+  }
+}
+function createRecordTable(host, headings, options2) {
+  const table2 = append(host, "table", options2);
+  const header = append(append(table2, "thead"), "tr");
+  for (const text2 of headings) append(header, "th", { text: text2, attr: { scope: "col" } });
+  return table2;
+}
+function renderTimeline(container2, events, options2) {
+  const section = append(container2, "section", { cls: "examined-human-daily-panel" });
+  const heading = append(section, "div", { cls: "examined-human-daily-section-heading" });
+  append(heading, "h3", { text: "Day timeline" });
+  const add4 = options2.onAdd;
+  if (add4) append(heading, "button", { text: "+", attr: { "aria-label": "Add session" } }).addEventListener("click", () => add4());
+  append(heading, "span", { text: `${events.length} session${events.length === 1 ? "" : "s"}`, cls: "examined-human-daily-section-meta" });
+  if (events.length === 0 && !add4) {
+    append(section, "div", { cls: "examined-human-daily-empty-inline", text: "No sessions are available for this date." });
+    return;
+  }
+  const scroll = append(section, "div", { cls: "examined-human-daily-timeline-scroll" });
+  const grid = append(scroll, "div", { cls: "examined-human-daily-timeline-grid" });
+  const { pxPerMinute } = options2;
+  grid.style.height = `${1440 * pxPerMinute}px`;
+  grid.style.setProperty("--examined-human-px-per-minute", `${pxPerMinute}px`);
+  const gutter = append(grid, "div", { cls: "examined-human-daily-time-gutter" });
+  const column = append(grid, "div", { cls: "examined-human-day-column examined-human-daily-session-column" });
+  if (add4) {
+    const minute = (event3) => Math.max(0, Math.min(1440, Math.round((event3.clientY - column.getBoundingClientRect().top) / pxPerMinute / 5) * 5));
+    let selection = null;
+    column.addEventListener("pointerdown", (event3) => {
+      if (event3.target.closest("button")) return;
+      selection = { minute: minute(event3), x: event3.clientX, y: event3.clientY, pointer: event3.pointerType };
+    });
+    column.addEventListener("pointercancel", () => {
+      selection = null;
+    });
+    column.addEventListener("pointerup", (event3) => {
+      const start = selection;
+      selection = null;
+      if (!start || event3.target.closest("button")) return;
+      const finish = minute(event3);
+      if (start.pointer === "touch" && Math.hypot(event3.clientX - start.x, event3.clientY - start.y) > 12) return;
+      if (Math.abs(finish - start.minute) >= 10 && start.pointer !== "touch") add4(Math.min(start.minute, finish), Math.max(start.minute, finish));
+      else add4(Math.min(1435, start.minute));
+    });
+  }
+  column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
+  for (let hour = 0; hour < 24; hour += 1) {
+    const label = append(gutter, "div", { cls: "examined-human-hour-label", text: `${String(hour).padStart(2, "0")}:00` });
+    label.style.top = `${hour * 60 * pxPerMinute}px`;
+  }
+  options2.renderSessions(column, pxPerMinute);
+  window.requestAnimationFrame(() => {
+    scroll.scrollTop = options2.initialScrollHour * 60 * pxPerMinute;
+  });
+}
+var MEAL_SECTIONS = ["Breakfast", "Lunch", "Dinner", "Snacks"];
+var FOOD_COLUMNS = [
+  ["Amount g", "amountG"],
+  ["Calories", "calories"],
+  ["Protein g", "proteinG"],
+  ["Carbs g", "carbsG"],
+  ["Fat g", "fatG"],
+  ["Salt g", "saltG"],
+  ["Fiber g", "fiberG"],
+  ["Cholesterol mg", "cholesterolMg"]
+];
+function renderFoods(container2, foods, edit) {
+  var _a, _b;
+  const section = append(container2, "section", { cls: "examined-human-daily-panel" });
+  const heading = append(section, "div", { cls: "examined-human-daily-section-heading" });
+  append(heading, "h3", { text: "Foods consumed" });
+  if (edit) {
+    const actions = append(heading, "div", { cls: "examined-human-daily-section-actions" });
+    for (const meal of MEAL_SECTIONS) {
+      append(actions, "button", { text: "\uFF0B " + meal, attr: { type: "button" } }).addEventListener("click", () => edit.open(meal));
+    }
+  }
+  append(heading, "span", { text: `${foods.length} row${foods.length === 1 ? "" : "s"}`, cls: "examined-human-daily-section-meta" });
+  if (foods.length === 0) {
+    append(section, "div", { cls: "examined-human-daily-empty-inline", text: "No foods recorded." });
+    return;
+  }
+  const wrap = append(section, "div", { cls: "examined-human-exercise-table-wrap" });
+  const table2 = createRecordTable(
+    wrap,
+    ["Meal", "Food", ...FOOD_COLUMNS.map(([label]) => label), ...edit ? ["Actions"] : []],
+    { cls: "examined-human-exercise-table examined-human-daily-food-table" }
+  );
+  const body = append(table2, "tbody");
+  const sums = FOOD_COLUMNS.map(() => null);
+  for (const food of foods) {
+    const row = append(body, "tr");
+    const section2 = MEAL_SECTIONS.find((name) => {
+      var _a2;
+      return name.toLowerCase() === ((_a2 = food.mealType) == null ? void 0 : _a2.toLowerCase());
+    });
+    if (edit && section2) {
+      row.className = "eh-editable-row";
+      row.addEventListener("click", () => {
+        var _a2;
+        return edit.open(section2, { name: food.food, amount: (_a2 = food.amountG) != null ? _a2 : void 0 });
+      });
+    }
+    append(row, "td", { text: (_a = food.mealType) != null ? _a : "\u2014" });
+    append(row, "td", { text: food.food });
+    for (const [index2, [, key]] of FOOD_COLUMNS.entries()) {
+      const value = food[key];
+      append(row, "td", { text: decimal(value) });
+      if (typeof value === "number") sums[index2] = ((_b = sums[index2]) != null ? _b : 0) + value;
+    }
+    if (edit) {
+      const actionCell = append(row, "td", { cls: "eh-row-action-cell" });
+      if (section2) {
+        append(actionCell, "button", {
+          text: "Edit",
+          cls: "eh-row-edit-button",
+          attr: { type: "button", "aria-label": `Edit ${section2} ${food.food}` }
+        }).addEventListener("click", (event3) => {
+          var _a2;
+          event3.stopPropagation();
+          edit.open(section2, { name: food.food, amount: (_a2 = food.amountG) != null ? _a2 : void 0 });
+        });
+      }
+    }
+  }
+  const total = append(append(table2, "tfoot"), "tr");
+  append(total, "th", { text: "Total", attr: { colspan: "2" } });
+  for (const sum of sums) append(total, "th", { text: decimal(sum) });
+  if (edit) append(total, "th", { text: "" });
+}
+function renderFinance(container2, transactions, valuationLabel, edit, preview = false, draftKeys) {
+  var _a;
+  const section = append(container2, "section", { cls: "examined-human-daily-panel" });
+  const heading = append(section, "div", { cls: "examined-human-daily-section-heading" });
+  append(heading, "h3", { text: "Finance" });
+  if (edit) append(heading, "button", { text: "+", attr: { type: "button", "aria-label": "Add transaction" } }).addEventListener("click", () => edit.open("Transactions"));
+  append(heading, "span", { text: `${transactions.length} transaction${transactions.length === 1 ? "" : "s"}`, cls: "examined-human-daily-section-meta" });
+  if (transactions.length === 0) {
+    append(section, "div", { cls: "examined-human-daily-empty-inline", text: "No transactions recorded." });
+    return;
+  }
+  const wrap = append(section, "div", { cls: "examined-human-exercise-table-wrap" });
+  const table2 = createRecordTable(
+    wrap,
+    ["Account", "Amount", "Unit", valuationLabel, "Engagement", "Description", ...edit ? ["Actions"] : []],
+    { cls: "examined-human-exercise-table examined-human-daily-transaction-table" }
+  );
+  const body = append(table2, "tbody");
+  for (const transaction of transactions) {
+    const row = append(body, "tr");
+    const rowKey = draftKeys == null ? void 0 : draftKeys[transaction.id];
+    const target2 = rowKey ? { rowKey } : preview ? { ordinal: transaction.id } : { recordId: transaction.id };
+    if (edit) {
+      row.className = "eh-editable-row";
+      row.addEventListener("click", () => edit.open("Transactions", target2));
+    }
+    for (const text2 of [
+      transaction.accountName,
+      decimal(transaction.amount),
+      transaction.currency,
+      transaction.valuationAmount == null ? "%$% error" : decimal(transaction.valuationAmount),
+      transaction.engagement || "\u2014",
+      transaction.description || "\u2014"
+    ]) append(row, "td", { text: text2 });
+    if (edit) {
+      const actionCell = append(row, "td", { cls: "eh-row-action-cell" });
+      append(actionCell, "button", {
+        text: "Edit",
+        cls: "eh-row-edit-button",
+        attr: { type: "button", "aria-label": `Edit transaction ${transaction.description || transaction.accountName}` }
+      }).addEventListener("click", (event3) => {
+        event3.stopPropagation();
+        edit.open("Transactions", target2);
+      });
+    }
+  }
+  const totals = /* @__PURE__ */ new Map();
+  for (const transaction of transactions) totals.set(transaction.currency, ((_a = totals.get(transaction.currency)) != null ? _a : 0) + transaction.amount);
+  const foot = append(table2, "tfoot");
+  for (const [currency, amount] of [...totals.entries()].sort()) {
+    const row = append(foot, "tr");
+    append(row, "th", { text: `Total ${currency}` });
+    append(row, "th", { text: decimal(amount) });
+    append(row, "th", { text: currency });
+    append(row, "th", { text: "" });
+    append(row, "th", { text: "", attr: { colspan: edit ? "3" : "2" } });
+  }
+  const net = append(foot, "tr", { cls: "examined-human-daily-net-flow" });
+  append(net, "th", { text: "Net flow", attr: { colspan: "3" } });
+  const missing = transactions.some((transaction) => transaction.amount !== 0 && transaction.valuationAmount == null);
+  const netAmount = transactions.reduce((sum, transaction) => {
+    var _a2;
+    return sum + ((_a2 = transaction.valuationAmount) != null ? _a2 : 0);
+  }, 0);
+  append(net, "th", { text: missing ? "%$% error" : `${decimal(netAmount)} ${valuationLabel}`, attr: { colspan: edit ? "4" : "3" } });
+}
+
 // src/daily/DailyAssessmentView.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 
 // src/daily/daily-note-index.ts
 async function buildDailyNoteList(_app, index2, todayDate, discoveredForms = [], includeOlderPending = false) {
@@ -20571,17 +21046,17 @@ async function buildDailyNoteList(_app, index2, todayDate, discoveredForms = [],
 }
 
 // src/commands/CommandForms.ts
-var import_obsidian11 = require("obsidian");
-
-// src/commands/command-staging.ts
 var import_obsidian10 = require("obsidian");
 
+// src/commands/command-staging.ts
+var import_obsidian9 = require("obsidian");
+
 // src/commands/DailyNoteTargetModal.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 function chooseDailyNoteTarget(app, targets) {
   return new Promise((resolve3) => new DailyNoteTargetModal(app, targets, resolve3).open());
 }
-var DailyNoteTargetModal = class extends import_obsidian8.Modal {
+var DailyNoteTargetModal = class extends import_obsidian7.Modal {
   constructor(app, targets, resolve3) {
     super(app);
     this.targets = targets;
@@ -20620,13 +21095,13 @@ var DailyNoteTargetModal = class extends import_obsidian8.Modal {
 };
 
 // src/ui/ActionConfirmationModal.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 function confirmAction(app, options2) {
   return new Promise((resolve3) => {
     new ActionConfirmationModal(app, options2, resolve3).open();
   });
 }
-var ActionConfirmationModal = class extends import_obsidian9.Modal {
+var ActionConfirmationModal = class extends import_obsidian8.Modal {
   constructor(app, options2, resolveChoice) {
     super(app);
     this.options = options2;
@@ -20671,7 +21146,7 @@ var ActionConfirmationModal = class extends import_obsidian9.Modal {
 
 // src/commands/command-staging.ts
 async function chooseUnimportedDailyNote(plugin) {
-  const today = (0, import_obsidian10.moment)().format("YYYY-MM-DD");
+  const today = (0, import_obsidian9.moment)().format("YYYY-MM-DD");
   const index2 = await plugin.database.dailyNoteIndex(plugin.settings.databasePath);
   const candidates = (await buildDailyNoteList(
     plugin.app,
@@ -20680,7 +21155,7 @@ async function chooseUnimportedDailyNote(plugin) {
     plugin.knownForms()
   )).filter((item) => item.status !== "imported");
   if (candidates.length === 0) {
-    new import_obsidian10.Notice("There are no unimported EH Daily Notes for valuation observations.");
+    new import_obsidian9.Notice("There are no unimported EH Daily Notes for valuation observations.");
     return null;
   }
   if (candidates.length === 1) return candidates[0];
@@ -20688,7 +21163,7 @@ async function chooseUnimportedDailyNote(plugin) {
 }
 async function applyAdminCommands(options2) {
   const { plugin, commands: commands2 } = options2;
-  const preview = await plugin.logger.previewAdminCommands(plugin.settings.databasePath, commands2, (0, import_obsidian10.moment)().format("YYYY-MM-DD"));
+  const preview = await plugin.logger.previewAdminCommands(plugin.settings.databasePath, commands2, (0, import_obsidian9.moment)().format("YYYY-MM-DD"));
   const details = preview.changes.map((change) => {
     var _a, _b;
     return `${change.entity} \xB7 ${change.field}: ${(_a = change.before) != null ? _a : "empty"} \u2192 ${(_b = change.after) != null ? _b : "empty"}`;
@@ -20704,7 +21179,7 @@ async function applyAdminCommands(options2) {
     throw new Error("The configured database changed after preview. Review the commands again.");
   }
   await plugin.logger.applyConfirmedAdminCommands(preview);
-  new import_obsidian10.Notice("Command Center changes saved.", 8e3);
+  new import_obsidian9.Notice("Command Center changes saved.", 8e3);
   return true;
 }
 
@@ -20741,7 +21216,7 @@ function collectionFor(catalog, kind) {
 function openReferenceRepair(app, options2) {
   new ReferenceRepairModal(app, options2).open();
 }
-var ReferenceRepairModal = class extends import_obsidian11.Modal {
+var ReferenceRepairModal = class extends import_obsidian10.Modal {
   constructor(app, options2) {
     var _a, _b, _c, _d;
     super(app);
@@ -20802,23 +21277,23 @@ var ReferenceRepairModal = class extends import_obsidian11.Modal {
     });
   }
   renderCreateFields(kindLabel) {
-    new import_obsidian11.Setting(this.contentEl).setName(`Canonical ${kindLabel} name`).setDesc("This is the name EH stores as the source of truth.").addText((text2) => text2.setValue(this.canonicalName).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName(`Canonical ${kindLabel} name`).setDesc("This is the name EH stores as the source of truth.").addText((text2) => text2.setValue(this.canonicalName).onChange((value) => {
       this.canonicalName = value;
     }));
-    new import_obsidian11.Setting(this.contentEl).setName(`Also keep \u201C${this.options.reference.rawName}\u201D as an alias`).setDesc("Recommended when today\u2019s wording differs from the canonical name.").addToggle((toggle) => toggle.setValue(this.includeRawAlias).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName(`Also keep \u201C${this.options.reference.rawName}\u201D as an alias`).setDesc("Recommended when today\u2019s wording differs from the canonical name.").addToggle((toggle) => toggle.setValue(this.includeRawAlias).onChange((value) => {
       this.includeRawAlias = value;
     }));
     if (this.options.reference.kind === "food") this.renderFoodFields();
     if (this.options.reference.kind === "engagement") this.renderEngagementFields();
     if (this.options.reference.kind === "exercise") {
-      new import_obsidian11.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
+      new import_obsidian10.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
         this.category = value;
       }));
     }
     if (this.options.reference.kind === "account") this.renderAccountFields();
   }
   renderFoodFields() {
-    new import_obsidian11.Setting(this.contentEl).setName("Food category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Food category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
       this.category = value;
     }));
     const fields = [
@@ -20831,7 +21306,7 @@ var ReferenceRepairModal = class extends import_obsidian11.Modal {
       ["cholesterol", "Cholesterol per 100 g", false, "mg, optional"]
     ];
     for (const [key, name, , description2] of fields) {
-      new import_obsidian11.Setting(this.contentEl).setName(name).setDesc(description2).addText((text2) => {
+      new import_obsidian10.Setting(this.contentEl).setName(name).setDesc(description2).addText((text2) => {
         text2.inputEl.type = "number";
         text2.inputEl.min = "0";
         text2.inputEl.step = "any";
@@ -20840,32 +21315,32 @@ var ReferenceRepairModal = class extends import_obsidian11.Modal {
         });
       });
     }
-    new import_obsidian11.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
   }
   renderEngagementFields() {
-    new import_obsidian11.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementTypes) dropdown.addOption(value, value);
       return dropdown.setValue(this.engagementType).onChange((value) => {
         this.engagementType = value;
       });
     });
-    new import_obsidian11.Setting(this.contentEl).setName("Initial status").addDropdown((dropdown) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Initial status").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementStatuses) dropdown.addOption(value, value);
       return dropdown.setValue(this.engagementStatus).onChange((value) => {
         this.engagementStatus = value;
       });
     });
-    new import_obsidian11.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
   }
   renderAccountFields() {
-    new import_obsidian11.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.accountType).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.accountType).onChange((value) => {
       this.accountType = value;
     }));
-    new import_obsidian11.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
       this.currency = value;
     }));
   }
@@ -20878,7 +21353,7 @@ var ReferenceRepairModal = class extends import_obsidian11.Modal {
       });
       return;
     }
-    new import_obsidian11.Setting(this.contentEl).setName(`Existing ${kindLabel}`).setDesc(`EH will save \u201C${this.options.reference.rawName}\u201D as an alias of the selected canonical record.`).addDropdown((dropdown) => {
+    new import_obsidian10.Setting(this.contentEl).setName(`Existing ${kindLabel}`).setDesc(`EH will save \u201C${this.options.reference.rawName}\u201D as an alias of the selected canonical record.`).addDropdown((dropdown) => {
       for (const choice of choices) dropdown.addOption(choice.name, choice.name);
       return dropdown.setValue(this.selectedExistingName).onChange((value) => {
         this.selectedExistingName = value;
@@ -20934,7 +21409,7 @@ var ReferenceRepairModal = class extends import_obsidian11.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian11.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian10.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -20946,7 +21421,7 @@ var ReferenceRepairModal = class extends import_obsidian11.Modal {
 function openFoodEditor(app, options2) {
   new FoodEditorModal(app, options2).open();
 }
-var FoodEditorModal = class extends import_obsidian11.Modal {
+var FoodEditorModal = class extends import_obsidian10.Modal {
   constructor(app, options2) {
     var _a, _b;
     super(app);
@@ -20980,7 +21455,7 @@ var FoodEditorModal = class extends import_obsidian11.Modal {
     this.modalEl.addClass("examined-human-command-modal");
     this.contentEl.createEl("h2", { text: this.food ? `Edit food \u2014 ${this.food.name}` : "Create food" });
     const textField = (name, initial, assign5, description2) => {
-      new import_obsidian11.Setting(this.contentEl).setName(name).setDesc(description2 != null ? description2 : "").addText((text2) => text2.setValue(initial).onChange(assign5));
+      new import_obsidian10.Setting(this.contentEl).setName(name).setDesc(description2 != null ? description2 : "").addText((text2) => text2.setValue(initial).onChange(assign5));
     };
     textField("Canonical food name", this.name, (value) => {
       this.name = value;
@@ -20998,7 +21473,7 @@ var FoodEditorModal = class extends import_obsidian11.Modal {
       ["Cholesterol per 100 g", "cholesterol", false, "mg, optional"]
     ];
     for (const [label, key, , description2] of numeric2) {
-      new import_obsidian11.Setting(this.contentEl).setName(label).setDesc(description2).addText((text2) => {
+      new import_obsidian10.Setting(this.contentEl).setName(label).setDesc(description2).addText((text2) => {
         text2.inputEl.type = "number";
         text2.inputEl.min = "0";
         text2.inputEl.step = "any";
@@ -21007,11 +21482,11 @@ var FoodEditorModal = class extends import_obsidian11.Modal {
         });
       });
     }
-    new import_obsidian11.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
     if (!this.food) {
-      new import_obsidian11.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings to store with this new canonical food.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
+      new import_obsidian10.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings to store with this new canonical food.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
         this.aliases = value;
       }));
     }
@@ -21055,7 +21530,7 @@ var FoodEditorModal = class extends import_obsidian11.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian11.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian10.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -21067,7 +21542,7 @@ var FoodEditorModal = class extends import_obsidian11.Modal {
 function openEntityEditor(app, options2) {
   new EntityEditorModal(app, options2).open();
 }
-var EntityEditorModal = class extends import_obsidian11.Modal {
+var EntityEditorModal = class extends import_obsidian10.Modal {
   constructor(app, options2) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
     super(app);
@@ -21120,7 +21595,7 @@ var EntityEditorModal = class extends import_obsidian11.Modal {
     this.modalEl.addClass("examined-human-command-modal");
     const label = this.options.kind === "engagement" ? "Engagement" : this.options.kind === "exercise" ? "Exercise" : "Account";
     this.contentEl.createEl("h2", { text: this.options.entity ? `Edit ${label}` : `Create ${label}` });
-    new import_obsidian11.Setting(this.contentEl).setName(`Canonical ${label} name`).addText((text2) => text2.setValue(this.name).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName(`Canonical ${label} name`).addText((text2) => text2.setValue(this.name).onChange((value) => {
       this.name = value;
     }));
     if (this.options.kind === "engagement") {
@@ -21129,7 +21604,7 @@ var EntityEditorModal = class extends import_obsidian11.Modal {
     }
     if (this.options.kind === "exercise") this.renderExercise();
     if (this.options.kind === "account") this.renderAccount();
-    new import_obsidian11.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings. Existing aliases remain; this adds the listed aliases.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Aliases (optional)").setDesc("Comma-separated alternate spellings. Existing aliases remain; this adds the listed aliases.").addText((text2) => text2.setValue(this.aliases).onChange((value) => {
       this.aliases = value;
     }));
     const actions = this.contentEl.createDiv({ cls: "examined-human-modal-actions" });
@@ -21140,13 +21615,13 @@ var EntityEditorModal = class extends import_obsidian11.Modal {
     });
   }
   renderEngagement() {
-    new import_obsidian11.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Engagement type").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementTypes) dropdown.addOption(value, value);
       return dropdown.setValue(this.type).onChange((value) => {
         this.type = value;
       });
     });
-    new import_obsidian11.Setting(this.contentEl).setName("Status").addDropdown((dropdown) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Status").addDropdown((dropdown) => {
       for (const value of this.options.catalog.engagementStatuses) dropdown.addOption(value, value);
       return dropdown.setValue(this.status).onChange((value) => {
         this.status = value;
@@ -21163,18 +21638,18 @@ var EntityEditorModal = class extends import_obsidian11.Modal {
         this.completionDate = next;
       }, this.completionDate]
     ]) {
-      new import_obsidian11.Setting(this.contentEl).setName(name).addText((text2) => {
+      new import_obsidian10.Setting(this.contentEl).setName(name).addText((text2) => {
         text2.inputEl.type = "date";
         return text2.setValue(value).onChange(assign5);
       });
     }
-    new import_obsidian11.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Notes (optional)").addTextArea((text2) => text2.setValue(this.notes).onChange((value) => {
       this.notes = value;
     }));
   }
   renderEngagementMetadata() {
     if (!this.options.catalog.hierarchyAvailable) return;
-    new import_obsidian11.Setting(this.contentEl).setName("Parent engagement").addDropdown((dropdown) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Parent engagement").addDropdown((dropdown) => {
       var _a;
       dropdown.addOption("", "No parent");
       for (const item of this.options.catalog.engagements) if (item.id !== ((_a = this.options.entity) == null ? void 0 : _a.id)) dropdown.addOption(item.name, item.name);
@@ -21182,29 +21657,29 @@ var EntityEditorModal = class extends import_obsidian11.Modal {
         this.parent = value;
       });
     });
-    new import_obsidian11.Setting(this.contentEl).setName("Color").setDesc("Optional #RRGGBB; blank uses the default.").addText((text2) => text2.setValue(this.color).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Color").setDesc("Optional #RRGGBB; blank uses the default.").addText((text2) => text2.setValue(this.color).onChange((value) => {
       this.color = value;
     }));
-    new import_obsidian11.Setting(this.contentEl).setName("Emoji").addText((text2) => text2.setValue(this.emoji).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Emoji").addText((text2) => text2.setValue(this.emoji).onChange((value) => {
       this.emoji = value;
     }));
-    new import_obsidian11.Setting(this.contentEl).setName("Linked note").setDesc("Optional vault-relative Markdown path.").addText((text2) => text2.setValue(this.linkedNote).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Linked note").setDesc("Optional vault-relative Markdown path.").addText((text2) => text2.setValue(this.linkedNote).onChange((value) => {
       this.linkedNote = value;
     }));
   }
   renderExercise() {
-    new import_obsidian11.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Category (optional)").addText((text2) => text2.setValue(this.category).onChange((value) => {
       this.category = value;
     }));
   }
   renderAccount() {
-    new import_obsidian11.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.type).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Account type (optional)").addText((text2) => text2.setValue(this.type).onChange((value) => {
       this.type = value;
     }));
-    new import_obsidian11.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Currency (optional)").addText((text2) => text2.setValue(this.currency).onChange((value) => {
       this.currency = value;
     }));
-    new import_obsidian11.Setting(this.contentEl).setName("Address (optional)").addText((text2) => text2.setValue(this.address).onChange((value) => {
+    new import_obsidian10.Setting(this.contentEl).setName("Address (optional)").addText((text2) => text2.setValue(this.address).onChange((value) => {
       this.address = value;
     }));
   }
@@ -21221,21 +21696,21 @@ var EntityEditorModal = class extends import_obsidian11.Modal {
     if (this.options.kind === "engagement") {
       const existing = this.options.entity;
       const fields = /* @__PURE__ */ new Map();
-      const add3 = (key, next, before) => {
+      const add4 = (key, next, before) => {
         if (next !== (before != null ? before : "")) fields.set(key, next || null);
       };
-      if (existing) add3("name", name, existing.name);
-      add3("type", commandValue(this.type, "Engagement type"), existing == null ? void 0 : existing.type);
-      add3("status", commandValue(this.status, "Status"), existing == null ? void 0 : existing.status);
-      add3("start_date", this.startDate, existing == null ? void 0 : existing.startDate);
-      add3("target_date", this.targetDate, existing == null ? void 0 : existing.targetDate);
-      add3("completion_date", this.completionDate, existing == null ? void 0 : existing.completionDate);
-      add3("notes", this.notes, existing == null ? void 0 : existing.notes);
+      if (existing) add4("name", name, existing.name);
+      add4("type", commandValue(this.type, "Engagement type"), existing == null ? void 0 : existing.type);
+      add4("status", commandValue(this.status, "Status"), existing == null ? void 0 : existing.status);
+      add4("start_date", this.startDate, existing == null ? void 0 : existing.startDate);
+      add4("target_date", this.targetDate, existing == null ? void 0 : existing.targetDate);
+      add4("completion_date", this.completionDate, existing == null ? void 0 : existing.completionDate);
+      add4("notes", this.notes, existing == null ? void 0 : existing.notes);
       if (this.options.catalog.hierarchyAvailable) {
-        add3("parent", this.parent, (_c = this.options.catalog.engagements.find((item) => item.id === (existing == null ? void 0 : existing.parentId))) == null ? void 0 : _c.name);
-        add3("color", this.color, existing == null ? void 0 : existing.color);
-        add3("emoji", this.emoji, existing == null ? void 0 : existing.emoji);
-        add3("linked_note_path", this.linkedNote, existing == null ? void 0 : existing.linkedNotePath);
+        add4("parent", this.parent, (_c = this.options.catalog.engagements.find((item) => item.id === (existing == null ? void 0 : existing.parentId))) == null ? void 0 : _c.name);
+        add4("color", this.color, existing == null ? void 0 : existing.color);
+        add4("emoji", this.emoji, existing == null ? void 0 : existing.emoji);
+        add4("linked_note_path", this.linkedNote, existing == null ? void 0 : existing.linkedNotePath);
       }
       const priorAliases = (_d = existing == null ? void 0 : existing.aliases) != null ? _d : [];
       const allAliases = [.../* @__PURE__ */ new Set([...priorAliases, ...this.aliases.split(",").map((alias2) => alias2.trim()).filter(Boolean)])];
@@ -21270,7 +21745,7 @@ var EntityEditorModal = class extends import_obsidian11.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian11.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian10.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -21347,11 +21822,11 @@ function unresolvedReferencesFromErrors(errors) {
 init_date();
 
 // src/daily/draft-actions.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 
 // src/daily/BulkDailyEditModal.ts
-var import_obsidian12 = require("obsidian");
-var BulkDailyEditModal = class extends import_obsidian12.Modal {
+var import_obsidian11 = require("obsidian");
+var BulkDailyEditModal = class extends import_obsidian11.Modal {
   constructor(app, plugin, date, databasePath, snapshot) {
     super(app);
     this.plugin = plugin;
@@ -21403,7 +21878,7 @@ var BulkDailyEditModal = class extends import_obsidian12.Modal {
         this.databasePath,
         this.snapshot.checksum,
         this.date,
-        (0, import_obsidian12.moment)().format("YYYY-MM-DD"),
+        (0, import_obsidian11.moment)().format("YYYY-MM-DD"),
         editor.value,
         dailyNutritionThresholds(this.plugin.settings)
       ).then((result) => {
@@ -21416,9 +21891,9 @@ var BulkDailyEditModal = class extends import_obsidian12.Modal {
         this.snapshot = result;
         if (result.saved) {
           this.close();
-          new import_obsidian12.Notice(messages.join(" "), hasWarning ? 6e3 : 3500);
+          new import_obsidian11.Notice(messages.join(" "), hasWarning ? 6e3 : 3500);
           void this.plugin.refreshDraftViews({ date: this.date, databaseChecksum: result.checksum }).catch(() => {
-            new import_obsidian12.Notice(messages.join(" ") + " Refresh Daily Assessment to see it.", 6e3);
+            new import_obsidian11.Notice(messages.join(" ") + " Refresh Daily Assessment to see it.", 6e3);
           });
           return;
         }
@@ -21461,7 +21936,7 @@ function renderValidateDayButton(host, plugin, options2) {
     if (button.disabled || !isCurrent() || !canValidate()) return;
     const settings = plugin.settings;
     if (settings.databasePath !== databasePath || ((_a = editor()) == null ? void 0 : _a.checksum) !== checksum) {
-      new import_obsidian13.Notice("The draft or database changed. Refresh the day and review it before validating.");
+      new import_obsidian12.Notice("The draft or database changed. Refresh the day and review it before validating.");
       return;
     }
     button.disabled = true;
@@ -21470,14 +21945,14 @@ function renderValidateDayButton(host, plugin, options2) {
         databasePath,
         checksum,
         date,
-        (0, import_obsidian13.moment)().format("YYYY-MM-DD"),
+        (0, import_obsidian12.moment)().format("YYYY-MM-DD"),
         dailyNutritionThresholds(settings),
         settings.valuationReferenceUnit,
         settings.sleepDayBoundaryHour
       );
       onValidated == null ? void 0 : onValidated();
       await plugin.refreshViews();
-      new import_obsidian13.Notice("Day validated.");
+      new import_obsidian12.Notice("Day validated.");
     } catch (error3) {
       button.disabled = !canValidate();
       await onError(error3 instanceof Error ? error3.message : String(error3), checksum);
@@ -21514,7 +21989,7 @@ function renderBulkEditButton(host, app, plugin, context, inlineErrors = false) 
   const status = inlineErrors ? host.createDiv({ cls: "eh-bulk-edit-status is-warning", attr: { role: "status" } }) : null;
   const showError = (message) => {
     if (status) status.setText(message);
-    else new import_obsidian13.Notice(message, 8e3);
+    else new import_obsidian12.Notice(message, 8e3);
   };
   button.addEventListener("click", () => {
     if (button.disabled || !isCurrent()) return;
@@ -21538,7 +22013,7 @@ function renderBulkEditButton(host, app, plugin, context, inlineErrors = false) 
 }
 
 // src/daily/snippet-ui.ts
-var import_obsidian14 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 init_date();
 
 // src/daily/snippets.ts
@@ -21737,7 +22212,7 @@ function renderSnippetEntryBlocks(container2, initial, rowsAttr, includeHints) {
   });
   return snapshot;
 }
-var SnippetSettingsModal = class extends import_obsidian14.Modal {
+var SnippetSettingsModal = class extends import_obsidian13.Modal {
   constructor(app, value, saveSettings) {
     super(app);
     this.saveSettings = saveSettings;
@@ -21814,7 +22289,7 @@ var SnippetSettingsModal = class extends import_obsidian14.Modal {
     name.focus();
   }
 };
-var ApplySnippetModal = class extends import_obsidian14.Modal {
+var ApplySnippetModal = class extends import_obsidian13.Modal {
   constructor(app, plugin, date, snippet) {
     super(app);
     this.plugin = plugin;
@@ -21868,16 +22343,16 @@ var ApplySnippetModal = class extends import_obsidian14.Modal {
           this.databasePath,
           editor.checksum,
           this.date,
-          (0, import_obsidian14.moment)().format("YYYY-MM-DD"),
+          (0, import_obsidian13.moment)().format("YYYY-MM-DD"),
           batch2
         );
       }).then(async (result) => {
         this.close();
         const count = result.value;
-        new import_obsidian14.Notice(`Added ${count} snippet ${count === 1 ? "row" : "rows"} to draft.`);
+        new import_obsidian13.Notice(`Added ${count} snippet ${count === 1 ? "row" : "rows"} to draft.`);
         if (this.databasePath === this.plugin.settings.databasePath) {
           await this.plugin.refreshDraftViews({ date: this.date, databaseChecksum: result.databaseChecksum }).catch(() => {
-            new import_obsidian14.Notice("Snippet saved. Refresh Daily Assessment to see it.");
+            new import_obsidian13.Notice("Snippet saved. Refresh Daily Assessment to see it.");
           });
         }
       }).catch((caught) => {
@@ -21997,7 +22472,7 @@ function renderSnippetPicker(host, getSnippets, expand3, onApplySnippet) {
     }
   });
 }
-var DateJumpModal = class extends import_obsidian14.Modal {
+var DateJumpModal = class extends import_obsidian13.Modal {
   constructor(app, date, changeDate) {
     super(app);
     this.date = date;
@@ -22023,17 +22498,14 @@ function renderSnippetDateControls(host, options2) {
     cls: "examined-human-toolbar-button clickable-icon",
     attr: { "aria-label": "Jump to date", title: "Jump to date" }
   });
-  (0, import_obsidian14.setIcon)(button, "calendar");
+  (0, import_obsidian13.setIcon)(button, "calendar");
   button.addEventListener("click", () => new DateJumpModal(options2.app, options2.date, options2.onDate).open());
   const open = options2.onOpen;
   if (open) renderSnippetPicker(host, options2.snippets, open, options2.onApplySnippet);
 }
 
 // src/reports/assessment-loaders.ts
-var import_obsidian20 = require("obsidian");
-
-// src/daily/DailyAssessmentReport.ts
-var import_obsidian19 = require("obsidian");
+var import_obsidian18 = require("obsidian");
 
 // src/ui/exercise-set-tables.ts
 function formatSetDuration(minutes) {
@@ -22057,41 +22529,571 @@ function renderExerciseSetTables(host, sets) {
   });
   const numeric2 = (value) => value == null ? "-" : formatExerciseNumber(value);
   for (const { resistance, rows } of groups) {
-    const wrapper = host.createDiv({ cls: "examined-human-exercise-table-wrap" });
+    const wrapper = dashboardElement(host, "div", { cls: "examined-human-exercise-table-wrap" });
     const showNotes = rows.some(({ set: set4 }) => set4.notes);
     const labels2 = ["Set", ...resistance ? ["Weight", "Reps"] : ["Distance"], "Duration", ...showNotes ? ["Notes"] : []];
-    const table2 = createRecordTable(wrapper, labels2, {
-      cls: "examined-human-exercise-table",
-      attr: { "aria-label": resistance ? "Resistance sets" : "Endurance sets" }
-    });
-    const body = table2.createEl("tbody");
+    const table2 = dashboardTable(wrapper, labels2, { cls: "examined-human-exercise-table" });
+    table2.setAttribute("aria-label", resistance ? "Resistance sets" : "Endurance sets");
+    const body = dashboardElement(table2, "tbody");
     for (const { set: set4, number: number5 } of rows) {
-      const row = body.createEl("tr");
+      const row = dashboardElement(body, "tr");
       const values = [
         String(number5),
         ...resistance ? [numeric2(set4.weight), numeric2(set4.reps)] : [numeric2(set4.distance)],
         formatSetDuration(set4.durationMinutes),
         ...showNotes ? [(_a = set4.notes) != null ? _a : "-"] : []
       ];
-      appendTextCells(row, values);
+      dashboardCells(row, values);
     }
   }
 }
 
-// src/daily/daily-time.ts
-function dailyTimeTotals(events, grouping) {
+// src/commitments/evidence-presentation.ts
+var numberFormat = new Intl.NumberFormat(void 0, { maximumFractionDigits: 2 });
+var quantity = (n) => numberFormat.format(n);
+function measureText(field2, value) {
   var _a;
-  const totals = /* @__PURE__ */ new Map();
-  for (const event3 of events) {
-    const label = grouping === "session-type" ? dailyTimeTypeLabel(event3) : event3.engagementName;
-    totals.set(label, ((_a = totals.get(label)) != null ? _a : 0) + event3.durationMinutes);
+  const meta3 = CONDITION_FACT_META[field2];
+  return ((_a = meta3 == null ? void 0 : meta3.label) != null ? _a : field2) + ": " + quantity(value) + ((meta3 == null ? void 0 : meta3.unit) ? " " + meta3.unit : "");
+}
+function observationMinutes(slices) {
+  let total = 0, date = "", end = 0;
+  for (const slice2 of [...slices].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)) {
+    if (slice2.date !== date) {
+      date = slice2.date;
+      end = 0;
+    }
+    total += Math.max(0, slice2.end - Math.max(end, slice2.start));
+    end = Math.max(end, slice2.end);
   }
-  return [...totals].map(([label, minutes]) => ({ label, minutes })).sort((left, right) => right.minutes - left.minutes || left.label.localeCompare(right.label));
+  return total;
+}
+function renderSessions(parent4, evidence) {
+  var _a, _b, _c, _d;
+  const byId = /* @__PURE__ */ new Map();
+  for (const item of evidence) for (const row of (_a = item.sessions) != null ? _a : []) {
+    const current = (_b = byId.get(row.id)) != null ? _b : { row, slices: [] };
+    const slice2 = { date: row.date, start: row.includedStart, end: row.includedEnd };
+    if (!current.slices.some((s) => s.start === slice2.start && s.end === slice2.end)) current.slices.push(slice2);
+    byId.set(row.id, current);
+  }
+  if (!byId.size) return false;
+  const byEngagement = /* @__PURE__ */ new Map();
+  for (const entry of byId.values()) {
+    const list = (_c = byEngagement.get(entry.row.engagementId)) != null ? _c : [];
+    list.push(entry);
+    byEngagement.set(entry.row.engagementId, list);
+  }
+  const groupMinutes = [...byEngagement.values()].map((group3) => observationMinutes(group3.flatMap((entry) => entry.slices)));
+  const allMinutes = observationMinutes([...byId.values()].flatMap((entry) => entry.slices));
+  const nonAdditive = groupMinutes.reduce((sum, minutes) => sum + minutes, 0) > allMinutes;
+  const section = dashboardElement(parent4, "div", { cls: "eh-evidence-category" });
+  dashboardElement(section, "strong", { text: "Sessions by engagement" });
+  dashboardElement(section, "div", { cls: "eh-commitment-muted", text: nonAdditive ? "Engagement times overlap. Do not add these times; the rule totals above already count overlap once." : "Times below count each eligible minute once. The result above remains separate for each rule." });
+  let index2 = 0;
+  for (const [engagementId, group3] of byEngagement) {
+    const details = dashboardElement(section, "details");
+    const name = (_d = group3[0].row.engagementName) != null ? _d : "Engagement #" + engagementId;
+    dashboardElement(details, "summary", { text: name + " \xB7 " + formatMinutesAsClock(groupMinutes[index2++]) });
+    details.addEventListener("toggle", () => {
+      if (!details.open || details.children.length > 1) return;
+      const list = dashboardElement(details, "ul");
+      for (const entry of group3.sort((a, b) => a.row.date.localeCompare(b.row.date) || a.row.start - b.row.start)) {
+        const { row, slices } = entry;
+        const range = (start, end) => formatMinutesAsClock(start) + "\u2013" + formatMinutesAsClock(end);
+        const included = slices.length !== 1 || slices[0].start !== row.start || slices[0].end !== row.end;
+        const source = row.id.startsWith("pending:") ? " \xB7 Draft" : "";
+        dashboardElement(list, "li", { text: formatDashboardDate(row.date) + " \xB7 " + range(row.start, row.end) + (row.sessionType ? " \xB7 " + row.sessionType : "") + (included ? " \xB7 Rule windows: " + slices.map((s) => range(s.start, s.end)).join(", ") : "") + source });
+      }
+    });
+  }
+  return true;
+}
+function renderNutrition(parent4, evidence) {
+  var _a, _b, _c, _d, _e;
+  const byId = /* @__PURE__ */ new Map();
+  for (const item of evidence) {
+    if (item.predicate.kind !== "fact") continue;
+    const field2 = item.predicate.field;
+    for (const row of (_a = item.servings) != null ? _a : []) {
+      const current = (_b = byId.get(row.id)) != null ? _b : { row, amount: /* @__PURE__ */ new Map() };
+      current.amount.set(field2, row.value);
+      byId.set(row.id, current);
+    }
+  }
+  if (!byId.size) return false;
+  const foods = /* @__PURE__ */ new Map();
+  const servingTotals = /* @__PURE__ */ new Map();
+  for (const entry of byId.values()) {
+    const foodKey = entry.row.food.toLowerCase();
+    const group3 = (_c = foods.get(foodKey)) != null ? _c : [];
+    group3.push(entry);
+    foods.set(foodKey, group3);
+    for (const [field2, value] of entry.amount) servingTotals.set(field2, ((_d = servingTotals.get(field2)) != null ? _d : 0) + value);
+  }
+  const section = dashboardElement(parent4, "div", { cls: "eh-evidence-category" });
+  dashboardElement(section, "strong", { text: "Nutrition by food" });
+  dashboardElement(section, "div", { cls: "eh-commitment-muted", text: "Servings show the recorded date and meal; exact eating times are not recorded." });
+  if (evidence.some((item) => {
+    var _a2;
+    return item.predicate.kind === "fact" && item.predicate.field.startsWith("nutrition.") && Math.abs(item.value - ((_a2 = servingTotals.get(item.predicate.field)) != null ? _a2 : 0)) > 0.01;
+  })) {
+    dashboardElement(section, "div", { cls: "eh-commitment-muted", text: "Serving subtotals may differ from the recorded rule total because of daily rounding or incomplete serving records." });
+  }
+  for (const group3 of foods.values()) {
+    const totals = /* @__PURE__ */ new Map();
+    for (const entry of group3) for (const [field2, value] of entry.amount) totals.set(field2, ((_e = totals.get(field2)) != null ? _e : 0) + value);
+    const details = dashboardElement(section, "details");
+    dashboardElement(details, "summary", { text: group3[0].row.food + " \xB7 " + [...totals].map(([field2, value]) => measureText(field2, value)).join(" \xB7 ") });
+    details.addEventListener("toggle", () => {
+      if (!details.open || details.children.length > 1) return;
+      const list = dashboardElement(details, "ul");
+      for (const { row, amount } of group3) {
+        dashboardElement(list, "li", { text: [
+          formatDashboardDate(row.date),
+          row.meal,
+          row.grams == null ? null : quantity(row.grams) + " g",
+          ...[...amount].map(([field2, value]) => measureText(field2, value)),
+          row.id.startsWith("draft:") ? "Draft" : null
+        ].filter(Boolean).join(" \xB7 ") });
+      }
+    });
+  }
+  return true;
+}
+function renderOccurrenceBreakdown(parent4, evidence, names2 = /* @__PURE__ */ new Map()) {
+  var _a, _b;
+  const hasSessions = renderSessions(parent4, evidence);
+  const hasNutrition = renderNutrition(parent4, evidence);
+  const historical = evidence.filter((item) => {
+    var _a2;
+    return Object.keys((_a2 = item.contributions) != null ? _a2 : {}).length && !item.sessions;
+  });
+  if (historical.length) {
+    const section = dashboardElement(parent4, "div", { cls: "eh-evidence-category" });
+    dashboardElement(section, "strong", { text: "Recorded engagement contributions" });
+    dashboardElement(section, "div", { cls: "eh-commitment-muted", text: "These amounts are shown per rule. Do not combine subtotals across rules or overlapping time." });
+    for (const item of historical) {
+      const predicate = item.predicate;
+      const label = predicate.kind === "money" ? predicate.direction + " (" + predicate.currency + ")" : predicate.kind;
+      const list = dashboardElement(section, "ul");
+      for (const [id2, value] of Object.entries((_a = item.contributions) != null ? _a : {})) {
+        const amount = predicate.kind === "duration" ? formatMinutesAsClock(value) : quantity(value);
+        dashboardElement(list, "li", { text: label + ": " + ((_b = names2.get(Number(id2))) != null ? _b : "Engagement #" + id2) + " (" + amount + ")" });
+      }
+    }
+  }
+  if (!hasSessions && !hasNutrition && !historical.length) {
+    dashboardElement(parent4, "div", { cls: "eh-commitment-muted", text: "No contributing session or serving details were recorded for this occurrence." });
+  }
 }
 
-// src/calendar/SessionDetailsModal.ts
+// src/commitments/outcome-render.ts
+function commitmentScopeLabel(record) {
+  return record.scopes.map((scope) => {
+    var _a;
+    const name = (_a = record.scopeNames[record.scopeIds.indexOf(scope.id)]) != null ? _a : "#" + scope.id;
+    return name + (scope.recursive ? " + descendants" : "");
+  }).join(", ");
+}
+function outcomeEvidence(outcome) {
+  if (outcome.progress) return outcome.progress.evidence;
+  const stored = outcome.evidence;
+  return Array.isArray(stored == null ? void 0 : stored.predicates) ? stored.predicates : [];
+}
+function displayEvidence(item) {
+  var _a;
+  const p2 = item.predicate;
+  if (p2.kind === "manual") return item.passed ? "Manual confirmed" : "Manual not confirmed";
+  if (p2.kind === "sql") return item.passed ? "SQL: Pass" : "SQL: Fail";
+  const display = (n) => p2.kind === "duration" ? formatMinutesAsClock(n) : new Intl.NumberFormat(void 0, { maximumFractionDigits: 2 }).format(n);
+  if (p2.kind === "exercise") return display(item.value) + " / " + display(p2.target) + " " + EXERCISE_METRICS[p2.metric].unit;
+  if (p2.kind === "fact" && ((_a = CONDITION_FACT_META[p2.field]) == null ? void 0 : _a.unit))
+    return display(item.value) + " / " + display(p2.target) + " " + CONDITION_FACT_META[p2.field].unit;
+  return display(item.value) + " / " + display(p2.target);
+}
+function numericConditions(node) {
+  if (!node) return [];
+  if ("left" in node) return [...numericConditions(node.left), ...numericConditions(node.right)];
+  return "target" in node ? [node] : [];
+}
+function numericWidth(p2, item) {
+  if (!item) return "0%";
+  const ratio = p2.target === 0 ? item.passed || item.value !== 0 ? 1 : 0 : item.value / p2.target;
+  return `${Math.max(0, Math.min(100, ratio * 100))}%`;
+}
+var outcomeHandles = /* @__PURE__ */ new WeakMap();
+var outcomeKey = (handle) => `${handle.id}:${handle.start}:${handle.end}`;
+function captureCommitmentFeedback(root) {
+  const visuals = /* @__PURE__ */ new Map();
+  for (const row of Array.from(root.querySelectorAll(".eh-commitment-row"))) {
+    const handle = outcomeHandles.get(row), visual = handle == null ? void 0 : handle.visual();
+    if (handle && visual) visuals.set(outcomeKey(handle), visual);
+  }
+  return visuals;
+}
+function restoreCommitmentFeedback(root, before) {
+  if (!before.size) return;
+  for (const row of Array.from(root.querySelectorAll(".eh-commitment-row"))) {
+    const handle = outcomeHandles.get(row);
+    const previous = handle && before.get(outcomeKey(handle));
+    if (previous) handle.animateFrom(previous);
+  }
+}
+function patchRenderedCommitments(root, records) {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  let patched = 0;
+  for (const row of Array.from(root.querySelectorAll(".eh-commitment-row"))) {
+    const handle = outcomeHandles.get(row);
+    if (!handle) continue;
+    const record = byId.get(handle.id);
+    if (!record) continue;
+    const outcome = record.outcomes.find((o) => o.start === handle.start && o.end === handle.end);
+    if (!outcome) continue;
+    handle.update(record, outcome);
+    patched++;
+  }
+  return patched;
+}
+function hasPartialProgress(value) {
+  const evidence = outcomeEvidence(value);
+  return evidence.some((item) => {
+    const p2 = item.predicate;
+    if (p2.kind === "manual" || p2.kind === "sql") return item.passed;
+    if ("compare" in p2 && (p2.compare === "<" || p2.compare === "<=")) return item.value > 0 && item.passed;
+    return item.value > 0;
+  });
+}
+function outcomePresentation(record, value, manualDate, hasToggle = false) {
+  var _a, _b, _c, _d;
+  const passed = value.state === "passed" || value.state === "open" && Boolean((_a = value.progress) == null ? void 0 : _a.passed);
+  const checkable = hasToggle || record.condition != null && hasManualCondition(record.condition);
+  const checked = Boolean(manualDate && ((_c = (_b = value.progress) == null ? void 0 : _b.manualDates) == null ? void 0 : _c.includes(manualDate)));
+  const manualVerified = checked || Boolean((_d = value.progress) == null ? void 0 : _d.evidence.some((item) => item.predicate.kind === "manual" && item.passed));
+  const partial = !passed && (value.state === "open" || value.state === "unevaluated") && (manualVerified || hasPartialProgress(value));
+  if (passed) return { visualState: "passed", symbol: "\u2713", checked, inProgress: false };
+  if (value.state === "upcoming") return { visualState: "upcoming", symbol: "\u25F7", checked, inProgress: false };
+  if (value.state === "failed") return { visualState: "failed", symbol: "\u2715", checked, inProgress: false };
+  if (checkable) return { visualState: "open", symbol: manualVerified ? "\u25C9" : "\u25CB", checked, inProgress: partial };
+  return { visualState: "open", symbol: partial ? "\u25D4" : "\u25CC", checked, inProgress: partial };
+}
+function renderOutcome(parent4, record, outcome, options2 = {}) {
+  const row = dashboardElement(parent4, "div", { cls: "eh-commitment-row" });
+  const head = dashboardElement(row, "div", { cls: "eh-check-heading" });
+  const identity3 = dashboardElement(head, "div", { cls: "eh-check-identity" });
+  const glyph = options2.onManual ? dashboardElement(identity3, "button", { cls: "eh-check-toggle eh-text-control", attr: { type: "button" } }) : dashboardElement(identity3, "span", { cls: "eh-check-symbol" });
+  const title = dashboardElement(identity3, "span");
+  const metadata = dashboardElement(head, "div", { cls: "eh-check-meta" });
+  const evidenceHost = dashboardElement(row, "div", { cls: "eh-check-evidence" });
+  let previousState = "", previousSymbol = "", animationTimer;
+  let visual = null;
+  let bars = [];
+  const animateFrom = (before) => {
+    if (!visual || before.signature === visual.signature) return;
+    glyph.classList.remove("eh-check-animated");
+    const window3 = parent4.ownerDocument.defaultView;
+    if (animationTimer !== void 0) window3 == null ? void 0 : window3.clearTimeout(animationTimer);
+    void glyph.offsetWidth;
+    glyph.classList.add("eh-check-animated");
+    animationTimer = window3 == null ? void 0 : window3.setTimeout(() => glyph.classList.remove("eh-check-animated"), 240);
+    for (const [index2, bar] of bars.entries()) {
+      const prior = before.widths[index2], target2 = visual.widths[index2];
+      if (!prior || prior === target2) continue;
+      bar.style.width = prior;
+      void bar.offsetWidth;
+      bar.style.width = target2;
+    }
+  };
+  if (options2.onManual) {
+    const button = glyph;
+    let staging = false;
+    button.addEventListener("click", () => {
+      if (staging) return;
+      staging = true;
+      button.setAttribute("aria-disabled", "true");
+      button.setAttribute("aria-busy", "true");
+      button.classList.add("is-staging");
+      void (async () => {
+        var _a;
+        try {
+          await ((_a = options2.onManual) == null ? void 0 : _a.call(options2));
+        } catch (error3) {
+          if (options2.onError) options2.onError(error3);
+          else console.error("Examined Human: Could not change manual confirmation.", error3);
+        } finally {
+          staging = false;
+          button.removeAttribute("aria-disabled");
+          button.removeAttribute("aria-busy");
+          button.classList.remove("is-staging");
+        }
+      })();
+    });
+  }
+  const update = (current, value) => {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+    const base = outcomePresentation(current, value, options2.manualDate, Boolean(options2.onManual));
+    const local = options2.onManual ? (_a = options2.manualStatus) == null ? void 0 : _a.call(options2, current) : void 0;
+    const checked = (_b = local == null ? void 0 : local.checked) != null ? _b : base.checked;
+    const { visualState, inProgress } = base;
+    const symbol = local ? checked ? "\u2713" : "\u25CB" : base.symbol;
+    if (current.color) row.style.setProperty("--eh-commitment-color", current.color);
+    else (_d = (_c = row.style).removeProperty) == null ? void 0 : _d.call(_c, "--eh-commitment-color");
+    if (previousState !== visualState) {
+      if (previousState) row.classList.remove("is-" + previousState);
+      row.classList.add("is-" + visualState);
+      previousState = visualState;
+    }
+    if (inProgress || (local == null ? void 0 : local.checked) && visualState === "open") row.classList.add("is-in-progress");
+    else row.classList.remove("is-in-progress");
+    if (symbol !== previousSymbol) glyph.textContent = symbol;
+    previousSymbol = symbol;
+    if (options2.onManual) {
+      glyph.setAttribute("aria-label", checked ? "Remove manual confirmation" : "Record manual confirmation");
+      glyph.setAttribute("aria-pressed", String(checked));
+    }
+    title.textContent = `${current.emoji ? current.emoji + " " : ""}${current.name}`;
+    title.setAttribute("aria-label", current.name + " \xB7 " + current.scopeNames.join(", "));
+    metadata.replaceChildren();
+    if ((local == null ? void 0 : local.draft) || ((_e = value.progress) == null ? void 0 : _e.draft)) dashboardElement(metadata, "span", { cls: "eh-draft-pill", text: "Draft" });
+    if (value.state === "upcoming" || value.end !== value.start) dashboardElement(metadata, "span", { cls: "eh-commitment-muted", text: value.end });
+    evidenceHost.replaceChildren();
+    const before = visual;
+    const evidence = outcomeEvidence(value);
+    bars = [];
+    const displayed = evidence.length ? evidence.map((item) => ({ predicate: item.predicate, item })) : numericConditions(current.condition).map((predicate) => ({ predicate }));
+    for (const { predicate: p2, item } of displayed) {
+      if (p2.kind === "manual") continue;
+      const line = dashboardElement(evidenceHost, "div", { cls: "eh-check-heading" });
+      if (!options2.compact || p2.kind === "money" || p2.kind === "exercise" || p2.kind === "fact" || p2.kind === "medication" || p2.kind === "milestone") dashboardElement(line, "span", {
+        text: p2.kind === "money" ? p2.direction + " " + p2.currency : p2.kind === "exercise" ? EXERCISE_METRICS[p2.metric].label + (p2.exercise ? ": " + p2.exercise : "") : p2.kind === "fact" ? (_g = (_f = CONDITION_FACT_META[p2.field]) == null ? void 0 : _f.label) != null ? _g : p2.field : p2.kind === "medication" || p2.kind === "milestone" ? p2.name : p2.kind
+      });
+      dashboardElement(line, "span", { text: item ? displayEvidence(item) : "Not evaluated" });
+      const limitPredicate = "compare" in p2 && (p2.compare === "<" || p2.compare === "<=");
+      const calorieLimit = p2.kind === "fact" && p2.field === "nutrition.calories" && (p2.compare === "<" || p2.compare === "<=");
+      if ("target" in p2) {
+        const exceededLimit = Boolean(item && limitPredicate && !item.passed);
+        const status = !item ? "pending" : item.passed ? "met" : value.state === "failed" || exceededLimit ? "unmet" : item.value > 0 ? "progress" : "pending";
+        const track = dashboardElement(evidenceHost, "div", {
+          cls: "eh-commitment-progress" + (calorieLimit ? " eh-calorie-limit-progress" : "") + " is-" + status,
+          attr: { role: "img", "aria-label": !item ? "Not evaluated" : item.passed ? "Target satisfied" : status === "progress" ? "In progress" : "Target not satisfied" }
+        });
+        const fill2 = dashboardElement(track, "div", { cls: "eh-commitment-progress-fill" });
+        fill2.style.width = numericWidth(p2, item);
+        bars.push(fill2);
+      }
+    }
+    visual = {
+      signature: JSON.stringify([visualState, symbol, checked, (local == null ? void 0 : local.draft) || ((_h = value.progress) == null ? void 0 : _h.draft), evidence.map((item) => [item.value, item.passed])]),
+      widths: bars.map((bar) => bar.style.width)
+    };
+    if (before) animateFrom(before);
+    if ((_i = value.progress) == null ? void 0 : _i.warning) dashboardElement(evidenceHost, "div", { cls: "eh-commitment-muted", text: value.progress.warning });
+    if (value.state === "failed" && !value.recorded) dashboardElement(evidenceHost, "div", { cls: "eh-commitment-muted", text: "Closing date not imported" });
+  };
+  outcomeHandles.set(row, { id: record.id, start: outcome.start, end: outcome.end, update, visual: () => visual, animateFrom });
+  update(record, outcome);
+}
+function renderPortableCommitmentDetails(parent4, record, context) {
+  dashboardElement(parent4, "div", { cls: "eh-commitment-muted", text: `${record.schedule.kind === "anniversary" ? "Yearly on " + record.schedule.monthDay : record.schedule.kind} \xB7 ${commitmentScopeLabel(record)} \xB7 ${record.domains.join(", ")}` });
+  if (record.notes) dashboardElement(parent4, "p", { text: record.notes });
+  if (record.streakEligible) dashboardElement(parent4, "div", { text: `Current streak: ${record.streak.continuous} \xB7 Longest: ${record.streak.longest}` });
+  else dashboardElement(parent4, "div", { text: `${record.outcomes.filter((o) => o.state === "passed").length} passed \xB7 ${record.outcomes.filter((o) => o.state === "failed").length} failed in selected period` });
+  dashboardElement(parent4, "p", { cls: "eh-commitment-muted", text: describeConditionPlain(record.condition) });
+  if (context.renderHeatmap) context.renderHeatmap(dashboardElement(parent4, "div", { cls: "eh-commitment-heatmap-panel" }), record);
+  const history = dashboardElement(parent4, "details");
+  dashboardElement(history, "summary", { text: "Evidence" });
+  history.addEventListener("toggle", () => {
+    var _a;
+    if (!history.open || history.children.length > 1) return;
+    const list = dashboardElement(history, "div", { cls: "eh-occurrence-history" });
+    for (const outcome of [...record.outcomes].reverse()) {
+      const { visualState, symbol } = outcomePresentation(record, outcome, context.today);
+      const row = dashboardElement(list, "div", { cls: "eh-occurrence-line is-" + visualState });
+      const dates = outcome.start === outcome.end ? formatDashboardDate(outcome.start) : `${formatDashboardDate(outcome.start)} \u2013 ${formatDashboardDate(outcome.end)}`;
+      dashboardElement(row, "span", { text: `${symbol} ${dates}` });
+      const evidence = outcomeEvidence(outcome);
+      const historyLabel = (_a = context.historyLabel) == null ? void 0 : _a.call(context, outcome);
+      dashboardElement(row, "span", { text: evidence.map((item) => {
+        var _a2, _b;
+        if (item.predicate.kind !== "fact") return displayEvidence(item);
+        return ((_b = (_a2 = CONDITION_FACT_META[item.predicate.field]) == null ? void 0 : _a2.label) != null ? _b : item.predicate.field) + ": " + displayEvidence(item);
+      }).join(" \xB7 ") || (!outcome.recorded && outcome.state === "failed" ? "Closing date not imported" : outcome.state === "unevaluated" ? "Not evaluated" : outcome.state), cls: "eh-commitment-muted" });
+      if (historyLabel) dashboardElement(row, "span", { cls: "eh-commitment-muted", text: historyLabel });
+      if (context.openDay) dashboardElement(row, "button", {
+        text: "Open day",
+        type: "button",
+        attr: { "aria-label": "Open Daily Assessment for " + outcome.end }
+      }).addEventListener("click", () => {
+        var _a2;
+        return (_a2 = context.openDay) == null ? void 0 : _a2.call(context, outcome.end);
+      });
+      if (evidence.length) {
+        const drilldown = dashboardElement(row, "details", { cls: "eh-evidence-breakdown" });
+        dashboardElement(drilldown, "summary", { text: "Contributing records" });
+        drilldown.addEventListener("toggle", () => {
+          if (!drilldown.open || drilldown.children.length > 1) return;
+          renderOccurrenceBreakdown(drilldown, evidence, new Map(record.scopeIds.map((id2, i) => [id2, record.scopeNames[i]])));
+        });
+      }
+    }
+  });
+}
+
+// src/daily/portable-extra-panels.ts
+function renderExercises(container2, exercises, edit) {
+  const section = dashboardElement(container2, "section", { cls: "examined-human-daily-panel" });
+  const heading = dashboardElement(section, "div", { cls: "examined-human-daily-section-heading" });
+  dashboardElement(heading, "h3", { text: "Exercise details" });
+  if (edit) dashboardElement(heading, "button", { text: "+", attr: { "aria-label": "Add exercise" } }).addEventListener("click", () => edit.open("Exercise Details"));
+  dashboardElement(heading, "span", { text: String(exercises.length), cls: "examined-human-daily-section-meta" });
+  if (exercises.length === 0) {
+    dashboardElement(section, "div", { cls: "examined-human-daily-empty-inline", text: "No exercise details recorded." });
+    return;
+  }
+  const grid = dashboardElement(section, "div", { cls: "examined-human-daily-exercise-grid" });
+  for (const exercise2 of exercises) {
+    const card = dashboardElement(grid, "div", { cls: "examined-human-daily-exercise-card" });
+    const cardHeader = dashboardElement(card, "div", { cls: "examined-human-daily-exercise-heading" });
+    dashboardElement(cardHeader, "h4", { text: exercise2.name });
+    if (edit) dashboardElement(cardHeader, "button", { text: "Edit sets / delete", attr: { type: "button" } }).addEventListener("click", () => edit.open("Exercise Details", { name: exercise2.name }));
+    if (exercise2.category) dashboardElement(card, "div", { cls: "examined-human-exercise-category", text: exercise2.category });
+    renderExerciseSetTables(card, exercise2.sets);
+    if (exercise2.notes) dashboardElement(card, "div", { cls: "examined-human-session-notes", text: exercise2.notes });
+  }
+}
+function renderNotes(container2, report) {
+  var _a;
+  const notes = [
+    ...((_a = report.metrics) == null ? void 0 : _a.notes) ? [{ label: "Daily note", text: report.metrics.notes }] : [],
+    ...report.events.flatMap((event3) => event3.notes ? [{ label: event3.engagementName, text: event3.notes }] : []),
+    ...report.exercises.flatMap((exercise2) => exercise2.notes ? [{ label: exercise2.name, text: exercise2.notes }] : [])
+  ];
+  if (notes.length === 0) return;
+  const section = dashboardElement(container2, "section", { cls: "examined-human-daily-panel" });
+  dashboardElement(section, "h3", { text: "Notes" });
+  const list = dashboardElement(section, "ul", { cls: "examined-human-daily-notes-list" });
+  for (const note of notes) {
+    const item = dashboardElement(list, "li");
+    dashboardElement(item, "strong", { text: `${note.label}: ` });
+    dashboardElement(item, "span", { text: note.text });
+  }
+}
+function renderDraftConfirmations(host, confirmations, records, edit) {
+  var _a, _b;
+  host.replaceChildren();
+  for (const confirmation of confirmations != null ? confirmations : []) {
+    const name = (_b = (_a = records == null ? void 0 : records.find((record) => record.id === confirmation.id)) == null ? void 0 : _a.name) != null ? _b : "Commitment #" + confirmation.id;
+    const text2 = name + " \xB7 " + confirmation.time + " (draft)";
+    if (edit) dashboardElement(host, "button", { text: text2, cls: "eh-entry-row-choice", attr: { type: "button" } }).addEventListener("click", () => edit.open("Commitments", { rowKey: confirmation.key }));
+    else dashboardElement(host, "div", { text: text2 });
+  }
+}
+function renderHealth(fullWidth, health, edit) {
+  if (health || edit) {
+    const panel2 = dashboardElement(fullWidth, "section", { cls: "examined-human-daily-panel" });
+    const heading = dashboardElement(panel2, "div", { cls: "examined-human-daily-section-heading" });
+    dashboardElement(heading, "h3", { text: "Medication and symptoms" });
+    if (edit) {
+      const actions = dashboardElement(heading, "div", { cls: "examined-human-daily-section-actions" });
+      for (const name of ["Medication", "Symptoms"]) {
+        dashboardElement(actions, "button", { text: "\uFF0B " + name, attr: { type: "button" } }).addEventListener("click", () => edit.open(name));
+      }
+    }
+    if (health) {
+      dashboardElement(panel2, "p", { text: `Medication: ${health.medicationState}; Symptoms: ${health.symptomsState}` });
+      for (const i of health.intakes) {
+        const row = dashboardElement(panel2, "div", { cls: "eh-health-entry-row" });
+        dashboardElement(row, "span", { text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });
+        if (edit) {
+          row.className = "eh-editable-row";
+          row.addEventListener("click", () => edit.open("Medication", { name: i.name }));
+          dashboardElement(row, "button", {
+            text: "Edit",
+            cls: "eh-row-edit-button",
+            attr: { type: "button", "aria-label": `Edit medication ${i.name}` }
+          }).addEventListener("click", (event3) => {
+            event3.stopPropagation();
+            edit.open("Medication", { name: i.name });
+          });
+        }
+      }
+      for (const s of health.occurrences) {
+        const row = dashboardElement(panel2, "div", { cls: "eh-health-entry-row" });
+        dashboardElement(row, "span", { text: `${s.time} | ${s.name} | ${s.notes}` });
+        if (edit) {
+          row.className = "eh-editable-row";
+          row.addEventListener("click", () => edit.open("Symptoms", { name: s.name }));
+          dashboardElement(row, "button", {
+            text: "Edit",
+            cls: "eh-row-edit-button",
+            attr: { type: "button", "aria-label": `Edit symptom ${s.name}` }
+          }).addEventListener("click", (event3) => {
+            event3.stopPropagation();
+            edit.open("Symptoms", { name: s.name });
+          });
+        }
+      }
+    }
+  }
+}
+function renderCommitments(fullWidth, report, manualStatus, edit) {
+  var _a, _b, _c, _d, _e, _f;
+  if (((_a = report.commitmentResults) == null ? void 0 : _a.length) || ((_b = report.commitmentRecords) == null ? void 0 : _b.length) || ((_c = report.draftConfirmations) == null ? void 0 : _c.length)) {
+    const panel2 = dashboardElement(fullWidth, "section", { cls: "examined-human-daily-panel" });
+    dashboardElement(panel2, "h3", { text: report.commitmentResults ? "Commitment import evaluations" : "Commitments" });
+    renderDraftConfirmations(dashboardElement(panel2, "div", { cls: "eh-daily-draft-confirmations" }), report.draftConfirmations, report.commitmentRecords, edit);
+    const results = (_d = report.commitmentResults) != null ? _d : [];
+    const groups = [
+      { label: "Daily and date-specific closing results", items: results.filter((r) => r.period.start === r.period.end) },
+      { label: "Longer-period closing results", items: results.filter((r) => r.period.start !== r.period.end) }
+    ];
+    for (const group3 of groups) {
+      if (!group3.items.length) continue;
+      dashboardElement(panel2, "h4", { text: group3.label });
+      for (const result of group3.items) {
+        const definition2 = (_e = report.commitmentRecords) == null ? void 0 : _e.find((record) => record.id === result.commitmentId);
+        const row = dashboardElement(panel2, "div", { cls: `eh-commitment-row is-${result.passed ? "passed" : "failed"}` });
+        if (definition2 == null ? void 0 : definition2.color) row.style.setProperty("--eh-commitment-color", definition2.color);
+        const head = dashboardElement(row, "div", { cls: "eh-check-heading" });
+        dashboardElement(head, "strong", { text: `${result.passed ? "\u2713" : "\u2715"} ${result.name} \xB7 ${result.period.start}\u2013${result.period.end}` });
+        if (edit && definition2 && report.date >= definition2.start && hasManualCondition(definition2.condition)) {
+          const manualDone = result.evidence.some((item) => item.predicate.kind === "manual" && item.passed);
+          dashboardElement(head, "button", { cls: "eh-check-toggle eh-text-control", text: result.passed ? "\u2713" : manualDone ? "\u25C9" : "\u25CB", attr: { type: "button", "aria-pressed": String(manualDone), "aria-label": "Record or edit manual confirmation" } }).addEventListener("click", () => {
+            void edit.manual(definition2.id, definition2.name, definition2.condition);
+          });
+        }
+        if (result.previousPassed !== void 0) dashboardElement(row, "div", { text: `Previous: ${result.previousPassed ? "passed" : "failed"} \u2192 Proposed: ${result.passed ? "passed" : "failed"}` });
+        dashboardElement(row, "div", { cls: "eh-commitment-muted", text: `${result.importedDays}/${result.expectedDays} imported days` });
+        for (const e of result.evidence) {
+          const p2 = e.predicate;
+          const display = (value) => p2.kind === "duration" ? formatMinutesAsClock(value) : String(value);
+          dashboardElement(row, "div", { text: `${p2.kind}: ${display(e.value)}${"target" in p2 ? " / " + display(p2.target) : ""}` });
+        }
+      }
+    }
+    for (const record of (_f = report.commitmentRecords) != null ? _f : []) for (const outcome of record.outcomes) {
+      if (report.imported && outcome.end !== report.date && outcome.state !== "open") continue;
+      if (results.some((r) => r.commitmentId === record.id && r.period.end === outcome.end)) continue;
+      renderOutcome(panel2, record, outcome, { manualDate: report.date, manualStatus, onManual: edit && report.date >= record.start && hasManualCondition(record.condition) ? () => edit.manual(record.id, record.name, record.condition) : void 0 });
+    }
+  }
+}
+function renderStagedSourceControls(fullWidth, edit) {
+  if (edit) {
+    const details = dashboardElement(fullWidth, "details", { cls: "examined-human-daily-panel" });
+    dashboardElement(details, "summary", { text: "Inspect or repair staged source rows" });
+    const actions = dashboardElement(details, "div", { cls: "examined-human-daily-section-actions" });
+    for (const section of ["Sessions", "Breakfast", "Lunch", "Dinner", "Snacks", "Transactions", "Exercise Details", "Medication", "Symptoms", "Commitments"])
+      dashboardElement(actions, "button", { text: section, attr: { type: "button" } }).addEventListener("click", () => edit.open(section, { choose: true }));
+  }
+}
+
+// src/daily/DailyAssessmentReport.ts
 var import_obsidian15 = require("obsidian");
-var SessionDetailsModal = class extends import_obsidian15.Modal {
+
+// src/calendar/SessionDetailsModal.ts
+var import_obsidian14 = require("obsidian");
+var SessionDetailsModal = class extends import_obsidian14.Modal {
   constructor(app, event3, onOpenDailyLog, onEditSession) {
     super(app);
     this.event = event3;
@@ -22225,6 +23227,17 @@ var SessionDetailsModal = class extends import_obsidian15.Modal {
     if (milestone.notes) card.createDiv({ cls: "examined-human-milestone-notes", text: milestone.notes });
   }
 };
+
+// src/calendar/calendar-dom.ts
+function appendElement2(parent4, tag, options2 = {}) {
+  var _a;
+  const element3 = parent4.ownerDocument.createElement(tag);
+  if (options2.cls) element3.className = options2.cls;
+  if (options2.text !== void 0) element3.textContent = options2.text;
+  for (const [key, value] of Object.entries((_a = options2.attr) != null ? _a : {})) element3.setAttribute(key, value);
+  parent4.appendChild(element3);
+  return element3;
+}
 
 // src/calendar/overlap.ts
 function layoutOverlappingEvents(events) {
@@ -22437,7 +23450,7 @@ function visualEnd(positions3, event3) {
   return position3 ? position3.startMinutes + position3.durationMinutes : event3.endMinutes;
 }
 
-// src/calendar/session-element.ts
+// src/calendar/session-renderer.ts
 function spanHorizontalOverlap(span, other) {
   if (!other) return null;
   const x0 = span.column / span.columnCount;
@@ -22452,18 +23465,18 @@ function spanHorizontalOverlap(span, other) {
 }
 function appendOverhangEdge(piece, edge, startFrac, endFrac) {
   if (endFrac - startFrac <= 1e-3) return;
-  const seam = piece.createSpan({ cls: `eh-piece-seam eh-piece-seam--${edge}` });
+  const seam = appendElement2(piece, "span", { cls: `eh-piece-seam eh-piece-seam--${edge}` });
   const startInset = startFrac <= 1e-3 ? 1 : -1;
   const endInset = endFrac >= 0.999 ? 1 : -1;
   seam.style.left = `calc(${startFrac * 100}% + ${startInset}px)`;
   seam.style.width = `calc(${(endFrac - startFrac) * 100}% - ${startInset + endInset}px)`;
-  const rim = piece.createSpan({ cls: `eh-piece-rim eh-piece-rim--${edge}` });
+  const rim = appendElement2(piece, "span", { cls: `eh-piece-rim eh-piece-rim--${edge}` });
   const rimStartOffset = startFrac <= 1e-3 ? 1 : -2;
   const rimEndOffset = endFrac >= 0.999 ? 1 : -1;
   rim.style.left = `calc(${startFrac * 100}% + ${rimStartOffset}px)`;
   rim.style.width = `calc(${(endFrac - startFrac) * 100}% - ${rimStartOffset + rimEndOffset}px)`;
 }
-function renderDaySessions(column, app, events, pxPerMinute, sessionColors, onSelect) {
+function renderPortableDaySessions(column, makeElement, events, pxPerMinute, sessionColors, onSelect) {
   var _a;
   const positioned = layoutOverlappingEvents(events);
   const packed = events.some((event3) => event3.planningSource === "commitment") ? void 0 : layoutVisualStack(positioned.map(({ event: event3 }) => event3), pxPerMinute);
@@ -22474,13 +23487,13 @@ function renderDaySessions(column, app, events, pxPerMinute, sessionColors, onSe
       durationMinutes: event3.endMinutes - event3.startMinutes,
       stacked: false
     };
-    column.appendChild(createSessionElement(app, item, vertical, pxPerMinute, sessionColors, onSelect));
+    column.appendChild(createPortableSessionElement(makeElement, item, vertical, pxPerMinute, sessionColors, onSelect));
   }
 }
-function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinute, sessionColors, onSelect) {
+function createPortableSessionElement(makeElement, { event: event3, spans }, vertical, pxPerMinute, sessionColors, onSelect) {
   var _a, _b, _c, _d, _e, _f, _g, _h, _i;
   const noteText = (_b = (_a = event3.notes) == null ? void 0 : _a.trim()) != null ? _b : "";
-  const element3 = createEl("button");
+  const element3 = makeElement("button");
   element3.className = [
     "examined-human-event",
     event3.dataWarning ? "examined-human-event--warning" : "",
@@ -22523,7 +23536,7 @@ function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinu
       const next = index2 + 1 < spans.length && spans[index2 + 1].startMinutes === span.endMinutes ? spans[index2 + 1] : void 0;
       const topJoin = spanHorizontalOverlap(span, prev);
       const bottomJoin = spanHorizontalOverlap(span, next);
-      const piece = element3.createSpan({
+      const piece = appendElement2(element3, "span", {
         cls: [
           "examined-human-event-piece",
           topJoin ? "examined-human-event-piece--continued" : "",
@@ -22535,7 +23548,7 @@ function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinu
       piece.style.height = `${height2}px`;
       piece.style.left = `${span.column * 100 / span.columnCount}%`;
       piece.style.width = `${100 / span.columnCount}%`;
-      const body = piece.createSpan({
+      const body = appendElement2(piece, "span", {
         cls: [
           "examined-human-event-piece-body",
           !topJoin && height2 >= 3 ? "eh-piece-top-edge" : "",
@@ -22545,7 +23558,7 @@ function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinu
       if (topJoin) {
         const leftTouch = topJoin.leftFrac <= 1e-3;
         const rightTouch = topJoin.rightFrac >= 0.999;
-        const bridge = piece.createSpan({
+        const bridge = appendElement2(piece, "span", {
           cls: [
             "eh-piece-join-bridge",
             leftTouch ? "eh-piece-join-bridge--left" : "",
@@ -22564,12 +23577,12 @@ function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinu
         if (bottomJoin.rightFrac < 0.999) appendOverhangEdge(piece, "bottom", bottomJoin.rightFrac, 1);
       }
       if (index2 === chosenIndex) {
-        content = body.createSpan({ cls: "examined-human-event-piece-content" });
+        content = appendElement2(body, "span", { cls: "examined-human-event-piece-content" });
         renderedHeightPx = height2;
       }
     });
   }
-  const title = createSpan();
+  const title = makeElement("span");
   title.className = "examined-human-event-title";
   title.textContent = event3.dataWarning ? `\u26A0 ${event3.title}` : event3.title;
   content.appendChild(title);
@@ -22577,1071 +23590,43 @@ function createSessionElement(app, { event: event3, spans }, vertical, pxPerMinu
   const showPlannedNotePreview = event3.sourceKind === "planned" && Boolean(noteText) && shouldShowSessionTypeFooter(renderedHeightPx, stacked);
   const showCompactNoteBadge = event3.sourceKind === "planned" && Boolean(noteText) && !showPlannedNotePreview;
   if (showCompactNoteBadge) {
-    const meta3 = content.createSpan({ cls: "examined-human-event-meta" });
-    meta3.createSpan({ cls: "examined-human-event-note-badge", text: "\u{1F4DD}", attr: { "aria-hidden": "true" } });
-    meta3.createSpan({ cls: "examined-human-event-duration", text: formatMinutesAsClock(event3.durationMinutes) });
+    const meta3 = appendElement2(content, "span", { cls: "examined-human-event-meta" });
+    appendElement2(meta3, "span", { cls: "examined-human-event-note-badge", text: "\u{1F4DD}", attr: { "aria-hidden": "true" } });
+    appendElement2(meta3, "span", { cls: "examined-human-event-duration", text: formatMinutesAsClock(event3.durationMinutes) });
   } else {
-    const duration = createSpan();
+    const duration = makeElement("span");
     duration.className = "examined-human-event-duration";
     duration.textContent = formatMinutesAsClock(event3.durationMinutes);
     content.appendChild(duration);
   }
   if (showPlannedNotePreview) {
-    content.createSpan({ cls: "examined-human-event-note", text: noteText });
+    appendElement2(content, "span", { cls: "examined-human-event-note", text: noteText });
   }
   const footerText = sessionFooterText(event3);
   if (footerText && shouldShowSessionTypeFooter(renderedHeightPx, stacked)) {
-    content.createSpan({ cls: "examined-human-event-type", text: footerText });
+    appendElement2(content, "span", { cls: "examined-human-event-type", text: footerText });
   }
-  element3.addEventListener("click", () => onSelect ? onSelect(event3) : new SessionDetailsModal(app, event3).open());
+  if (onSelect) element3.addEventListener("click", () => onSelect(event3));
   return element3;
 }
 
-// src/commitments/presentation.ts
-var import_obsidian18 = require("obsidian");
-
-// src/forms/pending-daily-sources.ts
-var import_obsidian16 = require("obsidian");
-async function readPendingDailySources(app, forms, startDate, endDate, dates, freshDate) {
-  const paths = /* @__PURE__ */ new Map();
-  for (const form of forms) {
-    if (form.kind !== "daily" || !form.date || form.date < startDate || form.date > endDate) continue;
-    if (dates && !dates.has(form.date)) continue;
-    paths.set(form.date, paths.has(form.date) ? null : form.filePath);
-  }
-  return new Map(await Promise.all([...paths].map(async ([date, path]) => {
-    const file = path && app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian16.TFile)) return [date, null];
-    try {
-      return [date, await (date === freshDate ? app.vault.read(file) : app.vault.cachedRead(file))];
-    } catch (e) {
-      return [date, null];
-    }
-  })));
-}
-
-// src/heatmap/render.ts
-init_date();
-
-// src/dashboards/DashboardViewBase.ts
-var import_obsidian17 = require("obsidian");
-function dashboardRangeStart(range, endDate, days) {
-  const end = (0, import_obsidian17.moment)(endDate, "YYYY-MM-DD", true);
-  if (range === "days") return end.clone().subtract(Math.max(1, days) - 1, "days").format("YYYY-MM-DD");
-  return null;
-}
-function formatDashboardDate(value) {
-  if (!value) return "\u2014";
-  const parsed = (0, import_obsidian17.moment)(value, "YYYY-MM-DD", true);
-  return parsed.isValid() ? parsed.format("MMM D, YYYY") : value;
-}
-function formatDashboardDuration(totalMinutes) {
-  const minutes = Math.max(0, Math.round(totalMinutes));
-  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-}
-function formatDashboardNumber(value, maximumFractionDigits = 1) {
-  return new Intl.NumberFormat(void 0, { maximumFractionDigits }).format(value);
-}
-function formatDashboardAmount(value, currency) {
-  const maximumFractionDigits = value !== 0 && Math.abs(value) < 0.01 ? 8 : 2;
-  return `${formatDashboardNumber(value, maximumFractionDigits)} ${currency}`;
-}
-function humanizeDashboardCode(value) {
-  if (!value) return "Unspecified";
-  return value.split("_").join(" ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
-}
-function createDashboardMetric(container2, label, value, detail, tone) {
-  const card = container2.createDiv({ cls: `examined-human-domain-metric${tone ? ` is-${tone}` : ""}` });
-  card.createDiv({ cls: "examined-human-domain-metric-label", text: label });
-  card.createDiv({ cls: "examined-human-domain-metric-value", text: value });
-  card.createDiv({ cls: "examined-human-domain-metric-detail", text: detail });
-  return card;
-}
-function createDashboardPanel(container2, title, subtitle, wide = false) {
-  const panel2 = container2.createEl("section", { cls: `examined-human-domain-panel${wide ? " is-wide" : ""}` });
-  const header = panel2.createDiv({ cls: "examined-human-domain-panel-header" });
-  header.createEl("h3", { text: title });
-  header.createDiv({ cls: "examined-human-domain-panel-subtitle", text: subtitle });
-  return panel2;
-}
-function renderDashboardBars(container2, records) {
-  if (records.length === 0) {
-    container2.createDiv({ cls: "examined-human-domain-empty", text: "No data was recorded in this period." });
-    return;
-  }
-  const max5 = Math.max(...records.map((record) => Math.abs(record.value)), 1);
-  const list = container2.createDiv({ cls: "examined-human-domain-bars" });
-  for (const record of records) {
-    const row = list.createDiv({ cls: "examined-human-domain-bar-row" });
-    const heading = row.createDiv({ cls: "examined-human-domain-bar-heading" });
-    heading.createSpan({ text: record.label });
-    heading.createEl("strong", { text: record.displayValue });
-    const track = row.createDiv({ cls: "examined-human-domain-bar-track" });
-    const fill2 = track.createDiv({ cls: "examined-human-domain-bar-fill" });
-    fill2.style.width = `${Math.max(2, Math.abs(record.value) / max5 * 100)}%`;
-    if (record.detail) row.createDiv({ cls: "examined-human-domain-bar-detail", text: record.detail });
-  }
-}
-function svgElement(parent4, name, attributes = {}) {
-  return parent4.createSvg(name, { attr: attributes });
-}
-function renderDashboardLine(container2, records, ariaLabel) {
-  const values = records.map((record) => record.value).filter((value) => value != null && Number.isFinite(value));
-  if (values.length === 0) {
-    container2.createDiv({ cls: "examined-human-domain-empty", text: "No valued balance history is available in this period." });
-    return;
-  }
-  const width2 = 760;
-  const height2 = 250;
-  const padding = { top: 18, right: 18, bottom: 38, left: 68 };
-  const plotWidth = width2 - padding.left - padding.right;
-  const plotHeight = height2 - padding.top - padding.bottom;
-  let minimum = Math.min(...values);
-  let maximum = Math.max(...values);
-  if (minimum === maximum) {
-    const breathingRoom = Math.max(Math.abs(minimum) * 0.05, 1);
-    minimum -= breathingRoom;
-    maximum += breathingRoom;
-  }
-  const x2 = (index2) => padding.left + (records.length === 1 ? plotWidth / 2 : index2 / (records.length - 1) * plotWidth);
-  const y2 = (value) => padding.top + (maximum - value) / (maximum - minimum) * plotHeight;
-  const svg = svgElement(container2, "svg", {
-    class: "examined-human-domain-line-chart",
-    viewBox: `0 0 ${width2} ${height2}`,
-    role: "img",
-    "aria-label": ariaLabel
-  });
-  svgElement(svg, "line", {
-    class: "examined-human-domain-line-axis",
-    x1: String(padding.left),
-    y1: String(padding.top + plotHeight),
-    x2: String(width2 - padding.right),
-    y2: String(padding.top + plotHeight)
-  });
-  if (minimum <= 0 && maximum >= 0) {
-    svgElement(svg, "line", {
-      class: "examined-human-domain-line-zero",
-      x1: String(padding.left),
-      y1: String(y2(0)),
-      x2: String(width2 - padding.right),
-      y2: String(y2(0))
-    });
-  }
-  let segment = [];
-  const flushSegment = () => {
-    if (segment.length === 0) return;
-    svgElement(svg, "polyline", {
-      class: "examined-human-domain-line-series",
-      points: segment.join(" ")
-    });
-    segment = [];
-  };
-  records.forEach((record, index2) => {
-    if (record.value == null || !Number.isFinite(record.value)) {
-      flushSegment();
-      return;
-    }
-    segment.push(`${x2(index2)},${y2(record.value)}`);
-  });
-  flushSegment();
-  records.forEach((record, index2) => {
-    if (record.value == null || !Number.isFinite(record.value)) return;
-    const point = svgElement(svg, "circle", {
-      class: "examined-human-domain-line-point",
-      cx: String(x2(index2)),
-      cy: String(y2(record.value)),
-      r: records.length <= 60 ? "3.2" : "2.2",
-      tabindex: "0",
-      "aria-label": `${record.ariaLabel}: ${record.displayValue}`
-    });
-    const title = svgElement(point, "title");
-    title.textContent = `${record.ariaLabel}: ${record.displayValue}`;
-  });
-  const axisLabels = [
-    { x: padding.left - 8, y: padding.top + 4, text: formatDashboardNumber(maximum, 2), anchor: "end" },
-    { x: padding.left - 8, y: padding.top + plotHeight, text: formatDashboardNumber(minimum, 2), anchor: "end" }
-  ];
-  const dateIndexes = [.../* @__PURE__ */ new Set([0, Math.floor((records.length - 1) / 2), records.length - 1])];
-  for (const index2 of dateIndexes) {
-    axisLabels.push({
-      x: x2(index2),
-      y: height2 - 12,
-      text: records[index2].label,
-      anchor: index2 === 0 ? "start" : index2 === records.length - 1 ? "end" : "middle"
-    });
-  }
-  for (const label of axisLabels) {
-    const text2 = svgElement(svg, "text", {
-      class: "examined-human-domain-line-label",
-      x: String(label.x),
-      y: String(label.y),
-      "text-anchor": label.anchor
-    });
-    text2.textContent = label.text;
-  }
-}
-function renderDashboardTrend(container2, records) {
-  if (records.length === 0) {
-    container2.createDiv({ cls: "examined-human-domain-empty", text: "No trend data was recorded in this period." });
-    return;
-  }
-  const max5 = Math.max(...records.map((record) => record.value), 1);
-  const chart2 = container2.createEl("ol", { cls: "examined-human-domain-trend" });
-  for (const record of records) {
-    const item = chart2.createEl("li", {
-      cls: "examined-human-domain-trend-item",
-      attr: { "aria-label": `${record.ariaLabel}: ${record.displayValue}`, title: `${record.ariaLabel}: ${record.displayValue}` }
-    });
-    item.createDiv({
-      cls: "examined-human-domain-trend-value",
-      text: record.displayValue,
-      attr: { style: `--examined-human-domain-height:${Math.max(4, record.value / max5 * 100)}%` }
-    });
-    item.createDiv({ cls: "examined-human-domain-trend-label", text: record.label });
-  }
-}
-var DashboardViewBase = class extends ReadingView {
-  constructor(leaf, plugin) {
-    super(leaf, plugin);
-    this.plugin = plugin;
-    this.result = null;
-    this.selectedRange = "days";
-    this.period = null;
-    this.startDate = null;
-    this.endDate = "";
-    /**
-     * Most dashboards use today as their right-hand boundary. A dashboard that
-     * presents historical "as of" facts can opt into a fixed boundary without
-     * changing the shared range semantics.
-     */
-    this.endDateOverride = null;
-    this.renderGeneration = 0;
-  }
-  scrollContext() {
-    var _a;
-    return `${(_a = this.period) != null ? _a : this.selectedRange}:${this.endDateOverride}`;
-  }
-  async onOpen() {
-    var _a, _b;
-    this.startReadingUpdates();
-    const stored = (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-dashboard-range:" + this.dashboardTitle());
-    if (typeof stored === "string") this.period = stored;
-    this.contentEl.addClass("examined-human-domain-view");
-    await this.refresh();
-  }
-  async onClose() {
-    this.stopReadingUpdates();
-    this.contentEl.empty();
-  }
-  async refreshContent() {
-    var _a, _b, _c;
-    const generation = ++this.renderGeneration;
-    this.endDate = (_a = this.endDateOverride) != null ? _a : (0, import_obsidian17.moment)().format("YYYY-MM-DD");
-    this.startDate = dashboardRangeStart(this.selectedRange, this.endDate, this.plugin.settings.defaultDashboardDays);
-    if (this.period) {
-      try {
-        const dates = resolveDateRange(this.period, this.endDate, this.plugin.settings.firstDayOfWeek);
-        this.startDate = (_b = dates == null ? void 0 : dates.from) != null ? _b : null;
-        this.endDate = (_c = dates == null ? void 0 : dates.to) != null ? _c : this.endDate;
-      } catch (e) {
-        this.period = null;
-      }
-    }
-    this.contentEl.empty();
-    this.contentEl.addClass("examined-human-domain-view");
-    this.contentEl.createDiv({ cls: "examined-human-loading", text: `Loading ${this.dashboardTitle()}\u2026` });
-    try {
-      const result = await this.loadDashboard(this.startDate, this.endDate);
-      if (generation !== this.renderGeneration) return;
-      this.result = result;
-      this.contentEl.empty();
-      this.renderDashboard(result);
-    } catch (error3) {
-      if (generation !== this.renderGeneration) return;
-      this.result = null;
-      this.contentEl.empty();
-      this.renderToolbar("Source-backed personal analytics");
-      const message = error3 instanceof Error ? error3.message : String(error3);
-      const panel2 = this.contentEl.createDiv({ cls: "examined-human-error" });
-      panel2.createEl("strong", { text: `${this.dashboardTitle()} could not load.` });
-      panel2.createDiv({ text: message });
-      panel2.createDiv({ text: `Configured database: ${this.plugin.settings.databasePath || "(not set)"}` });
-    }
-  }
-  renderToolbar(subtitle, buildExtraControls) {
-    var _a;
-    const toolbar = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-domain-toolbar" });
-    const identity3 = toolbar.createDiv({ cls: "examined-human-toolbar-identity" });
-    identity3.createEl("h2", { text: `Examined Human \u2014 ${this.dashboardTitle()}` });
-    identity3.createDiv({ cls: "examined-human-toolbar-status", text: subtitle });
-    const controls = toolbar.createDiv({ cls: "examined-human-domain-toolbar-controls" });
-    this.period = renderPeriodControl(controls, this.app, this.dashboardTitle(), (_a = this.period) != null ? _a : "past-" + this.plugin.settings.defaultDashboardDays + "-days", (value) => {
-      this.period = value;
-      this.endDateOverride = null;
-      void this.refresh();
-    });
-    buildExtraControls == null ? void 0 : buildExtraControls(controls);
-    bindRefreshButton(controls.createEl("button", { cls: "examined-human-toolbar-button", text: "Refresh" }), () => this.plugin.refreshViews());
-  }
-  periodLabel() {
-    if (this.startDate == null) return `All recorded history through ${formatDashboardDate(this.endDate)}`;
-    return `${formatDashboardDate(this.startDate)} \u2013 ${formatDashboardDate(this.endDate)}`;
-  }
-};
-
-// src/heatmap/windowed-rows.ts
-function mountWindowedHeatmapRows(grid, root, rowCount, renderRow, onUnmount) {
-  const rows = Array.from({ length: rowCount }, () => grid.createDiv({ cls: "eh-life-row" }));
-  const indices = new Map(rows.map((row, index2) => [row, index2]));
-  const mounted = /* @__PURE__ */ new Set();
-  const visible = /* @__PURE__ */ new Set();
-  let disposed = false;
-  const mount2 = (index2) => {
-    if (disposed || index2 < 0 || index2 >= rowCount || mounted.has(index2)) return;
-    mounted.add(index2);
-    renderRow(rows[index2], index2);
-  };
-  const unmount2 = (index2, focusMoved = false) => {
-    var _a, _b;
-    const row = rows[index2];
-    const active = (_b = (_a = row.ownerDocument) == null ? void 0 : _a.activeElement) != null ? _b : null;
-    if (!focusMoved && active && row.contains(active)) return;
-    if (mounted.delete(index2)) {
-      onUnmount == null ? void 0 : onUnmount(row, index2);
-      row.empty();
-    }
-  };
-  const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries2) => {
-    if (disposed) return;
-    for (const entry of entries2) {
-      const index2 = indices.get(entry.target);
-      if (index2 === void 0) continue;
-      if (entry.isIntersecting) {
-        visible.add(index2);
-        mount2(index2);
-      } else {
-        visible.delete(index2);
-        unmount2(index2);
-      }
-    }
-  }, { root, rootMargin: "48px 0px" });
-  if (observer) for (const [index2, row] of rows.entries()) {
-    observer.observe(row);
-    row.addEventListener("focusout", (event3) => {
-      if (disposed || visible.has(index2)) return;
-      if (typeof Node !== "undefined" && event3.relatedTarget instanceof Node && row.contains(event3.relatedTarget)) return;
-      unmount2(index2, true);
-    });
-  }
-  else for (let i = 0; i < rowCount; i++) mount2(i);
-  return {
-    rows,
-    mount: mount2,
-    dispose() {
-      disposed = true;
-      observer == null ? void 0 : observer.disconnect();
-      for (const index2 of mounted) onUnmount == null ? void 0 : onUnmount(rows[index2], index2);
-      mounted.clear();
-      visible.clear();
-    }
-  };
-}
-
-// src/heatmap/render.ts
-var activeHeatmaps = /* @__PURE__ */ new WeakMap();
-var retainedCounts = /* @__PURE__ */ new WeakMap();
-function disposeHeatmaps(root) {
-  var _a;
-  for (const element3 of Array.from(root.querySelectorAll(".eh-shared-heatmap-scroll"))) (_a = activeHeatmaps.get(element3)) == null ? void 0 : _a();
-}
-function renderSharedHeatmap(host, options2) {
-  var _a, _b, _c, _d;
-  const toolbar = host.createDiv({ cls: "eh-shared-heatmap-toolbar" });
-  const mode = toolbar.createEl("select", { attr: { "aria-label": "Heatmap time grouping" } });
-  mode.createEl("option", { text: "Day", value: "day" });
-  mode.createEl("option", { text: "Week", value: "week" });
-  const saved = (_b = (_a = options2.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-heatmap-mode:" + options2.key);
-  mode.value = saved === "week" ? "week" : "day";
-  const earlier = toolbar.createEl("button", { text: "\u2039", cls: "eh-text-control", attr: { "aria-label": "Earlier heatmap period" } });
-  const yearSelect = toolbar.createEl("select", { attr: { "aria-label": "Heatmap year" } });
-  const later = toolbar.createEl("button", { text: "\u203A", cls: "eh-text-control", attr: { "aria-label": "Later heatmap period" } });
-  const caption = toolbar.createSpan({ cls: "eh-commitment-muted" });
-  const scroller = host.createDiv({ cls: "eh-shared-heatmap-scroll" });
-  scroller.dataset.ehScrollKey = "heatmap:" + options2.key;
-  const details = host.createDiv({ cls: "eh-heatmap-details", attr: { "aria-live": "polite" } });
-  const currentYear = Number(options2.today.slice(0, 4));
-  const anchorYear = initialHeatmapYear(options2.today, options2.through);
-  const chosen = (_d = (_c = options2.app).loadLocalStorage) == null ? void 0 : _d.call(_c, "eh-heatmap-year:" + options2.key + ":" + anchorYear);
-  let year = typeof chosen === "number" && Number.isInteger(chosen) && chosen >= 1 && chosen <= 9999 ? chosen : anchorYear;
-  let years = [.../* @__PURE__ */ new Set([currentYear, year, anchorYear])].sort((a, b) => a - b);
-  let lifeAnchor = options2.through;
-  let revision = 0, activeScrollKey = null, activePanKey = null;
-  let windowed = null;
-  activeHeatmaps.set(scroller, () => {
-    revision++;
-    windowed == null ? void 0 : windowed.dispose();
-    windowed = null;
-    activeHeatmaps.delete(scroller);
-  });
-  scroller.addEventListener("scroll", () => {
-    var _a2, _b2, _c2, _d2;
-    if (activeScrollKey) (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, activeScrollKey, scroller.scrollTop);
-    if (activePanKey) (_d2 = (_c2 = options2.app).saveLocalStorage) == null ? void 0 : _d2.call(_c2, activePanKey, scroller.scrollLeft);
-  });
-  const rememberYear = () => {
-    var _a2, _b2;
-    return (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, "eh-heatmap-year:" + options2.key + ":" + anchorYear, year);
-  };
-  const updateYearOptions = () => {
-    yearSelect.empty();
-    for (const value of years) yearSelect.createEl("option", { text: String(value), value: String(value) });
-    yearSelect.value = String(year);
-  };
-  updateYearOptions();
-  const draw2 = async () => {
-    var _a2, _b2, _c2, _d2, _e, _f;
-    const ticket = ++revision;
-    windowed == null ? void 0 : windowed.dispose();
-    windowed = null;
-    const grouping = mode.value === "week" ? "week" : "day";
-    const range = grouping === "day" ? yearRange(year) : lifeRange(lifeAnchor, options2.firstDay, options2.birthday);
-    yearSelect.hidden = grouping === "week";
-    const days = heatmapGrid(range, options2.firstDay);
-    earlier.disabled = grouping === "day" ? years.indexOf(year) === 0 : false;
-    later.disabled = grouping === "day" ? years.indexOf(year) === years.length - 1 : false;
-    caption.setText(grouping === "day" ? `${year} \xB7 ${days.cells.length} days` : `${formatDashboardDate(range.from)} \u2013 ${formatDashboardDate(range.through)} \xB7 100 \xD7 52 weeks`);
-    activeScrollKey = null;
-    activePanKey = null;
-    if (grouping === "week") scroller.addClass("is-life");
-    else scroller.removeClass("is-life");
-    scroller.empty();
-    details.setText("Select a square to inspect its date and records.");
-    scroller.createDiv({ text: "Loading heatmap\u2026", cls: "eh-commitment-muted" });
-    try {
-      const data4 = await options2.load(range);
-      if (ticket !== revision || !scroller.isConnected) return;
-      years = [.../* @__PURE__ */ new Set([...years, ...data4.years, currentYear, year])].sort((a, b) => a - b);
-      updateYearOptions();
-      earlier.disabled = grouping === "day" && years.indexOf(year) === 0;
-      later.disabled = grouping === "day" && years.indexOf(year) === years.length - 1;
-      scroller.empty();
-      const body = scroller.createDiv({ cls: "eh-shared-heatmap-body" });
-      if (grouping === "day") {
-        const labels2 = body.createDiv({ cls: "eh-heatmap-day-labels" });
-        for (let i = 0; i < 7; i++) labels2.createSpan({ text: WEEKDAYS[(options2.firstDay + i) % 7] });
-      }
-      const grid = body.createDiv({ cls: `eh-shared-heatmap ${grouping === "week" ? "is-life" : "is-year"}`, attr: { "aria-label": grouping === "day" ? "Year of daily activity" : "100 years of weekly activity" } });
-      grid.style.setProperty("--eh-heatmap-columns", String(days.columns));
-      grid.style.setProperty("--eh-heatmap-color", (_a2 = options2.color) != null ? _a2 : "var(--interactive-accent)");
-      const active = data4.values.map((x2) => {
-        var _a3;
-        return (_a3 = x2.minutes) != null ? _a3 : 0;
-      }).filter((n) => n > 0).sort((a, b) => a - b);
-      const scale2 = (_b2 = active[Math.ceil(active.length * 0.95) - 1]) != null ? _b2 : 1;
-      let inspectedIndex = -1;
-      const cellLabel = (index2) => {
-        var _a3, _b3, _c3, _d3, _e2, _f2;
-        const cell = days.cells[index2];
-        if (!cell) return "";
-        const value = (_a3 = data4.values[index2]) != null ? _a3 : {};
-        const dateLabel = cell.start === cell.end ? formatDashboardDate(cell.start) : `${formatDashboardDate(cell.start)} \u2013 ${formatDashboardDate(cell.end)}`;
-        const description2 = (_c3 = value.description) != null ? _c3 : value.observed ? `${formatMinutesAsClock((_b3 = value.minutes) != null ? _b3 : 0)} logged` : `No records for this ${grouping}`;
-        const markerLabels = [];
-        if (containsDate(cell, (_d3 = options2.markers) == null ? void 0 : _d3.start)) markerLabels.push("Started");
-        if (containsDate(cell, (_e2 = options2.markers) == null ? void 0 : _e2.target)) markerLabels.push("Target date");
-        if (containsDate(cell, (_f2 = options2.markers) == null ? void 0 : _f2.complete)) markerLabels.push("Completed");
-        return `${dateLabel} \xB7 ${description2}${markerLabels.length ? " \xB7 " + markerLabels.join(", ") : ""}`;
-      };
-      const coordIndex = /* @__PURE__ */ new Map();
-      if (grouping === "day") {
-        for (let i = 0; i < days.cells.length; i++) {
-          const c = days.cells[i];
-          coordIndex.set(`${c.row},${c.column}`, i);
-        }
-      }
-      const todayIndex = days.cells.findIndex((cell) => containsDate(cell, options2.today));
-      let activeTabIndex = todayIndex >= 0 ? todayIndex : 0;
-      const buttonsByIndex = /* @__PURE__ */ new Map();
-      retainedCounts.set(grid, () => buttonsByIndex.size);
-      const setCellTabIndex = (button, tabIndex) => {
-        button.tabIndex = tabIndex;
-        button.setAttribute("tabindex", String(tabIndex));
-      };
-      const inspectCell = (index2, focusCell = false) => {
-        var _a3;
-        if (index2 < 0 || index2 >= days.cells.length) return;
-        const priorTab = buttonsByIndex.get(activeTabIndex);
-        activeTabIndex = index2;
-        const prior = buttonsByIndex.get(inspectedIndex);
-        inspectedIndex = index2;
-        details.setText(cellLabel(index2));
-        if (focusCell && grouping === "week") windowed == null ? void 0 : windowed.mount(Math.floor(index2 / 52));
-        if (priorTab && priorTab !== buttonsByIndex.get(index2)) setCellTabIndex(priorTab, -1);
-        prior == null ? void 0 : prior.removeClass("is-inspected");
-        const target2 = buttonsByIndex.get(index2);
-        if (target2) {
-          setCellTabIndex(target2, 0);
-          target2.addClass("is-inspected");
-        }
-        if (focusCell) {
-          target2 == null ? void 0 : target2.focus();
-          (_a3 = target2 == null ? void 0 : target2.scrollIntoView) == null ? void 0 : _a3.call(target2, { block: "nearest", inline: "nearest" });
-        }
-      };
-      const drawCell = (parent4, index2) => {
-        var _a3, _b3, _c3, _d3, _e2;
-        const cell = days.cells[index2];
-        if (!cell) return;
-        const value = (_a3 = data4.values[index2]) != null ? _a3 : {};
-        const markerLabels = [];
-        if (containsDate(cell, (_b3 = options2.markers) == null ? void 0 : _b3.start)) markerLabels.push("Started");
-        if (containsDate(cell, (_c3 = options2.markers) == null ? void 0 : _c3.target)) markerLabels.push("Target date");
-        if (containsDate(cell, (_d3 = options2.markers) == null ? void 0 : _d3.complete)) markerLabels.push("Completed");
-        const label = cellLabel(index2);
-        const square = parent4.createEl("button", { cls: "eh-shared-heatmap-cell", attr: { type: "button", "aria-label": label } });
-        setCellTabIndex(square, index2 === activeTabIndex ? 0 : -1);
-        square.dataset.ehCellIndex = String(index2);
-        buttonsByIndex.set(index2, square);
-        square.style.gridRow = String(grouping === "week" ? 1 : cell.row + 1);
-        square.style.gridColumn = String(cell.column + 1);
-        if (intersectsRange(cell, options2.from, options2.through)) square.addClass("is-period");
-        if (containsDate(cell, options2.today)) square.addClass("is-current");
-        if (index2 === inspectedIndex) square.addClass("is-inspected");
-        if (markerLabels.includes("Started") || markerLabels.includes("Target date")) square.addClass("is-milestone-start");
-        if (markerLabels.includes("Completed")) square.addClass("is-milestone-complete");
-        if (value.deadline) square.addClass("is-deadline");
-        if (value.state) square.addClass("is-" + value.state);
-        else {
-          const minutes = (_e2 = value.minutes) != null ? _e2 : 0;
-          const intensity = minutes > 0 ? Math.max(8, 100 * Math.min(1, (minutes / scale2) ** 1.65)) : 0;
-          square.style.setProperty("--eh-heatmap-intensity", intensity + "%");
-        }
-        square.addEventListener("click", () => inspectCell(index2));
-      };
-      const ensureTabStop = () => {
-        if (buttonsByIndex.has(activeTabIndex)) return;
-        for (const [index2, button] of buttonsByIndex) {
-          activeTabIndex = index2;
-          setCellTabIndex(button, 0);
-          break;
-        }
-      };
-      if (grouping === "day") {
-        for (let index2 = 0; index2 < days.cells.length; index2++) drawCell(grid, index2);
-      } else {
-        windowed = mountWindowedHeatmapRows(grid, scroller, days.rows, (row, rowIndex) => {
-          for (let col = 0; col < 52; col++) drawCell(row, rowIndex * 52 + col);
-          ensureTabStop();
-        }, (_row, rowIndex) => {
-          for (let col = 0; col < 52; col++) buttonsByIndex.delete(rowIndex * 52 + col);
-          ensureTabStop();
-        });
-      }
-      grid.addEventListener("keydown", (event3) => {
-        var _a3, _b3, _c3, _d3, _e2;
-        const target2 = event3.target;
-        const index2 = Number((_a3 = target2 == null ? void 0 : target2.dataset) == null ? void 0 : _a3.ehCellIndex);
-        if (!Number.isInteger(index2)) return;
-        let next = -1;
-        if (grouping === "week") {
-          if (event3.key === "Home") next = Math.floor(index2 / 52) * 52;
-          else if (event3.key === "End") next = Math.min(days.cells.length - 1, Math.floor(index2 / 52) * 52 + 51);
-          else {
-            const delta = event3.key === "ArrowDown" ? 52 : event3.key === "ArrowUp" ? -52 : event3.key === "ArrowRight" ? 1 : event3.key === "ArrowLeft" ? -1 : 0;
-            if (delta) next = index2 + delta;
-          }
-        } else {
-          const cell = days.cells[index2];
-          if (!cell) return;
-          if (event3.key === "Home") next = 0;
-          else if (event3.key === "End") next = days.cells.length - 1;
-          else if (event3.key === "ArrowDown") {
-            next = (_b3 = coordIndex.get(`${cell.row + 1},${cell.column}`)) != null ? _b3 : index2 + 1 < days.cells.length ? index2 + 1 : -1;
-          } else if (event3.key === "ArrowUp") {
-            next = (_c3 = coordIndex.get(`${cell.row - 1},${cell.column}`)) != null ? _c3 : index2 - 1 >= 0 ? index2 - 1 : -1;
-          } else if (event3.key === "ArrowRight") {
-            next = (_d3 = coordIndex.get(`${cell.row},${cell.column + 1}`)) != null ? _d3 : cell.column + 1 < days.columns ? days.cells.length - 1 : -1;
-          } else if (event3.key === "ArrowLeft") {
-            next = (_e2 = coordIndex.get(`${cell.row},${cell.column - 1}`)) != null ? _e2 : cell.column - 1 >= 0 ? 0 : -1;
-          }
-        }
-        if (next < 0 || next >= days.cells.length) return;
-        event3.preventDefault();
-        inspectCell(next, true);
-      });
-      if (grouping === "week") {
-        const key = "eh-heatmap-scroll:" + options2.key + ":" + range.from;
-        const previous = (_d2 = (_c2 = options2.app).loadLocalStorage) == null ? void 0 : _d2.call(_c2, key);
-        const current = todayIndex < 0 ? void 0 : windowed == null ? void 0 : windowed.rows[Math.floor(todayIndex / 52)];
-        window.requestAnimationFrame(() => {
-          if (ticket !== revision || !scroller.isConnected) return;
-          if (typeof previous === "number" && Number.isFinite(previous)) scroller.scrollTop = previous;
-          else if (current == null ? void 0 : current.isConnected) scroller.scrollTop = Math.max(0, current.offsetTop - scroller.clientHeight / 2);
-          activeScrollKey = key;
-        });
-      } else {
-        const panKey = "eh-heatmap-pan:" + options2.key + ":" + year;
-        const previousPan = (_f = (_e = options2.app).loadLocalStorage) == null ? void 0 : _f.call(_e, panKey);
-        window.requestAnimationFrame(() => {
-          if (ticket !== revision || !scroller.isConnected) return;
-          if (typeof previousPan === "number" && Number.isFinite(previousPan)) {
-            scroller.scrollLeft = previousPan;
-          } else if (todayIndex >= 0 && scroller.scrollWidth > scroller.clientWidth) {
-            const currentCell = buttonsByIndex.get(todayIndex);
-            const targetLeft = (currentCell == null ? void 0 : currentCell.offsetLeft) ? currentCell.offsetLeft - scroller.clientWidth * 0.65 : days.cells[todayIndex].column / Math.max(1, days.columns) * scroller.scrollWidth - scroller.clientWidth * 0.65;
-            scroller.scrollLeft = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, targetLeft));
-          }
-          activePanKey = panKey;
-        });
-      }
-    } catch (error3) {
-      if (ticket === revision) {
-        scroller.empty();
-        scroller.createDiv({ cls: "eh-inline-status", text: "Heatmap unavailable: " + String(error3) });
-      }
-    }
-  };
-  const shift2 = (direction) => {
-    if (mode.value === "day") {
-      const candidate = years[years.indexOf(year) + direction];
-      if (candidate !== void 0) {
-        year = candidate;
-        yearSelect.value = String(year);
-        rememberYear();
-      }
-    } else lifeAnchor = addIsoDays(lifeAnchor, direction * LIFE_WEEKS * 7);
-    void draw2();
-  };
-  earlier.addEventListener("click", () => shift2(-1));
-  later.addEventListener("click", () => shift2(1));
-  yearSelect.addEventListener("change", () => {
-    year = Number(yearSelect.value);
-    rememberYear();
-    void draw2();
-  });
-  mode.addEventListener("change", () => {
-    var _a2, _b2;
-    (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, "eh-heatmap-mode:" + options2.key, mode.value);
-    lifeAnchor = options2.through;
-    void draw2();
-  });
-  void draw2();
-}
-
-// src/commitments/evidence-presentation.ts
-var numberFormat = new Intl.NumberFormat(void 0, { maximumFractionDigits: 2 });
-var quantity = (n) => numberFormat.format(n);
-function measureText(field2, value) {
-  var _a;
-  const meta3 = CONDITION_FACT_META[field2];
-  return ((_a = meta3 == null ? void 0 : meta3.label) != null ? _a : field2) + ": " + quantity(value) + ((meta3 == null ? void 0 : meta3.unit) ? " " + meta3.unit : "");
-}
-function observationMinutes(slices) {
-  let total = 0, date = "", end = 0;
-  for (const slice2 of [...slices].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)) {
-    if (slice2.date !== date) {
-      date = slice2.date;
-      end = 0;
-    }
-    total += Math.max(0, slice2.end - Math.max(end, slice2.start));
-    end = Math.max(end, slice2.end);
-  }
-  return total;
-}
-function renderSessions(parent4, evidence) {
-  var _a, _b, _c, _d;
-  const byId = /* @__PURE__ */ new Map();
-  for (const item of evidence) for (const row of (_a = item.sessions) != null ? _a : []) {
-    const current = (_b = byId.get(row.id)) != null ? _b : { row, slices: [] };
-    const slice2 = { date: row.date, start: row.includedStart, end: row.includedEnd };
-    if (!current.slices.some((s) => s.start === slice2.start && s.end === slice2.end)) current.slices.push(slice2);
-    byId.set(row.id, current);
-  }
-  if (!byId.size) return false;
-  const byEngagement = /* @__PURE__ */ new Map();
-  for (const entry of byId.values()) {
-    const list = (_c = byEngagement.get(entry.row.engagementId)) != null ? _c : [];
-    list.push(entry);
-    byEngagement.set(entry.row.engagementId, list);
-  }
-  const groupMinutes = [...byEngagement.values()].map((group3) => observationMinutes(group3.flatMap((entry) => entry.slices)));
-  const allMinutes = observationMinutes([...byId.values()].flatMap((entry) => entry.slices));
-  const nonAdditive = groupMinutes.reduce((sum, minutes) => sum + minutes, 0) > allMinutes;
-  const section = parent4.createDiv({ cls: "eh-evidence-category" });
-  section.createEl("strong", { text: "Sessions by engagement" });
-  section.createDiv({ cls: "eh-commitment-muted", text: nonAdditive ? "Engagement times overlap. Do not add these times; the rule totals above already count overlap once." : "Times below count each eligible minute once. The result above remains separate for each rule." });
-  let index2 = 0;
-  for (const [engagementId, group3] of byEngagement) {
-    const details = section.createEl("details");
-    const name = (_d = group3[0].row.engagementName) != null ? _d : "Engagement #" + engagementId;
-    details.createEl("summary", { text: name + " \xB7 " + formatMinutesAsClock(groupMinutes[index2++]) });
-    details.addEventListener("toggle", () => {
-      if (!details.open || details.children.length > 1) return;
-      const list = details.createEl("ul");
-      for (const entry of group3.sort((a, b) => a.row.date.localeCompare(b.row.date) || a.row.start - b.row.start)) {
-        const { row, slices } = entry;
-        const range = (start, end) => formatMinutesAsClock(start) + "\u2013" + formatMinutesAsClock(end);
-        const included = slices.length !== 1 || slices[0].start !== row.start || slices[0].end !== row.end;
-        const source = row.id.startsWith("pending:") ? " \xB7 Draft" : "";
-        list.createEl("li", { text: formatDashboardDate(row.date) + " \xB7 " + range(row.start, row.end) + (row.sessionType ? " \xB7 " + row.sessionType : "") + (included ? " \xB7 Rule windows: " + slices.map((s) => range(s.start, s.end)).join(", ") : "") + source });
-      }
-    });
-  }
-  return true;
-}
-function renderNutrition(parent4, evidence) {
-  var _a, _b, _c, _d, _e;
-  const byId = /* @__PURE__ */ new Map();
-  for (const item of evidence) {
-    if (item.predicate.kind !== "fact") continue;
-    const field2 = item.predicate.field;
-    for (const row of (_a = item.servings) != null ? _a : []) {
-      const current = (_b = byId.get(row.id)) != null ? _b : { row, amount: /* @__PURE__ */ new Map() };
-      current.amount.set(field2, row.value);
-      byId.set(row.id, current);
-    }
-  }
-  if (!byId.size) return false;
-  const foods = /* @__PURE__ */ new Map();
-  const servingTotals = /* @__PURE__ */ new Map();
-  for (const entry of byId.values()) {
-    const foodKey = entry.row.food.toLowerCase();
-    const group3 = (_c = foods.get(foodKey)) != null ? _c : [];
-    group3.push(entry);
-    foods.set(foodKey, group3);
-    for (const [field2, value] of entry.amount) servingTotals.set(field2, ((_d = servingTotals.get(field2)) != null ? _d : 0) + value);
-  }
-  const section = parent4.createDiv({ cls: "eh-evidence-category" });
-  section.createEl("strong", { text: "Nutrition by food" });
-  section.createDiv({ cls: "eh-commitment-muted", text: "Servings show the recorded date and meal; exact eating times are not recorded." });
-  if (evidence.some((item) => {
-    var _a2;
-    return item.predicate.kind === "fact" && item.predicate.field.startsWith("nutrition.") && Math.abs(item.value - ((_a2 = servingTotals.get(item.predicate.field)) != null ? _a2 : 0)) > 0.01;
-  })) {
-    section.createDiv({ cls: "eh-commitment-muted", text: "Serving subtotals may differ from the recorded rule total because of daily rounding or incomplete serving records." });
-  }
-  for (const group3 of foods.values()) {
-    const totals = /* @__PURE__ */ new Map();
-    for (const entry of group3) for (const [field2, value] of entry.amount) totals.set(field2, ((_e = totals.get(field2)) != null ? _e : 0) + value);
-    const details = section.createEl("details");
-    details.createEl("summary", { text: group3[0].row.food + " \xB7 " + [...totals].map(([field2, value]) => measureText(field2, value)).join(" \xB7 ") });
-    details.addEventListener("toggle", () => {
-      if (!details.open || details.children.length > 1) return;
-      const list = details.createEl("ul");
-      for (const { row, amount } of group3) {
-        list.createEl("li", { text: [
-          formatDashboardDate(row.date),
-          row.meal,
-          row.grams == null ? null : quantity(row.grams) + " g",
-          ...[...amount].map(([field2, value]) => measureText(field2, value)),
-          row.id.startsWith("draft:") ? "Draft" : null
-        ].filter(Boolean).join(" \xB7 ") });
-      }
-    });
-  }
-  return true;
-}
-function renderOccurrenceBreakdown(parent4, evidence, names2 = /* @__PURE__ */ new Map()) {
-  var _a, _b;
-  const hasSessions = renderSessions(parent4, evidence);
-  const hasNutrition = renderNutrition(parent4, evidence);
-  const historical = evidence.filter((item) => {
-    var _a2;
-    return Object.keys((_a2 = item.contributions) != null ? _a2 : {}).length && !item.sessions;
-  });
-  if (historical.length) {
-    const section = parent4.createDiv({ cls: "eh-evidence-category" });
-    section.createEl("strong", { text: "Recorded engagement contributions" });
-    section.createDiv({ cls: "eh-commitment-muted", text: "These amounts are shown per rule. Do not combine subtotals across rules or overlapping time." });
-    for (const item of historical) {
-      const predicate = item.predicate;
-      const label = predicate.kind === "money" ? predicate.direction + " (" + predicate.currency + ")" : predicate.kind;
-      const list = section.createEl("ul");
-      for (const [id2, value] of Object.entries((_a = item.contributions) != null ? _a : {})) {
-        const amount = predicate.kind === "duration" ? formatMinutesAsClock(value) : quantity(value);
-        list.createEl("li", { text: label + ": " + ((_b = names2.get(Number(id2))) != null ? _b : "Engagement #" + id2) + " (" + amount + ")" });
-      }
-    }
-  }
-  if (!hasSessions && !hasNutrition && !historical.length) {
-    parent4.createDiv({ cls: "eh-commitment-muted", text: "No contributing session or serving details were recorded for this occurrence." });
-  }
-}
-
-// src/commitments/presentation.ts
-function commitmentScopeLabel(record) {
-  return record.scopes.map((scope) => {
-    var _a;
-    const name = (_a = record.scopeNames[record.scopeIds.indexOf(scope.id)]) != null ? _a : "#" + scope.id;
-    return name + (scope.recursive ? " + descendants" : "");
-  }).join(", ");
-}
-async function loadCommitmentPortfolio(app, plugin, from2, through, today, includeHistory = false, commitmentId, fresh) {
-  const forms = plugin.knownForms();
-  return plugin.database.commitmentPortfolio(
-    plugin.settings.databasePath,
-    from2,
-    through,
-    today,
-    async (neededDates) => {
-      const sorted = [...neededDates].sort();
-      const pending = new Map(await readPendingDailySources(app, forms, sorted[0], sorted[sorted.length - 1], neededDates));
-      if (fresh && neededDates.has(fresh.date)) {
-        const file = app.vault.getAbstractFileByPath(fresh.sourcePath);
-        const matches33 = forms.filter((form) => form.kind === "daily" && form.date === fresh.date);
-        if (file instanceof import_obsidian18.TFile && matches33.length <= 1 && (!matches33.length || matches33[0].filePath === fresh.sourcePath))
-          pending.set(fresh.date, await app.vault.read(file));
-        else pending.set(fresh.date, null);
-      }
-      return pending;
-    },
-    plugin.settings.valuationReferenceUnit,
-    includeHistory,
-    commitmentId,
-    { thresholds: dailyNutritionThresholds(plugin.settings), sleepBoundary: plugin.settings.sleepDayBoundaryHour }
+// src/calendar/session-element.ts
+function renderDaySessions(column, app, events, pxPerMinute, sessionColors, onSelect) {
+  renderPortableDaySessions(
+    column,
+    (tag) => column.ownerDocument.createElement(tag),
+    events,
+    pxPerMinute,
+    sessionColors,
+    onSelect != null ? onSelect : ((event3) => new SessionDetailsModal(app, event3).open())
   );
-}
-function outcomeEvidence(outcome) {
-  if (outcome.progress) return outcome.progress.evidence;
-  const stored = outcome.evidence;
-  return Array.isArray(stored == null ? void 0 : stored.predicates) ? stored.predicates : [];
-}
-function displayEvidence(item) {
-  var _a;
-  const p2 = item.predicate;
-  if (p2.kind === "manual") return item.passed ? "Manual confirmed" : "Manual not confirmed";
-  if (p2.kind === "sql") return item.passed ? "SQL: Pass" : "SQL: Fail";
-  const display = (n) => p2.kind === "duration" ? formatMinutesAsClock(n) : new Intl.NumberFormat(void 0, { maximumFractionDigits: 2 }).format(n);
-  if (p2.kind === "exercise") return display(item.value) + " / " + display(p2.target) + " " + EXERCISE_METRICS[p2.metric].unit;
-  if (p2.kind === "fact" && ((_a = CONDITION_FACT_META[p2.field]) == null ? void 0 : _a.unit))
-    return display(item.value) + " / " + display(p2.target) + " " + CONDITION_FACT_META[p2.field].unit;
-  return display(item.value) + " / " + display(p2.target);
-}
-function numericConditions(node) {
-  if (!node) return [];
-  if ("left" in node) return [...numericConditions(node.left), ...numericConditions(node.right)];
-  return "target" in node ? [node] : [];
-}
-function numericWidth(p2, item) {
-  if (!item) return "0%";
-  const ratio = p2.target === 0 ? item.passed || item.value !== 0 ? 1 : 0 : item.value / p2.target;
-  return `${Math.max(0, Math.min(100, ratio * 100))}%`;
-}
-var outcomeHandles = /* @__PURE__ */ new WeakMap();
-var outcomeKey = (handle) => `${handle.id}:${handle.start}:${handle.end}`;
-function captureCommitmentFeedback(root) {
-  const visuals = /* @__PURE__ */ new Map();
-  for (const row of Array.from(root.querySelectorAll(".eh-commitment-row"))) {
-    const handle = outcomeHandles.get(row), visual = handle == null ? void 0 : handle.visual();
-    if (handle && visual) visuals.set(outcomeKey(handle), visual);
-  }
-  return visuals;
-}
-function restoreCommitmentFeedback(root, before) {
-  if (!before.size) return;
-  for (const row of Array.from(root.querySelectorAll(".eh-commitment-row"))) {
-    const handle = outcomeHandles.get(row);
-    const previous = handle && before.get(outcomeKey(handle));
-    if (previous) handle.animateFrom(previous);
-  }
-}
-function patchRenderedCommitments(root, records) {
-  const byId = new Map(records.map((record) => [record.id, record]));
-  let patched = 0;
-  for (const row of Array.from(root.querySelectorAll(".eh-commitment-row"))) {
-    const handle = outcomeHandles.get(row);
-    if (!handle) continue;
-    const record = byId.get(handle.id);
-    if (!record) continue;
-    const outcome = record.outcomes.find((o) => o.start === handle.start && o.end === handle.end);
-    if (!outcome) continue;
-    handle.update(record, outcome);
-    patched++;
-  }
-  return patched;
-}
-function hasPartialProgress(value) {
-  const evidence = outcomeEvidence(value);
-  return evidence.some((item) => {
-    const p2 = item.predicate;
-    if (p2.kind === "manual" || p2.kind === "sql") return item.passed;
-    if ("compare" in p2 && (p2.compare === "<" || p2.compare === "<=")) return item.value > 0 && item.passed;
-    return item.value > 0;
-  });
-}
-function outcomePresentation(record, value, manualDate, hasToggle = false) {
-  var _a, _b, _c, _d;
-  const passed = value.state === "passed" || value.state === "open" && Boolean((_a = value.progress) == null ? void 0 : _a.passed);
-  const checkable = hasToggle || record.condition != null && hasManualCondition(record.condition);
-  const checked = Boolean(manualDate && ((_c = (_b = value.progress) == null ? void 0 : _b.manualDates) == null ? void 0 : _c.includes(manualDate)));
-  const manualVerified = checked || Boolean((_d = value.progress) == null ? void 0 : _d.evidence.some((item) => item.predicate.kind === "manual" && item.passed));
-  const partial = !passed && (value.state === "open" || value.state === "unevaluated") && (manualVerified || hasPartialProgress(value));
-  if (passed) return { visualState: "passed", symbol: "\u2713", checked, inProgress: false };
-  if (value.state === "upcoming") return { visualState: "upcoming", symbol: "\u25F7", checked, inProgress: false };
-  if (value.state === "failed") return { visualState: "failed", symbol: "\u2715", checked, inProgress: false };
-  if (checkable) return { visualState: "open", symbol: manualVerified ? "\u25C9" : "\u25CB", checked, inProgress: partial };
-  return { visualState: "open", symbol: partial ? "\u25D4" : "\u25CC", checked, inProgress: partial };
-}
-function renderOutcome(parent4, record, outcome, options2 = {}) {
-  const row = parent4.createDiv({ cls: "eh-commitment-row" });
-  const head = row.createDiv({ cls: "eh-check-heading" });
-  const identity3 = head.createDiv({ cls: "eh-check-identity" });
-  const glyph = options2.onManual ? identity3.createEl("button", { cls: "eh-check-toggle eh-text-control", attr: { type: "button" } }) : identity3.createSpan({ cls: "eh-check-symbol" });
-  const title = identity3.createSpan();
-  const metadata = head.createDiv({ cls: "eh-check-meta" });
-  const evidenceHost = row.createDiv({ cls: "eh-check-evidence" });
-  let previousState = "", previousSymbol = "", animationTimer;
-  let visual = null;
-  let bars = [];
-  const animateFrom = (before) => {
-    var _a, _b;
-    if (!visual || before.signature === visual.signature) return;
-    glyph.removeClass("eh-check-animated");
-    if (animationTimer !== void 0) ((_a = window.clearTimeout) != null ? _a : globalThis.clearTimeout)(animationTimer);
-    void glyph.offsetWidth;
-    glyph.addClass("eh-check-animated");
-    animationTimer = ((_b = window.setTimeout) != null ? _b : globalThis.setTimeout)(() => glyph.removeClass("eh-check-animated"), 240);
-    for (const [index2, bar] of bars.entries()) {
-      const prior = before.widths[index2], target2 = visual.widths[index2];
-      if (!prior || prior === target2) continue;
-      bar.style.width = prior;
-      void bar.offsetWidth;
-      bar.style.width = target2;
-    }
-  };
-  if (options2.onManual) {
-    const button = glyph;
-    let staging = false;
-    button.addEventListener("click", () => {
-      var _a;
-      if (staging) return;
-      staging = true;
-      button.setAttribute("aria-disabled", "true");
-      button.setAttribute("aria-busy", "true");
-      button.addClass("is-staging");
-      void Promise.resolve((_a = options2.onManual) == null ? void 0 : _a.call(options2)).finally(() => {
-        staging = false;
-        button.removeAttribute("aria-disabled");
-        button.removeAttribute("aria-busy");
-        button.removeClass("is-staging");
-      });
-    });
-  }
-  const update = (current, value) => {
-    var _a, _b, _c, _d, _e, _f, _g;
-    const base = outcomePresentation(current, value, options2.manualDate, Boolean(options2.onManual));
-    const local = options2.onManual ? (_a = options2.manualStatus) == null ? void 0 : _a.call(options2, current) : void 0;
-    const checked = (_b = local == null ? void 0 : local.checked) != null ? _b : base.checked;
-    const { visualState, inProgress } = base;
-    const symbol = local ? checked ? "\u2713" : "\u25CB" : base.symbol;
-    if (current.color) row.style.setProperty("--eh-commitment-color", current.color);
-    if (previousState !== visualState) {
-      if (previousState) row.removeClass("is-" + previousState);
-      row.addClass("is-" + visualState);
-      previousState = visualState;
-    }
-    if (inProgress || (local == null ? void 0 : local.checked) && visualState === "open") row.addClass("is-in-progress");
-    else row.removeClass("is-in-progress");
-    if (symbol !== previousSymbol) glyph.setText(symbol);
-    previousSymbol = symbol;
-    if (options2.onManual) {
-      glyph.setAttribute("aria-label", checked ? "Remove manual confirmation" : "Record manual confirmation");
-      glyph.setAttribute("aria-pressed", String(checked));
-    }
-    title.setText(`${current.emoji ? current.emoji + " " : ""}${current.name}`);
-    title.setAttribute("aria-label", current.name + " \xB7 " + current.scopeNames.join(", "));
-    metadata.empty();
-    if ((local == null ? void 0 : local.draft) || ((_c = value.progress) == null ? void 0 : _c.draft)) metadata.createSpan({ cls: "eh-draft-pill", text: "Draft" });
-    if (value.state === "upcoming" || value.end !== value.start) metadata.createSpan({ cls: "eh-commitment-muted", text: value.end });
-    evidenceHost.empty();
-    const before = visual;
-    const evidence = outcomeEvidence(value);
-    bars = [];
-    const displayed = evidence.length ? evidence.map((item) => ({ predicate: item.predicate, item })) : numericConditions(current.condition).map((predicate) => ({ predicate }));
-    for (const { predicate: p2, item } of displayed) {
-      if (p2.kind === "manual") continue;
-      const line = evidenceHost.createDiv({ cls: "eh-check-heading" });
-      if (!options2.compact || p2.kind === "money" || p2.kind === "exercise" || p2.kind === "fact" || p2.kind === "medication" || p2.kind === "milestone") line.createSpan({
-        text: p2.kind === "money" ? p2.direction + " " + p2.currency : p2.kind === "exercise" ? EXERCISE_METRICS[p2.metric].label + (p2.exercise ? ": " + p2.exercise : "") : p2.kind === "fact" ? (_e = (_d = CONDITION_FACT_META[p2.field]) == null ? void 0 : _d.label) != null ? _e : p2.field : p2.kind === "medication" || p2.kind === "milestone" ? p2.name : p2.kind
-      });
-      line.createSpan({ text: item ? displayEvidence(item) : "Not evaluated" });
-      const limitPredicate = "compare" in p2 && (p2.compare === "<" || p2.compare === "<=");
-      const calorieLimit = p2.kind === "fact" && p2.field === "nutrition.calories" && (p2.compare === "<" || p2.compare === "<=");
-      if ("target" in p2) {
-        const exceededLimit = Boolean(item && limitPredicate && !item.passed);
-        const status = !item ? "pending" : item.passed ? "met" : value.state === "failed" || exceededLimit ? "unmet" : item.value > 0 ? "progress" : "pending";
-        const track = evidenceHost.createDiv({
-          cls: "eh-commitment-progress" + (calorieLimit ? " eh-calorie-limit-progress" : "") + " is-" + status,
-          attr: { role: "img", "aria-label": !item ? "Not evaluated" : item.passed ? "Target satisfied" : status === "progress" ? "In progress" : "Target not satisfied" }
-        });
-        const fill2 = track.createDiv({ cls: "eh-commitment-progress-fill" });
-        fill2.style.width = numericWidth(p2, item);
-        bars.push(fill2);
-      }
-    }
-    visual = {
-      signature: JSON.stringify([visualState, symbol, checked, (local == null ? void 0 : local.draft) || ((_f = value.progress) == null ? void 0 : _f.draft), evidence.map((item) => [item.value, item.passed])]),
-      widths: bars.map((bar) => bar.style.width)
-    };
-    if (before) animateFrom(before);
-    if ((_g = value.progress) == null ? void 0 : _g.warning) evidenceHost.createDiv({ cls: "eh-commitment-muted", text: value.progress.warning });
-    if (value.state === "failed" && !value.recorded) evidenceHost.createDiv({ cls: "eh-commitment-muted", text: "Closing date not imported" });
-  };
-  outcomeHandles.set(row, { id: record.id, start: outcome.start, end: outcome.end, update, visual: () => visual, animateFrom });
-  update(record, outcome);
-}
-function renderCommitmentDetails(parent4, record, context) {
-  var _a, _b;
-  parent4.createDiv({ cls: "eh-commitment-muted", text: `${record.schedule.kind === "anniversary" ? "Yearly on " + record.schedule.monthDay : record.schedule.kind} \xB7 ${commitmentScopeLabel(record)} \xB7 ${record.domains.join(", ")}` });
-  if (record.notes) parent4.createEl("p", { text: record.notes });
-  if (record.streakEligible) parent4.createDiv({ text: `Current streak: ${record.streak.continuous} \xB7 Longest: ${record.streak.longest}` });
-  else parent4.createDiv({ text: `${record.outcomes.filter((o) => o.state === "passed").length} passed \xB7 ${record.outcomes.filter((o) => o.state === "failed").length} failed in selected period` });
-  const heatmap = parent4.createDiv({ cls: "eh-commitment-heatmap-panel" });
-  const settings = context.services.settings;
-  renderSharedHeatmap(heatmap, {
-    app: context.app,
-    key: "commitment:" + record.id,
-    today: context.today,
-    from: (_a = context.from) != null ? _a : record.start,
-    through: context.through,
-    color: (_b = record.color) != null ? _b : "var(--color-green)",
-    firstDay: settings.firstDayOfWeek,
-    birthday: settings.birthday,
-    load: (range) => context.services.database.commitmentHeatmap(settings.databasePath, record, range, settings.firstDayOfWeek, context.today)
-  });
-  const history = parent4.createEl("details");
-  history.createEl("summary", { text: "Evidence" });
-  history.addEventListener("toggle", () => {
-    if (!history.open || history.children.length > 1) return;
-    const list = history.createDiv({ cls: "eh-occurrence-history" });
-    for (const outcome of [...record.outcomes].reverse()) {
-      const { visualState, symbol } = outcomePresentation(record, outcome, context.today);
-      const row = list.createDiv({ cls: "eh-occurrence-line is-" + visualState });
-      const dates = outcome.start === outcome.end ? formatDashboardDate(outcome.start) : `${formatDashboardDate(outcome.start)} \u2013 ${formatDashboardDate(outcome.end)}`;
-      row.createSpan({ text: `${symbol} ${dates}` });
-      const evidence = outcomeEvidence(outcome);
-      row.createSpan({ text: evidence.map((item) => {
-        var _a2, _b2;
-        if (item.predicate.kind !== "fact") return displayEvidence(item);
-        return ((_b2 = (_a2 = CONDITION_FACT_META[item.predicate.field]) == null ? void 0 : _a2.label) != null ? _b2 : item.predicate.field) + ": " + displayEvidence(item);
-      }).join(" \xB7 ") || (!outcome.recorded && outcome.state === "failed" ? "Closing date not imported" : outcome.state === "unevaluated" ? "Not evaluated" : outcome.state), cls: "eh-commitment-muted" });
-      if (evidence.length) {
-        const drilldown = row.createEl("details", { cls: "eh-evidence-breakdown" });
-        drilldown.createEl("summary", { text: "Contributing records" });
-        drilldown.addEventListener("toggle", () => {
-          if (!drilldown.open || drilldown.children.length > 1) return;
-          renderOccurrenceBreakdown(drilldown, evidence, new Map(record.scopeIds.map((id2, i) => [id2, record.scopeNames[i]])));
-        });
-      }
-    }
-  });
 }
 
 // src/daily/DailyAssessmentReport.ts
-var dayPxPerMinute = () => import_obsidian19.Platform.isMobile ? 0.6 : 0.8;
+var dayPxPerMinute = () => import_obsidian15.Platform.isMobile ? 0.6 : 0.8;
 function effectiveDayColumnWidth(settings) {
   var _a;
-  return import_obsidian19.Platform.isMobile ? (_a = settings.mobileDayColumnWidth) != null ? _a : settings.dayColumnWidth : settings.dayColumnWidth;
+  return import_obsidian15.Platform.isMobile ? (_a = settings.mobileDayColumnWidth) != null ? _a : settings.dayColumnWidth : settings.dayColumnWidth;
 }
 function numberFromRecord(record, key) {
   const value = record[key];
@@ -23749,12 +23734,6 @@ function dailyAssessmentTitle(date, todayDate) {
   if (date > todayDate) return "Future date assessment";
   return "Daily assessment";
 }
-function decimal(value) {
-  return value == null ? "\u2014" : value.toFixed(2);
-}
-function flag(value) {
-  return value == null ? "\u2014" : Number(value) === 1 ? "Yes" : "No";
-}
 function renderMessages(container2, label, messages, className) {
   if (messages.length === 0) return;
   const callout = container2.createDiv({ cls: `examined-human-daily-validation-callout ${className}` });
@@ -23799,328 +23778,43 @@ function renderBlockers(container2, report, options2) {
     selection == null ? void 0 : selection.addRange(range);
   });
 }
-function renderMetrics(container2, metrics, edit) {
-  var _a, _b, _c;
-  const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
-  const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
-  heading.createEl("h3", { text: "Daily metrics" });
-  if (edit) heading.createEl("button", { text: "+", attr: { type: "button", "aria-label": "Edit daily metrics" } }).addEventListener("click", () => edit.openMetrics());
-  const grid = section.createDiv({ cls: "examined-human-daily-metrics-grid" });
-  const definitions2 = [
-    ["Mood", (metrics == null ? void 0 : metrics.mood) == null ? "\u2014" : String(metrics.mood)],
-    ["Energy", (metrics == null ? void 0 : metrics.energy) == null ? "\u2014" : String(metrics.energy)],
-    ["Stress", (metrics == null ? void 0 : metrics.stress) == null ? "\u2014" : String(metrics.stress)],
-    ["Weight", (metrics == null ? void 0 : metrics.weightKg) == null ? "\u2014" : `${metrics.weightKg} kg`],
-    ["Sleep", (metrics == null ? void 0 : metrics.sleepHours) == null ? "\u2014" : `${decimal(metrics.sleepHours)} h`],
-    ["Calories", (metrics == null ? void 0 : metrics.calories) == null ? "\u2014" : `${decimal(metrics.calories)} kcal`],
-    ["Protein", (metrics == null ? void 0 : metrics.proteinG) == null ? "\u2014" : `${decimal(metrics.proteinG)} g`],
-    ["Studied", flag((_a = metrics == null ? void 0 : metrics.studied) != null ? _a : null)],
-    ["Worked", flag((_b = metrics == null ? void 0 : metrics.worked) != null ? _b : null)],
-    ["Exercised", flag((_c = metrics == null ? void 0 : metrics.exercised) != null ? _c : null)]
-  ];
-  for (const [label, value] of definitions2) {
-    const card = grid.createDiv({ cls: `examined-human-daily-metric-card ${value === "\u2014" ? "is-empty" : ""}` });
-    card.createDiv({ cls: "examined-human-weekly-eyebrow", text: label });
-    card.createDiv({ cls: "examined-human-daily-metric-value", text: value });
-  }
-}
-function renderTimeline(app, container2, events, options2) {
-  const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
-  const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
-  heading.createEl("h3", { text: "Day timeline" });
+function renderTimelineForObsidian(app, container2, events, options2) {
   const edit = options2.entryActions;
-  if (edit) heading.createEl("button", { text: "+", attr: { "aria-label": "Add session" } }).addEventListener("click", () => edit.open("Sessions"));
-  heading.createSpan({ text: `${events.length} session${events.length === 1 ? "" : "s"}`, cls: "examined-human-daily-section-meta" });
-  if (events.length === 0 && !edit) {
-    section.createDiv({ cls: "examined-human-daily-empty-inline", text: "No sessions are available for this date." });
-    return;
-  }
-  const scroll = section.createDiv({ cls: "examined-human-daily-timeline-scroll" });
-  const grid = scroll.createDiv({ cls: "examined-human-daily-timeline-grid" });
-  const pxPerMinute = dayPxPerMinute();
-  grid.style.height = `${1440 * pxPerMinute}px`;
-  grid.style.setProperty("--examined-human-px-per-minute", `${pxPerMinute}px`);
-  const gutter = grid.createDiv({ cls: "examined-human-daily-time-gutter" });
-  const column = grid.createDiv({ cls: "examined-human-day-column examined-human-daily-session-column" });
-  if (edit) {
-    const minute = (event3) => Math.max(0, Math.min(1440, Math.round((event3.clientY - column.getBoundingClientRect().top) / pxPerMinute / 5) * 5));
-    let selection = null;
-    column.addEventListener("pointerdown", (event3) => {
-      if (event3.target.closest("button")) return;
-      selection = { minute: minute(event3), x: event3.clientX, y: event3.clientY, pointer: event3.pointerType };
-    });
-    column.addEventListener("pointercancel", () => {
-      selection = null;
-    });
-    column.addEventListener("pointerup", (event3) => {
-      const start = selection;
-      selection = null;
-      if (!start || event3.target.closest("button")) return;
-      const finish = minute(event3);
-      if (start.pointer === "touch" && Math.hypot(event3.clientX - start.x, event3.clientY - start.y) > 12) return;
-      if (Math.abs(finish - start.minute) >= 10 && start.pointer !== "touch") edit.open("Sessions", { start: Math.min(start.minute, finish), end: Math.max(start.minute, finish) });
-      else edit.open("Sessions", { start: Math.min(1435, start.minute) });
-    });
-  }
-  column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
-  for (let hour = 0; hour < 24; hour += 1) {
-    const label = gutter.createDiv({ cls: "examined-human-hour-label", text: `${String(hour).padStart(2, "0")}:00` });
-    label.style.top = `${hour * 60 * pxPerMinute}px`;
-  }
-  renderDaySessions(column, app, events, pxPerMinute, options2.sessionColors, edit ? (event3) => {
-    var _a, _b, _c;
-    const ordinal = Number((_a = /^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event3.id)) == null ? void 0 : _a[1]);
-    const rowKey = (_c = (_b = options2.draftKeys) == null ? void 0 : _b.Sessions) == null ? void 0 : _c[event3.id];
-    if (rowKey) edit.open("Sessions", { rowKey });
-    else if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open("Sessions", { ordinal });
-    else if (/^\d+$/.test(event3.id)) edit.open("Sessions", { recordId: Number(event3.id) });
-    else if (event3.sourceKind !== "planned") edit.open("Sessions", { choose: true });
-  } : void 0);
-  window.requestAnimationFrame(() => {
-    scroll.scrollTop = options2.initialScrollHour * 60 * pxPerMinute;
+  renderTimeline(container2, events, {
+    pxPerMinute: dayPxPerMinute(),
+    initialScrollHour: options2.initialScrollHour,
+    onAdd: edit ? (start, end) => edit.open("Sessions", { start, end }) : void 0,
+    renderSessions: (column, pxPerMinute) => {
+      renderDaySessions(column, app, events, pxPerMinute, options2.sessionColors, edit ? (event3) => {
+        var _a, _b, _c;
+        const ordinal = Number((_a = /^(?:inspection|pending:\d{4}-\d{2}-\d{2}):(\d+)$/.exec(event3.id)) == null ? void 0 : _a[1]);
+        const rowKey = (_c = (_b = options2.draftKeys) == null ? void 0 : _b.Sessions) == null ? void 0 : _c[event3.id];
+        if (rowKey) edit.open("Sessions", { rowKey });
+        else if (Number.isSafeInteger(ordinal) && ordinal > 0) edit.open("Sessions", { ordinal });
+        else if (/^\d+$/.test(event3.id)) edit.open("Sessions", { recordId: Number(event3.id) });
+        else if (event3.sourceKind !== "planned") edit.open("Sessions", { choose: true });
+      } : void 0);
+    }
   });
-}
-function renderTimeBreakdown(container2, events, options2) {
-  var _a;
-  const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
-  const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
-  const title = heading.createEl("h3");
-  const selector = heading.createEl("select", { cls: "dropdown", attr: { "aria-label": "Group daily time by" } });
-  selector.createEl("option", { value: "engagement", text: "Engagement" });
-  selector.createEl("option", { value: "session-type", text: "Session type" });
-  selector.value = (_a = options2.timeGrouping) != null ? _a : "engagement";
-  const chart2 = section.createDiv({ cls: "examined-human-daily-engagement-chart", attr: { tabindex: "0", "aria-label": "Daily time summary" } });
-  const render = () => {
-    const grouping = selector.value === "session-type" ? "session-type" : "engagement";
-    title.setText(grouping === "session-type" ? "Time by session type" : "Time by engagement");
-    chart2.empty();
-    const rows = dailyTimeTotals(events, grouping);
-    if (rows.length === 0) {
-      chart2.createDiv({ cls: "examined-human-daily-empty-inline", text: "No session time is available." });
-      return;
-    }
-    const maximum = Math.max(...rows.map((row) => row.minutes));
-    for (const { label, minutes } of rows) {
-      const row = chart2.createDiv({ cls: "examined-human-daily-engagement-row" });
-      const labels2 = row.createDiv({ cls: "examined-human-daily-engagement-labels" });
-      labels2.createSpan({ text: label });
-      labels2.createEl("strong", { text: formatMinutesAsClock(minutes) });
-      const track = row.createDiv({ cls: "examined-human-daily-engagement-track" });
-      const bar = track.createDiv({ cls: "examined-human-daily-engagement-bar" });
-      bar.style.width = `${maximum > 0 ? minutes / maximum * 100 : 0}%`;
-    }
-  };
-  selector.addEventListener("change", () => {
-    var _a2;
-    render();
-    (_a2 = options2.onTimeGroupingChange) == null ? void 0 : _a2.call(options2, selector.value === "session-type" ? "session-type" : "engagement");
-  });
-  render();
-}
-var MEAL_SECTIONS = ["Breakfast", "Lunch", "Dinner", "Snacks"];
-var FOOD_COLUMNS = [
-  ["Amount g", "amountG"],
-  ["Calories", "calories"],
-  ["Protein g", "proteinG"],
-  ["Carbs g", "carbsG"],
-  ["Fat g", "fatG"],
-  ["Salt g", "saltG"],
-  ["Fiber g", "fiberG"],
-  ["Cholesterol mg", "cholesterolMg"]
-];
-function renderFoods(container2, foods, edit) {
-  var _a, _b;
-  const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
-  const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
-  heading.createEl("h3", { text: "Foods consumed" });
-  if (edit) {
-    const actions = heading.createDiv({ cls: "examined-human-daily-section-actions" });
-    for (const meal of MEAL_SECTIONS) {
-      actions.createEl("button", { text: "\uFF0B " + meal, attr: { type: "button" } }).addEventListener("click", () => edit.open(meal));
-    }
-  }
-  heading.createSpan({ text: `${foods.length} row${foods.length === 1 ? "" : "s"}`, cls: "examined-human-daily-section-meta" });
-  if (foods.length === 0) {
-    section.createDiv({ cls: "examined-human-daily-empty-inline", text: "No foods recorded." });
-    return;
-  }
-  const wrap = section.createDiv({ cls: "examined-human-exercise-table-wrap" });
-  const table2 = createRecordTable(
-    wrap,
-    ["Meal", "Food", ...FOOD_COLUMNS.map(([label]) => label), ...edit ? ["Actions"] : []],
-    { cls: "examined-human-exercise-table examined-human-daily-food-table" }
-  );
-  const body = table2.createEl("tbody");
-  const sums = FOOD_COLUMNS.map(() => null);
-  for (const food of foods) {
-    const row = body.createEl("tr");
-    const section2 = MEAL_SECTIONS.find((name) => {
-      var _a2;
-      return name.toLowerCase() === ((_a2 = food.mealType) == null ? void 0 : _a2.toLowerCase());
-    });
-    if (edit && section2) {
-      row.addClass("eh-editable-row");
-      row.addEventListener("click", () => {
-        var _a2;
-        return edit.open(section2, { name: food.food, amount: (_a2 = food.amountG) != null ? _a2 : void 0 });
-      });
-    }
-    row.createEl("td", { text: (_a = food.mealType) != null ? _a : "\u2014" });
-    row.createEl("td", { text: food.food });
-    for (const [index2, [, key]] of FOOD_COLUMNS.entries()) {
-      const value = food[key];
-      row.createEl("td", { text: decimal(value) });
-      if (typeof value === "number") sums[index2] = ((_b = sums[index2]) != null ? _b : 0) + value;
-    }
-    if (edit) {
-      const actionCell = row.createEl("td", { cls: "eh-row-action-cell" });
-      if (section2) {
-        actionCell.createEl("button", {
-          text: "Edit",
-          cls: "eh-row-edit-button",
-          attr: { type: "button", "aria-label": `Edit ${section2} ${food.food}` }
-        }).addEventListener("click", (event3) => {
-          var _a2;
-          event3.stopPropagation();
-          edit.open(section2, { name: food.food, amount: (_a2 = food.amountG) != null ? _a2 : void 0 });
-        });
-      }
-    }
-  }
-  const total = table2.createEl("tfoot").createEl("tr");
-  total.createEl("th", { text: "Total", attr: { colspan: "2" } });
-  for (const sum of sums) total.createEl("th", { text: decimal(sum) });
-  if (edit) total.createEl("th", { text: "" });
-}
-function renderFinance(container2, transactions, valuationLabel, edit, preview = false, draftKeys) {
-  var _a;
-  const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
-  const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
-  heading.createEl("h3", { text: "Finance" });
-  if (edit) heading.createEl("button", { text: "+", attr: { type: "button", "aria-label": "Add transaction" } }).addEventListener("click", () => edit.open("Transactions"));
-  heading.createSpan({ text: `${transactions.length} transaction${transactions.length === 1 ? "" : "s"}`, cls: "examined-human-daily-section-meta" });
-  if (transactions.length === 0) {
-    section.createDiv({ cls: "examined-human-daily-empty-inline", text: "No transactions recorded." });
-    return;
-  }
-  const wrap = section.createDiv({ cls: "examined-human-exercise-table-wrap" });
-  const table2 = createRecordTable(
-    wrap,
-    ["Account", "Amount", "Unit", valuationLabel, "Engagement", "Description", ...edit ? ["Actions"] : []],
-    { cls: "examined-human-exercise-table examined-human-daily-transaction-table" }
-  );
-  const body = table2.createEl("tbody");
-  for (const transaction of transactions) {
-    const row = body.createEl("tr");
-    const rowKey = draftKeys == null ? void 0 : draftKeys[transaction.id];
-    const target2 = rowKey ? { rowKey } : preview ? { ordinal: transaction.id } : { recordId: transaction.id };
-    if (edit) {
-      row.addClass("eh-editable-row");
-      row.addEventListener("click", () => edit.open("Transactions", target2));
-    }
-    appendTextCells(row, [
-      transaction.accountName,
-      decimal(transaction.amount),
-      transaction.currency,
-      transaction.valuationAmount == null ? "%$% error" : decimal(transaction.valuationAmount),
-      transaction.engagement || "\u2014",
-      transaction.description || "\u2014"
-    ]);
-    if (edit) {
-      const actionCell = row.createEl("td", { cls: "eh-row-action-cell" });
-      actionCell.createEl("button", {
-        text: "Edit",
-        cls: "eh-row-edit-button",
-        attr: { type: "button", "aria-label": `Edit transaction ${transaction.description || transaction.accountName}` }
-      }).addEventListener("click", (event3) => {
-        event3.stopPropagation();
-        edit.open("Transactions", target2);
-      });
-    }
-  }
-  const totals = /* @__PURE__ */ new Map();
-  for (const transaction of transactions) totals.set(transaction.currency, ((_a = totals.get(transaction.currency)) != null ? _a : 0) + transaction.amount);
-  const foot = table2.createEl("tfoot");
-  for (const [currency, amount] of [...totals.entries()].sort()) {
-    const row = foot.createEl("tr");
-    row.createEl("th", { text: `Total ${currency}` });
-    row.createEl("th", { text: decimal(amount) });
-    row.createEl("th", { text: currency });
-    row.createEl("th", { text: "" });
-    row.createEl("th", { text: "", attr: { colspan: edit ? "3" : "2" } });
-  }
-  const net = foot.createEl("tr", { cls: "examined-human-daily-net-flow" });
-  net.createEl("th", { text: "Net flow", attr: { colspan: "3" } });
-  const missing = transactions.some((transaction) => transaction.amount !== 0 && transaction.valuationAmount == null);
-  const netAmount = transactions.reduce((sum, transaction) => {
-    var _a2;
-    return sum + ((_a2 = transaction.valuationAmount) != null ? _a2 : 0);
-  }, 0);
-  net.createEl("th", { text: missing ? "%$% error" : `${decimal(netAmount)} ${valuationLabel}`, attr: { colspan: edit ? "4" : "3" } });
-}
-function renderExercises(container2, exercises, edit) {
-  const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
-  const heading = section.createDiv({ cls: "examined-human-daily-section-heading" });
-  heading.createEl("h3", { text: "Exercise details" });
-  if (edit) heading.createEl("button", { text: "+", attr: { "aria-label": "Add exercise" } }).addEventListener("click", () => edit.open("Exercise Details"));
-  heading.createSpan({ text: String(exercises.length), cls: "examined-human-daily-section-meta" });
-  if (exercises.length === 0) {
-    section.createDiv({ cls: "examined-human-daily-empty-inline", text: "No exercise details recorded." });
-    return;
-  }
-  const grid = section.createDiv({ cls: "examined-human-daily-exercise-grid" });
-  for (const exercise2 of exercises) {
-    const card = grid.createDiv({ cls: "examined-human-daily-exercise-card" });
-    const cardHeader = card.createDiv({ cls: "examined-human-daily-exercise-heading" });
-    cardHeader.createEl("h4", { text: exercise2.name });
-    if (edit) cardHeader.createEl("button", { text: "Edit sets / delete", attr: { type: "button" } }).addEventListener("click", () => edit.open("Exercise Details", { name: exercise2.name }));
-    if (exercise2.category) card.createDiv({ cls: "examined-human-exercise-category", text: exercise2.category });
-    renderExerciseSetTables(card, exercise2.sets);
-    if (exercise2.notes) card.createDiv({ cls: "examined-human-session-notes", text: exercise2.notes });
-  }
-}
-function renderNotes(container2, report) {
-  var _a;
-  const notes = [
-    ...((_a = report.metrics) == null ? void 0 : _a.notes) ? [{ label: "Daily note", text: report.metrics.notes }] : [],
-    ...report.events.flatMap((event3) => event3.notes ? [{ label: event3.engagementName, text: event3.notes }] : []),
-    ...report.exercises.flatMap((exercise2) => exercise2.notes ? [{ label: exercise2.name, text: exercise2.notes }] : [])
-  ];
-  if (notes.length === 0) return;
-  const section = container2.createEl("section", { cls: "examined-human-daily-panel" });
-  section.createEl("h3", { text: "Notes" });
-  const list = section.createEl("ul", { cls: "examined-human-daily-notes-list" });
-  for (const note of notes) {
-    const item = list.createEl("li");
-    item.createEl("strong", { text: `${note.label}: ` });
-    item.appendText(note.text);
-  }
-}
-function renderDraftConfirmations(host, confirmations, records, edit) {
-  var _a, _b;
-  host.empty();
-  for (const confirmation of confirmations != null ? confirmations : []) {
-    const name = (_b = (_a = records == null ? void 0 : records.find((record) => record.id === confirmation.id)) == null ? void 0 : _a.name) != null ? _b : "Commitment #" + confirmation.id;
-    const text2 = name + " \xB7 " + confirmation.time + " (draft)";
-    if (edit) host.createEl("button", { text: text2, cls: "eh-entry-row-choice", attr: { type: "button" } }).addEventListener("click", () => edit.open("Commitments", { rowKey: confirmation.key }));
-    else host.createDiv({ text: text2 });
-  }
 }
 function renderDailyAssessmentReport(app, container2, report, options2) {
-  var _a, _b, _c, _d, _e, _f, _g;
+  var _a;
   const blockers = report.errors.length > 0;
   if (blockers && !report.partial) {
     renderBlockers(container2, report, options2);
     return false;
   }
   renderMessages(container2, "Assessment warnings", report.warnings, "is-warning");
-  renderMetrics(container2, report.metrics, options2.entryActions);
+  renderMetrics(container2, report.metrics, options2.entryActions ? () => {
+    var _a2;
+    return (_a2 = options2.entryActions) == null ? void 0 : _a2.openMetrics();
+  } : void 0);
   const reportLayout = container2.createDiv({ cls: "examined-human-daily-report-layout" });
   if (options2.dayColumnWidth != null) {
     reportLayout.style.setProperty("--examined-human-daily-day-width", `${options2.dayColumnWidth}px`);
   }
   const columns = reportLayout.createDiv({ cls: "examined-human-daily-report-columns" });
-  renderTimeline(app, columns, report.events, options2);
+  renderTimelineForObsidian(app, columns, report.events, options2);
   const details = columns.createDiv({ cls: "examined-human-daily-report-details" });
   renderTimeBreakdown(details, report.events, options2);
   const fullWidth = reportLayout.createDiv({ cls: "examined-human-daily-report-full-width" });
@@ -24128,98 +23822,9 @@ function renderDailyAssessmentReport(app, container2, report, options2) {
   renderFoods(fullWidth, report.foods, edit);
   renderFinance(fullWidth, report.transactions, options2.valuationLabel, edit, report.validationChecked === true || options2.inspectionOrdinals === true, (_a = options2.draftKeys) == null ? void 0 : _a.Transactions);
   renderExercises(fullWidth, report.exercises, edit);
-  if (report.health || edit) {
-    const panel2 = fullWidth.createEl("section", { cls: "examined-human-daily-panel" });
-    const heading = panel2.createDiv({ cls: "examined-human-daily-section-heading" });
-    heading.createEl("h3", { text: "Medication and symptoms" });
-    if (edit) {
-      const actions = heading.createDiv({ cls: "examined-human-daily-section-actions" });
-      for (const name of ["Medication", "Symptoms"]) {
-        actions.createEl("button", { text: "\uFF0B " + name, attr: { type: "button" } }).addEventListener("click", () => edit.open(name));
-      }
-    }
-    if (report.health) {
-      panel2.createEl("p", { text: `Medication: ${report.health.medicationState}; Symptoms: ${report.health.symptomsState}` });
-      for (const i of report.health.intakes) {
-        const row = panel2.createDiv({ cls: "eh-health-entry-row" });
-        row.createSpan({ text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });
-        if (edit) {
-          row.addClass("eh-editable-row");
-          row.addEventListener("click", () => edit.open("Medication", { name: i.name }));
-          row.createEl("button", {
-            text: "Edit",
-            cls: "eh-row-edit-button",
-            attr: { type: "button", "aria-label": `Edit medication ${i.name}` }
-          }).addEventListener("click", (event3) => {
-            event3.stopPropagation();
-            edit.open("Medication", { name: i.name });
-          });
-        }
-      }
-      for (const s of report.health.occurrences) {
-        const row = panel2.createDiv({ cls: "eh-health-entry-row" });
-        row.createSpan({ text: `${s.time} | ${s.name} | ${s.notes}` });
-        if (edit) {
-          row.addClass("eh-editable-row");
-          row.addEventListener("click", () => edit.open("Symptoms", { name: s.name }));
-          row.createEl("button", {
-            text: "Edit",
-            cls: "eh-row-edit-button",
-            attr: { type: "button", "aria-label": `Edit symptom ${s.name}` }
-          }).addEventListener("click", (event3) => {
-            event3.stopPropagation();
-            edit.open("Symptoms", { name: s.name });
-          });
-        }
-      }
-    }
-  }
-  if (((_b = report.commitmentResults) == null ? void 0 : _b.length) || ((_c = report.commitmentRecords) == null ? void 0 : _c.length) || ((_d = report.draftConfirmations) == null ? void 0 : _d.length)) {
-    const panel2 = fullWidth.createEl("section", { cls: "examined-human-daily-panel" });
-    panel2.createEl("h3", { text: report.commitmentResults ? "Commitment import evaluations" : "Commitments" });
-    renderDraftConfirmations(panel2.createDiv({ cls: "eh-daily-draft-confirmations" }), report.draftConfirmations, report.commitmentRecords, edit);
-    const results = (_e = report.commitmentResults) != null ? _e : [];
-    const groups = [
-      { label: "Daily and date-specific closing results", items: results.filter((r) => r.period.start === r.period.end) },
-      { label: "Longer-period closing results", items: results.filter((r) => r.period.start !== r.period.end) }
-    ];
-    for (const group3 of groups) {
-      if (!group3.items.length) continue;
-      panel2.createEl("h4", { text: group3.label });
-      for (const result of group3.items) {
-        const definition2 = (_f = report.commitmentRecords) == null ? void 0 : _f.find((record) => record.id === result.commitmentId);
-        const row = panel2.createDiv({ cls: `eh-commitment-row is-${result.passed ? "passed" : "failed"}` });
-        if (definition2 == null ? void 0 : definition2.color) row.style.setProperty("--eh-commitment-color", definition2.color);
-        const head = row.createDiv({ cls: "eh-check-heading" });
-        head.createEl("strong", { text: `${result.passed ? "\u2713" : "\u2715"} ${result.name} \xB7 ${result.period.start}\u2013${result.period.end}` });
-        if (edit && definition2 && report.date >= definition2.start && hasManualCondition(definition2.condition)) {
-          const manualDone = result.evidence.some((item) => item.predicate.kind === "manual" && item.passed);
-          head.createEl("button", { cls: "eh-check-toggle eh-text-control", text: result.passed ? "\u2713" : manualDone ? "\u25C9" : "\u25CB", attr: { type: "button", "aria-pressed": String(manualDone), "aria-label": "Record or edit manual confirmation" } }).addEventListener("click", () => {
-            void edit.manual(definition2.id, definition2.name, definition2.condition);
-          });
-        }
-        if (result.previousPassed !== void 0) row.createDiv({ text: `Previous: ${result.previousPassed ? "passed" : "failed"} \u2192 Proposed: ${result.passed ? "passed" : "failed"}` });
-        row.createDiv({ cls: "eh-commitment-muted", text: `${result.importedDays}/${result.expectedDays} imported days` });
-        for (const e of result.evidence) {
-          const p2 = e.predicate;
-          const display = (value) => p2.kind === "duration" ? formatMinutesAsClock(value) : String(value);
-          row.createDiv({ text: `${p2.kind}: ${display(e.value)}${"target" in p2 ? " / " + display(p2.target) : ""}` });
-        }
-      }
-    }
-    for (const record of (_g = report.commitmentRecords) != null ? _g : []) for (const outcome of record.outcomes) {
-      if (report.imported && outcome.end !== report.date && outcome.state !== "open") continue;
-      if (results.some((r) => r.commitmentId === record.id && r.period.end === outcome.end)) continue;
-      renderOutcome(panel2, record, outcome, { manualDate: report.date, manualStatus: options2.manualStatus, onManual: edit && report.date >= record.start && hasManualCondition(record.condition) ? () => edit.manual(record.id, record.name, record.condition) : void 0 });
-    }
-  }
-  if (edit) {
-    const details2 = fullWidth.createEl("details", { cls: "examined-human-daily-panel" });
-    details2.createEl("summary", { text: "Inspect or repair staged source rows" });
-    const actions = details2.createDiv({ cls: "examined-human-daily-section-actions" });
-    for (const section of ["Sessions", "Breakfast", "Lunch", "Dinner", "Snacks", "Transactions", "Exercise Details", "Medication", "Symptoms", "Commitments"])
-      actions.createEl("button", { text: section, attr: { type: "button" } }).addEventListener("click", () => edit.open(section, { choose: true }));
-  }
+  renderHealth(fullWidth, report.health, edit);
+  renderCommitments(fullWidth, report, options2.manualStatus, edit);
+  renderStagedSourceControls(fullWidth, edit);
   renderNotes(fullWidth, report);
   if (blockers) renderBlockers(fullWidth, report, options2);
   else if (report.validationChecked) {
@@ -24228,6 +23833,420 @@ function renderDailyAssessmentReport(app, container2, report, options2) {
     section.createDiv({ cls: "examined-human-daily-validation-note", text: "No validation errors." });
   }
   return !blockers;
+}
+
+// src/forms/pending-daily-sources.ts
+var import_obsidian16 = require("obsidian");
+async function readPendingDailySources(app, forms, startDate, endDate, dates, freshDate) {
+  const paths = /* @__PURE__ */ new Map();
+  for (const form of forms) {
+    if (form.kind !== "daily" || !form.date || form.date < startDate || form.date > endDate) continue;
+    if (dates && !dates.has(form.date)) continue;
+    paths.set(form.date, paths.has(form.date) ? null : form.filePath);
+  }
+  return new Map(await Promise.all([...paths].map(async ([date, path]) => {
+    const file = path && app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof import_obsidian16.TFile)) return [date, null];
+    try {
+      return [date, await (date === freshDate ? app.vault.read(file) : app.vault.cachedRead(file))];
+    } catch (e) {
+      return [date, null];
+    }
+  })));
+}
+
+// src/commitments/presentation.ts
+var import_obsidian17 = require("obsidian");
+
+// src/heatmap/render.ts
+init_date();
+
+// src/heatmap/windowed-rows.ts
+function mountWindowedHeatmapRows(grid, root, rowCount, renderRow, onUnmount) {
+  const rows = Array.from({ length: rowCount }, () => appendElement(grid, "div", { cls: "eh-life-row" }));
+  const indices = new Map(rows.map((row, index2) => [row, index2]));
+  const mounted = /* @__PURE__ */ new Set();
+  const visible = /* @__PURE__ */ new Set();
+  let disposed = false;
+  const mount2 = (index2) => {
+    if (disposed || index2 < 0 || index2 >= rowCount || mounted.has(index2)) return;
+    mounted.add(index2);
+    renderRow(rows[index2], index2);
+  };
+  const unmount2 = (index2, focusMoved = false) => {
+    var _a, _b;
+    const row = rows[index2];
+    const active = (_b = (_a = row.ownerDocument) == null ? void 0 : _a.activeElement) != null ? _b : null;
+    if (!focusMoved && active && row.contains(active)) return;
+    if (mounted.delete(index2)) {
+      onUnmount == null ? void 0 : onUnmount(row, index2);
+      row.replaceChildren();
+    }
+  };
+  const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries2) => {
+    if (disposed) return;
+    for (const entry of entries2) {
+      const index2 = indices.get(entry.target);
+      if (index2 === void 0) continue;
+      if (entry.isIntersecting) {
+        visible.add(index2);
+        mount2(index2);
+      } else {
+        visible.delete(index2);
+        unmount2(index2);
+      }
+    }
+  }, { root, rootMargin: "48px 0px" });
+  if (observer) for (const [index2, row] of rows.entries()) {
+    observer.observe(row);
+    row.addEventListener("focusout", (event3) => {
+      if (disposed || visible.has(index2)) return;
+      if (typeof Node !== "undefined" && event3.relatedTarget instanceof Node && row.contains(event3.relatedTarget)) return;
+      unmount2(index2, true);
+    });
+  }
+  else for (let i = 0; i < rowCount; i++) mount2(i);
+  return {
+    rows,
+    mount: mount2,
+    dispose() {
+      disposed = true;
+      observer == null ? void 0 : observer.disconnect();
+      for (const index2 of mounted) onUnmount == null ? void 0 : onUnmount(rows[index2], index2);
+      mounted.clear();
+      visible.clear();
+    }
+  };
+}
+
+// src/heatmap/render.ts
+var activeHeatmaps = /* @__PURE__ */ new WeakMap();
+var retainedCounts = /* @__PURE__ */ new WeakMap();
+function disposeHeatmaps(root) {
+  var _a;
+  for (const element3 of Array.from(root.querySelectorAll(".eh-shared-heatmap-scroll"))) (_a = activeHeatmaps.get(element3)) == null ? void 0 : _a();
+}
+function renderSharedHeatmap(host, options2) {
+  var _a, _b, _c, _d, _e;
+  const formatDashboardDate2 = (_a = options2.formatDate) != null ? _a : portableReportDate;
+  const toolbar = appendElement(host, "div", { cls: "eh-shared-heatmap-toolbar" });
+  const mode = appendElement(toolbar, "select", { attr: { "aria-label": "Heatmap time grouping" } });
+  appendElement(mode, "option", { text: "Day", value: "day" });
+  appendElement(mode, "option", { text: "Week", value: "week" });
+  const saved = (_c = (_b = options2.app).loadLocalStorage) == null ? void 0 : _c.call(_b, "eh-heatmap-mode:" + options2.key);
+  mode.value = saved === "week" ? "week" : "day";
+  const earlier = appendElement(toolbar, "button", { text: "\u2039", cls: "eh-text-control", attr: { "aria-label": "Earlier heatmap period" } });
+  const yearSelect = appendElement(toolbar, "select", { attr: { "aria-label": "Heatmap year" } });
+  const later = appendElement(toolbar, "button", { text: "\u203A", cls: "eh-text-control", attr: { "aria-label": "Later heatmap period" } });
+  const caption = appendElement(toolbar, "span", { cls: "eh-commitment-muted" });
+  const scroller = appendElement(host, "div", { cls: "eh-shared-heatmap-scroll" });
+  scroller.dataset.ehScrollKey = "heatmap:" + options2.key;
+  const details = appendElement(host, "div", { cls: "eh-heatmap-details", attr: { "aria-live": "polite" } });
+  const currentYear = Number(options2.today.slice(0, 4));
+  const anchorYear = initialHeatmapYear(options2.today, options2.through);
+  const chosen = (_e = (_d = options2.app).loadLocalStorage) == null ? void 0 : _e.call(_d, "eh-heatmap-year:" + options2.key + ":" + anchorYear);
+  let year = typeof chosen === "number" && Number.isInteger(chosen) && chosen >= 1 && chosen <= 9999 ? chosen : anchorYear;
+  let years = [.../* @__PURE__ */ new Set([currentYear, year, anchorYear])].sort((a, b) => a - b);
+  let lifeAnchor = options2.through;
+  let revision = 0, activeScrollKey = null, activePanKey = null;
+  let windowed = null;
+  activeHeatmaps.set(scroller, () => {
+    revision++;
+    windowed == null ? void 0 : windowed.dispose();
+    windowed = null;
+    activeHeatmaps.delete(scroller);
+  });
+  scroller.addEventListener("scroll", () => {
+    var _a2, _b2, _c2, _d2;
+    if (activeScrollKey) (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, activeScrollKey, scroller.scrollTop);
+    if (activePanKey) (_d2 = (_c2 = options2.app).saveLocalStorage) == null ? void 0 : _d2.call(_c2, activePanKey, scroller.scrollLeft);
+  });
+  const rememberYear = () => {
+    var _a2, _b2;
+    return (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, "eh-heatmap-year:" + options2.key + ":" + anchorYear, year);
+  };
+  const updateYearOptions = () => {
+    yearSelect.replaceChildren();
+    for (const value of years) appendElement(yearSelect, "option", { text: String(value), value: String(value) });
+    yearSelect.value = String(year);
+  };
+  updateYearOptions();
+  const draw2 = async () => {
+    var _a2, _b2, _c2, _d2, _e2, _f;
+    const ticket = ++revision;
+    windowed == null ? void 0 : windowed.dispose();
+    windowed = null;
+    const grouping = mode.value === "week" ? "week" : "day";
+    const range = grouping === "day" ? yearRange(year) : lifeRange(lifeAnchor, options2.firstDay, options2.birthday);
+    yearSelect.hidden = grouping === "week";
+    const days = heatmapGrid(range, options2.firstDay);
+    earlier.disabled = grouping === "day" ? years.indexOf(year) === 0 : false;
+    later.disabled = grouping === "day" ? years.indexOf(year) === years.length - 1 : false;
+    caption.textContent = grouping === "day" ? `${year} \xB7 ${days.cells.length} days` : `${formatDashboardDate2(range.from)} \u2013 ${formatDashboardDate2(range.through)} \xB7 100 \xD7 52 weeks`;
+    activeScrollKey = null;
+    activePanKey = null;
+    if (grouping === "week") scroller.classList.add("is-life");
+    else scroller.classList.remove("is-life");
+    scroller.replaceChildren();
+    details.textContent = "Select a square to inspect its date and records.";
+    appendElement(scroller, "div", { text: "Loading heatmap\u2026", cls: "eh-commitment-muted" });
+    try {
+      const data4 = await options2.load(range);
+      if (ticket !== revision || !scroller.isConnected) return;
+      years = [.../* @__PURE__ */ new Set([...years, ...data4.years, currentYear, year])].sort((a, b) => a - b);
+      updateYearOptions();
+      earlier.disabled = grouping === "day" && years.indexOf(year) === 0;
+      later.disabled = grouping === "day" && years.indexOf(year) === years.length - 1;
+      scroller.replaceChildren();
+      const body = appendElement(scroller, "div", { cls: "eh-shared-heatmap-body" });
+      if (grouping === "day") {
+        const labels2 = appendElement(body, "div", { cls: "eh-heatmap-day-labels" });
+        for (let i = 0; i < 7; i++) appendElement(labels2, "span", { text: WEEKDAYS[(options2.firstDay + i) % 7] });
+      }
+      const grid = appendElement(body, "div", { cls: `eh-shared-heatmap ${grouping === "week" ? "is-life" : "is-year"}`, attr: { "aria-label": grouping === "day" ? "Year of daily activity" : "100 years of weekly activity" } });
+      grid.style.setProperty("--eh-heatmap-columns", String(days.columns));
+      grid.style.setProperty("--eh-heatmap-color", (_a2 = options2.color) != null ? _a2 : "var(--interactive-accent)");
+      const active = data4.values.map((x2) => {
+        var _a3;
+        return (_a3 = x2.minutes) != null ? _a3 : 0;
+      }).filter((n) => n > 0).sort((a, b) => a - b);
+      const scale2 = (_b2 = active[Math.ceil(active.length * 0.95) - 1]) != null ? _b2 : 1;
+      let inspectedIndex = -1;
+      const cellLabel = (index2) => {
+        var _a3, _b3, _c3, _d3, _e3, _f2;
+        const cell = days.cells[index2];
+        if (!cell) return "";
+        const value = (_a3 = data4.values[index2]) != null ? _a3 : {};
+        const dateLabel = cell.start === cell.end ? formatDashboardDate2(cell.start) : `${formatDashboardDate2(cell.start)} \u2013 ${formatDashboardDate2(cell.end)}`;
+        const description2 = (_c3 = value.description) != null ? _c3 : value.observed ? `${formatMinutesAsClock((_b3 = value.minutes) != null ? _b3 : 0)} logged` : `No records for this ${grouping}`;
+        const markerLabels = [];
+        if (containsDate(cell, (_d3 = options2.markers) == null ? void 0 : _d3.start)) markerLabels.push("Started");
+        if (containsDate(cell, (_e3 = options2.markers) == null ? void 0 : _e3.target)) markerLabels.push("Target date");
+        if (containsDate(cell, (_f2 = options2.markers) == null ? void 0 : _f2.complete)) markerLabels.push("Completed");
+        return `${dateLabel} \xB7 ${description2}${markerLabels.length ? " \xB7 " + markerLabels.join(", ") : ""}`;
+      };
+      const coordIndex = /* @__PURE__ */ new Map();
+      if (grouping === "day") {
+        for (let i = 0; i < days.cells.length; i++) {
+          const c = days.cells[i];
+          coordIndex.set(`${c.row},${c.column}`, i);
+        }
+      }
+      const todayIndex = days.cells.findIndex((cell) => containsDate(cell, options2.today));
+      let activeTabIndex = todayIndex >= 0 ? todayIndex : 0;
+      const buttonsByIndex = /* @__PURE__ */ new Map();
+      retainedCounts.set(grid, () => buttonsByIndex.size);
+      const setCellTabIndex = (button, tabIndex) => {
+        button.tabIndex = tabIndex;
+        button.setAttribute("tabindex", String(tabIndex));
+      };
+      const inspectCell = (index2, focusCell = false) => {
+        var _a3;
+        if (index2 < 0 || index2 >= days.cells.length) return;
+        const priorTab = buttonsByIndex.get(activeTabIndex);
+        activeTabIndex = index2;
+        const prior = buttonsByIndex.get(inspectedIndex);
+        inspectedIndex = index2;
+        details.textContent = cellLabel(index2);
+        if (focusCell && grouping === "week") windowed == null ? void 0 : windowed.mount(Math.floor(index2 / 52));
+        if (priorTab && priorTab !== buttonsByIndex.get(index2)) setCellTabIndex(priorTab, -1);
+        prior == null ? void 0 : prior.classList.remove("is-inspected");
+        const target2 = buttonsByIndex.get(index2);
+        if (target2) {
+          setCellTabIndex(target2, 0);
+          target2.classList.add("is-inspected");
+        }
+        if (focusCell) {
+          target2 == null ? void 0 : target2.focus();
+          (_a3 = target2 == null ? void 0 : target2.scrollIntoView) == null ? void 0 : _a3.call(target2, { block: "nearest", inline: "nearest" });
+        }
+      };
+      const drawCell = (parent4, index2) => {
+        var _a3, _b3, _c3, _d3, _e3;
+        const cell = days.cells[index2];
+        if (!cell) return;
+        const value = (_a3 = data4.values[index2]) != null ? _a3 : {};
+        const markerLabels = [];
+        if (containsDate(cell, (_b3 = options2.markers) == null ? void 0 : _b3.start)) markerLabels.push("Started");
+        if (containsDate(cell, (_c3 = options2.markers) == null ? void 0 : _c3.target)) markerLabels.push("Target date");
+        if (containsDate(cell, (_d3 = options2.markers) == null ? void 0 : _d3.complete)) markerLabels.push("Completed");
+        const label = cellLabel(index2);
+        const square = appendElement(parent4, "button", { cls: "eh-shared-heatmap-cell", attr: { type: "button", "aria-label": label } });
+        setCellTabIndex(square, index2 === activeTabIndex ? 0 : -1);
+        square.dataset.ehCellIndex = String(index2);
+        buttonsByIndex.set(index2, square);
+        square.style.gridRow = String(grouping === "week" ? 1 : cell.row + 1);
+        square.style.gridColumn = String(cell.column + 1);
+        if (intersectsRange(cell, options2.from, options2.through)) square.classList.add("is-period");
+        if (containsDate(cell, options2.today)) square.classList.add("is-current");
+        if (index2 === inspectedIndex) square.classList.add("is-inspected");
+        if (markerLabels.includes("Started") || markerLabels.includes("Target date")) square.classList.add("is-milestone-start");
+        if (markerLabels.includes("Completed")) square.classList.add("is-milestone-complete");
+        if (value.deadline) square.classList.add("is-deadline");
+        if (value.state) square.classList.add("is-" + value.state);
+        else {
+          const minutes = (_e3 = value.minutes) != null ? _e3 : 0;
+          const intensity = minutes > 0 ? Math.max(8, 100 * Math.min(1, (minutes / scale2) ** 1.65)) : 0;
+          square.style.setProperty("--eh-heatmap-intensity", intensity + "%");
+        }
+        square.addEventListener("click", () => inspectCell(index2));
+      };
+      const ensureTabStop = () => {
+        if (buttonsByIndex.has(activeTabIndex)) return;
+        for (const [index2, button] of buttonsByIndex) {
+          activeTabIndex = index2;
+          setCellTabIndex(button, 0);
+          break;
+        }
+      };
+      if (grouping === "day") {
+        for (let index2 = 0; index2 < days.cells.length; index2++) drawCell(grid, index2);
+      } else {
+        windowed = mountWindowedHeatmapRows(grid, scroller, days.rows, (row, rowIndex) => {
+          for (let col = 0; col < 52; col++) drawCell(row, rowIndex * 52 + col);
+          ensureTabStop();
+        }, (_row, rowIndex) => {
+          for (let col = 0; col < 52; col++) buttonsByIndex.delete(rowIndex * 52 + col);
+          ensureTabStop();
+        });
+      }
+      grid.addEventListener("keydown", (event3) => {
+        var _a3, _b3, _c3, _d3, _e3;
+        const target2 = event3.target;
+        const index2 = Number((_a3 = target2 == null ? void 0 : target2.dataset) == null ? void 0 : _a3.ehCellIndex);
+        if (!Number.isInteger(index2)) return;
+        let next = -1;
+        if (grouping === "week") {
+          if (event3.key === "Home") next = Math.floor(index2 / 52) * 52;
+          else if (event3.key === "End") next = Math.min(days.cells.length - 1, Math.floor(index2 / 52) * 52 + 51);
+          else {
+            const delta = event3.key === "ArrowDown" ? 52 : event3.key === "ArrowUp" ? -52 : event3.key === "ArrowRight" ? 1 : event3.key === "ArrowLeft" ? -1 : 0;
+            if (delta) next = index2 + delta;
+          }
+        } else {
+          const cell = days.cells[index2];
+          if (!cell) return;
+          if (event3.key === "Home") next = 0;
+          else if (event3.key === "End") next = days.cells.length - 1;
+          else if (event3.key === "ArrowDown") {
+            next = (_b3 = coordIndex.get(`${cell.row + 1},${cell.column}`)) != null ? _b3 : index2 + 1 < days.cells.length ? index2 + 1 : -1;
+          } else if (event3.key === "ArrowUp") {
+            next = (_c3 = coordIndex.get(`${cell.row - 1},${cell.column}`)) != null ? _c3 : index2 - 1 >= 0 ? index2 - 1 : -1;
+          } else if (event3.key === "ArrowRight") {
+            next = (_d3 = coordIndex.get(`${cell.row},${cell.column + 1}`)) != null ? _d3 : cell.column + 1 < days.columns ? days.cells.length - 1 : -1;
+          } else if (event3.key === "ArrowLeft") {
+            next = (_e3 = coordIndex.get(`${cell.row},${cell.column - 1}`)) != null ? _e3 : cell.column - 1 >= 0 ? 0 : -1;
+          }
+        }
+        if (next < 0 || next >= days.cells.length) return;
+        event3.preventDefault();
+        inspectCell(next, true);
+      });
+      if (grouping === "week") {
+        const key = "eh-heatmap-scroll:" + options2.key + ":" + range.from;
+        const previous = (_d2 = (_c2 = options2.app).loadLocalStorage) == null ? void 0 : _d2.call(_c2, key);
+        const current = todayIndex < 0 ? void 0 : windowed == null ? void 0 : windowed.rows[Math.floor(todayIndex / 52)];
+        window.requestAnimationFrame(() => {
+          if (ticket !== revision || !scroller.isConnected) return;
+          if (typeof previous === "number" && Number.isFinite(previous)) scroller.scrollTop = previous;
+          else if (current == null ? void 0 : current.isConnected) scroller.scrollTop = Math.max(0, current.offsetTop - scroller.clientHeight / 2);
+          activeScrollKey = key;
+        });
+      } else {
+        const panKey = "eh-heatmap-pan:" + options2.key + ":" + year;
+        const previousPan = (_f = (_e2 = options2.app).loadLocalStorage) == null ? void 0 : _f.call(_e2, panKey);
+        window.requestAnimationFrame(() => {
+          if (ticket !== revision || !scroller.isConnected) return;
+          if (typeof previousPan === "number" && Number.isFinite(previousPan)) {
+            scroller.scrollLeft = previousPan;
+          } else if (todayIndex >= 0 && scroller.scrollWidth > scroller.clientWidth) {
+            const currentCell = buttonsByIndex.get(todayIndex);
+            const targetLeft = (currentCell == null ? void 0 : currentCell.offsetLeft) ? currentCell.offsetLeft - scroller.clientWidth * 0.65 : days.cells[todayIndex].column / Math.max(1, days.columns) * scroller.scrollWidth - scroller.clientWidth * 0.65;
+            scroller.scrollLeft = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, targetLeft));
+          }
+          activePanKey = panKey;
+        });
+      }
+    } catch (error3) {
+      if (ticket === revision) {
+        scroller.replaceChildren();
+        appendElement(scroller, "div", { cls: "eh-inline-status", text: "Heatmap unavailable: " + String(error3) });
+      }
+    }
+  };
+  const shift2 = (direction) => {
+    if (mode.value === "day") {
+      const candidate = years[years.indexOf(year) + direction];
+      if (candidate !== void 0) {
+        year = candidate;
+        yearSelect.value = String(year);
+        rememberYear();
+      }
+    } else lifeAnchor = addIsoDays(lifeAnchor, direction * LIFE_WEEKS * 7);
+    void draw2();
+  };
+  earlier.addEventListener("click", () => shift2(-1));
+  later.addEventListener("click", () => shift2(1));
+  yearSelect.addEventListener("change", () => {
+    year = Number(yearSelect.value);
+    rememberYear();
+    void draw2();
+  });
+  mode.addEventListener("change", () => {
+    var _a2, _b2;
+    (_b2 = (_a2 = options2.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, "eh-heatmap-mode:" + options2.key, mode.value);
+    lifeAnchor = options2.through;
+    void draw2();
+  });
+  void draw2();
+}
+
+// src/commitments/presentation.ts
+async function loadCommitmentPortfolio(app, plugin, from2, through, today, includeHistory = false, commitmentId, fresh) {
+  const forms = plugin.knownForms();
+  return plugin.database.commitmentPortfolio(
+    plugin.settings.databasePath,
+    from2,
+    through,
+    today,
+    async (neededDates) => {
+      const sorted = [...neededDates].sort();
+      const pending = new Map(await readPendingDailySources(app, forms, sorted[0], sorted[sorted.length - 1], neededDates));
+      if (fresh && neededDates.has(fresh.date)) {
+        const file = app.vault.getAbstractFileByPath(fresh.sourcePath);
+        const matches33 = forms.filter((form) => form.kind === "daily" && form.date === fresh.date);
+        if (file instanceof import_obsidian17.TFile && matches33.length <= 1 && (!matches33.length || matches33[0].filePath === fresh.sourcePath))
+          pending.set(fresh.date, await app.vault.read(file));
+        else pending.set(fresh.date, null);
+      }
+      return pending;
+    },
+    plugin.settings.valuationReferenceUnit,
+    includeHistory,
+    commitmentId,
+    { thresholds: dailyNutritionThresholds(plugin.settings), sleepBoundary: plugin.settings.sleepDayBoundaryHour }
+  );
+}
+function renderCommitmentDetails(parent4, record, context) {
+  const { services, app, today, from: from2, through } = context;
+  const settings = services.settings;
+  renderPortableCommitmentDetails(parent4, record, {
+    today,
+    renderHeatmap: (host, current) => {
+      var _a;
+      return renderSharedHeatmap(host, {
+        app,
+        key: "commitment:" + current.id,
+        today,
+        from: from2 != null ? from2 : current.start,
+        through,
+        color: (_a = current.color) != null ? _a : "var(--color-green)",
+        firstDay: settings.firstDayOfWeek,
+        birthday: settings.birthday,
+        load: (range) => services.database.commitmentHeatmap(settings.databasePath, current, range, settings.firstDayOfWeek, today)
+      });
+    }
+  });
 }
 
 // src/reports/assessment-loaders.ts
@@ -24264,7 +24283,7 @@ async function loadDailyReport(app, plugin, date, today) {
     if (!assessment.imported) {
       if (sources.length > 1) throw new Error(`Two EH Daily Forms declare ${date}.`);
       const file = sourcePath ? app.vault.getAbstractFileByPath(sourcePath) : null;
-      if (file instanceof import_obsidian20.TFile) {
+      if (file instanceof import_obsidian18.TFile) {
         const request = dailyRequest(settings, {
           noteDate: date,
           todayDate: today,
@@ -24312,7 +24331,7 @@ async function loadDailyReport(app, plugin, date, today) {
 }
 async function loadWeeklyReport(app, plugin, start, end, today, item, historicalOnly = false) {
   const file = !historicalOnly && (item == null ? void 0 : item.status) === "pending" ? app.vault.getAbstractFileByPath(item.filePath) : null;
-  const pendingPlan = file instanceof import_obsidian20.TFile ? { text: await app.vault.cachedRead(file), fileName: file.name } : void 0;
+  const pendingPlan = file instanceof import_obsidian18.TFile ? { text: await app.vault.cachedRead(file), fileName: file.name } : void 0;
   const pendingDays = historicalOnly ? /* @__PURE__ */ new Map() : await readPendingDailySources(app, plugin.knownForms(), start, end < today ? end : today);
   const settings = plugin.settings;
   const report = await plugin.database.weeklyReview(settings.databasePath, {
@@ -24419,7 +24438,7 @@ var DailyAssessmentView = class extends ReadingView {
     const db = this.plugin.database;
     const run = async () => {
       var _a, _b, _c, _d, _e, _f, _g;
-      const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian19.moment)().format("YYYY-MM-DD");
       const index2 = await this.plugin.database.dailyNoteIndex(this.plugin.settings.databasePath);
       const items = await buildDailyNoteList(this.app, index2, today, this.plugin.knownForms(), true);
       if (generation !== this.renderGeneration) return;
@@ -24461,7 +24480,7 @@ var DailyAssessmentView = class extends ReadingView {
       this.validationFailure = void 0;
       if (this.selectedItem && this.selectedItem.status !== "imported") {
         const noteFile = this.app.vault.getAbstractFileByPath(this.selectedItem.filePath);
-        if (noteFile instanceof import_obsidian21.TFile) {
+        if (noteFile instanceof import_obsidian19.TFile) {
           const sourceText = await this.app.vault.read(noteFile);
           this.displayedSource = sourceText;
           const request = dailyRequest(this.plugin.settings, {
@@ -24535,11 +24554,11 @@ var DailyAssessmentView = class extends ReadingView {
     const current = () => generation === this.renderGeneration && staged === this.stagedGeneration && this.selectedItem === item && this.selectedDate === item.date && this.reportMain === main && main.isConnected;
     const sources = this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date === item.date);
     const file = this.app.vault.getAbstractFileByPath(item.filePath);
-    if (!(file instanceof import_obsidian21.TFile) || sources.length > 1 || sources.length === 1 && sources[0].filePath !== item.filePath) return false;
+    if (!(file instanceof import_obsidian19.TFile) || sources.length > 1 || sources.length === 1 && sources[0].filePath !== item.filePath) return false;
     const sourceText = await this.app.vault.read(file);
     const request = dailyRequest(this.plugin.settings, {
       noteDate: item.date,
-      todayDate: (0, import_obsidian21.moment)().format("YYYY-MM-DD"),
+      todayDate: (0, import_obsidian19.moment)().format("YYYY-MM-DD"),
       fileName: item.fileName,
       filePath: item.filePath,
       sourceText,
@@ -24568,7 +24587,7 @@ var DailyAssessmentView = class extends ReadingView {
     var _a, _b, _c;
     if (this.readOnly) return false;
     const generation = this.renderGeneration;
-    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian19.moment)().format("YYYY-MM-DD");
     const settings = this.plugin.settings;
     const sidebarReader = typeof this.plugin.database.readDailySidebarDates === "function" ? this.plugin.database : this.plugin.logger;
     const sidebarDates = sidebarReader ? await sidebarReader.readDailySidebarDates(settings.databasePath, today).catch(() => null) : null;
@@ -24613,7 +24632,7 @@ var DailyAssessmentView = class extends ReadingView {
     restoreCommitmentFeedback(main, before);
     const validate = this.contentEl.querySelector(".eh-daily-validate-button");
     if (validate) validate.disabled = !editor || editor.validated || date > today;
-    if (this.selectedItem) (_c = this.contentEl.querySelector(".examined-human-toolbar-status")) == null ? void 0 : _c.setText(`${(0, import_obsidian21.moment)(date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}`);
+    if (this.selectedItem) (_c = this.contentEl.querySelector(".examined-human-toolbar-status")) == null ? void 0 : _c.setText(`${(0, import_obsidian19.moment)(date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}`);
     for (const button of Array.from(this.contentEl.querySelectorAll(".examined-human-daily-date-button"))) {
       if (button.getAttribute("aria-current") === "date" && editor) this.styleDateButton(button, date, today, editor.validated, date > today && editor.hasDrafts);
     }
@@ -24629,7 +24648,7 @@ var DailyAssessmentView = class extends ReadingView {
     const main = this.reportMain;
     if (this.readOnly || !(main == null ? void 0 : main.isConnected) || !this.editor || this.selectedDate !== date) return;
     const generation = this.renderGeneration;
-    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian19.moment)().format("YYYY-MM-DD");
     const settings = this.plugin.settings;
     const draftReader = typeof this.plugin.database.readDailyEditor === "function" ? this.plugin.database : this.plugin.logger;
     const editor = await draftReader.readDailyEditor(settings.databasePath, date, dailyRequest(settings, {
@@ -24665,7 +24684,7 @@ var DailyAssessmentView = class extends ReadingView {
     }
     const validate = this.contentEl.querySelector(".eh-daily-validate-button");
     if (validate) validate.disabled = editor.validated || date > today;
-    if (this.selectedItem) (_c = this.contentEl.querySelector(".examined-human-toolbar-status")) == null ? void 0 : _c.setText(`${(0, import_obsidian21.moment)(date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}`);
+    if (this.selectedItem) (_c = this.contentEl.querySelector(".examined-human-toolbar-status")) == null ? void 0 : _c.setText(`${(0, import_obsidian19.moment)(date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}`);
     for (const button of Array.from(this.contentEl.querySelectorAll(".examined-human-daily-date-button"))) {
       if (button.getAttribute("aria-current") === "date") this.styleDateButton(button, date, today, editor.validated, date > today && editor.hasDrafts);
     }
@@ -24686,15 +24705,10 @@ var DailyAssessmentView = class extends ReadingView {
         return (_b2 = (_a2 = this.editor) == null ? void 0 : _a2.sections[section].filter((row) => row.draft).map((row) => ({ ...row, section, message: "Preview unavailable." }))) != null ? _b2 : [];
       });
       if (this.draftDisplayFailure) host.createDiv({ text: this.draftDisplayFailure, cls: "examined-human-daily-validation-callout is-warning" });
-      if (issues.length) {
-        const pending = host.createEl("section", { cls: "examined-human-daily-validation" });
-        pending.createEl("h3", { text: "Needs attention" });
-        for (const issue of issues) {
-          const row = pending.createDiv();
-          row.createEl("button", { text: issue.section + (issue.text ? " \xB7 " + issue.text : ""), cls: "eh-entry-row-choice", attr: { type: "button" } }).addEventListener("click", () => issue.section === "Daily Metrics" ? edit.openMetrics() : edit.open(issue.section, { rowKey: issue.key, choose: !issue.key }));
-          row.createDiv({ text: issue.message, cls: "examined-human-daily-validation-note" });
-        }
-      }
+      renderDraftIssueList(host, issues, (issue) => {
+        if (issue.section === "Daily Metrics") edit.openMetrics();
+        else edit.open(issue.section, { rowKey: issue.key, choose: !issue.key });
+      });
     }
     if (!host.children.length) host.remove();
   }
@@ -24759,10 +24773,10 @@ var DailyAssessmentView = class extends ReadingView {
     identity3.createEl("h2", { text: this.getDisplayText() });
     identity3.createDiv({
       cls: "examined-human-toolbar-status",
-      text: this.selectedItem ? `${(0, import_obsidian21.moment)(this.selectedItem.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}` : "Review journal data and safely import historical notes"
+      text: this.selectedItem ? `${(0, import_obsidian19.moment)(this.selectedItem.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")} \xB7 ${this.statusLabel(this.selectedItem)}` : "Review journal data and safely import historical notes"
     });
     const actions = header.createDiv({ cls: "examined-human-toolbar-actions" });
-    const date = (_a = this.selectedDate) != null ? _a : (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    const date = (_a = this.selectedDate) != null ? _a : (0, import_obsidian19.moment)().format("YYYY-MM-DD");
     const onDate = (next) => {
       this.selectedDate = next;
       void this.refresh();
@@ -24775,7 +24789,7 @@ var DailyAssessmentView = class extends ReadingView {
     const isCurrent = () => this.selectedDate === date;
     renderValidateDayButton(actions, this.plugin, {
       date,
-      today: (0, import_obsidian21.moment)().format("YYYY-MM-DD"),
+      today: (0, import_obsidian19.moment)().format("YYYY-MM-DD"),
       imported: (_c = (_b = this.assessment) == null ? void 0 : _b.imported) != null ? _c : false,
       editor: () => this.editor,
       isCurrent,
@@ -24823,11 +24837,11 @@ var DailyAssessmentView = class extends ReadingView {
     button.addClass("is-" + state);
     if (state === "future" && savedFuture) button.addClass("is-future-draft");
     button.setAttribute("aria-label", date + ", " + label);
-    button.children[1].setText(state === "future" ? savedFuture ? "Saved draft" : "Future date" : (0, import_obsidian21.moment)(date, "YYYY-MM-DD").format("dddd"));
+    button.children[1].setText(state === "future" ? savedFuture ? "Saved draft" : "Future date" : (0, import_obsidian19.moment)(date, "YYYY-MM-DD").format("dddd"));
   }
   renderSidebar(container2) {
     var _a, _b;
-    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian19.moment)().format("YYYY-MM-DD");
     const selected = (_a = this.selectedDate) != null ? _a : today;
     const sidebar = container2.createEl("aside", {
       cls: "examined-human-daily-sidebar",
@@ -24841,7 +24855,7 @@ var DailyAssessmentView = class extends ReadingView {
         cls: "examined-human-daily-date-button" + (date === selected ? " is-selected" : ""),
         attr: { type: "button", "aria-current": date === selected ? "date" : "false" }
       });
-      button.createSpan({ cls: "examined-human-daily-date-primary", text: (0, import_obsidian21.moment)(date, "YYYY-MM-DD").format("MMM D, YYYY") });
+      button.createSpan({ cls: "examined-human-daily-date-primary", text: (0, import_obsidian19.moment)(date, "YYYY-MM-DD").format("MMM D, YYYY") });
       button.createSpan({ cls: "examined-human-daily-date-secondary" });
       this.styleDateButton(button, date, today, validated.has(date) || date === selected && this.isDayValidated(date), futureDrafts.has(date));
       button.addEventListener("click", () => {
@@ -24869,7 +24883,7 @@ var DailyAssessmentView = class extends ReadingView {
       text: "Earlier dates",
       attr: { type: "button" }
     });
-    const append = (from2) => {
+    const append2 = (from2) => {
       var _a2;
       const page = dailySidebarPage(from2);
       for (const date of page) dateButton(dayRows, date);
@@ -24877,9 +24891,9 @@ var DailyAssessmentView = class extends ReadingView {
       older.hidden = oldest <= FIRST_DATE;
     };
     newer.hidden = latest >= today;
-    append(latest);
+    append2(latest);
     const loadOlder = () => {
-      if (!older.hidden) append(addIsoDays(oldest, -1));
+      if (!older.hidden) append2(addIsoDays(oldest, -1));
     };
     older.addEventListener("click", loadOlder);
     newer.addEventListener("click", () => {
@@ -24913,7 +24927,7 @@ var DailyAssessmentView = class extends ReadingView {
     }
     if (this.inspection) {
       badge.addClass(this.inspection.ready ? "is-ready" : "is-blocked");
-      badge.setText(this.inspection.ready ? item.date >= (0, import_obsidian21.moment)().format("YYYY-MM-DD") ? "Valid draft \xB7 assessment only" : "Ready for confirmation" : "Needs attention");
+      badge.setText(this.inspection.ready ? item.date >= (0, import_obsidian19.moment)().format("YYYY-MM-DD") ? "Valid draft \xB7 assessment only" : "Ready for confirmation" : "Needs attention");
       this.renderCompleteness(section, this.inspection);
       this.renderUnresolvedReferences(section);
     }
@@ -24962,7 +24976,7 @@ var DailyAssessmentView = class extends ReadingView {
         onStaged: async () => this.refresh()
       });
     } catch (error3) {
-      new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian19.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -25004,7 +25018,7 @@ var DailyAssessmentView = class extends ReadingView {
     textarea.value = output2;
   }
   statusLabel(item) {
-    const state = dailySidebarState(item.date, (0, import_obsidian21.moment)().format("YYYY-MM-DD"), this.isDayValidated(item.date));
+    const state = dailySidebarState(item.date, (0, import_obsidian19.moment)().format("YYYY-MM-DD"), this.isDayValidated(item.date));
     if (state === "imported") return "Validated";
     if (state === "overdue") return "Not validated";
     if (state === "current") return "Today, not validated";
@@ -25018,8 +25032,8 @@ var DailyAssessmentView = class extends ReadingView {
 };
 
 // src/daily/DailyLogModal.ts
-var import_obsidian22 = require("obsidian");
-var DailyLogModal = class extends import_obsidian22.Modal {
+var import_obsidian20 = require("obsidian");
+var DailyLogModal = class extends import_obsidian20.Modal {
   constructor(app, plugin, date, dismissed) {
     super(app);
     this.plugin = plugin;
@@ -25060,7 +25074,7 @@ var DailyLogModal = class extends import_obsidian22.Modal {
     this.editor = null;
     this.commitmentRecords = [];
     this.generation++;
-    (_b = this.headingEl) == null ? void 0 : _b.setText(`Daily Log \u2014 ${(0, import_obsidian22.moment)(this.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")}`);
+    (_b = this.headingEl) == null ? void 0 : _b.setText(`Daily Log \u2014 ${(0, import_obsidian20.moment)(this.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")}`);
     if (this.bodyEl) {
       this.bodyEl.empty();
       this.bodyEl.createEl("p", { cls: "examined-human-loading", text: "Loading Daily Log\u2026" });
@@ -25100,7 +25114,7 @@ var DailyLogModal = class extends import_obsidian22.Modal {
     const body = this.bodyEl;
     const generation = this.generation;
     const revision = ++this.draftGeneration;
-    const today = (0, import_obsidian22.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian20.moment)().format("YYYY-MM-DD");
     const { settings, database, logger } = this.plugin;
     const reader = typeof database.readDailyEditor === "function" ? database : logger;
     const editor = await reader.readDailyEditor(settings.databasePath, date, dailyRequest(settings, {
@@ -25139,7 +25153,7 @@ var DailyLogModal = class extends import_obsidian22.Modal {
     this.activeVersion = version4;
     const scroll = captureScrollState(this.contentEl);
     try {
-      const today = (0, import_obsidian22.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian20.moment)().format("YYYY-MM-DD");
       const settings = this.plugin.settings;
       const { report, imported, sourcePath, displayedSource, parsedPreview, editor } = await loadDailyReport(this.app, this.plugin, requestedDate, today);
       if (this.closed || generation !== this.generation || requestedDate !== this.date) return;
@@ -25167,7 +25181,7 @@ var DailyLogModal = class extends import_obsidian22.Modal {
           isCurrent,
           editor: () => this.editor,
           onError: (message) => {
-            new import_obsidian22.Notice(message, 8e3);
+            new import_obsidian20.Notice(message, 8e3);
           }
         });
         renderSnippetPicker(draftBar, () => settings.dailySnippets, (section, prefill) => {
@@ -25217,7 +25231,7 @@ var DailyLogModal = class extends import_obsidian22.Modal {
   renderShell() {
     this.contentEl.empty();
     const header = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-daily-toolbar" });
-    this.headingEl = header.createEl("h2", { text: `Daily Log \u2014 ${(0, import_obsidian22.moment)(this.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")}` });
+    this.headingEl = header.createEl("h2", { text: `Daily Log \u2014 ${(0, import_obsidian20.moment)(this.date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")}` });
     bindRefreshButton(header.createEl("button", { text: "Refresh", cls: "examined-human-toolbar-button" }), () => this.plugin.refreshViews());
     this.noticeEl = this.contentEl.createDiv();
     this.bodyEl = this.contentEl.createDiv({ cls: "examined-human-daily-log-body" });
@@ -25245,11 +25259,59 @@ var DailyLogModal = class extends import_obsidian22.Modal {
   }
 };
 
+// src/commands/command-center-presentation.ts
+var COMMAND_TABS = [
+  ["foods", "Foods"],
+  ["engagements", "Engagements"],
+  ["commitments", "Commitments"],
+  ["exercises", "Exercises"],
+  ["accounts", "Accounts"],
+  ["health", "Health"],
+  ["valuation", "Valuation"],
+  ["batch", "Batch"]
+];
+function add(parent4, tag, cls, text2, attr = {}) {
+  if (typeof parent4.createEl === "function") return parent4.createEl(tag, { cls, text: text2, attr });
+  const result = parent4.ownerDocument.createElement(tag);
+  result.className = cls;
+  if (text2 != null) result.textContent = text2;
+  for (const [k, v] of Object.entries(attr)) result.setAttribute(k, v);
+  parent4.appendChild(result);
+  return result;
+}
+function renderCommandTabs(parent4, active, counts, select) {
+  const tabs = add(parent4, "div", "examined-human-command-tabs", void 0, { "aria-label": "Command Center sections" });
+  for (const [tab, label] of COMMAND_TABS) {
+    const count = counts[tab];
+    add(
+      tabs,
+      "button",
+      tab === active ? "is-selected" : "",
+      count == null ? label : label + " (" + count + ")",
+      { type: "button", "aria-pressed": String(tab === active) }
+    ).addEventListener("click", () => select(tab));
+  }
+}
+function renderCommandCatalogRow(parent4, name, meta3, selected, activate) {
+  const button = add(parent4, "button", "examined-human-command-food-item" + (selected ? " is-selected" : ""), void 0, { type: "button", title: name });
+  add(button, "strong", "examined-human-command-item-name", name);
+  add(button, "span", "examined-human-command-item-meta", meta3);
+  button.addEventListener("click", activate);
+}
+function renderCommandBatch(parent4, review) {
+  const panel2 = add(parent4, "section", "examined-human-daily-panel examined-human-command-batch");
+  add(panel2, "h3", "", "Batch commands");
+  add(panel2, "div", "examined-human-daily-section-subtitle", "Paste one command per line. Review the validated batch and confirm to save it to the database.");
+  const input = add(panel2, "textarea", "", void 0, { rows: "12", "aria-label": "Batch commands", placeholder: "SESSION_TYPE_ADD | code | label | description" });
+  const actions = add(panel2, "div", "examined-human-modal-actions");
+  add(actions, "button", "mod-cta", "Review batch", { type: "button" }).addEventListener("click", () => review(input.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)));
+}
+
 // src/commands/CommandCenterView.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 
 // src/commands/CommitmentCommandForms.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian21 = require("obsidian");
 init_date();
 
 // src/commands/commitment-command.ts
@@ -25459,7 +25521,7 @@ function renderCommitmentCommands(container2, plugin, catalog, onStaged) {
     container2.createEl("p", { text: "Update to schema v1 in Settings to enable commitment commands." });
     return;
   }
-  const today = (0, import_obsidian23.moment)().format("YYYY-MM-DD");
+  const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
   const panel2 = container2.createDiv({ cls: "examined-human-command-main" });
   const intro = panel2.createDiv({ cls: "eh-command-guide" });
   intro.createEl("p", { text: "Create, adjust, discontinue, or replace canonical commitments. Changes are previewed before saving to the database and preserve historical records." });
@@ -25549,7 +25611,7 @@ var OPERATION_META = {
     cta: "Preview set succession"
   }
 };
-var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidian23.Modal {
+var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidian21.Modal {
   constructor(app, plugin, catalog, operation, onStaged, definition2) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
     super(app);
@@ -25576,7 +25638,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
     this.streakValue = "";
     this.advancedSql = false;
     this.sqlText = "SELECT sleep_hours >= 7 FROM daily_metrics WHERE date = :evaluation_date";
-    this.sqlDate = (0, import_obsidian23.moment)().format("YYYY-MM-DD");
+    this.sqlDate = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
     this.sqlPreview = null;
     this.conditionOperator = "and";
     this.conditionClauses = [];
@@ -25586,7 +25648,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
     this.inheritStreak = true;
     this.additionalPredecessors = /* @__PURE__ */ new Set();
     this.initialSnapshot = {};
-    const today = (0, import_obsidian23.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
     this.weekStart = (_b = (_a = plugin.settings) == null ? void 0 : _a.firstDayOfWeek) != null ? _b : 6;
     if (definition2) {
       this.nameValue = definition2.name;
@@ -25675,7 +25737,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
       text: this.definition ? `${meta3.title} \xB7 ${this.definition.name} (#${this.definition.id})` : meta3.title
     });
     header.createEl("p", { cls: "eh-commitment-muted", text: meta3.subtitle });
-    const today = (0, import_obsidian23.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
     const isStartedUpdate = this.operation === "update" && Boolean(this.definition && today >= this.definition.start);
     if (this.operation === "discontinue") {
       this.renderDiscontinueSection(contentEl);
@@ -25717,7 +25779,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
     dateInput.addEventListener("change", () => {
       this.discontinueDate = dateInput.value;
     });
-    const today = (0, import_obsidian23.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
     for (const [label, date] of [["Today", today], ["Tomorrow", addIsoDays(today, 1)]]) {
       row.createEl("button", { text: label, attr: { type: "button" } }).addEventListener("click", () => {
         this.discontinueDate = date;
@@ -25806,7 +25868,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
       this.startDate = startInput.value;
     });
     const startQuick = startField.createDiv({ cls: "eh-command-inline-controls" });
-    const today = (0, import_obsidian23.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
     for (const [label, date] of [["Today", today], ["Tomorrow", addIsoDays(today, 1)]]) {
       startQuick.createEl("button", { text: label, attr: { type: "button" } }).addEventListener("click", () => {
         this.startDate = date;
@@ -26016,7 +26078,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
             this.conditionClauses = parsed.clauses;
             this.useRawCondition = false;
           } catch (error3) {
-            new import_obsidian23.Notice(error3 instanceof Error ? error3.message : String(error3), 6e3);
+            new import_obsidian21.Notice(error3 instanceof Error ? error3.message : String(error3), 6e3);
             rawCheck.checked = true;
             return;
           }
@@ -26448,7 +26510,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
     const values = {};
     const lifetime = this.ongoing ? `${this.startDate.trim()}..` : `${this.startDate.trim()}..${this.endDate.trim()}`;
     if (this.operation === "update") {
-      const today = (0, import_obsidian23.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian21.moment)().format("YYYY-MM-DD");
       const isStarted = Boolean(this.definition && today >= this.definition.start);
       const next = {
         name: this.nameValue.trim(),
@@ -26520,7 +26582,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
     } catch (error3) {
       const msg = error3 instanceof Error ? error3.message : String(error3);
       errorEl.setText(msg);
-      new import_obsidian23.Notice(msg, 8e3);
+      new import_obsidian21.Notice(msg, 8e3);
     } finally {
       button.disabled = false;
     }
@@ -26531,7 +26593,7 @@ var CommitmentCommandModal = class _CommitmentCommandModal extends import_obsidi
 };
 
 // src/commands/HealthCommandForms.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 var HEALTH_CATALOG_LABELS = {
   measurement: "Measurements",
   symptom: "Symptoms",
@@ -26563,7 +26625,7 @@ function healthCatalogCommand(kind, input, priorName) {
 function openHealthEditor(app, options2) {
   new HealthCommandModal(app, options2).open();
 }
-var HealthCommandModal = class extends import_obsidian24.Modal {
+var HealthCommandModal = class extends import_obsidian22.Modal {
   constructor(app, options2) {
     var _a, _b, _c, _d, _e, _f, _g;
     super(app);
@@ -26585,24 +26647,24 @@ var HealthCommandModal = class extends import_obsidian24.Modal {
     const { kind, entry } = this.options;
     this.contentEl.createEl("h2", { text: `${entry ? "Edit" : "Add"} ${kind}` });
     this.contentEl.createEl("p", { text: "Review and confirm the change to the health catalog." });
-    new import_obsidian24.Setting(this.contentEl).setName("Canonical name").setDesc("Required. Use the name that identifies this record.").addText((text2) => {
+    new import_obsidian22.Setting(this.contentEl).setName("Canonical name").setDesc("Required. Use the name that identifies this record.").addText((text2) => {
       text2.setValue(this.fields.name).onChange((value) => {
         this.fields.name = value;
       });
     });
     if (kind === "measurement") {
-      new import_obsidian24.Setting(this.contentEl).setName("Value type").setDesc("Numbers include limits such as <5; qualitative results and written findings remain text.").addDropdown((dropdown) => dropdown.addOptions({ number: "Number or numeric limit", qualitative: "Qualitative result", text: "Written finding" }).setValue(this.fields.valueType).onChange((value) => {
+      new import_obsidian22.Setting(this.contentEl).setName("Value type").setDesc("Numbers include limits such as <5; qualitative results and written findings remain text.").addDropdown((dropdown) => dropdown.addOptions({ number: "Number or numeric limit", qualitative: "Qualitative result", text: "Written finding" }).setValue(this.fields.valueType).onChange((value) => {
         this.fields.valueType = value;
         if (value !== "number") this.fields.unit = "";
         this.render();
       }));
     }
     if (kind === "medication" || kind === "measurement" && this.fields.valueType === "number") {
-      new import_obsidian24.Setting(this.contentEl).setName(kind === "medication" ? "Dose unit" : "Measurement unit").setDesc(kind === "medication" ? "Required, for example tablet, mL, or mg. Include product strength and formulation in its name when needed." : "Required, for example mg/dL, mmHg, or %. Keep the source unit.").addText((text2) => text2.setValue(this.fields.unit).onChange((value) => {
+      new import_obsidian22.Setting(this.contentEl).setName(kind === "medication" ? "Dose unit" : "Measurement unit").setDesc(kind === "medication" ? "Required, for example tablet, mL, or mg. Include product strength and formulation in its name when needed." : "Required, for example mg/dL, mmHg, or %. Keep the source unit.").addText((text2) => text2.setValue(this.fields.unit).onChange((value) => {
         this.fields.unit = value;
       }));
     }
-    new import_obsidian24.Setting(this.contentEl).setName("Aliases (optional)").setDesc("One alternative spelling per line. This command replaces the alias list with the entries shown here.").addTextArea((text2) => {
+    new import_obsidian22.Setting(this.contentEl).setName("Aliases (optional)").setDesc("One alternative spelling per line. This command replaces the alias list with the entries shown here.").addTextArea((text2) => {
       text2.inputEl.rows = 3;
       text2.setValue(this.fields.aliases.join("\n")).onChange((value) => {
         this.fields.aliases = value.split(/\r?\n/).map((alias2) => alias2.trim()).filter(Boolean);
@@ -26626,7 +26688,7 @@ var HealthCommandModal = class extends import_obsidian24.Modal {
       this.close();
       await this.options.onStaged();
     } catch (error3) {
-      new import_obsidian24.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian22.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     } finally {
       button.disabled = false;
     }
@@ -26709,7 +26771,7 @@ var CommandCenterView = class extends ReadingView {
         this.finance = await this.plugin.database.financialDashboard(
           this.plugin.settings.databasePath,
           null,
-          (0, import_obsidian25.moment)().format("YYYY-MM-DD"),
+          (0, import_obsidian23.moment)().format("YYYY-MM-DD"),
           { label: this.plugin.settings.valuationUnitLabel, referenceUnit: this.plugin.settings.valuationReferenceUnit }
         );
       } catch (e) {
@@ -26725,7 +26787,7 @@ var CommandCenterView = class extends ReadingView {
     }
   }
   render() {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+    var _a, _b, _c, _d, _e, _f, _g;
     this.contentEl.empty();
     const toolbar = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-command-toolbar" });
     const identity3 = toolbar.createDiv({ cls: "examined-human-toolbar-identity" });
@@ -26737,26 +26799,19 @@ var CommandCenterView = class extends ReadingView {
     const actions = toolbar.createDiv({ cls: "examined-human-toolbar-actions" });
     this.renderPrimaryAction(actions);
     bindRefreshButton(actions.createEl("button", { cls: "examined-human-toolbar-button", text: "Refresh" }), () => this.plugin.refreshViews());
-    const tabs = this.contentEl.createDiv({ cls: "examined-human-command-tabs" });
-    const tabDefinitions = [
-      ["foods", "Foods", this.foods.length],
-      ["engagements", "Engagements", (_b = (_a = this.catalog) == null ? void 0 : _a.engagements.length) != null ? _b : null],
-      ["commitments", "Commitments", (_e = (_d = (_c = this.catalog) == null ? void 0 : _c.commitmentDefinitions) == null ? void 0 : _d.length) != null ? _e : null],
-      ["exercises", "Exercises", (_g = (_f = this.catalog) == null ? void 0 : _f.exercises.length) != null ? _g : null],
-      ["accounts", "Accounts", (_i = (_h = this.catalog) == null ? void 0 : _h.accounts.length) != null ? _i : null],
-      ["health", "Health", ((_k = (_j = this.catalog) == null ? void 0 : _j.health) == null ? void 0 : _k.available) ? Object.values(this.catalog.health.entries).reduce((sum, entries2) => sum + entries2.length, 0) : null],
-      ["valuation", "Valuation", null],
-      ["batch", "Batch", null]
-    ];
-    for (const [tab, label, count] of tabDefinitions) {
-      const button = tabs.createEl("button", { text: count == null ? label : `${label} (${count})`, cls: tab === this.activeTab ? "is-selected" : "" });
-      button.addEventListener("click", () => {
-        this.activeTab = tab;
-        this.selectedEntityId = null;
-        this.search = "";
-        this.render();
-      });
-    }
+    renderCommandTabs(this.contentEl, this.activeTab, {
+      foods: this.foods.length,
+      commitments: (_b = (_a = this.catalog) == null ? void 0 : _a.commitmentDefinitions) == null ? void 0 : _b.length,
+      engagements: (_c = this.catalog) == null ? void 0 : _c.engagements.length,
+      exercises: (_d = this.catalog) == null ? void 0 : _d.exercises.length,
+      accounts: (_e = this.catalog) == null ? void 0 : _e.accounts.length,
+      health: ((_f = this.catalog) == null ? void 0 : _f.health.available) ? Object.values(this.catalog.health.entries).reduce((sum, entries2) => sum + entries2.length, 0) : null
+    }, (tab) => {
+      this.activeTab = tab;
+      this.selectedEntityId = null;
+      this.search = "";
+      this.render();
+    });
     if (this.activeTab === "commitments") {
       if (this.catalog) renderCommitmentCommands(this.contentEl, this.plugin, this.catalog, async () => this.refresh());
       return;
@@ -26792,7 +26847,7 @@ var CommandCenterView = class extends ReadingView {
     const list = sidebar.createDiv({ cls: "examined-human-command-food-list" });
     this.renderFoodList(list);
     const main = layout4.createEl("main", { cls: "examined-human-command-main" });
-    const selected = (_l = this.foods.find((food) => food.id === this.selectedFoodId)) != null ? _l : null;
+    const selected = (_g = this.foods.find((food) => food.id === this.selectedFoodId)) != null ? _g : null;
     if (!selected) {
       main.createDiv({ cls: "examined-human-daily-empty-inline", text: "No canonical foods yet. Add the first Food Dictionary record." });
       return;
@@ -27041,9 +27096,9 @@ var CommandCenterView = class extends ReadingView {
         new EntityAliasMoveModal(this.app, this.plugin, kind, entity2.name, alias2, this.entityNames(kind), async () => this.refresh()).open();
       });
     }
-    const add3 = aliases2.createDiv({ cls: "examined-human-command-alias-add" });
-    const input = add3.createEl("input", { attr: { placeholder: "New alias", "aria-label": `New ${kind} alias` } });
-    add3.createEl("button", { text: "Review alias" }).addEventListener("click", () => {
+    const add4 = aliases2.createDiv({ cls: "examined-human-command-alias-add" });
+    const input = add4.createEl("input", { attr: { placeholder: "New alias", "aria-label": `New ${kind} alias` } });
+    add4.createEl("button", { text: "Review alias" }).addEventListener("click", () => {
       const alias2 = input.value.trim();
       if (alias2) void this.stage([`${commandPrefix}_ALIAS_ADD | ${entity2.name} | [${alias2}]`]);
     });
@@ -27070,16 +27125,7 @@ var CommandCenterView = class extends ReadingView {
     return kind === "engagement" ? this.catalog.engagements.map((entity2) => entity2.name) : kind === "exercise" ? this.catalog.exercises.map((entity2) => entity2.name) : this.catalog.accounts.map((entity2) => entity2.name);
   }
   renderBatch() {
-    const panel2 = this.contentEl.createEl("section", { cls: "examined-human-daily-panel examined-human-command-batch" });
-    panel2.createEl("h3", { text: "Batch commands" });
-    panel2.createDiv({
-      cls: "examined-human-daily-section-subtitle",
-      text: "Paste one command per line. Review the validated batch and confirm to save it to the database."
-    });
-    const input = panel2.createEl("textarea", { attr: { rows: "12", placeholder: "SESSION_TYPE_ADD | code | label | description\nENGAGEMENT_TYPE_REMOVE | code\nFOOD_CREATE | \u2026\nENGAGEMENT_CREATE | \u2026" } });
-    const actions = panel2.createDiv({ cls: "examined-human-modal-actions" });
-    actions.createEl("button", { cls: "mod-cta", text: "Review batch" }).addEventListener("click", () => {
-      const commands2 = input.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    renderCommandBatch(this.contentEl, (commands2) => {
       void this.stage(commands2);
     });
   }
@@ -27140,19 +27186,16 @@ var CommandCenterView = class extends ReadingView {
       return;
     }
     for (const food of foods) {
-      const button = container2.createEl("button", {
-        cls: `examined-human-command-food-item${food.id === this.selectedFoodId ? " is-selected" : ""}`,
-        attr: { title: food.name }
-      });
-      button.createEl("strong", { cls: "examined-human-command-item-name", text: food.name });
-      button.createSpan({
-        cls: "examined-human-command-item-meta",
-        text: `${number(food.caloriesKcalPer100g, 0)} kcal / 100 g \xB7 ${food.timesLogged} logs`
-      });
-      button.addEventListener("click", () => {
-        this.selectedFoodId = food.id;
-        this.render();
-      });
+      renderCommandCatalogRow(
+        container2,
+        food.name,
+        number(food.caloriesKcalPer100g, 0) + " kcal / 100 g, " + food.timesLogged + " logs",
+        food.id === this.selectedFoodId,
+        () => {
+          this.selectedFoodId = food.id;
+          this.render();
+        }
+      );
     }
   }
   renderFoodDetails(container2, food) {
@@ -27214,9 +27257,9 @@ var CommandCenterView = class extends ReadingView {
         new FoodAliasMoveModal(this.app, this.plugin, food, alias2, this.foods, async () => this.refresh()).open();
       });
     }
-    const add3 = aliases2.createDiv({ cls: "examined-human-command-alias-add" });
-    const aliasInput = add3.createEl("input", { attr: { placeholder: "New alias", "aria-label": "New food alias" } });
-    add3.createEl("button", { text: "Review alias" }).addEventListener("click", () => {
+    const add4 = aliases2.createDiv({ cls: "examined-human-command-alias-add" });
+    const aliasInput = add4.createEl("input", { attr: { placeholder: "New alias", "aria-label": "New food alias" } });
+    add4.createEl("button", { text: "Review alias" }).addEventListener("click", () => {
       const alias2 = aliasInput.value.trim();
       if (!alias2) return;
       void this.stage([`FOOD_ALIAS_ADD | ${food.name} | [${alias2}]`]);
@@ -27227,11 +27270,11 @@ var CommandCenterView = class extends ReadingView {
       const staged = await applyAdminCommands({ plugin: this.plugin, commands: commands2 });
       if (staged) await this.refresh();
     } catch (error3) {
-      new import_obsidian25.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian23.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
 };
-var FoodDeleteModal = class extends import_obsidian25.Modal {
+var FoodDeleteModal = class extends import_obsidian23.Modal {
   constructor(app, plugin, food, onStaged) {
     super(app);
     this.plugin = plugin;
@@ -27257,14 +27300,14 @@ var FoodDeleteModal = class extends import_obsidian25.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian25.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian23.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var FoodAliasMoveModal = class extends import_obsidian25.Modal {
+var FoodAliasMoveModal = class extends import_obsidian23.Modal {
   constructor(app, plugin, source, alias2, foods, onStaged) {
     var _a, _b;
     super(app);
@@ -27278,7 +27321,7 @@ var FoodAliasMoveModal = class extends import_obsidian25.Modal {
   onOpen() {
     this.modalEl.addClass("examined-human-command-modal");
     this.contentEl.createEl("h2", { text: `Move alias \u201C${this.alias}\u201D` });
-    new import_obsidian25.Setting(this.contentEl).setName("Destination food").addDropdown((dropdown) => {
+    new import_obsidian23.Setting(this.contentEl).setName("Destination food").addDropdown((dropdown) => {
       for (const food of this.foods.filter((food2) => food2.id !== this.source.id)) dropdown.addOption(food.name, food.name);
       return dropdown.setValue(this.destination).onChange((value) => {
         this.destination = value;
@@ -27301,14 +27344,14 @@ var FoodAliasMoveModal = class extends import_obsidian25.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian25.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian23.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var ValuationRateStageModal = class extends import_obsidian25.Modal {
+var ValuationRateStageModal = class extends import_obsidian23.Modal {
   constructor(app, plugin, onStaged) {
     super(app);
     this.plugin = plugin;
@@ -27340,7 +27383,7 @@ var ValuationRateStageModal = class extends import_obsidian25.Modal {
       const target2 = await chooseUnimportedDailyNote(this.plugin);
       if (!target2) return;
       const file = this.app.vault.getAbstractFileByPath(target2.filePath);
-      if (!(file instanceof import_obsidian25.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
+      if (!(file instanceof import_obsidian23.TFile)) throw new Error(`Daily Note not found: ${target2.filePath}`);
       const preview = await this.plugin.logger.previewValuationRateStage({
         noteDate: target2.date,
         fileName: target2.fileName,
@@ -27357,18 +27400,18 @@ var ValuationRateStageModal = class extends import_obsidian25.Modal {
       });
       if (!confirmed) return;
       await this.plugin.logger.stageValuationRates(preview);
-      new import_obsidian25.Notice(`Valuation Rates staged in ${target2.fileName}.`, 8e3);
+      new import_obsidian23.Notice(`Valuation Rates staged in ${target2.fileName}.`, 8e3);
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian25.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian23.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var EntityAliasMoveModal = class extends import_obsidian25.Modal {
+var EntityAliasMoveModal = class extends import_obsidian23.Modal {
   constructor(app, plugin, kind, sourceName, alias2, names2, onStaged) {
     var _a;
     super(app);
@@ -27387,7 +27430,7 @@ var EntityAliasMoveModal = class extends import_obsidian25.Modal {
       this.contentEl.createDiv({ text: "Create another canonical record before moving this alias." });
       return;
     }
-    new import_obsidian25.Setting(this.contentEl).setName(`Destination ${this.kind}`).addDropdown((dropdown) => {
+    new import_obsidian23.Setting(this.contentEl).setName(`Destination ${this.kind}`).addDropdown((dropdown) => {
       for (const name of this.names) dropdown.addOption(name, name);
       return dropdown.setValue(this.destination).onChange((value) => {
         this.destination = value;
@@ -27410,7 +27453,7 @@ var EntityAliasMoveModal = class extends import_obsidian25.Modal {
       this.close();
       await this.onStaged();
     } catch (error3) {
-      new import_obsidian25.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
+      new import_obsidian23.Notice(error3 instanceof Error ? error3.message : String(error3), 1e4);
     }
   }
   onClose() {
@@ -27419,15 +27462,8 @@ var EntityAliasMoveModal = class extends import_obsidian25.Modal {
 };
 
 // src/engagements/EngagementDashboardView.ts
-var import_obsidian28 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 init_date();
-
-// src/engagements/engagement-search.ts
-function engagementMatchesSearch(name, aliases2, query) {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return true;
-  return [name, ...aliases2].some((candidate) => candidate.toLocaleLowerCase().includes(needle));
-}
 
 // src/ui/hierarchy-tree.ts
 function hierarchyForest(input) {
@@ -27484,10 +27520,10 @@ function renderHierarchyTree(parent4, nodes3, options2 = {}) {
   const label = (host, node) => {
     var _a;
     if (!options2.navigate) {
-      host.createSpan({ text: node.label });
+      appendElement(host, "span", { text: node.label });
       return;
     }
-    const button = host.createEl("button", { cls: "eh-text-control eh-hierarchy-link", text: node.label });
+    const button = appendElement(host, "button", { cls: "eh-text-control eh-hierarchy-link", text: node.label });
     const color2 = (_a = options2.color) == null ? void 0 : _a.call(options2, node.id);
     if (color2) button.style.color = color2;
     button.addEventListener("click", (event3) => {
@@ -27497,28 +27533,28 @@ function renderHierarchyTree(parent4, nodes3, options2 = {}) {
     });
   };
   if (options2.rootId !== void 0) {
-    const trail = parent4.createDiv({ cls: "eh-hierarchy-trail" });
+    const trail = appendElement(parent4, "div", { cls: "eh-hierarchy-trail" });
     for (const ancestor of forest.ancestors(options2.rootId)) {
       label(trail, ancestor);
-      trail.createSpan({ text: "\u203A", attr: { "aria-hidden": "true" } });
+      appendElement(trail, "span", { text: "\u203A", attr: { "aria-hidden": "true" } });
     }
     const selected = nodes3.find((node) => node.id === options2.rootId);
-    if (selected) trail.createEl("strong", { text: selected.label, attr: { "aria-current": "true" } });
+    if (selected) appendElement(trail, "strong", { text: selected.label, attr: { "aria-current": "true" } });
   }
   const render = (host, branch, depth) => {
     for (const node of branch) {
       const children = forest.children(node.id);
       const cls = depth < 10 ? "eh-tree-branch" : void 0;
-      const row = children.length ? host.createEl("details", { cls }) : host.createDiv({ cls });
+      const row = children.length ? appendElement(host, "details", { cls }) : appendElement(host, "div", { cls });
       if (row.tagName !== "DETAILS") {
         label(row, node);
         continue;
       }
       const details = row;
-      label(details.createEl("summary"), node);
+      label(appendElement(details, "summary"), node);
       details.addEventListener("toggle", () => {
         if (!details.open || details.dataset.loaded) return;
-        render(details.createDiv(), children, depth + 1);
+        render(appendElement(details, "div"), children, depth + 1);
         details.dataset.loaded = "true";
       });
     }
@@ -27526,122 +27562,37 @@ function renderHierarchyTree(parent4, nodes3, options2 = {}) {
   render(parent4, options2.rootId === void 0 ? forest.roots : forest.children(options2.rootId), 0);
 }
 
-// src/dashboards/dismissible-warning.ts
-var import_obsidian26 = require("obsidian");
-function renderDismissibleWarning(container2, plugin, key, message, className, onDismiss) {
-  if (plugin.settings.dismissedWarningKeys.includes(key)) return null;
-  const warning = container2.createDiv({
-    cls: `${className} examined-human-dismissible-warning`,
-    attr: { role: "note" }
-  });
-  warning.createDiv({ cls: "examined-human-dismissible-warning-message", text: message });
-  const actions = warning.createDiv({ cls: "examined-human-dismissible-warning-actions" });
-  actions.createEl("button", {
-    cls: "examined-human-dismissible-warning-never",
-    text: "Don't show again",
-    attr: { "aria-label": `Don't show this warning again` }
-  }).addEventListener("click", () => {
-    void (async () => {
-      if (!plugin.settings.dismissedWarningKeys.includes(key)) {
-        plugin.settings.dismissedWarningKeys.push(key);
-        await plugin.saveSettings();
-      }
-      warning.remove();
-      onDismiss == null ? void 0 : onDismiss(true);
-    })();
-  });
-  const close = actions.createEl("button", {
-    cls: "clickable-icon examined-human-dismissible-warning-close",
-    attr: { "aria-label": "Close warning", title: "Close warning" }
-  });
-  (0, import_obsidian26.setIcon)(close, "x");
-  close.addEventListener("click", () => {
-    warning.remove();
-    onDismiss == null ? void 0 : onDismiss(false);
-  });
-  return warning;
+// src/engagements/engagement-search.ts
+function engagementMatchesSearch(name, aliases2, query) {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return [name, ...aliases2].some((candidate) => candidate.toLocaleLowerCase().includes(needle));
 }
 
-// src/dashboards/warning-preferences.ts
-var DASHBOARD_WARNING_KEYS = {
-  calendarDataQuality: "calendar-data-quality",
-  engagementUnresolvedTransactions: "engagement-unresolved-transactions",
-  financeUnresolvedTransactions: "finance-unresolved-transactions",
-  nutritionIncompleteMealEvidence: "nutrition-incomplete-meal-evidence",
-  exerciseIncompleteDetails: "exercise-incomplete-details"
-};
-var KNOWN_WARNING_KEYS = new Set(Object.values(DASHBOARD_WARNING_KEYS));
-function sanitizeDismissedWarningKeys(value) {
-  if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter((key) => typeof key === "string" && KNOWN_WARNING_KEYS.has(key)))];
+// src/engagements/portable-report.ts
+function formatDashboardAmount2(value, currency) {
+  const maximumFractionDigits = value !== 0 && Math.abs(value) < 0.01 ? 8 : 2;
+  return `${new Intl.NumberFormat(void 0, { maximumFractionDigits }).format(value)} ${currency}`;
 }
-
-// src/engagements/engagement-panels.ts
-var import_obsidian27 = require("obsidian");
+function humanizeDashboardCode2(value) {
+  return value ? value.replace(/_/g, " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) : "Unspecified";
+}
 function panel(parent4, title) {
-  const section = parent4.createEl("section", { cls: "examined-human-engagement-panel" });
-  const heading = section.createDiv({ cls: "examined-human-engagement-section-heading" });
-  heading.createEl("h3", { text: title });
+  const section = appendElement(parent4, "section", { cls: "examined-human-engagement-panel" });
+  const heading = appendElement(section, "div", { cls: "examined-human-engagement-section-heading" });
+  appendElement(heading, "h3", { text: title });
   return { section, heading };
 }
 function timeRange(start, end) {
   return start && end ? `${start}\u2013${end}` : "\u2014";
 }
 function signedAmount(amount, currency) {
-  return `${amount > 0 ? "+" : ""}${formatDashboardAmount(amount, currency)}`;
+  return `${amount > 0 ? "+" : ""}${formatDashboardAmount2(amount, currency)}`;
 }
-function renderActivityHeatmap(app, parent4, report, engagement, today, services, recursive = false) {
-  var _a, _b, _c;
-  const { section } = panel(parent4, "Activity heatmap");
-  const settings = services.settings;
-  renderSharedHeatmap(section, {
-    app,
-    key: "engagement:" + engagement.id,
-    today,
-    from: (_b = (_a = report.startDate) != null ? _a : engagement.startDate) != null ? _b : engagement.firstSessionDate,
-    through: report.endDate,
-    firstDay: settings.firstDayOfWeek,
-    birthday: settings.birthday,
-    color: (_c = engagement.color) != null ? _c : colorForSession({ sessionType: "", engagementType: engagement.type }, settings.sessionColors),
-    markers: { start: engagement.startDate, target: engagement.targetDate, complete: engagement.completionDate },
-    load: (range) => services.database.engagementHeatmap(settings.databasePath, engagement.id, recursive, range, settings.firstDayOfWeek)
-  });
-  section.createDiv({ cls: "eh-commitment-muted", text: "Color intensity is relative to this engagement. Blue: today; white: selected period; green: start/target; red: completed." });
-}
-var MilestoneDetails = class extends import_obsidian27.Modal {
-  constructor(app, milestone) {
-    super(app);
-    this.milestone = milestone;
-  }
-  onOpen() {
-    var _a;
-    const record = this.milestone;
-    this.setTitle(record.name);
-    this.contentEl.createEl("p", { text: formatDashboardDate((_a = record.date) != null ? _a : record.ownerSessionDate) });
-    if (record.notes) this.contentEl.createEl("p", { cls: "examined-human-engagement-item-notes", text: record.notes });
-    if (record.measurements.length) {
-      this.contentEl.createEl("h3", { text: "Measurements" });
-      const measurements = this.contentEl.createEl("ul");
-      for (const metric of record.measurements) {
-        measurements.createEl("li", {
-          text: [`${metric.metricName} \xB7 ${metric.metricValue}`, metric.measurementDate && formatDashboardDate(metric.measurementDate), metric.notes].filter(Boolean).join(" \xB7 ")
-        });
-      }
-    }
-    this.contentEl.createEl("h3", { text: "Owner session" });
-    this.contentEl.createEl("p", {
-      text: record.ownerSessionId == null ? "No linked session" : `${formatDashboardDate(record.ownerSessionDate)} \xB7 ${timeRange(record.ownerStartTime, record.ownerEndTime)}`
-    });
-    if (record.ownerNotes) this.contentEl.createEl("p", { cls: "examined-human-engagement-item-notes", text: record.ownerNotes });
-  }
-  onClose() {
-    this.contentEl.empty();
-  }
-};
-function renderMilestoneTimeline(app, parent4, report, lineColor = "") {
+function renderMilestoneTimeline(parent4, report, openMilestone, lineColor = "") {
   var _a, _b;
   const { section, heading } = panel(parent4, "Milestones");
-  section.addClass("eh-milestone-panel");
+  section.classList.add("eh-milestone-panel");
   if (/^#[0-9a-f]{6}$/i.test(lineColor)) section.style.setProperty("--eh-milestone-color", lineColor);
   const groups = /* @__PURE__ */ new Map();
   const undated = [];
@@ -27657,31 +27608,31 @@ function renderMilestoneTimeline(app, parent4, report, lineColor = "") {
     groups.set(date, group3);
   }
   const tag = (node, milestone) => {
-    const button = node.createEl("button", { text: milestone.name, cls: "eh-milestone-tag eh-text-control" });
-    button.addEventListener("click", () => new MilestoneDetails(app, milestone).open());
+    const button = appendElement(node, "button", { text: milestone.name, cls: "eh-milestone-tag eh-text-control" });
+    button.addEventListener("click", () => openMilestone(milestone));
   };
   if (groups.size) {
     const TIMELINE_WINDOW = 80;
     const entries2 = [...groups.entries()];
     let showAll = entries2.length <= TIMELINE_WINDOW;
-    const timelineHost = section.createDiv();
-    const toggleBtn = !showAll ? heading.createEl("button", {
+    const timelineHost = appendElement(section, "div");
+    const toggleBtn = !showAll ? appendElement(heading, "button", {
       text: `Show all ${entries2.length} dates`,
       cls: "eh-text-control",
       attr: { type: "button" }
     }) : null;
     const drawTimeline = () => {
       var _a2;
-      timelineHost.empty();
+      timelineHost.replaceChildren();
       const visible = showAll ? entries2 : entries2.slice(-TIMELINE_WINDOW);
       const start = showAll ? (_a2 = report.startDate) != null ? _a2 : visible[0][0] : visible[0][0];
-      const wrap = timelineHost.createDiv({ cls: "eh-milestone-scroll", attr: { tabindex: "0", "aria-label": "Milestone timeline" } });
-      const track = wrap.createDiv({ cls: "eh-milestone-track" });
+      const wrap = appendElement(timelineHost, "div", { cls: "eh-milestone-scroll", attr: { tabindex: "0", "aria-label": "Milestone timeline" } });
+      const track = appendElement(wrap, "div", { cls: "eh-milestone-track" });
       const day = (date) => Date.parse(`${date}T00:00:00Z`) / 864e5;
       const columns = ["max-content"];
       const gap = (from2, to2) => columns.push(`minmax(0, ${Math.max(0, day(to2) - day(from2))}fr)`);
       const endpoint = (date, column) => {
-        const el = track.createSpan({ cls: "eh-milestone-endpoint", text: formatDashboardDate(date) });
+        const el = appendElement(track, "span", { cls: "eh-milestone-endpoint", text: portableReportDate(date) });
         el.style.gridColumn = String(column);
       };
       endpoint(start, 1);
@@ -27690,14 +27641,14 @@ function renderMilestoneTimeline(app, parent4, report, lineColor = "") {
       for (const [date, milestones2] of visible) {
         gap(previous, date);
         columns.push("140px");
-        const node = track.createDiv({ cls: `eh-milestone-node ${index2++ % 2 === 0 ? "is-above" : "is-below"}` });
+        const node = appendElement(track, "div", { cls: `eh-milestone-node ${index2++ % 2 === 0 ? "is-above" : "is-below"}` });
         node.style.gridColumn = String(columns.length);
-        node.createEl("button", {
+        appendElement(node, "button", {
           cls: "eh-milestone-connector eh-text-control",
           attr: { type: "button", "aria-label": `Open ${milestones2[0].name}` }
-        }).addEventListener("click", () => new MilestoneDetails(app, milestones2[0]).open());
-        const callout = node.createDiv({ cls: "eh-milestone-callout" });
-        callout.createDiv({ cls: "eh-milestone-date", text: formatDashboardDate(date) });
+        }).addEventListener("click", () => openMilestone(milestones2[0]));
+        const callout = appendElement(node, "div", { cls: "eh-milestone-callout" });
+        appendElement(callout, "div", { cls: "eh-milestone-date", text: portableReportDate(date) });
         for (const milestone of milestones2) tag(callout, milestone);
         previous = date;
       }
@@ -27708,47 +27659,54 @@ function renderMilestoneTimeline(app, parent4, report, lineColor = "") {
     };
     toggleBtn == null ? void 0 : toggleBtn.addEventListener("click", () => {
       showAll = !showAll;
-      toggleBtn.setText(showAll ? `Show latest ${TIMELINE_WINDOW}` : `Show all ${entries2.length} dates`);
+      toggleBtn.textContent = showAll ? `Show latest ${TIMELINE_WINDOW}` : `Show all ${entries2.length} dates`;
       drawTimeline();
     });
     drawTimeline();
   } else if (!undated.length) {
-    section.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No milestones in this period." });
+    appendElement(section, "div", { cls: "examined-human-engagement-empty-inline", text: "No milestones in this period." });
   }
   if (undated.length) {
-    const legacy = section.createDiv({ cls: "eh-milestone-undated" });
-    legacy.createSpan({ text: "Undated milestones" });
+    const legacy = appendElement(section, "div", { cls: "eh-milestone-undated" });
+    appendElement(legacy, "span", { text: "Undated milestones" });
     for (const milestone of undated) tag(legacy, milestone);
   }
 }
 function detailTable(section, labels2, name) {
-  const wrapper = section.createDiv({
+  const wrapper = appendElement(section, "div", {
     cls: "examined-human-engagement-table-wrap eh-engagement-scroll-table",
     attr: { tabindex: "0", "aria-label": name }
   });
-  return createRecordTable(wrapper, labels2, { cls: "examined-human-engagement-detail-table" });
+  const table2 = appendElement(wrapper, "table", { cls: "examined-human-engagement-detail-table" });
+  const head = appendElement(appendElement(table2, "thead"), "tr");
+  for (const text2 of labels2) appendElement(head, "th", { text: text2, attr: { scope: "col" } });
+  return table2;
 }
-function detailRow(parent4, cells) {
-  const row = parent4.createEl("tr");
-  for (const [label, text2] of cells) row.createEl("td", { text: text2, attr: { "data-label": label } });
+function detailRow(parent4, cells, openDay) {
+  const row = appendElement(parent4, "tr");
+  for (const [label, text2] of cells) {
+    const dateAction = label === "Date" && openDay;
+    const cell = appendElement(row, "td", { text: dateAction ? void 0 : text2, attr: { "data-label": label } });
+    if (dateAction) appendElement(cell, "button", { type: "button", cls: "eh-text-control", text: text2 }).addEventListener("click", dateAction);
+  }
 }
 var TABLE_PAGE_SIZE = 100;
 function renderPager(host, visibleCount, totalCount, noun, onMore, onAll) {
-  host.empty();
+  host.replaceChildren();
   if (totalCount <= TABLE_PAGE_SIZE && visibleCount >= totalCount) return;
-  host.createSpan({
+  appendElement(host, "span", {
     cls: "eh-commitment-muted",
     text: `Showing ${Math.min(visibleCount, totalCount)} of ${totalCount} ${noun}`
   });
   if (visibleCount < totalCount) {
     const remaining = totalCount - visibleCount;
     const nextBatch = Math.min(TABLE_PAGE_SIZE, remaining);
-    host.createEl("button", {
+    appendElement(host, "button", {
       text: `Show ${nextBatch} more`,
       attr: { type: "button" }
     }).addEventListener("click", onMore);
     if (remaining > TABLE_PAGE_SIZE) {
-      host.createEl("button", {
+      appendElement(host, "button", {
         text: `Show all (${totalCount})`,
         attr: { type: "button" }
       }).addEventListener("click", onAll);
@@ -27758,26 +27716,26 @@ function renderPager(host, visibleCount, totalCount, noun, onMore, onAll) {
 function renderTransactions(parent4, report) {
   const { section } = panel(parent4, "Transactions");
   if (!report.transactions.length) {
-    section.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No linked transactions in this period." });
+    appendElement(section, "div", { cls: "examined-human-engagement-empty-inline", text: "No linked transactions in this period." });
     return;
   }
-  const flow = section.createDiv({ cls: "eh-engagement-net" });
-  flow.createEl("h4", { text: "Net Flow" });
+  const flow = appendElement(section, "div", { cls: "eh-engagement-net" });
+  appendElement(flow, "h4", { text: "Net Flow" });
   const { value, unit, missingCount } = report.netFlow;
-  flow.createEl("strong", {
+  appendElement(flow, "strong", {
     text: missingCount === report.transactions.length ? "Unavailable" : signedAmount(value, unit)
   });
-  if (missingCount) flow.createDiv({ cls: "eh-commitment-muted", text: `${missingCount} transactions lack a historical conversion rate.` });
+  if (missingCount) appendElement(flow, "div", { cls: "eh-commitment-muted", text: `${missingCount} transactions lack a historical conversion rate.` });
   const table2 = detailTable(section, ["Date", "Account", "Description", "Amount"], "Transactions in this period");
-  const body = table2.createEl("tbody");
-  const pager = section.createDiv({ cls: "eh-engagement-pager" });
+  const body = appendElement(table2, "tbody");
+  const pager = appendElement(section, "div", { cls: "eh-engagement-pager" });
   let limit3 = TABLE_PAGE_SIZE;
   const drawTransactions = () => {
     var _a;
-    body.empty();
+    body.replaceChildren();
     for (const transaction of report.transactions.slice(0, limit3)) {
       detailRow(body, [
-        ["Date", formatDashboardDate(transaction.date)],
+        ["Date", portableReportDate(transaction.date)],
         ["Account", transaction.accountName],
         ["Description", (_a = transaction.description) != null ? _a : "\u2014"],
         ["Amount", signedAmount(transaction.amount, transaction.currency)]
@@ -27799,31 +27757,31 @@ function renderTransactions(parent4, report) {
     );
   };
   drawTransactions();
-  const total = section.createDiv({ cls: "eh-engagement-total" });
-  total.createEl("strong", { text: "Total" });
-  for (const amount of report.transactionTotals) total.createSpan({ text: signedAmount(amount.net, amount.currency) });
+  const total = appendElement(section, "div", { cls: "eh-engagement-total" });
+  appendElement(total, "strong", { text: "Total" });
+  for (const amount of report.transactionTotals) appendElement(total, "span", { text: signedAmount(amount.net, amount.currency) });
 }
-function renderSessions2(parent4, sessions2) {
+function renderSessions2(parent4, sessions2, openDay) {
   const { section, heading } = panel(parent4, "Sessions");
   if (!sessions2.length) {
-    section.createDiv({ cls: "examined-human-engagement-empty-inline", text: "No logged sessions in this period." });
+    appendElement(section, "div", { cls: "examined-human-engagement-empty-inline", text: "No logged sessions in this period." });
     return;
   }
-  const controls = heading.createDiv({ cls: "eh-engagement-session-controls" });
-  const sort2 = controls.createEl("select", { attr: { "aria-label": "Session sort order" } });
-  for (const [value, text2] of [["", "Sort by\u2026"], ["long", "Longest first"], ["short", "Shortest first"]]) sort2.createEl("option", { value, text: text2 });
-  const group3 = controls.createEl("select", { attr: { "aria-label": "Session grouping" } });
-  group3.createEl("option", { value: "", text: "Group by\u2026" });
-  group3.createEl("option", { value: "type", text: "Session type" });
+  const controls = appendElement(heading, "div", { cls: "eh-engagement-session-controls" });
+  const sort2 = appendElement(controls, "select", { attr: { "aria-label": "Session sort order" } });
+  for (const [value, text2] of [["", "Sort by\u2026"], ["long", "Longest first"], ["short", "Shortest first"]]) appendElement(sort2, "option", { value, text: text2 });
+  const group3 = appendElement(controls, "select", { attr: { "aria-label": "Session grouping" } });
+  appendElement(group3, "option", { value: "", text: "Group by\u2026" });
+  appendElement(group3, "option", { value: "type", text: "Session type" });
   const ownerColumn = sessions2.some((s) => s.engagementName);
   const labels2 = ["Date", "Time", ...ownerColumn ? ["Engagement"] : [], "Type", "Duration", "Notes"];
   const table2 = detailTable(section, labels2, "Sessions in this period");
-  const body = table2.createEl("tbody");
-  const pager = section.createDiv({ cls: "eh-engagement-pager" });
+  const body = appendElement(table2, "tbody");
+  const pager = appendElement(section, "div", { cls: "eh-engagement-pager" });
   let limit3 = TABLE_PAGE_SIZE;
   const draw2 = () => {
     var _a, _b;
-    body.empty();
+    body.replaceChildren();
     const records = [...sessions2];
     records.sort((a, b) => {
       if (group3.value === "type") {
@@ -27836,19 +27794,19 @@ function renderSessions2(parent4, sessions2) {
     });
     let previous = null;
     for (const session of records.slice(0, limit3)) {
-      const type = humanizeDashboardCode(session.sessionType);
+      const type = humanizeDashboardCode2(session.sessionType);
       if (group3.value === "type" && previous !== session.sessionType) {
-        body.createEl("tr", { cls: "eh-session-group" }).createEl("th", { text: type, attr: { colspan: String(labels2.length) } });
+        appendElement(appendElement(body, "tr", { cls: "eh-session-group" }), "th", { text: type, attr: { colspan: String(labels2.length) } });
         previous = session.sessionType;
       }
       detailRow(body, [
-        ["Date", formatDashboardDate(session.date)],
+        ["Date", portableReportDate(session.date)],
         ["Time", timeRange(session.startTime, session.endTime)],
         ...ownerColumn ? [["Engagement", (_a = session.engagementName) != null ? _a : "\u2014"]] : [],
         ["Type", type],
         ["Duration", formatMinutesAsClock(session.durationMinutes)],
-        ["Notes", (_b = session.notes) != null ? _b : "\u2014"]
-      ]);
+        ["Notes", (_b = session.notes) != null ? _b : "-"]
+      ], openDay ? () => openDay(session.date) : void 0);
     }
     renderPager(
       pager,
@@ -27875,37 +27833,320 @@ function renderSessions2(parent4, sessions2) {
   });
   draw2();
 }
-function renderEngagementReport(app, parent4, report, engagement, today, services, recursive = false) {
-  const intro = parent4.createEl("section", { cls: "examined-human-engagement-intro examined-human-engagement-panel" });
-  const title = intro.createDiv({ cls: "examined-human-engagement-section-heading" });
-  title.createEl("h3", { text: (engagement.emoji ? engagement.emoji + " " : "") + engagement.name });
-  const badges = title.createDiv({ cls: "examined-human-engagement-badges" });
-  badges.createSpan({ cls: `examined-human-engagement-badge is-${engagement.status}`, text: humanizeDashboardCode(engagement.status) });
-  badges.createSpan({ cls: "examined-human-engagement-badge", text: humanizeDashboardCode(engagement.type) });
-  intro.createDiv({
+function renderPortableEngagementReport(parent4, report, engagement, host) {
+  const intro = appendElement(parent4, "section", { cls: "examined-human-engagement-intro examined-human-engagement-panel" });
+  const title = appendElement(intro, "div", { cls: "examined-human-engagement-section-heading" });
+  appendElement(title, "h3", { text: (engagement.emoji ? engagement.emoji + " " : "") + engagement.name });
+  const badges = appendElement(title, "div", { cls: "examined-human-engagement-badges" });
+  appendElement(badges, "span", { cls: `examined-human-engagement-badge is-${engagement.status}`, text: humanizeDashboardCode2(engagement.status) });
+  appendElement(badges, "span", { cls: "examined-human-engagement-badge", text: humanizeDashboardCode2(engagement.type) });
+  appendElement(intro, "div", {
     cls: "examined-human-engagement-period",
-    text: report.startDate ? `${formatDashboardDate(report.startDate)} \u2013 ${formatDashboardDate(report.endDate)}` : "All time"
+    text: report.startDate ? `${portableReportDate(report.startDate)} \u2013 ${portableReportDate(report.endDate)}` : "All time"
   });
-  const dates = intro.createDiv({ cls: "examined-human-engagement-dates" });
+  const dates = appendElement(intro, "div", { cls: "examined-human-engagement-dates" });
   for (const [label, date] of [["Started", engagement.startDate], ["Target", engagement.targetDate], ["Completed", engagement.completionDate]]) {
-    const item = dates.createDiv({ cls: "examined-human-engagement-date" });
-    item.createSpan({ text: label });
-    item.createEl("strong", { text: formatDashboardDate(date) });
+    const item = appendElement(dates, "div", { cls: "examined-human-engagement-date" });
+    appendElement(item, "span", { text: label });
+    appendElement(item, "strong", { text: portableReportDate(date) });
   }
-  if (engagement.notes) intro.createDiv({ cls: "examined-human-engagement-notes", text: engagement.notes });
-  renderActivityHeatmap(app, parent4, report, engagement, today, services, recursive);
-  renderMilestoneTimeline(app, parent4, report, services.settings.milestoneLineColor);
+  if (engagement.notes) appendElement(intro, "div", { cls: "examined-human-engagement-notes", text: engagement.notes });
+  const activity = panel(parent4, "Activity heatmap").section;
+  host.renderHeatmap(activity);
+  appendElement(activity, "div", { cls: "eh-commitment-muted", text: "Color intensity is relative to this engagement. Blue: today; white: selected period; green: start/target; red: completed." });
+  renderMilestoneTimeline(parent4, report, host.openMilestone, host.milestoneLineColor);
   if (report.unassignedTransactionCount) {
-    renderDismissibleWarning(
-      parent4,
-      services,
-      DASHBOARD_WARNING_KEYS.engagementUnresolvedTransactions,
-      `${report.unassignedTransactionCount} transaction rows in this period lack an engagement reference.`,
-      "examined-human-engagement-coverage-warning"
-    );
+    host.renderCoverageWarning(parent4, `${report.unassignedTransactionCount} transaction rows in this period lack an engagement reference.`);
   }
   renderTransactions(parent4, report);
-  renderSessions2(parent4, report.sessions);
+  renderSessions2(parent4, report.sessions, host.openSessionDay);
+}
+function renderMilestoneDetails(host, record) {
+  var _a;
+  appendElement(host, "p", { text: portableReportDate((_a = record.date) != null ? _a : record.ownerSessionDate) });
+  if (record.notes) appendElement(host, "p", { cls: "examined-human-engagement-item-notes", text: record.notes });
+  if (record.measurements.length) {
+    appendElement(host, "h3", { text: "Measurements" });
+    const measurements = appendElement(host, "ul");
+    for (const metric of record.measurements) {
+      appendElement(measurements, "li", {
+        text: [`${metric.metricName} \xB7 ${metric.metricValue}`, metric.measurementDate && portableReportDate(metric.measurementDate), metric.notes].filter(Boolean).join(" \xB7 ")
+      });
+    }
+  }
+  appendElement(host, "h3", { text: "Owner session" });
+  appendElement(host, "p", {
+    text: record.ownerSessionId == null ? "No linked session" : `${portableReportDate(record.ownerSessionDate)} \xB7 ${timeRange(record.ownerStartTime, record.ownerEndTime)}`
+  });
+  if (record.ownerNotes) appendElement(host, "p", { cls: "examined-human-engagement-item-notes", text: record.ownerNotes });
+}
+function renderEngagementHierarchy(parent4, selected, engagements, navigate, openLinkedNote) {
+  const panel2 = appendElement(parent4, "section", { cls: "examined-human-engagement-panel eh-local-tree" });
+  appendElement(panel2, "h3", { text: "Engagement hierarchy" });
+  const byId = new Map(engagements.map((e) => [e.id, e]));
+  renderHierarchyTree(panel2, engagements.map((e) => {
+    var _a;
+    return {
+      id: e.id,
+      parentId: (_a = e.parentId) != null ? _a : null,
+      label: [e.emoji, e.name].filter(Boolean).join(" ")
+    };
+  }), {
+    rootId: selected.id,
+    color: (id2) => {
+      var _a;
+      return (_a = byId.get(id2)) == null ? void 0 : _a.color;
+    },
+    navigate: (node) => navigate(node.id)
+  });
+  const linkedNote = selected.linkedNotePath;
+  if (linkedNote && openLinkedNote) appendElement(panel2, "button", { cls: "eh-text-control eh-hierarchy-link", text: "Open linked workspace note" }).addEventListener("click", () => {
+    openLinkedNote(linkedNote);
+  });
+}
+function renderEngagementSearch(header, engagements, onSelect) {
+  const chooser = appendElement(header, "div", { cls: "eh-engagement-chooser" });
+  const input = appendElement(chooser, "input", {
+    type: "search",
+    attr: { "aria-label": "Search engagements and aliases", placeholder: "Search engagements or aliases", "aria-expanded": "false" }
+  });
+  const list = appendElement(chooser, "div", { cls: "eh-engagement-options" });
+  list.hidden = true;
+  const close = () => {
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+  };
+  const select = (id2) => {
+    input.value = "";
+    input.focus();
+    close();
+    onSelect(id2);
+  };
+  const open = () => {
+    list.replaceChildren();
+    const matches33 = engagements().filter((engagement) => engagementMatchesSearch(engagement.name, engagement.aliases, input.value)).slice(0, 30);
+    for (const match2 of matches33) {
+      const option = appendElement(list, "button", { text: match2.name, attr: { type: "button" } });
+      option.addEventListener("click", () => select(match2.id));
+    }
+    if (!matches33.length) appendElement(list, "div", { text: "No matching engagements." });
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  };
+  input.addEventListener("focus", open);
+  input.addEventListener("click", open);
+  input.addEventListener("input", open);
+  chooser.addEventListener("focusout", (event3) => {
+    if (!(event3.relatedTarget instanceof Node) || !chooser.contains(event3.relatedTarget)) close();
+  });
+  chooser.addEventListener("keydown", (event3) => {
+    if (event3.key === "Escape") {
+      input.focus();
+      close();
+    }
+    if (event3.target === input && (event3.key === "ArrowDown" || event3.key === "Enter")) {
+      event3.preventDefault();
+      open();
+      const first2 = list.querySelector("button");
+      if (event3.key === "Enter") first2 == null ? void 0 : first2.click();
+      else first2 == null ? void 0 : first2.focus();
+    }
+  });
+  return input;
+}
+
+// src/dashboards/dismissible-warning.ts
+var import_obsidian24 = require("obsidian");
+function renderDismissibleWarning(container2, plugin, key, message, className, onDismiss) {
+  if (plugin.settings.dismissedWarningKeys.includes(key)) return null;
+  const warning = container2.createDiv({
+    cls: `${className} examined-human-dismissible-warning`,
+    attr: { role: "note" }
+  });
+  warning.createDiv({ cls: "examined-human-dismissible-warning-message", text: message });
+  const actions = warning.createDiv({ cls: "examined-human-dismissible-warning-actions" });
+  actions.createEl("button", {
+    cls: "examined-human-dismissible-warning-never",
+    text: "Don't show again",
+    attr: { "aria-label": `Don't show this warning again` }
+  }).addEventListener("click", () => {
+    void (async () => {
+      if (!plugin.settings.dismissedWarningKeys.includes(key)) {
+        plugin.settings.dismissedWarningKeys.push(key);
+        await plugin.saveSettings();
+      }
+      warning.remove();
+      onDismiss == null ? void 0 : onDismiss(true);
+    })();
+  });
+  const close = actions.createEl("button", {
+    cls: "clickable-icon examined-human-dismissible-warning-close",
+    attr: { "aria-label": "Close warning", title: "Close warning" }
+  });
+  (0, import_obsidian24.setIcon)(close, "x");
+  close.addEventListener("click", () => {
+    warning.remove();
+    onDismiss == null ? void 0 : onDismiss(false);
+  });
+  return warning;
+}
+
+// src/dashboards/warning-preferences.ts
+var DASHBOARD_WARNING_KEYS = {
+  calendarDataQuality: "calendar-data-quality",
+  engagementUnresolvedTransactions: "engagement-unresolved-transactions",
+  financeUnresolvedTransactions: "finance-unresolved-transactions",
+  nutritionIncompleteMealEvidence: "nutrition-incomplete-meal-evidence",
+  exerciseIncompleteDetails: "exercise-incomplete-details"
+};
+var KNOWN_WARNING_KEYS = new Set(Object.values(DASHBOARD_WARNING_KEYS));
+function sanitizeDismissedWarningKeys(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((key) => typeof key === "string" && KNOWN_WARNING_KEYS.has(key)))];
+}
+
+// src/engagements/engagement-panels.ts
+var import_obsidian26 = require("obsidian");
+
+// src/dashboards/DashboardViewBase.ts
+var import_obsidian25 = require("obsidian");
+function dashboardRangeStart(range, endDate, days) {
+  const end = (0, import_obsidian25.moment)(endDate, "YYYY-MM-DD", true);
+  if (range === "days") return end.clone().subtract(Math.max(1, days) - 1, "days").format("YYYY-MM-DD");
+  return null;
+}
+var DashboardViewBase = class extends ReadingView {
+  constructor(leaf, plugin) {
+    super(leaf, plugin);
+    this.plugin = plugin;
+    this.result = null;
+    this.selectedRange = "days";
+    this.period = null;
+    this.startDate = null;
+    this.endDate = "";
+    /**
+     * Most dashboards use today as their right-hand boundary. A dashboard that
+     * presents historical "as of" facts can opt into a fixed boundary without
+     * changing the shared range semantics.
+     */
+    this.endDateOverride = null;
+    this.renderGeneration = 0;
+  }
+  scrollContext() {
+    var _a;
+    return `${(_a = this.period) != null ? _a : this.selectedRange}:${this.endDateOverride}`;
+  }
+  async onOpen() {
+    var _a, _b;
+    this.startReadingUpdates();
+    const stored = (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, "eh-dashboard-range:" + this.dashboardTitle());
+    if (typeof stored === "string") this.period = stored;
+    this.contentEl.addClass("examined-human-domain-view");
+    await this.refresh();
+  }
+  async onClose() {
+    this.stopReadingUpdates();
+    this.contentEl.empty();
+  }
+  async refreshContent() {
+    var _a, _b, _c;
+    const generation = ++this.renderGeneration;
+    this.endDate = (_a = this.endDateOverride) != null ? _a : (0, import_obsidian25.moment)().format("YYYY-MM-DD");
+    this.startDate = dashboardRangeStart(this.selectedRange, this.endDate, this.plugin.settings.defaultDashboardDays);
+    if (this.period) {
+      try {
+        const dates = resolveDateRange(this.period, this.endDate, this.plugin.settings.firstDayOfWeek);
+        this.startDate = (_b = dates == null ? void 0 : dates.from) != null ? _b : null;
+        this.endDate = (_c = dates == null ? void 0 : dates.to) != null ? _c : this.endDate;
+      } catch (e) {
+        this.period = null;
+      }
+    }
+    this.contentEl.empty();
+    this.contentEl.addClass("examined-human-domain-view");
+    this.contentEl.createDiv({ cls: "examined-human-loading", text: `Loading ${this.dashboardTitle()}\u2026` });
+    try {
+      const result = await this.loadDashboard(this.startDate, this.endDate);
+      if (generation !== this.renderGeneration) return;
+      this.result = result;
+      this.contentEl.empty();
+      this.renderDashboard(result);
+    } catch (error3) {
+      if (generation !== this.renderGeneration) return;
+      this.result = null;
+      this.contentEl.empty();
+      this.renderToolbar("Source-backed personal analytics");
+      const message = error3 instanceof Error ? error3.message : String(error3);
+      const panel2 = this.contentEl.createDiv({ cls: "examined-human-error" });
+      panel2.createEl("strong", { text: `${this.dashboardTitle()} could not load.` });
+      panel2.createDiv({ text: message });
+      panel2.createDiv({ text: `Configured database: ${this.plugin.settings.databasePath || "(not set)"}` });
+    }
+  }
+  renderToolbar(subtitle, buildExtraControls) {
+    var _a;
+    const toolbar = this.contentEl.createDiv({ cls: "examined-human-toolbar examined-human-domain-toolbar" });
+    const identity3 = toolbar.createDiv({ cls: "examined-human-toolbar-identity" });
+    identity3.createEl("h2", { text: `Examined Human \u2014 ${this.dashboardTitle()}` });
+    identity3.createDiv({ cls: "examined-human-toolbar-status", text: subtitle });
+    const controls = toolbar.createDiv({ cls: "examined-human-domain-toolbar-controls" });
+    this.period = renderPeriodControl(controls, this.app, this.dashboardTitle(), (_a = this.period) != null ? _a : "past-" + this.plugin.settings.defaultDashboardDays + "-days", (value) => {
+      this.period = value;
+      this.endDateOverride = null;
+      void this.refresh();
+    });
+    buildExtraControls == null ? void 0 : buildExtraControls(controls);
+    bindRefreshButton(controls.createEl("button", { cls: "examined-human-toolbar-button", text: "Refresh" }), () => this.plugin.refreshViews());
+  }
+  periodLabel() {
+    if (this.startDate == null) return `All recorded history through ${formatDashboardDate(this.endDate)}`;
+    return `${formatDashboardDate(this.startDate)} \u2013 ${formatDashboardDate(this.endDate)}`;
+  }
+};
+
+// src/engagements/engagement-panels.ts
+var MilestoneDetails = class extends import_obsidian26.Modal {
+  constructor(app, milestone) {
+    super(app);
+    this.milestone = milestone;
+  }
+  onOpen() {
+    this.setTitle(this.milestone.name);
+    renderMilestoneDetails(this.contentEl, this.milestone);
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+function renderEngagementReport(app, parent4, report, engagement, today, services, recursive = false) {
+  const settings = services.settings;
+  renderPortableEngagementReport(parent4, report, engagement, {
+    renderHeatmap: (host) => {
+      var _a, _b, _c;
+      return renderSharedHeatmap(host, {
+        app,
+        key: "engagement:" + engagement.id,
+        today,
+        from: (_b = (_a = report.startDate) != null ? _a : engagement.startDate) != null ? _b : engagement.firstSessionDate,
+        through: report.endDate,
+        firstDay: settings.firstDayOfWeek,
+        birthday: settings.birthday,
+        formatDate: formatDashboardDate,
+        color: (_c = engagement.color) != null ? _c : colorForSession({ sessionType: "", engagementType: engagement.type }, settings.sessionColors),
+        markers: { start: engagement.startDate, target: engagement.targetDate, complete: engagement.completionDate },
+        load: (range) => services.database.engagementHeatmap(settings.databasePath, engagement.id, recursive, range, settings.firstDayOfWeek)
+      });
+    },
+    milestoneLineColor: settings.milestoneLineColor,
+    openMilestone: (milestone) => new MilestoneDetails(app, milestone).open(),
+    renderCoverageWarning: (host, text2) => renderDismissibleWarning(
+      host,
+      services,
+      DASHBOARD_WARNING_KEYS.engagementUnresolvedTransactions,
+      text2,
+      "examined-human-engagement-coverage-warning"
+    )
+  });
 }
 
 // src/engagements/EngagementDashboardView.ts
@@ -27953,7 +28194,7 @@ var EngagementDashboardView = class extends ReadingView {
     if (!this.panel) this.mount();
     const panel2 = this.panel;
     const generation = ++this.generation;
-    const today = (0, import_obsidian28.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian27.moment)().format("YYYY-MM-DD");
     let range;
     try {
       range = resolveDateRange(this.range, today, this.plugin.settings.firstDayOfWeek);
@@ -28049,55 +28290,14 @@ var EngagementDashboardView = class extends ReadingView {
     this.panel = this.contentEl.createEl("main", { cls: "eh-engagement-content" });
   }
   mountSearch(header) {
-    const chooser = header.createDiv({ cls: "eh-engagement-chooser" });
-    const input = chooser.createEl("input", {
-      type: "search",
-      attr: { "aria-label": "Search engagements and aliases", placeholder: "Search engagements or aliases", "aria-expanded": "false" }
-    });
-    this.search = input;
-    const list = chooser.createDiv({ cls: "eh-engagement-options" });
-    list.hidden = true;
-    const close = () => {
-      list.hidden = true;
-      input.setAttribute("aria-expanded", "false");
-    };
-    const select = (id2) => {
-      this.selectedId = id2;
-      input.value = "";
-      input.focus();
-      close();
-      void this.refreshContent();
-    };
-    const open = () => {
-      list.empty();
-      const matches33 = this.engagements.filter((engagement) => engagementMatchesSearch(engagement.name, engagement.aliases, input.value)).slice(0, 30);
-      for (const match2 of matches33) {
-        const option = list.createEl("button", { text: match2.name, attr: { type: "button" } });
-        option.addEventListener("click", () => select(match2.id));
+    this.search = renderEngagementSearch(
+      header,
+      () => this.engagements,
+      (id2) => {
+        this.selectedId = id2;
+        void this.refreshContent();
       }
-      if (!matches33.length) list.createDiv({ text: "No matching engagements." });
-      list.hidden = false;
-      input.setAttribute("aria-expanded", "true");
-    };
-    input.addEventListener("focus", open);
-    input.addEventListener("click", open);
-    input.addEventListener("input", open);
-    chooser.addEventListener("focusout", (event3) => {
-      if (!(event3.relatedTarget instanceof Node) || !chooser.contains(event3.relatedTarget)) close();
-    });
-    chooser.addEventListener("keydown", (event3) => {
-      if (event3.key === "Escape") {
-        input.focus();
-        close();
-      }
-      if (event3.target === input && (event3.key === "ArrowDown" || event3.key === "Enter")) {
-        event3.preventDefault();
-        open();
-        const first2 = list.querySelector("button");
-        if (event3.key === "Enter") first2 == null ? void 0 : first2.click();
-        else first2 == null ? void 0 : first2.focus();
-      }
-    });
+    );
   }
   mountRange(header) {
     this.range = renderPeriodControl(header, this.app, "engagement", this.range, (value) => {
@@ -28114,31 +28314,18 @@ var EngagementDashboardView = class extends ReadingView {
     });
   }
   renderHierarchy(parent4, selected) {
-    const panel2 = parent4.createEl("section", { cls: "examined-human-engagement-panel eh-local-tree" });
-    panel2.createEl("h3", { text: "Engagement hierarchy" });
-    const byId = new Map(this.engagements.map((e) => [e.id, e]));
-    renderHierarchyTree(panel2, this.engagements.map((e) => {
-      var _a;
-      return {
-        id: e.id,
-        parentId: (_a = e.parentId) != null ? _a : null,
-        label: [e.emoji, e.name].filter(Boolean).join(" ")
-      };
-    }), {
-      rootId: selected.id,
-      color: (id2) => {
-        var _a;
-        return (_a = byId.get(id2)) == null ? void 0 : _a.color;
-      },
-      navigate: (node) => {
-        this.selectedId = node.id;
+    renderEngagementHierarchy(
+      parent4,
+      selected,
+      this.engagements,
+      (id2) => {
+        this.selectedId = id2;
         void this.refreshContent();
+      },
+      (path) => {
+        void this.app.workspace.openLinkText(path, "", false);
       }
-    });
-    const linkedNote = selected.linkedNotePath;
-    if (linkedNote) panel2.createEl("button", { cls: "eh-text-control eh-hierarchy-link", text: "Open linked workspace note" }).addEventListener("click", () => {
-      void this.app.workspace.openLinkText(linkedNote, "", false);
-    });
+    );
   }
   renderContextualCommitments(parent4, records, selected, today, from2, through) {
     const scope = /* @__PURE__ */ new Set([selected.id]);
@@ -28187,7 +28374,7 @@ var EngagementDashboardView = class extends ReadingView {
 };
 
 // src/dashboards/ExerciseDashboardView.ts
-var import_obsidian30 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 
 // src/dashboards/exercise-muscle-art.ts
 var frontOutline = "M 309.48 168.91 Q 305.84 164.32 303.32 169.76 C 298.49 180.21 308.31 200.03 314.51 208.74 C 316.34 211.31 318.01 208.95 318.58 207.26 A 0.67 0.66 57.6 0 1 319.87 207.55 C 319.06 215.09 318.68 227.40 324.34 232.47 C 327.22 235.05 326.97 235.88 326.92 239.51 Q 326.68 255.16 323.97 266.82 Q 323.85 267.35 323.48 267.73 Q 308.61 282.73 290.26 293.23 C 278.34 300.05 267.53 299.26 253.00 298.03 Q 237.49 296.72 224.74 305.21 C 208.71 315.86 190.95 335.73 189.24 355.50 Q 186.95 381.81 190.53 412.66 C 190.79 414.92 190.69 417.49 191.02 419.92 Q 191.09 420.43 190.88 420.90 C 187.89 427.65 183.99 434.89 181.93 441.29 C 177.25 455.76 176.31 470.23 176.20 486.02 Q 176.20 486.51 175.90 486.90 C 159.84 507.69 147.56 529.29 141.49 554.95 Q 140.10 560.80 138.16 574.66 Q 131.28 623.74 118.11 671.52 C 115.99 679.21 112.98 690.29 104.08 693.63 Q 90.70 698.65 79.29 707.27 C 73.17 711.89 69.48 719.95 66.12 726.62 C 62.44 733.91 47.57 737.30 49.20 746.00 C 49.75 748.96 51.89 750.13 54.75 750.02 Q 67.27 749.50 74.18 740.00 C 76.03 737.45 77.93 736.62 80.54 735.24 Q 81.02 734.98 81.24 735.48 Q 84.59 743.00 80.47 750.73 Q 71.41 767.75 62.21 784.70 Q 60.53 787.81 59.49 791.20 C 57.52 797.69 65.78 800.84 69.45 795.20 C 76.80 783.92 82.72 773.30 92.55 762.52 Q 93.00 762.04 92.84 762.67 Q 87.89 783.24 79.07 802.44 C 77.36 806.17 75.64 812.30 79.19 815.18 C 89.50 823.53 107.08 773.44 109.24 767.88 A 0.37 0.36 -30.3 0 1 109.94 768.06 C 108.51 777.44 106.43 787.14 105.28 796.13 C 104.34 803.43 103.67 808.49 104.41 814.32 C 105.40 822.00 112.74 817.15 114.09 812.77 C 118.56 798.32 120.41 781.74 125.18 766.21 A 0.55 0.55 0.0 0 1 125.93 765.87 C 131.64 768.40 126.65 796.54 133.38 803.49 A 1.35 1.35 0.0 0 0 134.16 803.90 C 138.40 804.59 139.71 797.34 140.15 793.73 Q 141.74 780.80 142.58 767.76 Q 142.86 763.46 144.07 759.34 Q 150.39 737.64 154.77 715.46 Q 156.15 708.50 155.48 697.76 Q 154.48 681.63 161.99 665.46 Q 180.58 625.46 201.25 586.52 C 213.64 563.18 218.66 541.14 220.65 514.18 C 221.24 506.18 223.22 502.59 228.42 495.84 C 237.76 483.72 242.73 464.92 246.12 450.19 Q 246.24 449.64 246.75 449.42 L 250.30 447.82 A 0.49 0.49 0.0 0 1 250.99 448.23 Q 252.78 470.14 257.44 487.01 C 259.04 492.80 264.20 498.21 265.32 505.20 C 265.91 508.82 266.99 512.44 267.11 516.00 Q 267.57 529.33 266.95 540.50 C 265.58 565.32 263.85 592.20 259.98 619.13 C 258.39 630.19 253.14 640.55 250.52 651.43 Q 245.19 673.62 242.32 696.24 C 239.63 717.56 236.59 740.02 236.04 757.75 Q 234.98 791.48 237.98 842.55 Q 239.43 867.18 244.64 891.26 Q 247.76 905.70 255.88 917.90 Q 256.15 918.31 256.08 918.79 C 254.89 926.25 257.03 933.47 255.60 940.95 Q 252.28 958.32 251.77 975.98 C 251.55 983.43 252.85 991.28 253.67 998.93 Q 253.99 1001.95 253.29 1005.00 C 239.19 1067.03 246.93 1130.64 261.77 1190.07 C 266.01 1207.06 266.47 1222.37 264.71 1240.03 C 263.85 1248.62 262.10 1260.41 264.24 1268.75 C 266.05 1275.80 267.54 1287.46 261.78 1293.28 C 256.71 1298.39 242.40 1310.55 240.72 1316.98 C 239.19 1322.86 235.04 1332.26 242.29 1333.71 Q 242.69 1333.79 243.08 1333.66 L 244.23 1333.29 Q 245.05 1333.02 244.81 1333.85 C 242.95 1340.16 249.20 1340.52 253.77 1340.86 C 256.46 1341.06 257.37 1343.60 259.30 1344.71 Q 263.13 1346.91 267.14 1344.43 Q 267.59 1344.15 267.92 1344.56 Q 271.17 1348.61 276.21 1349.09 C 278.90 1349.35 281.27 1347.36 283.62 1346.09 Q 284.10 1345.82 284.44 1346.26 Q 288.33 1351.29 294.72 1351.38 C 295.77 1351.39 297.65 1351.62 298.54 1350.79 Q 301.20 1348.30 306.57 1341.58 C 312.04 1334.74 311.14 1328.85 310.29 1320.16 C 309.43 1311.33 311.17 1303.41 313.76 1295.20 C 315.84 1288.56 313.35 1280.06 314.07 1273.15 C 314.57 1268.39 315.80 1263.68 315.01 1259.02 C 314.06 1253.42 311.98 1247.60 311.31 1242.66 Q 309.57 1229.80 309.57 1219.75 Q 309.57 1192.29 313.54 1161.94 C 315.34 1148.21 319.24 1136.08 324.12 1123.46 Q 325.66 1119.48 326.10 1115.72 C 330.14 1081.34 326.20 1048.44 320.65 1013.26 C 319.84 1008.17 319.39 1002.54 321.72 997.72 C 328.03 984.68 329.28 969.38 329.07 954.15 C 329.01 949.50 327.95 944.55 327.58 939.63 C 327.13 933.64 329.28 925.78 330.82 919.80 C 334.72 904.69 337.76 888.96 341.43 874.30 Q 348.95 844.25 355.42 813.95 C 358.50 799.49 357.70 784.78 357.75 768.06 Q 357.78 756.80 356.36 748.81 Q 356.26 748.24 356.77 748.50 L 363.71 751.99 A 1.07 1.07 0.0 0 0 364.67 751.99 L 371.53 748.56 Q 372.07 748.29 371.98 748.89 C 369.47 765.94 370.28 783.04 371.30 800.17 Q 371.86 809.54 372.73 813.51 C 378.37 839.12 384.90 864.49 390.59 890.08 Q 394.83 909.20 399.51 928.22 C 400.58 932.58 401.13 937.66 400.58 941.57 C 398.11 958.92 398.53 982.22 407.11 998.54 C 408.41 1001.01 408.74 1005.35 408.31 1008.09 C 402.82 1043.75 398.07 1079.22 402.19 1115.33 Q 402.65 1119.34 404.21 1123.44 C 410.53 1140.06 413.55 1150.61 415.25 1164.75 C 418.31 1190.26 420.52 1218.43 416.79 1244.33 C 415.56 1252.86 411.78 1258.57 413.63 1267.80 Q 415.33 1276.21 414.16 1284.74 C 413.11 1292.39 415.65 1298.68 417.31 1305.89 C 419.02 1313.32 418.11 1320.99 417.47 1328.50 C 416.71 1337.55 423.74 1344.86 430.17 1350.90 A 1.48 1.46 -18.7 0 0 430.95 1351.28 Q 439.25 1352.41 444.03 1346.06 Q 444.40 1345.57 444.87 1345.96 Q 453.39 1352.89 460.49 1344.48 Q 460.81 1344.11 461.23 1344.37 C 469.09 1349.37 469.89 1340.80 474.98 1340.71 C 479.52 1340.64 485.21 1340.09 483.54 1333.77 Q 483.38 1333.17 483.97 1333.35 C 488.25 1334.67 490.66 1331.94 490.06 1327.75 C 489.09 1321.04 487.50 1314.41 483.44 1310.30 Q 474.77 1301.53 466.05 1292.83 C 461.19 1287.98 462.25 1276.40 463.74 1270.47 C 466.27 1260.35 464.49 1248.06 463.03 1236.25 C 461.04 1220.05 463.22 1204.28 467.41 1187.04 C 481.60 1128.60 488.89 1065.20 475.23 1006.07 C 473.92 1000.37 475.00 995.00 475.76 989.36 C 477.88 973.68 475.72 958.50 473.08 942.76 C 471.70 934.55 473.60 926.56 472.20 918.79 Q 472.11 918.30 472.39 917.89 C 483.07 902.63 486.53 880.99 488.49 863.25 C 492.12 830.38 492.47 797.34 492.26 764.31 C 492.11 741.56 488.80 719.07 486.12 696.53 C 484.30 681.19 480.76 664.32 477.47 649.99 C 474.89 638.73 469.69 628.87 468.04 617.25 C 465.37 598.45 464.19 580.92 462.40 556.31 Q 460.86 535.06 461.01 522.74 Q 461.13 512.05 463.22 504.00 C 464.54 498.90 468.30 493.91 469.91 489.46 C 474.50 476.74 476.10 461.71 477.56 448.28 Q 477.62 447.74 478.13 447.94 L 481.73 449.35 A 0.77 0.77 0.0 0 1 482.19 449.89 Q 486.03 466.84 492.52 482.96 C 494.16 487.04 496.63 491.75 500.12 495.79 C 505.75 502.32 507.17 507.95 508.00 517.24 C 509.72 536.47 512.15 552.06 518.89 569.24 Q 521.60 576.16 527.50 587.28 Q 543.57 617.60 558.56 648.47 C 566.04 663.89 571.90 675.54 572.85 690.59 Q 572.98 692.57 572.55 700.88 Q 572.12 709.31 573.99 718.25 Q 577.87 736.78 582.37 752.38 C 585.15 761.98 586.32 769.32 586.71 778.53 C 586.92 783.46 587.58 803.53 593.41 804.06 C 599.41 804.61 599.71 774.61 600.39 768.08 A 1.12 1.12 0.0 0 1 600.80 767.33 Q 601.30 766.93 601.62 766.30 A 1.39 1.00 59.0 0 1 603.70 767.19 C 607.27 782.50 609.43 797.55 614.25 812.25 C 615.52 816.12 618.33 820.08 622.81 817.38 A 1.18 1.17 -8.4 0 0 623.35 816.66 Q 624.98 810.32 624.13 803.72 Q 621.83 785.89 618.23 768.64 A 0.53 0.53 0.0 0 1 619.24 768.34 C 622.72 777.06 636.06 814.20 645.24 816.03 C 650.64 817.10 652.13 811.12 650.95 807.31 C 648.59 799.74 644.42 791.59 642.09 784.69 Q 638.29 773.46 635.22 761.98 A 0.15 0.14 -73.3 0 1 635.47 761.84 Q 640.35 767.61 644.90 773.66 C 649.45 779.70 653.60 787.18 658.03 793.93 Q 660.09 797.07 661.70 797.82 C 665.53 799.62 670.61 795.77 669.00 791.28 C 666.63 784.66 661.63 776.66 659.33 772.19 Q 654.22 762.29 648.82 752.53 C 645.43 746.40 644.71 741.93 646.89 735.59 Q 647.08 735.05 647.60 735.27 C 650.55 736.50 652.37 737.45 654.44 740.27 Q 661.27 749.61 673.53 749.92 C 681.25 750.12 680.47 740.89 676.20 738.28 C 671.33 735.31 664.61 731.14 661.97 725.94 C 657.98 718.11 654.62 711.26 649.21 707.28 Q 637.40 698.62 623.76 693.40 C 619.45 691.75 615.12 686.26 613.76 682.47 Q 608.42 667.65 602.70 641.81 Q 594.90 606.62 590.85 578.90 Q 588.46 562.58 587.74 559.15 C 582.02 531.75 569.74 509.81 552.98 487.61 C 551.81 486.06 551.91 485.12 551.97 483.26 Q 552.48 466.57 548.70 449.61 C 546.27 438.71 541.82 430.32 537.44 420.82 Q 537.22 420.36 537.28 419.85 C 539.40 398.94 540.83 377.68 539.05 356.70 C 537.31 336.13 521.34 317.28 504.86 306.23 C 494.75 299.45 485.77 296.97 473.93 298.16 Q 464.41 299.12 453.63 298.41 C 438.05 297.39 418.32 280.58 407.40 270.35 C 405.82 268.87 404.57 267.56 404.10 265.32 Q 401.24 251.68 401.26 237.76 Q 401.26 233.73 404.68 232.04 Q 405.14 231.82 405.39 231.38 C 409.76 223.86 408.77 215.16 408.75 206.85 A 0.38 0.38 0.0 0 1 409.48 206.69 C 410.36 208.62 412.01 211.62 414.22 208.45 C 421.05 198.67 427.45 183.93 425.97 172.00 C 425.49 168.15 422.83 165.91 418.91 167.68";
@@ -28373,7 +28560,6 @@ var labels = {
   lats: "Lats",
   "lower-back": "Lower back",
   glutes: "Glutes",
-  "hip-flexors": "Hip flexors",
   adductors: "Adductors",
   quads: "Quadriceps",
   hamstrings: "Hamstrings",
@@ -28396,7 +28582,6 @@ var shapeGroups = [
   [/^lats-/, "lats"],
   [/^lower-back-/, "lower-back"],
   [/^gluteus-/, "glutes"],
-  [/^hip-flexor-/, "hip-flexors"],
   [/^adductors-/, "adductors"],
   [/^quads-/, "quads"],
   [/^hamstrings-/, "hamstrings"],
@@ -28429,8 +28614,8 @@ alias(
   "middle deltoids"
 );
 alias(["rear-delts"], "rear deltoid", "posterior deltoid", "posterior deltoids");
-alias(["chest"], "pecs", "pectorals", "pectoralis major");
-alias(["abs"], "rectus abdominis", "core", "abdominal");
+alias(["chest"], "pecs", "pectorals", "pectoralis major", "upper chest", "lower chest");
+alias(["abs"], "rectus abdominis", "core", "abdominal", "transverse abdominis", "transversus abdominis");
 alias(["obliques"], "external oblique", "external obliques", "internal obliques");
 alias(["obliques"], "serratus", "serratus anterior");
 alias(["biceps"], "biceps brachii");
@@ -28447,7 +28632,6 @@ alias(["traps"], "upper trapezius", "upper traps");
 alias(["upper-back"], "mid traps", "middle trapezius", "lower traps", "lower trapezius", "rhomboids");
 alias(["lower-back"], "erector spinae", "spinal erectors");
 alias(["lats"], "latissimus dorsi", "lat");
-alias(["hip-flexors"], "hip flexor", "iliopsoas");
 function muscleGroupsForName(name) {
   var _a;
   return (_a = aliases.get(name.trim().toLowerCase().replace(/[-_\s]+/g, " "))) != null ? _a : [];
@@ -28480,18 +28664,19 @@ function renderExerciseMuscles(host, summary) {
       regions.set(key, muscle.ratio == null ? previous != null ? previous : null : Math.max(previous != null ? previous : 0, muscle.ratio));
     }
   }
-  const card = host.createDiv({ cls: "eh-exercise-muscle-card" });
-  const inspector = card.createDiv({ cls: "eh-exercise-muscle-inspector", attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" } });
-  const name = inspector.createEl("strong");
-  const detail = inspector.createSpan();
-  const figures = card.createDiv({ cls: "eh-exercise-muscle-figures" });
+  const card = dashboardElement(host, "div", { cls: "eh-exercise-muscle-card" });
+  const views = dashboardElement(card, "div", { cls: "eh-exercise-muscle-views", attr: { role: "group", "aria-label": "Muscle map view" } });
+  const inspector = dashboardElement(card, "div", { cls: "eh-exercise-muscle-inspector", attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" } });
+  const name = dashboardElement(inspector, "strong");
+  const detail = dashboardElement(inspector, "span");
+  const figures = dashboardElement(card, "div", { cls: "eh-exercise-muscle-figures" });
   const controls = [];
   let hovered, focused, pinned;
   const draw2 = () => {
     var _a;
     const active = (_a = hovered != null ? hovered : focused) != null ? _a : pinned;
-    name.setText(active ? labels[active] : "Explore the muscle map");
-    detail.setText(active ? description(regions.get(active)) : "Hover, tap, or use Tab to identify a muscle.");
+    name.textContent = active ? labels[active] : "Explore the muscle map";
+    detail.textContent = active ? description(regions.get(active)) : "Hover, tap, or use Tab to identify a muscle.";
     for (const { key, node } of controls) {
       node.classList.toggle("is-highlighted", key === active);
       node.setAttribute("aria-pressed", String(key === pinned));
@@ -28501,11 +28686,13 @@ function renderExerciseMuscles(host, summary) {
     pinned = pinned === key ? void 0 : key;
     draw2();
   };
+  const sides = /* @__PURE__ */ new Map();
   for (const [side, viewBox, outline, shapes] of [
-    ["Front", "115 66 500 1350", frontOutline, frontMuscleShapes],
-    ["Back", "839 66 500 1350", backOutline, backMuscleShapes]
+    ["Front", "40 80 650 1290", frontOutline, frontMuscleShapes],
+    ["Back", "759 80 650 1290", backOutline, backMuscleShapes]
   ]) {
-    const figure = figures.createEl("figure");
+    const figure = dashboardElement(figures, "figure");
+    sides.set(side, figure);
     const svg = svgNode(figure, "svg", { viewBox, role: "group", "aria-label": side + " muscle map" });
     svgNode(svg, "path", { d: outline, class: "eh-exercise-muscle-silhouette", "aria-hidden": "true" });
     const groups = /* @__PURE__ */ new Map();
@@ -28565,27 +28752,214 @@ function renderExerciseMuscles(host, summary) {
       }
       svgNode(group3, "path", { d });
     }
-    figure.createEl("figcaption", { text: side });
+    dashboardElement(figure, "figcaption", { text: side });
+  }
+  const buttons = /* @__PURE__ */ new Map();
+  for (const view of ["Both", ...sides.keys()]) {
+    const button = dashboardElement(views, "button", { type: "button", text: view, attr: { "aria-pressed": String(view === "Both") } });
+    buttons.set(view, button);
+    button.addEventListener("click", () => {
+      for (const [label, control] of buttons) control.setAttribute("aria-pressed", String(label === view));
+      for (const [label, figure] of sides) figure.hidden = view !== "Both" && label !== view;
+      figures.classList.toggle("is-single", view !== "Both");
+      hovered = focused = pinned = void 0;
+      draw2();
+    });
   }
   draw2();
-  const legend = host.createDiv({ cls: "eh-exercise-muscle-legend" });
+  const legend = dashboardElement(host, "div", { cls: "eh-exercise-muscle-legend" });
   for (const [copy3, cls] of [
     ["No logged workload", "is-idle"],
     ["Targeted \xB7 no baseline", "is-target"],
-    ["Estimated workload \xB7 lower to higher", "is-measured"]
+    ["Relative to your own history for each exercise \u2014 lower to higher", "is-measured"]
   ]) {
-    const item = legend.createSpan();
-    item.createSpan({ cls: "eh-exercise-muscle-key " + cls });
-    item.createSpan({ text: copy3 });
+    const item = dashboardElement(legend, "span");
+    dashboardElement(item, "span", { cls: "eh-exercise-muscle-key " + cls });
+    dashboardElement(item, "span", { text: copy3 });
   }
-  if (summary.muscles.length) host.createEl("p", { cls: "eh-exercise-muted", text: "Muscles targeted: " + summary.muscles.map((m) => m.muscleName).join(", ") });
-  if (extra.length) host.createEl("p", { cls: "eh-exercise-muted", text: "Mapped in your catalog but not drawn: " + extra.join(", ") });
-  if (summary.unmappedExercises.length) host.createEl("p", { cls: "eh-exercise-muted", text: "No muscle mapping for: " + summary.unmappedExercises.join(", ") + "." });
+  if (summary.muscles.length) dashboardElement(host, "p", { cls: "eh-exercise-muted", text: "Muscles targeted: " + summary.muscles.map((m) => m.muscleName).join(", ") });
+  if (extra.length) dashboardElement(host, "p", { cls: "eh-exercise-muted", text: "Mapped in your catalog but not drawn: " + extra.join(", ") });
+  if (summary.unmappedExercises.length) dashboardElement(host, "p", { cls: "eh-exercise-muted", text: "No muscle mapping for: " + summary.unmappedExercises.join(", ") + "." });
+}
+
+// src/dashboards/exercise-render.ts
+var PAGE_SIZE = 30;
+var exerciseRenderState = () => ({ selectedWorkout: null, visibleCount: PAGE_SIZE });
+function renderExerciseDashboard(host, result, state, actions) {
+  var _a;
+  const layout4 = dashboardElement(host, "div", { cls: "eh-exercise-layout" });
+  const navigation = dashboardElement(layout4, "nav", { cls: "eh-exercise-nav", attr: { "aria-label": "Workouts" } });
+  const detail = dashboardElement(layout4, "section", { cls: "eh-exercise-detail", attr: { "aria-label": "Exercise details" } });
+  const matchingWorkout = result.recentWorkouts.find((workout) => workout.id === state.selectedWorkout);
+  if (!matchingWorkout) state.exerciseId = void 0;
+  state.selectedWorkout = (_a = matchingWorkout == null ? void 0 : matchingWorkout.id) != null ? _a : null;
+  const buttons = /* @__PURE__ */ new Map();
+  function addNavigationButton(date, label, workoutId) {
+    const button = dashboardElement(navigation, "button", { type: "button", cls: "eh-exercise-navigation-button" });
+    if (date) dashboardElement(button, "small", { text: date });
+    dashboardElement(button, "span", { text: label });
+    buttons.set(workoutId, button);
+    return button;
+  }
+  const select = (workout) => {
+    var _a2, _b;
+    if (state.selectedWorkout !== ((_a2 = workout == null ? void 0 : workout.id) != null ? _a2 : null)) state.exerciseId = void 0;
+    state.selectedWorkout = (_b = workout == null ? void 0 : workout.id) != null ? _b : null;
+    detail.replaceChildren();
+    for (const [id2, button] of buttons) {
+      button.setAttribute("aria-pressed", String(id2 === state.selectedWorkout));
+    }
+    if (workout) renderWorkout(detail, workout, result, actions, state);
+    else renderRecentMuscles(detail, result);
+  };
+  addNavigationButton("", "My Muscles Today", null).addEventListener("click", () => select(null));
+  const workoutList = dashboardElement(navigation, "div", { cls: "eh-exercise-navigation-workouts" });
+  let count = 0;
+  const showWorkouts = () => {
+    for (const workout of result.recentWorkouts.slice(count, state.visibleCount)) {
+      const button = addNavigationButton(formatDashboardDate(workout.date), workout.engagementName, workout.id);
+      workoutList.appendChild(button);
+      button.addEventListener("click", () => select(workout));
+      button.setAttribute("aria-pressed", String(workout.id === state.selectedWorkout));
+      count++;
+    }
+  };
+  showWorkouts();
+  if (result.recentWorkouts.length === 0) dashboardElement(navigation, "p", { cls: "eh-exercise-muted", text: "No workouts logged in this period." });
+  if (count < result.recentWorkouts.length) {
+    const more = dashboardElement(navigation, "button", { type: "button", text: "Show older workouts" });
+    more.addEventListener("click", () => {
+      state.visibleCount += PAGE_SIZE;
+      showWorkouts();
+      if (count >= result.recentWorkouts.length) more.remove();
+    });
+  }
+  select(matchingWorkout != null ? matchingWorkout : null);
+}
+function renderRecentMuscles(container2, result) {
+  dashboardElement(container2, "h3", { text: "My Muscles Today" });
+  dashboardElement(container2, "p", { cls: "eh-exercise-muted", text: "Today and the previous two days. More recent workouts count more." });
+  dashboardElement(container2, "p", { cls: "eh-exercise-muted", text: "This is an estimate based on your workout log, not a measure of fatigue, soreness, or readiness; listen to your body." });
+  if (result.recentWorkload.muscles.length === 0 && result.recentWorkload.unmappedExercises.length === 0) {
+    dashboardElement(container2, "p", { cls: "eh-exercise-muted", text: "No structured exercise details were logged in those days." });
+  }
+  renderExerciseMuscles(container2, result.recentWorkload);
+}
+function renderWorkout(container2, workout, result, actions, state) {
+  var _a;
+  dashboardElement(container2, "h3", { text: workout.engagementName });
+  const duration = workout.durationMinutes > 0 ? " \xB7 " + formatDashboardDuration(workout.durationMinutes) : "";
+  dashboardElement(container2, "p", { cls: "eh-exercise-muted", text: formatDashboardDate(workout.date) + duration });
+  if (workout.notes) dashboardElement(container2, "p", { cls: "eh-exercise-note", text: workout.notes });
+  const controls = dashboardElement(container2, "div", { cls: "eh-command-inline-controls" });
+  if (actions.editWorkout) dashboardElement(controls, "button", { type: "button", text: "Edit workout" }).addEventListener("click", () => {
+    var _a2;
+    return (_a2 = actions.editWorkout) == null ? void 0 : _a2.call(actions, workout);
+  });
+  else if (actions.openDay) dashboardElement(controls, "button", { type: "button", text: "Open Daily Assessment" }).addEventListener("click", () => {
+    var _a2;
+    return (_a2 = actions.openDay) == null ? void 0 : _a2.call(actions, workout.date);
+  });
+  if (actions.addExercise) dashboardElement(controls, "button", { type: "button", text: "Add exercise" }).addEventListener("click", () => {
+    var _a2;
+    return (_a2 = actions.addExercise) == null ? void 0 : _a2.call(actions, workout);
+  });
+  const exercises = (_a = result.details.get(workout.id)) != null ? _a : [];
+  if (!exercises.length) dashboardElement(container2, "p", { cls: "eh-exercise-muted", text: "No exercise details linked to this workout." });
+  for (const exercise2 of exercises) {
+    renderExerciseSets(
+      container2,
+      exercise2,
+      actions.editMapping ? () => {
+        var _a2;
+        return (_a2 = actions.editMapping) == null ? void 0 : _a2.call(actions, exercise2);
+      } : void 0,
+      actions.editExercise ? () => {
+        var _a2;
+        return (_a2 = actions.editExercise) == null ? void 0 : _a2.call(actions, workout, exercise2);
+      } : void 0
+    );
+  }
+  dashboardElement(container2, "h4", { text: "Muscles trained" });
+  dashboardElement(container2, "p", { cls: "eh-exercise-muted", text: "Includes all logged exercises, even cardio. Color compares each exercise to its own history, not to other exercises." });
+  const options2 = new Map(exercises.map((exercise2) => [exercise2.exerciseId, exercise2.name]));
+  let selectExercise;
+  if (options2.size > 1) {
+    const label = dashboardElement(container2, "label", { cls: "eh-command-inline-controls" });
+    dashboardElement(label, "span", { text: "Show muscle workload for" });
+    selectExercise = dashboardElement(label, "select");
+    dashboardElement(selectExercise, "option", { value: "", text: "All exercises" });
+    for (const [id2, name] of options2) {
+      dashboardElement(selectExercise, "option", { value: String(id2), text: name });
+    }
+    if (state.exerciseId !== void 0 && options2.has(state.exerciseId)) selectExercise.value = String(state.exerciseId);
+  }
+  const map5 = dashboardElement(container2, "div");
+  let revision = 0;
+  const drawMap = () => {
+    const current = ++revision;
+    const selection = selectExercise == null ? void 0 : selectExercise.value;
+    state.exerciseId = selection ? Number(selection) : void 0;
+    const workload = actions.workoutWorkload(workout.id, state.exerciseId);
+    map5.replaceChildren();
+    if (workload instanceof Promise) {
+      const placeholder = dashboardElement(map5, "p", { cls: "eh-exercise-muted", text: "Loading muscle workload\u2026" });
+      void workload.then((value) => {
+        if (current !== revision || placeholder.parentNode !== map5) return;
+        placeholder.remove();
+        renderExerciseMuscles(map5, value);
+      }).catch((error3) => {
+        if (current === revision && placeholder.parentNode === map5) placeholder.textContent = String(error3);
+      });
+    } else renderExerciseMuscles(map5, workload);
+  };
+  selectExercise == null ? void 0 : selectExercise.addEventListener("change", drawMap);
+  drawMap();
+}
+function describeSet(set4) {
+  const values = [];
+  if (set4.reps != null) values.push(`${formatDashboardNumber(set4.reps)} reps`);
+  if (set4.weight != null) values.push(`${formatDashboardNumber(set4.weight, 2)} kg`);
+  if (set4.reps == null && set4.weight == null && set4.distance != null) values.push(`${formatDashboardNumber(set4.distance, 2)} km`);
+  if (set4.durationSeconds != null) {
+    const min4 = Math.floor(set4.durationSeconds / 60);
+    const sec = set4.durationSeconds % 60;
+    if (min4) values.push(min4 + " min" + (sec ? " " + formatDashboardNumber(sec, 1) + " sec" : ""));
+    else values.push(formatDashboardNumber(sec, 1) + " sec");
+  }
+  return values.length ? values.join(" \xB7 ") : "No measurements logged";
+}
+function renderExerciseSets(host, exercise2, editMapping, editEntry) {
+  const group3 = dashboardElement(host, "section", { cls: "eh-exercise-set-group" });
+  const headingRow = dashboardElement(group3, "div", { cls: "eh-exercise-set-heading" });
+  dashboardElement(headingRow, "h4", { text: exercise2.name });
+  if (editMapping) dashboardElement(headingRow, "button", { type: "button", text: "Edit muscle mappings" }).addEventListener("click", editMapping);
+  if (editEntry) dashboardElement(headingRow, "button", { type: "button", text: "Edit sets" }).addEventListener("click", editEntry);
+  for (const [role, label] of [["primary", "Primary"], ["secondary", "Secondary"]]) {
+    const names2 = exercise2.muscles.filter((m) => {
+      var _a;
+      return ((_a = m.role) == null ? void 0 : _a.toLowerCase()) === role;
+    }).map((m) => m.muscleName);
+    if (names2.length) dashboardElement(group3, "p", { cls: "eh-exercise-muted", text: label + " \xB7 " + names2.join(", ") });
+  }
+  if (!exercise2.sets.length) dashboardElement(group3, "p", { cls: "eh-exercise-muted", text: "No sets logged." });
+  if (exercise2.sets.length) {
+    const list = dashboardElement(group3, "ol", { cls: "eh-exercise-sets" });
+    exercise2.sets.forEach((set4, index2) => {
+      var _a;
+      const row = dashboardElement(list, "li");
+      const heading = dashboardElement(row, "div", { cls: "eh-exercise-set-heading" });
+      dashboardElement(heading, "strong", { text: "Set " + ((_a = set4.setNumber) != null ? _a : index2 + 1) });
+      dashboardElement(heading, "span", { text: describeSet(set4) });
+      if (set4.notes) dashboardElement(row, "p", { cls: "eh-exercise-note", text: set4.notes });
+    });
+  }
+  if (exercise2.notes) dashboardElement(group3, "p", { cls: "eh-exercise-note", text: "Exercise note: " + exercise2.notes });
 }
 
 // src/dashboards/ExerciseMuscleMappingModal.ts
-var import_obsidian29 = require("obsidian");
-var ExerciseMuscleMappingModal = class extends import_obsidian29.Modal {
+var import_obsidian28 = require("obsidian");
+var ExerciseMuscleMappingModal = class extends import_obsidian28.Modal {
   constructor(app, plugin, initialExercise) {
     super(app);
     this.plugin = plugin;
@@ -28610,7 +28984,7 @@ var ExerciseMuscleMappingModal = class extends import_obsidian29.Modal {
         return;
       }
       status.remove();
-      const picker = new import_obsidian29.Setting(this.contentEl).setName("Exercise");
+      const picker = new import_obsidian28.Setting(this.contentEl).setName("Exercise");
       const detail = this.contentEl.createDiv();
       picker.addDropdown((control) => {
         control.addOption("", "Choose an exercise");
@@ -28656,18 +29030,18 @@ var ExerciseMuscleMappingModal = class extends import_obsidian29.Modal {
       const row = { ...entry != null ? entry : { muscleName: "", bodyRegion: null, role: null } };
       entries2.add(row);
       const group3 = rows.createDiv();
-      new import_obsidian29.Setting(group3).setName("Muscle group").addText((control) => {
+      new import_obsidian28.Setting(group3).setName("Muscle group").addText((control) => {
         control.setValue(row.muscleName).onChange((value) => {
           row.muscleName = value;
         });
       });
-      new import_obsidian29.Setting(group3).setName("Body region").setDesc("Optional for new muscle groups.").addText((control) => {
+      new import_obsidian28.Setting(group3).setName("Body region").setDesc("Optional for new muscle groups.").addText((control) => {
         var _a;
         control.setValue((_a = row.bodyRegion) != null ? _a : "").onChange((value) => {
           row.bodyRegion = value || null;
         });
       });
-      new import_obsidian29.Setting(group3).setName("Role").addDropdown((control) => {
+      new import_obsidian28.Setting(group3).setName("Role").addDropdown((control) => {
         var _a;
         control.addOption("", "Choose a role").addOption("primary", "Primary").addOption("secondary", "Secondary").setValue((_a = row.role) != null ? _a : "").onChange((value) => {
           row.role = value === "primary" || value === "secondary" ? value : null;
@@ -28678,10 +29052,10 @@ var ExerciseMuscleMappingModal = class extends import_obsidian29.Modal {
       }));
     };
     (usesStored ? snapshot.ownMappings : snapshot.reference).forEach(addRow2);
-    new import_obsidian29.Setting(host).addButton((control) => control.setButtonText("Add muscle group").onClick(() => addRow2()));
+    new import_obsidian28.Setting(host).addButton((control) => control.setButtonText("Add muscle group").onClick(() => addRow2()));
     host.createEl("p", { text: "Saving an empty list disables muscle tracking for this exercise only." });
     let resetPending = false;
-    const actions = new import_obsidian29.Setting(host);
+    const actions = new import_obsidian28.Setting(host);
     actions.addButton((control) => control.setButtonText("Use bundled defaults").onClick(() => {
       if (!usesStored || this.saving) return;
       if (!resetPending) {
@@ -28701,10 +29075,10 @@ var ExerciseMuscleMappingModal = class extends import_obsidian29.Modal {
       status.setText("Saving muscle mappings\u2026");
       try {
         await this.plugin.logger.saveExerciseMuscleMappings(this.databasePath, { exerciseId, mappings }, snapshot.databaseChecksum);
-        new import_obsidian29.Notice(`Muscle mappings updated for ${snapshot.name}.`);
+        new import_obsidian28.Notice(`Muscle mappings updated for ${snapshot.name}.`);
         this.close();
         void this.plugin.refreshViews().catch((error3) => {
-          new import_obsidian29.Notice(`Muscle mappings were saved, but the views did not refresh. ${this.describeError(error3)}`);
+          new import_obsidian28.Notice(`Muscle mappings were saved, but the views did not refresh. ${this.describeError(error3)}`);
         });
       } catch (error3) {
         if (this.active) status.setText(this.describeError(error3));
@@ -28720,12 +29094,10 @@ var ExerciseMuscleMappingModal = class extends import_obsidian29.Modal {
 
 // src/dashboards/ExerciseDashboardView.ts
 var EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE = "examined-human-exercise-dashboard";
-var PAGE_SIZE = 30;
 var ExerciseDashboardView = class extends DashboardViewBase {
   constructor(leaf, plugin) {
     super(leaf, plugin);
-    this.selectedWorkout = null;
-    this.visibleCount = PAGE_SIZE;
+    this.dashboardState = exerciseRenderState();
   }
   getViewType() {
     return EXAMINED_HUMAN_EXERCISE_DASHBOARD_VIEW_TYPE;
@@ -28740,10 +29112,9 @@ var ExerciseDashboardView = class extends DashboardViewBase {
     return "Exercise";
   }
   loadDashboard(startDate, endDate) {
-    return this.plugin.database.exerciseDashboard(this.plugin.settings.databasePath, startDate, endDate, (0, import_obsidian30.moment)().format("YYYY-MM-DD"));
+    return this.plugin.database.exerciseDashboard(this.plugin.settings.databasePath, startDate, endDate, (0, import_obsidian29.moment)().format("YYYY-MM-DD"));
   }
   renderDashboard(result) {
-    var _a;
     this.renderToolbar(this.periodLabel(), (controls) => {
       renderDashboardCapture(controls, this.app, this.plugin, {
         noun: "workout",
@@ -28753,121 +29124,20 @@ var ExerciseDashboardView = class extends DashboardViewBase {
       const mapping2 = controls.createEl("button", { type: "button", text: "Edit muscle mappings" });
       mapping2.addEventListener("click", () => new ExerciseMuscleMappingModal(this.app, this.plugin).open());
     });
-    const layout4 = this.contentEl.createDiv({ cls: "eh-exercise-layout" });
-    const navigation = layout4.createEl("nav", { cls: "eh-exercise-nav", attr: { "aria-label": "Workouts" } });
-    const detail = layout4.createEl("section", { cls: "eh-exercise-detail", attr: { "aria-label": "Exercise details" } });
-    const matchingWorkout = result.recentWorkouts.find((workout) => workout.id === this.selectedWorkout);
-    this.selectedWorkout = (_a = matchingWorkout == null ? void 0 : matchingWorkout.id) != null ? _a : null;
-    const buttons = /* @__PURE__ */ new Map();
-    function addNavigationButton(date, label, workoutId) {
-      const button = navigation.createEl("button", { type: "button", cls: "eh-exercise-navigation-button" });
-      if (date) button.createEl("small", { text: date });
-      button.createSpan({ text: label });
-      buttons.set(workoutId, button);
-      return button;
-    }
-    const select = (workout) => {
-      var _a2;
-      this.selectedWorkout = (_a2 = workout == null ? void 0 : workout.id) != null ? _a2 : null;
-      detail.empty();
-      for (const [id2, button] of buttons) {
-        button.setAttribute("aria-pressed", String(id2 === this.selectedWorkout));
-      }
-      if (workout) this.renderWorkout(detail, workout, result);
-      else this.renderRecentMuscles(detail, result);
-    };
-    addNavigationButton("", "My Muscles Today", null).addEventListener("click", () => select(null));
-    const workoutList = navigation.createDiv({ cls: "eh-exercise-navigation-workouts" });
-    let count = 0;
-    const showWorkouts = () => {
-      for (const workout of result.recentWorkouts.slice(count, this.visibleCount)) {
-        const button = addNavigationButton(formatDashboardDate(workout.date), workout.engagementName, workout.id);
-        workoutList.appendChild(button);
-        button.addEventListener("click", () => select(workout));
-        button.setAttribute("aria-pressed", String(workout.id === this.selectedWorkout));
-        count++;
-      }
-    };
-    showWorkouts();
-    if (result.recentWorkouts.length === 0) navigation.createEl("p", { cls: "eh-exercise-muted", text: "No workouts logged in this period." });
-    if (count < result.recentWorkouts.length) {
-      const more = navigation.createEl("button", { type: "button", text: "Show older workouts" });
-      more.addEventListener("click", () => {
-        this.visibleCount += PAGE_SIZE;
-        showWorkouts();
-        if (count >= result.recentWorkouts.length) more.remove();
-      });
-    }
-    select(matchingWorkout != null ? matchingWorkout : null);
-  }
-  renderRecentMuscles(container2, result) {
-    container2.createEl("h3", { text: "My Muscles Today" });
-    container2.createEl("p", { cls: "eh-exercise-muted", text: "Today and the previous two days. More recent workouts count more." });
-    container2.createEl("p", { cls: "eh-exercise-muted", text: "This is an estimate based on your workout log, not a measure of fatigue, soreness, or readiness; listen to your body." });
-    if (result.recentWorkload.muscles.length === 0 && result.recentWorkload.unmappedExercises.length === 0) {
-      container2.createEl("p", { cls: "eh-exercise-muted", text: "No structured exercise details were logged in those days." });
-    }
-    renderExerciseMuscles(container2, result.recentWorkload);
-  }
-  renderWorkout(container2, workout, result) {
-    var _a;
-    container2.createEl("h3", { text: workout.engagementName });
-    const duration = workout.durationMinutes > 0 ? " \xB7 " + formatDashboardDuration(workout.durationMinutes) : "";
-    container2.createEl("p", { cls: "eh-exercise-muted", text: formatDashboardDate(workout.date) + duration });
-    if (workout.notes) container2.createEl("p", { cls: "eh-exercise-note", text: workout.notes });
-    const actions = container2.createDiv({ cls: "eh-command-inline-controls" });
-    actions.createEl("button", { type: "button", text: "Edit workout" }).addEventListener("click", () => openDashboardEntry(this.app, this.plugin, workout.date, "Sessions", { recordId: workout.id }));
-    actions.createEl("button", { type: "button", text: "Add exercise" }).addEventListener("click", () => openDashboardEntry(this.app, this.plugin, workout.date, "Exercise Details", { ownerSessionId: workout.id }));
-    const exercises = (_a = result.details.get(workout.id)) != null ? _a : [];
-    if (!exercises.length) container2.createEl("p", { cls: "eh-exercise-muted", text: "No exercise details linked to this workout." });
-    for (const exercise2 of exercises) {
-      renderExerciseSets(container2, exercise2, () => {
-        new ExerciseMuscleMappingModal(this.app, this.plugin, { id: exercise2.exerciseId, name: exercise2.name }).open();
-      }, () => openDashboardEntry(this.app, this.plugin, workout.date, "Exercise Details", { recordId: exercise2.sessionExerciseId }));
-    }
-    container2.createEl("h4", { text: "Muscles trained" });
-    container2.createEl("p", { cls: "eh-exercise-muted", text: "Estimated workload versus your recent workouts for the same exercises." });
-    renderExerciseMuscles(container2, result.workoutWorkload(workout.id));
-  }
-};
-function describeSet(set4) {
-  const values = [];
-  if (set4.reps != null) values.push(`${formatDashboardNumber(set4.reps)} reps`);
-  if (set4.weight != null) values.push(`${formatDashboardNumber(set4.weight, 2)} kg`);
-  if (set4.reps == null && set4.weight == null && set4.distance != null) values.push(`${formatDashboardNumber(set4.distance, 2)} km`);
-  if (set4.durationSeconds != null) {
-    const min4 = Math.floor(set4.durationSeconds / 60);
-    const sec = set4.durationSeconds % 60;
-    if (min4) values.push(min4 + " min" + (sec ? " " + formatDashboardNumber(sec, 1) + " sec" : ""));
-    else values.push(formatDashboardNumber(sec, 1) + " sec");
-  }
-  return values.length ? values.join(" \xB7 ") : "No measurements logged";
-}
-function renderExerciseSets(host, exercise2, editMapping, editEntry) {
-  const group3 = host.createEl("section", { cls: "eh-exercise-set-group" });
-  const headingRow = group3.createDiv({ cls: "eh-exercise-set-heading" });
-  headingRow.createEl("h4", { text: exercise2.name });
-  const button = headingRow.createEl("button", { type: "button", text: "Edit muscle mappings" });
-  button.addEventListener("click", editMapping);
-  headingRow.createEl("button", { type: "button", text: "Edit sets" }).addEventListener("click", editEntry);
-  if (!exercise2.sets.length) group3.createEl("p", { cls: "eh-exercise-muted", text: "No sets logged." });
-  if (exercise2.sets.length) {
-    const list = group3.createEl("ol", { cls: "eh-exercise-sets" });
-    exercise2.sets.forEach((set4, index2) => {
-      var _a;
-      const row = list.createEl("li");
-      const heading = row.createDiv({ cls: "eh-exercise-set-heading" });
-      heading.createEl("strong", { text: "Set " + ((_a = set4.setNumber) != null ? _a : index2 + 1) });
-      heading.createSpan({ text: describeSet(set4) });
-      if (set4.notes) row.createEl("p", { cls: "eh-exercise-note", text: set4.notes });
+    renderExerciseDashboard(this.contentEl, result, this.dashboardState, {
+      workoutWorkload: result.workoutWorkload,
+      editWorkout: (workout) => openDashboardEntry(this.app, this.plugin, workout.date, "Sessions", { recordId: workout.id }),
+      addExercise: (workout) => openDashboardEntry(this.app, this.plugin, workout.date, "Exercise Details", { ownerSessionId: workout.id }),
+      editExercise: (workout, exercise2) => openDashboardEntry(this.app, this.plugin, workout.date, "Exercise Details", { recordId: exercise2.sessionExerciseId }),
+      editMapping: (exercise2) => new ExerciseMuscleMappingModal(this.app, this.plugin, { id: exercise2.exerciseId, name: exercise2.name }).open()
     });
   }
-  if (exercise2.notes) group3.createEl("p", { cls: "eh-exercise-note", text: "Exercise note: " + exercise2.notes });
-}
+};
 
 // src/dashboards/FinancialDashboardView.ts
-var import_obsidian31 = require("obsidian");
-var EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE = "examined-human-financial-dashboard";
+var import_obsidian30 = require("obsidian");
+
+// src/dashboards/finance-render.ts
 function sampledBalanceHistory(records) {
   if (records.length <= 120) return records;
   const step3 = records.length <= 730 ? 7 : 30;
@@ -28876,6 +29146,170 @@ function sampledBalanceHistory(records) {
   if (records.length > 1) sampled.push(records[records.length - 1]);
   return sampled;
 }
+function renderFinancialDashboard(container2, result, options2) {
+  const panels = dashboardElement(container2, "div", { cls: "examined-human-domain-panel-grid examined-human-finance-stack" });
+  renderValuation(panels, result);
+  renderAccountExplorer(panels, result, options2);
+  renderRecentTransactions(panels, result, options2);
+}
+function renderValuation(container2, result) {
+  const valuation = result.valuation;
+  const panel2 = createDashboardPanel(
+    container2,
+    "Valuation",
+    `As of ${formatDashboardDate(valuation.asOfDate)} \xB7 reference asset class: ${valuation.referenceUnit}`,
+    true
+  );
+  const grid = dashboardElement(panel2, "div", { cls: "examined-human-domain-metrics examined-human-finance-summary" });
+  createDashboardMetric(grid, `Net worth \xB7 ${valuation.label}`, formatDashboardAmount(valuation.netWorth, valuation.label), `${valuation.valuedAccountCount} valued account${valuation.valuedAccountCount === 1 ? "" : "s"}`, valuation.netWorth >= 0 ? "positive" : "negative");
+  createDashboardMetric(grid, "Assets", formatDashboardAmount(valuation.assetTotal, valuation.label), "Positive valued balances", "positive");
+  createDashboardMetric(grid, "Liabilities", formatDashboardAmount(valuation.liabilityTotal, valuation.label), "Negative valued balances", "negative");
+  if (valuation.missingAccounts.length === 0) return;
+  const missing = dashboardElement(panel2, "details", { cls: "examined-human-daily-dry-run-details" });
+  dashboardElement(missing, "summary", { text: `${valuation.missingAccounts.length} account${valuation.missingAccounts.length === 1 ? "" : "s"} excluded: missing valuation rate` });
+  for (const account of valuation.missingAccounts) {
+    dashboardElement(missing, "div", { text: `${account.accountName} \xB7 ${formatDashboardAmount(account.balance, account.unit)}` });
+  }
+}
+function renderAccountExplorer(container2, result, options2) {
+  const explorer = result.explorer;
+  const valued = options2.displayMode === "valuation" || explorer.accountId == null;
+  const unit = valued ? result.valuation.label : explorer.nativeCurrency;
+  const balance = valued ? explorer.valuationBalance : explorer.nativeBalance;
+  const inflow = valued ? explorer.valuationInflow : explorer.nativeInflow;
+  const outflow = valued ? explorer.valuationOutflow : explorer.nativeOutflow;
+  const panel2 = createDashboardPanel(
+    container2,
+    explorer.accountId == null ? "All accounts" : explorer.accountName,
+    `${options2.periodLabel} \xB7 ${valued ? `valued in ${result.valuation.label}` : `shown in ${unit}`}`,
+    true
+  );
+  const metrics = dashboardElement(panel2, "div", { cls: "examined-human-domain-metrics examined-human-finance-explorer-metrics" });
+  createDashboardMetric(metrics, "Balance now", balance == null ? "Missing valuation rate" : formatDashboardAmount(balance, unit), `As of ${formatDashboardDate(result.endDate)}`, balance == null ? "warning" : balance >= 0 ? "positive" : "negative");
+  createDashboardMetric(metrics, "Inflow", formatDashboardAmount(inflow != null ? inflow : 0, unit), options2.periodLabel, "positive");
+  createDashboardMetric(metrics, "Outflow", formatDashboardAmount(outflow != null ? outflow : 0, unit), options2.periodLabel, "negative");
+  if (valued && (explorer.missingCurrentValuationAccountCount > 0 || explorer.missingFlowValuationTransactionCount > 0)) {
+    dashboardElement(panel2, "div", {
+      cls: "examined-human-domain-warning examined-human-finance-inline-warning",
+      text: `${explorer.missingCurrentValuationAccountCount} current account balance${explorer.missingCurrentValuationAccountCount === 1 ? "" : "s"} and ${explorer.missingFlowValuationTransactionCount} period transaction${explorer.missingFlowValuationTransactionCount === 1 ? "" : "s"} are omitted from converted values because no point-in-time valuation rate exists.`
+    });
+  }
+  const selectedAccount = result.accounts.find((account) => account.accountId === explorer.accountId);
+  if (selectedAccount && options2.onBalance) {
+    const actions = dashboardElement(panel2, "div", { cls: "examined-human-modal-actions examined-human-finance-account-actions" });
+    dashboardElement(actions, "button", { text: "Set opening balance" }).addEventListener("click", () => {
+      var _a;
+      void ((_a = options2.onBalance) == null ? void 0 : _a.call(options2, selectedAccount, "opening"));
+    });
+    dashboardElement(actions, "button", { text: "Reconcile balance" }).addEventListener("click", () => {
+      var _a;
+      void ((_a = options2.onBalance) == null ? void 0 : _a.call(options2, selectedAccount, "reconciliation"));
+    });
+  }
+  const historySection = dashboardElement(panel2, "div", { cls: "examined-human-finance-section" });
+  dashboardElement(historySection, "h4", { text: explorer.accountId == null ? "Net worth over time" : "Account balance over time" });
+  const sampled = sampledBalanceHistory(explorer.balanceHistory);
+  const lineRecords = sampled.map((record) => {
+    const value = valued ? record.valuationBalance : record.nativeBalance;
+    return {
+      label: formatDashboardDateLabel(record.date, sampled.length > 120 ? "MMM YYYY" : "MMM D"),
+      value,
+      displayValue: value == null ? "Missing valuation rate" : formatDashboardAmount(value, unit),
+      ariaLabel: formatDashboardDate(record.date)
+    };
+  });
+  renderDashboardLine(historySection, lineRecords, `${explorer.accountName} balance history in ${unit}`);
+  if (explorer.balanceHistory.length > sampled.length) {
+    dashboardElement(historySection, "div", { cls: "examined-human-domain-bar-detail", text: `Exact daily calculations retained; ${explorer.balanceHistory.length} days sampled to ${sampled.length} chart points for readability.` });
+  }
+  const engagementSection = dashboardElement(panel2, "div", { cls: "examined-human-finance-section" });
+  dashboardElement(engagementSection, "h4", { text: "Money by engagement" });
+  renderEngagementFlows(engagementSection, explorer.engagements, valued, unit);
+}
+function renderEngagementFlows(container2, records, valued, unit) {
+  var _a, _b;
+  const visible = records.filter((record) => {
+    var _a2, _b2;
+    const inflow = valued ? record.valuationInflow : (_a2 = record.nativeInflow) != null ? _a2 : 0;
+    const outflow = valued ? record.valuationOutflow : (_b2 = record.nativeOutflow) != null ? _b2 : 0;
+    return inflow !== 0 || outflow !== 0;
+  }).slice(0, 16);
+  if (visible.length === 0) {
+    dashboardElement(container2, "div", { cls: "examined-human-domain-empty", text: "No resolved personal cash flow was recorded for this selection." });
+    return;
+  }
+  const maximum = Math.max(...visible.flatMap((record) => {
+    var _a2, _b2;
+    return [
+      valued ? record.valuationInflow : (_a2 = record.nativeInflow) != null ? _a2 : 0,
+      valued ? record.valuationOutflow : (_b2 = record.nativeOutflow) != null ? _b2 : 0
+    ];
+  }), 1);
+  const list = dashboardElement(container2, "div", { cls: "examined-human-finance-engagements" });
+  for (const record of visible) {
+    const inflow = valued ? record.valuationInflow : (_a = record.nativeInflow) != null ? _a : 0;
+    const outflow = valued ? record.valuationOutflow : (_b = record.nativeOutflow) != null ? _b : 0;
+    const row = dashboardElement(list, "div", { cls: "examined-human-finance-engagement-row" });
+    dashboardElement(row, "div", { cls: "examined-human-finance-engagement-name", text: record.engagementName });
+    const inLine = dashboardElement(row, "div", { cls: "examined-human-finance-flow-line is-inflow" });
+    dashboardElement(inLine, "span", { text: "In" });
+    const inTrack = dashboardElement(inLine, "div", { cls: "examined-human-finance-flow-track" });
+    dashboardElement(inTrack, "div", { cls: "examined-human-finance-flow-fill", attr: { style: `width:${inflow / maximum * 100}%` } });
+    dashboardElement(inLine, "strong", { text: formatDashboardAmount(inflow, unit) });
+    const outLine = dashboardElement(row, "div", { cls: "examined-human-finance-flow-line is-outflow" });
+    dashboardElement(outLine, "span", { text: "Out" });
+    const outTrack = dashboardElement(outLine, "div", { cls: "examined-human-finance-flow-track" });
+    dashboardElement(outTrack, "div", { cls: "examined-human-finance-flow-fill", attr: { style: `width:${outflow / maximum * 100}%` } });
+    dashboardElement(outLine, "strong", { text: formatDashboardAmount(outflow, unit) });
+  }
+  if (records.length > visible.length) dashboardElement(container2, "div", { cls: "examined-human-domain-bar-detail", text: `Showing the 16 most active engagements of ${records.length}.` });
+}
+function renderRecentTransactions(container2, result, options2) {
+  var _a, _b;
+  const records = result.recentTransactions;
+  const selectedAccount = result.accounts.find((account) => account.accountId === result.explorer.accountId);
+  const panel2 = createDashboardPanel(
+    container2,
+    selectedAccount ? `${selectedAccount.accountName} activity` : "Recent transactions",
+    selectedAccount ? `${selectedAccount.currency} \xB7 newest recorded activity` : "Newest recorded activity in the selected period",
+    true
+  );
+  if (records.length === 0) {
+    dashboardElement(panel2, "div", { cls: "examined-human-domain-empty", text: "No transactions were recorded in this period." });
+    return;
+  }
+  const wrap = dashboardElement(panel2, "div", { cls: "examined-human-exercise-table-wrap" });
+  const table2 = dashboardTable(
+    wrap,
+    ["Date", "Account", "Engagement", "Description", "Kind", "Amount", "Edit"],
+    { cls: "examined-human-domain-table" }
+  );
+  const body = dashboardElement(table2, "tbody");
+  for (const record of records) {
+    const row = dashboardElement(body, "tr");
+    dashboardCells(row, [
+      formatDashboardDate(record.date),
+      record.accountName,
+      (_a = record.engagementName) != null ? _a : "Unresolved legacy row",
+      (_b = record.description) != null ? _b : "\u2014",
+      humanizeDashboardCode(record.kind)
+    ]);
+    dashboardElement(row, "td", { cls: record.amount >= 0 ? "is-positive" : "is-negative", text: formatDashboardAmount(record.amount, record.currency) });
+    if (record.engagementName != null && options2.onEdit) {
+      dashboardElement(dashboardElement(row, "td"), "button", {
+        type: "button",
+        text: "Edit",
+        attr: { "aria-label": "Edit transaction " + String(record.id) }
+      }).addEventListener("click", () => {
+        var _a2;
+        return (_a2 = options2.onEdit) == null ? void 0 : _a2.call(options2, record.date, record.id);
+      });
+    } else dashboardElement(row, "td", { text: record.engagementName == null ? "Legacy" : "-" });
+  }
+}
+
+// src/dashboards/FinancialDashboardView.ts
+var EXAMINED_HUMAN_FINANCIAL_DASHBOARD_VIEW_TYPE = "examined-human-financial-dashboard";
 function formattedEntryAmount(value) {
   return value > 0 ? `+${value}` : String(value);
 }
@@ -28942,160 +29376,14 @@ var FinancialDashboardView = class extends DashboardViewBase {
         this.renderDashboard(result);
       });
     });
-    const panels = this.contentEl.createDiv({ cls: "examined-human-domain-panel-grid examined-human-finance-stack" });
-    this.renderValuation(panels, result);
-    this.renderAccountExplorer(panels, result);
-    this.renderRecentTransactions(panels, result);
-  }
-  renderValuation(container2, result) {
-    const valuation = result.valuation;
-    const panel2 = createDashboardPanel(
-      container2,
-      "Valuation",
-      `As of ${formatDashboardDate(valuation.asOfDate)} \xB7 reference asset class: ${valuation.referenceUnit}`,
-      true
-    );
-    const grid = panel2.createDiv({ cls: "examined-human-domain-metrics examined-human-finance-summary" });
-    createDashboardMetric(grid, `Net worth \xB7 ${valuation.label}`, formatDashboardAmount(valuation.netWorth, valuation.label), `${valuation.valuedAccountCount} valued account${valuation.valuedAccountCount === 1 ? "" : "s"}`, valuation.netWorth >= 0 ? "positive" : "negative");
-    createDashboardMetric(grid, "Assets", formatDashboardAmount(valuation.assetTotal, valuation.label), "Positive valued balances", "positive");
-    createDashboardMetric(grid, "Liabilities", formatDashboardAmount(valuation.liabilityTotal, valuation.label), "Negative valued balances", "negative");
-    if (valuation.missingAccounts.length === 0) return;
-    const missing = panel2.createEl("details", { cls: "examined-human-daily-dry-run-details" });
-    missing.createEl("summary", { text: `${valuation.missingAccounts.length} account${valuation.missingAccounts.length === 1 ? "" : "s"} excluded: missing valuation rate` });
-    for (const account of valuation.missingAccounts) {
-      missing.createDiv({ text: `${account.accountName} \xB7 ${formatDashboardAmount(account.balance, account.unit)}` });
-    }
-  }
-  renderAccountExplorer(container2, result) {
-    const explorer = result.explorer;
-    const valued = this.displayMode === "valuation" || explorer.accountId == null;
-    const unit = valued ? result.valuation.label : explorer.nativeCurrency;
-    const balance = valued ? explorer.valuationBalance : explorer.nativeBalance;
-    const inflow = valued ? explorer.valuationInflow : explorer.nativeInflow;
-    const outflow = valued ? explorer.valuationOutflow : explorer.nativeOutflow;
-    const panel2 = createDashboardPanel(
-      container2,
-      explorer.accountId == null ? "All accounts" : explorer.accountName,
-      `${this.periodLabel()} \xB7 ${valued ? `valued in ${result.valuation.label}` : `shown in ${unit}`}`,
-      true
-    );
-    const metrics = panel2.createDiv({ cls: "examined-human-domain-metrics examined-human-finance-explorer-metrics" });
-    createDashboardMetric(metrics, "Balance now", balance == null ? "Missing valuation rate" : formatDashboardAmount(balance, unit), `As of ${formatDashboardDate(result.endDate)}`, balance == null ? "warning" : balance >= 0 ? "positive" : "negative");
-    createDashboardMetric(metrics, "Inflow", formatDashboardAmount(inflow != null ? inflow : 0, unit), this.periodLabel(), "positive");
-    createDashboardMetric(metrics, "Outflow", formatDashboardAmount(outflow != null ? outflow : 0, unit), this.periodLabel(), "negative");
-    if (valued && (explorer.missingCurrentValuationAccountCount > 0 || explorer.missingFlowValuationTransactionCount > 0)) {
-      panel2.createDiv({
-        cls: "examined-human-domain-warning examined-human-finance-inline-warning",
-        text: `${explorer.missingCurrentValuationAccountCount} current account balance${explorer.missingCurrentValuationAccountCount === 1 ? "" : "s"} and ${explorer.missingFlowValuationTransactionCount} period transaction${explorer.missingFlowValuationTransactionCount === 1 ? "" : "s"} are omitted from converted values because no point-in-time valuation rate exists.`
-      });
-    }
-    const selectedAccount = result.accounts.find((account) => account.accountId === explorer.accountId);
-    if (selectedAccount) {
-      const actions = panel2.createDiv({ cls: "examined-human-modal-actions examined-human-finance-account-actions" });
-      actions.createEl("button", { text: "Set opening balance" }).addEventListener("click", () => {
-        void this.editBalanceEntry(selectedAccount, "opening");
-      });
-      actions.createEl("button", { text: "Reconcile balance" }).addEventListener("click", () => {
-        void this.editBalanceEntry(selectedAccount, "reconciliation");
-      });
-    }
-    const historySection = panel2.createDiv({ cls: "examined-human-finance-section" });
-    historySection.createEl("h4", { text: explorer.accountId == null ? "Net worth over time" : "Account balance over time" });
-    const sampled = sampledBalanceHistory(explorer.balanceHistory);
-    const lineRecords = sampled.map((record) => {
-      const value = valued ? record.valuationBalance : record.nativeBalance;
-      return {
-        label: (0, import_obsidian31.moment)(record.date, "YYYY-MM-DD", true).format(sampled.length > 120 ? "MMM YYYY" : "MMM D"),
-        value,
-        displayValue: value == null ? "Missing valuation rate" : formatDashboardAmount(value, unit),
-        ariaLabel: formatDashboardDate(record.date)
-      };
+    renderFinancialDashboard(this.contentEl, result, {
+      displayMode: this.displayMode,
+      periodLabel: this.periodLabel(),
+      onBalance: (account, kind) => {
+        void this.editBalanceEntry(account, kind);
+      },
+      onEdit: (date, id2) => openDashboardEntry(this.app, this.plugin, date, "Transactions", { recordId: id2 })
     });
-    renderDashboardLine(historySection, lineRecords, `${explorer.accountName} balance history in ${unit}`);
-    if (explorer.balanceHistory.length > sampled.length) {
-      historySection.createDiv({ cls: "examined-human-domain-bar-detail", text: `Exact daily calculations retained; ${explorer.balanceHistory.length} days sampled to ${sampled.length} chart points for readability.` });
-    }
-    const engagementSection = panel2.createDiv({ cls: "examined-human-finance-section" });
-    engagementSection.createEl("h4", { text: "Money by engagement" });
-    this.renderEngagementFlows(engagementSection, explorer.engagements, valued, unit);
-  }
-  renderEngagementFlows(container2, records, valued, unit) {
-    var _a, _b;
-    const visible = records.filter((record) => {
-      var _a2, _b2;
-      const inflow = valued ? record.valuationInflow : (_a2 = record.nativeInflow) != null ? _a2 : 0;
-      const outflow = valued ? record.valuationOutflow : (_b2 = record.nativeOutflow) != null ? _b2 : 0;
-      return inflow !== 0 || outflow !== 0;
-    }).slice(0, 16);
-    if (visible.length === 0) {
-      container2.createDiv({ cls: "examined-human-domain-empty", text: "No resolved personal cash flow was recorded for this selection." });
-      return;
-    }
-    const maximum = Math.max(...visible.flatMap((record) => {
-      var _a2, _b2;
-      return [
-        valued ? record.valuationInflow : (_a2 = record.nativeInflow) != null ? _a2 : 0,
-        valued ? record.valuationOutflow : (_b2 = record.nativeOutflow) != null ? _b2 : 0
-      ];
-    }), 1);
-    const list = container2.createDiv({ cls: "examined-human-finance-engagements" });
-    for (const record of visible) {
-      const inflow = valued ? record.valuationInflow : (_a = record.nativeInflow) != null ? _a : 0;
-      const outflow = valued ? record.valuationOutflow : (_b = record.nativeOutflow) != null ? _b : 0;
-      const row = list.createDiv({ cls: "examined-human-finance-engagement-row" });
-      row.createDiv({ cls: "examined-human-finance-engagement-name", text: record.engagementName });
-      const inLine = row.createDiv({ cls: "examined-human-finance-flow-line is-inflow" });
-      inLine.createSpan({ text: "In" });
-      const inTrack = inLine.createDiv({ cls: "examined-human-finance-flow-track" });
-      inTrack.createDiv({ cls: "examined-human-finance-flow-fill", attr: { style: `width:${inflow / maximum * 100}%` } });
-      inLine.createEl("strong", { text: formatDashboardAmount(inflow, unit) });
-      const outLine = row.createDiv({ cls: "examined-human-finance-flow-line is-outflow" });
-      outLine.createSpan({ text: "Out" });
-      const outTrack = outLine.createDiv({ cls: "examined-human-finance-flow-track" });
-      outTrack.createDiv({ cls: "examined-human-finance-flow-fill", attr: { style: `width:${outflow / maximum * 100}%` } });
-      outLine.createEl("strong", { text: formatDashboardAmount(outflow, unit) });
-    }
-    if (records.length > visible.length) container2.createDiv({ cls: "examined-human-domain-bar-detail", text: `Showing the 16 most active engagements of ${records.length}.` });
-  }
-  renderRecentTransactions(container2, result) {
-    var _a, _b;
-    const records = result.recentTransactions;
-    const selectedAccount = result.accounts.find((account) => account.accountId === this.selectedAccountId);
-    const panel2 = createDashboardPanel(
-      container2,
-      selectedAccount ? `${selectedAccount.accountName} activity` : "Recent transactions",
-      selectedAccount ? `${selectedAccount.currency} \xB7 newest recorded activity` : "Newest recorded activity in the selected period",
-      true
-    );
-    if (records.length === 0) {
-      panel2.createDiv({ cls: "examined-human-domain-empty", text: "No transactions were recorded in this period." });
-      return;
-    }
-    const wrap = panel2.createDiv({ cls: "examined-human-exercise-table-wrap" });
-    const table2 = createRecordTable(
-      wrap,
-      ["Date", "Account", "Engagement", "Description", "Kind", "Amount", "Edit"],
-      { cls: "examined-human-domain-table" }
-    );
-    const body = table2.createEl("tbody");
-    for (const record of records) {
-      const row = body.createEl("tr");
-      appendTextCells(row, [
-        formatDashboardDate(record.date),
-        record.accountName,
-        (_a = record.engagementName) != null ? _a : "Unresolved legacy row",
-        (_b = record.description) != null ? _b : "\u2014",
-        humanizeDashboardCode(record.kind)
-      ]);
-      row.createEl("td", { cls: record.amount >= 0 ? "is-positive" : "is-negative", text: formatDashboardAmount(record.amount, record.currency) });
-      if (record.engagementName != null) {
-        row.createEl("td").createEl("button", {
-          type: "button",
-          text: "Edit",
-          attr: { "aria-label": "Edit transaction " + String(record.id) }
-        }).addEventListener("click", () => openDashboardEntry(this.app, this.plugin, record.date, "Transactions", { recordId: record.id }));
-      } else row.createEl("td", { text: "Legacy" });
-    }
   }
   async editBalanceEntry(account, kind) {
     var _a, _b;
@@ -29104,11 +29392,11 @@ var FinancialDashboardView = class extends DashboardViewBase {
     if (!entry) return;
     const amount = kind === "opening" ? entry.actualBalance : entry.actualBalance - account.balance;
     if (!Number.isFinite(amount)) {
-      new import_obsidian31.Notice("The balance adjustment is not a finite number.");
+      new import_obsidian30.Notice("The balance adjustment is not a finite number.");
       return;
     }
     if (kind === "reconciliation" && amount === 0) {
-      new import_obsidian31.Notice("The recorded and observed balances already match.");
+      new import_obsidian30.Notice("The recorded and observed balances already match.");
       return;
     }
     const marker = kind === "opening" ? "[EH opening balance]" : "[EH reconciliation]";
@@ -29118,7 +29406,7 @@ var FinancialDashboardView = class extends DashboardViewBase {
     });
   }
 };
-var BalanceEntryModal = class extends import_obsidian31.Modal {
+var BalanceEntryModal = class extends import_obsidian30.Modal {
   constructor(app, account, kind, date, resolveChoice) {
     super(app);
     this.account = account;
@@ -29143,7 +29431,7 @@ var BalanceEntryModal = class extends import_obsidian31.Modal {
     actions.createEl("button", { cls: "mod-cta", text: "Review transaction" }).addEventListener("click", () => {
       const actualBalance = Number(this.actualInput.value);
       if (!this.actualInput.value.trim() || !Number.isFinite(actualBalance)) {
-        new import_obsidian31.Notice("Enter a valid observed balance.");
+        new import_obsidian30.Notice("Enter a valid observed balance.");
         return;
       }
       this.resolveChoice({ kind: this.kind, actualBalance, reason: this.reasonInput.value.trim() });
@@ -30624,7 +30912,7 @@ var LoggerService = class {
 };
 
 // src/logger/persistence/vault-database.ts
-var import_obsidian32 = require("obsidian");
+var import_obsidian31 = require("obsidian");
 
 // src/logger/backup-storage.ts
 function escapeRegExp2(value) {
@@ -30695,7 +30983,7 @@ function backupTimestamp() {
 }
 function requireVaultFile(vault, path, label) {
   const file = vault.getAbstractFileByPath(path);
-  if (!(file instanceof import_obsidian32.TFile)) throw new Error(`${label} was not found inside the vault: ${path}`);
+  if (!(file instanceof import_obsidian31.TFile)) throw new Error(`${label} was not found inside the vault: ${path}`);
   return file;
 }
 var VaultDatabaseStorage = class {
@@ -30807,8 +31095,8 @@ var VaultDatabaseStorage = class {
     if (hasUncheckpointedWal(walStats == null ? void 0 : walStats.size)) throw new Error(UNCHECKPOINTED_WAL_MESSAGE);
   }
   async createBackup(databasePath, bytes, checksum) {
-    await this.ensureFolder((0, import_obsidian32.normalizePath)(backupDirectoryForDatabase(databasePath)));
-    const backupPath = (0, import_obsidian32.normalizePath)(databaseBackupPath(databasePath, backupTimestamp()));
+    await this.ensureFolder((0, import_obsidian31.normalizePath)(backupDirectoryForDatabase(databasePath)));
+    const backupPath = (0, import_obsidian31.normalizePath)(databaseBackupPath(databasePath, backupTimestamp()));
     const adapter = this.vault.adapter;
     if (await adapter.exists(backupPath)) {
       throw new Error(`Refusing to overwrite an existing database backup: ${backupPath}`);
@@ -30824,7 +31112,7 @@ var VaultDatabaseStorage = class {
     if (limit3 === 0) return { backupsPruned: 0, backupRetentionWarning: null };
     let backupsPruned = 0;
     try {
-      const backupDirectory = (0, import_obsidian32.normalizePath)(backupDirectoryForDatabase(databasePath));
+      const backupDirectory = (0, import_obsidian31.normalizePath)(backupDirectoryForDatabase(databasePath));
       const listing = await this.vault.adapter.list(backupDirectory);
       const removals = pluginBackupRetentionPlan(databasePath, listing.files, limit3, protectedPath);
       for (const path of removals) {
@@ -30847,7 +31135,7 @@ var VaultDatabaseStorage = class {
       indexedType: (candidate) => {
         const existing = this.vault.getAbstractFileByPath(candidate);
         if (!existing) return null;
-        return existing instanceof import_obsidian32.TFolder ? "folder" : "file";
+        return existing instanceof import_obsidian31.TFolder ? "folder" : "file";
       },
       persistedType: async (candidate) => {
         var _a;
@@ -30901,9 +31189,7 @@ var LoggerService2 = class extends LoggerService {
   }
 };
 
-// src/dashboards/NutritionDashboardView.ts
-var import_obsidian33 = require("obsidian");
-var EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE = "examined-human-nutrition-dashboard";
+// src/dashboards/nutrition-render.ts
 function average(values) {
   const available = values.filter((value) => value != null && Number.isFinite(value));
   return available.length > 0 ? available.reduce((sum, value) => sum + value, 0) / available.length : null;
@@ -30911,6 +31197,88 @@ function average(values) {
 function latestDailyRecords(records) {
   return records.slice(-24);
 }
+function renderNutritionDashboard(container2, result, capture) {
+  const avgCalories = average(result.daily.map((day) => day.calories));
+  const avgProtein = average(result.daily.map((day) => day.proteinG));
+  const metrics = dashboardElement(container2, "div", { cls: "examined-human-domain-metrics" });
+  createDashboardMetric(metrics, "Recorded days", formatDashboardNumber(result.recordedDays, 0), `${result.missingCaloriesDays} without calories`);
+  createDashboardMetric(metrics, "Average calories", avgCalories == null ? "\u2014" : `${formatDashboardNumber(avgCalories, 0)} kcal`, "Days with a calorie value");
+  createDashboardMetric(metrics, "Average protein", avgProtein == null ? "\u2014" : `${formatDashboardNumber(avgProtein, 1)} g`, "Days with a protein value");
+  const panels = dashboardElement(container2, "div", { cls: "examined-human-domain-panel-grid" });
+  renderCalorieTrend(panels, result);
+  renderProteinTrend(panels, result);
+  renderMealMix(panels, result);
+  renderFoods2(panels, result);
+  renderRecentDays(panels, result, capture);
+}
+function renderCalorieTrend(container2, result) {
+  const records = latestDailyRecords(result.daily).filter((day) => day.calories != null);
+  const panel2 = createDashboardPanel(container2, "Calories", "Latest 24 recorded days in the selected period");
+  renderDashboardTrend(panel2, records.map((day) => {
+    var _a, _b;
+    return {
+      label: formatDashboardDateLabel(day.date, "MMM D"),
+      value: (_a = day.calories) != null ? _a : 0,
+      displayValue: `${formatDashboardNumber((_b = day.calories) != null ? _b : 0, 0)}`,
+      ariaLabel: `${formatDashboardDate(day.date)}, calories`
+    };
+  }));
+}
+function renderProteinTrend(container2, result) {
+  const records = latestDailyRecords(result.daily).filter((day) => day.proteinG != null);
+  const panel2 = createDashboardPanel(container2, "Protein", "Latest 24 recorded days in the selected period");
+  renderDashboardTrend(panel2, records.map((day) => {
+    var _a, _b;
+    return {
+      label: formatDashboardDateLabel(day.date, "MMM D"),
+      value: (_a = day.proteinG) != null ? _a : 0,
+      displayValue: `${formatDashboardNumber((_b = day.proteinG) != null ? _b : 0, 0)} g`,
+      ariaLabel: `${formatDashboardDate(day.date)}, protein`
+    };
+  }));
+}
+function renderMealMix(container2, result) {
+  const panel2 = createDashboardPanel(container2, "Meal-type calories", "Structured food rows grouped by meal");
+  renderDashboardBars(panel2, result.mealTypes.map((meal) => ({
+    label: humanizeDashboardCode(meal.mealType),
+    value: meal.calories,
+    displayValue: `${formatDashboardNumber(meal.calories, 0)} kcal`,
+    detail: `${meal.itemCount} foods \xB7 ${formatDashboardNumber(meal.proteinG, 1)} g protein`
+  })));
+}
+function renderFoods2(container2, result) {
+  const panel2 = createDashboardPanel(container2, "Top foods by calories", "Structured food items in the selected period");
+  renderDashboardBars(panel2, result.topFoods.slice(0, 12).map((food) => ({
+    label: food.food,
+    value: food.calories,
+    displayValue: `${formatDashboardNumber(food.calories, 0)} kcal`,
+    detail: `${food.timesLogged} logs \xB7 ${formatDashboardNumber(food.proteinG, 1)} g protein`
+  })));
+}
+function renderRecentDays(container2, result, capture) {
+  const records = [...result.daily].reverse().slice(0, 20);
+  const panel2 = createDashboardPanel(container2, "Recent nutrition days", "Effective values prefer Schema v1 assessment snapshots", true);
+  if (records.length === 0) {
+    dashboardElement(panel2, "div", { cls: "examined-human-domain-empty", text: "No nutrition days were recorded in this period." });
+    return;
+  }
+  const wrap = dashboardElement(panel2, "div", { cls: "examined-human-exercise-table-wrap" });
+  const table2 = dashboardTable(wrap, ["Date", "Calories", "Protein", "Entries"], { cls: "examined-human-domain-table" });
+  const body = dashboardElement(table2, "tbody");
+  for (const day of records) {
+    const row = dashboardElement(body, "tr");
+    dashboardCells(row, [
+      formatDashboardDate(day.date),
+      day.calories == null ? "\u2014" : `${formatDashboardNumber(day.calories, 0)} kcal`,
+      day.proteinG == null ? "\u2014" : `${formatDashboardNumber(day.proteinG, 1)} g`
+    ]);
+    capture == null ? void 0 : capture(dashboardElement(row, "td"), day.date);
+    if (!capture) dashboardElement(row, "td", { text: "-" });
+  }
+}
+
+// src/dashboards/NutritionDashboardView.ts
+var EXAMINED_HUMAN_NUTRITION_DASHBOARD_VIEW_TYPE = "examined-human-nutrition-dashboard";
 var NutritionDashboardView = class extends DashboardViewBase {
   constructor(leaf, plugin) {
     super(leaf, plugin);
@@ -30934,101 +31302,206 @@ var NutritionDashboardView = class extends DashboardViewBase {
     this.renderToolbar(`${this.periodLabel()} \xB7 Recorded nutrition observations`, (controls) => {
       renderDashboardCapture(controls, this.app, this.plugin, { noun: "food", actions: mealCaptureActions, edit: true });
     });
-    const avgCalories = average(result.daily.map((day) => day.calories));
-    const avgProtein = average(result.daily.map((day) => day.proteinG));
-    const metrics = this.contentEl.createDiv({ cls: "examined-human-domain-metrics" });
-    createDashboardMetric(metrics, "Recorded days", formatDashboardNumber(result.recordedDays, 0), `${result.missingCaloriesDays} without calories`);
-    createDashboardMetric(metrics, "Average calories", avgCalories == null ? "\u2014" : `${formatDashboardNumber(avgCalories, 0)} kcal`, "Days with a calorie value");
-    createDashboardMetric(metrics, "Average protein", avgProtein == null ? "\u2014" : `${formatDashboardNumber(avgProtein, 1)} g`, "Days with a protein value");
-    const panels = this.contentEl.createDiv({ cls: "examined-human-domain-panel-grid" });
-    this.renderCalorieTrend(panels, result);
-    this.renderProteinTrend(panels, result);
-    this.renderMealMix(panels, result);
-    this.renderFoods(panels, result);
-    this.renderRecentDays(panels, result);
-  }
-  renderCalorieTrend(container2, result) {
-    const records = latestDailyRecords(result.daily).filter((day) => day.calories != null);
-    const panel2 = createDashboardPanel(container2, "Calories", "Latest 24 recorded days in the selected period");
-    renderDashboardTrend(panel2, records.map((day) => {
-      var _a, _b;
-      return {
-        label: (0, import_obsidian33.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
-        value: (_a = day.calories) != null ? _a : 0,
-        displayValue: `${formatDashboardNumber((_b = day.calories) != null ? _b : 0, 0)}`,
-        ariaLabel: `${formatDashboardDate(day.date)}, calories`
-      };
-    }));
-  }
-  renderProteinTrend(container2, result) {
-    const records = latestDailyRecords(result.daily).filter((day) => day.proteinG != null);
-    const panel2 = createDashboardPanel(container2, "Protein", "Latest 24 recorded days in the selected period");
-    renderDashboardTrend(panel2, records.map((day) => {
-      var _a, _b;
-      return {
-        label: (0, import_obsidian33.moment)(day.date, "YYYY-MM-DD", true).format("MMM D"),
-        value: (_a = day.proteinG) != null ? _a : 0,
-        displayValue: `${formatDashboardNumber((_b = day.proteinG) != null ? _b : 0, 0)} g`,
-        ariaLabel: `${formatDashboardDate(day.date)}, protein`
-      };
-    }));
-  }
-  renderMealMix(container2, result) {
-    const panel2 = createDashboardPanel(container2, "Meal-type calories", "Structured food rows grouped by meal");
-    renderDashboardBars(panel2, result.mealTypes.map((meal) => ({
-      label: humanizeDashboardCode(meal.mealType),
-      value: meal.calories,
-      displayValue: `${formatDashboardNumber(meal.calories, 0)} kcal`,
-      detail: `${meal.itemCount} foods \xB7 ${formatDashboardNumber(meal.proteinG, 1)} g protein`
-    })));
-  }
-  renderFoods(container2, result) {
-    const panel2 = createDashboardPanel(container2, "Top foods by calories", "Structured food items in the selected period");
-    renderDashboardBars(panel2, result.topFoods.slice(0, 12).map((food) => ({
-      label: food.food,
-      value: food.calories,
-      displayValue: `${formatDashboardNumber(food.calories, 0)} kcal`,
-      detail: `${food.timesLogged} logs \xB7 ${formatDashboardNumber(food.proteinG, 1)} g protein`
-    })));
-  }
-  renderRecentDays(container2, result) {
-    const records = [...result.daily].reverse().slice(0, 20);
-    const panel2 = createDashboardPanel(container2, "Recent nutrition days", "Effective values prefer Schema v1 assessment snapshots", true);
-    if (records.length === 0) {
-      panel2.createDiv({ cls: "examined-human-domain-empty", text: "No nutrition days were recorded in this period." });
-      return;
-    }
-    const wrap = panel2.createDiv({ cls: "examined-human-exercise-table-wrap" });
-    const table2 = createRecordTable(wrap, ["Date", "Calories", "Protein", "Entries"], { cls: "examined-human-domain-table" });
-    const body = table2.createEl("tbody");
-    for (const day of records) {
-      const row = body.createEl("tr");
-      appendTextCells(row, [
-        formatDashboardDate(day.date),
-        day.calories == null ? "\u2014" : `${formatDashboardNumber(day.calories, 0)} kcal`,
-        day.proteinG == null ? "\u2014" : `${formatDashboardNumber(day.proteinG, 1)} g`
-      ]);
-      renderDashboardCapture(row.createEl("td"), this.app, this.plugin, {
+    renderNutritionDashboard(this.contentEl, result, (host, day) => {
+      renderDashboardCapture(host, this.app, this.plugin, {
         noun: "food",
         actions: mealCaptureActions,
-        fixedDate: day.date,
+        fixedDate: day,
         add: false,
         edit: true
       });
-    }
+    });
   }
 };
 
 // src/calendar/TimelineView.ts
-var import_obsidian35 = require("obsidian");
+var import_obsidian33 = require("obsidian");
 
 // src/calendar/calendar-grid.ts
-var import_obsidian34 = require("obsidian");
+var import_obsidian32 = require("obsidian");
+
+// src/calendar/grid-renderer.ts
 var GUTTER_WIDTH = 68;
 var MOBILE_GUTTER_WIDTH = 48;
+var MOBILE_PX_PER_MINUTE = 0.78;
 var HEADER_HEIGHT = 58;
 var MOBILE_HEADER_HEIGHT = 48;
 var RECENT_CALENDAR_COLUMNS = 4;
+function renderPortableCalendarGrid(parent4, makeElement, days, eventsByDate, dayStates, dayWidth, pxPerMinute, sessionColors, openDailyLog, openSession, today, nowMinutes, mobile, reminders = {}, gutterWidth = GUTTER_WIDTH, stageActions, host, onOpenError, virtualize = false) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+  const scroll = (_a = host == null ? void 0 : host.scroll) != null ? _a : appendElement2(parent4, "div", { cls: "examined-human-scroll" });
+  const headerHeight = mobile ? MOBILE_HEADER_HEIGHT : HEADER_HEIGHT;
+  const hostBody = (_b = host == null ? void 0 : host.body) != null ? _b : scroll;
+  let compactPin = null;
+  let compactStrip = null;
+  let compactVisible = false;
+  if (host == null ? void 0 : host.compactStickyHeader) {
+    compactPin = appendElement2(hostBody, "div", { cls: "eh-calendar-compact-header-pin" });
+    compactPin.style.setProperty("--examined-human-header-height", `${headerHeight}px`);
+    compactStrip = appendElement2(compactPin, "div", {
+      cls: "eh-calendar-compact-strip",
+      attr: { "aria-hidden": "true" }
+    });
+    compactStrip.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
+    appendElement2(compactStrip, "div", { cls: "eh-calendar-compact-corner", attr: { "aria-hidden": "true" } });
+    for (const day of days) {
+      const date = day.date;
+      const relation = date === today ? "today" : date < today ? "past" : "future";
+      const compactBtn = appendElement2(compactStrip, "button", {
+        text: day.label,
+        attr: { type: "button", "aria-label": `Open daily log for ${date}`, tabindex: "-1" },
+        cls: [
+          "eh-calendar-compact-day",
+          `eh-calendar-compact-day--${relation}`,
+          ((_c = dayStates[date]) == null ? void 0 : _c.overdue) ? "eh-calendar-compact-day--awaiting" : ""
+        ].filter(Boolean).join(" ")
+      });
+      compactBtn.addEventListener("click", () => {
+        void openDailyLog(date).catch((error3) => onOpenError == null ? void 0 : onOpenError(error3));
+      });
+    }
+  }
+  const grid = appendElement2(hostBody, "div", { cls: "examined-human-grid" });
+  grid.style.setProperty("--examined-human-day-width", `${dayWidth}px`);
+  grid.style.setProperty("--examined-human-px-per-minute", `${pxPerMinute}px`);
+  grid.style.setProperty("--examined-human-header-height", `${headerHeight}px`);
+  grid.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
+  grid.style.gridTemplateRows = `${Object.keys(reminders).length ? headerHeight + 36 : headerHeight}px ${1440 * pxPerMinute}px`;
+  const corner = appendElement2(grid, "div", { cls: "examined-human-grid-corner" });
+  corner.textContent = "Time";
+  for (let index2 = 0; index2 < days.length; index2++) {
+    const day = days[index2];
+    const date = day.date;
+    const relation = date === today ? "today" : date < today ? "past" : "future";
+    const dayState = dayStates[date];
+    const dayEvents = (_d = eventsByDate.get(date)) != null ? _d : [];
+    const canAdd = Boolean((stageActions == null ? void 0 : stageActions.onAddSession) && ((_e = stageActions.canAddSession) == null ? void 0 : _e.call(stageActions, date)));
+    const dayHeader = appendElement2(grid, "button", {
+      attr: { type: "button", "aria-label": `Open daily log for ${date}` },
+      cls: [
+        "examined-human-day-header",
+        `examined-human-day-header--${relation}`,
+        (dayState == null ? void 0 : dayState.overdue) ? "examined-human-day-header--awaiting" : "",
+        canAdd ? "eh-day-header--has-add" : ""
+      ].filter(Boolean).join(" ")
+    });
+    dayHeader.style.setProperty("--examined-human-grid-column", String(index2 + 2));
+    dayHeader.addEventListener("click", () => {
+      void openDailyLog(date).catch((error3) => onOpenError == null ? void 0 : onOpenError(error3));
+    });
+    if (dayState) {
+      const guidance = dayState.message || (dayState.overdue ? "This journal note is awaiting historical finalization." : "This date is sourced from a planned journal note.");
+      dayHeader.setAttribute("aria-label", `Open daily log for ${date} \u2014 ${guidance}`);
+    }
+    appendElement2(dayHeader, "span", { cls: "examined-human-day-weekday", text: day.weekday });
+    appendElement2(dayHeader, "span", { cls: "examined-human-day-date", text: day.label });
+    if (dayState == null ? void 0 : dayState.pendingReview) appendElement2(dayHeader, "span", { cls: "examined-human-day-pending", text: "Unimported" });
+    const items = (_f = reminders[date]) != null ? _f : [];
+    if (items.length) appendElement2(dayHeader, "span", { cls: "eh-calendar-reminders", text: items.join(" \xB7 "), attr: { "aria-label": items.join("\n") } });
+    if (canAdd) {
+      const addButton = appendElement2(grid, "button", {
+        text: "+",
+        cls: "eh-calendar-add-session",
+        attr: { type: "button", "aria-label": `Add session for ${date}` }
+      });
+      addButton.style.setProperty("--examined-human-grid-column", String(index2 + 2));
+      addButton.addEventListener("click", (clickEvent) => {
+        var _a2, _b2;
+        (_a2 = clickEvent == null ? void 0 : clickEvent.stopPropagation) == null ? void 0 : _a2.call(clickEvent);
+        void Promise.resolve((_b2 = stageActions == null ? void 0 : stageActions.onAddSession) == null ? void 0 : _b2.call(stageActions, date, dayEvents));
+      });
+    }
+  }
+  const hourGutter = appendElement2(grid, "div", { cls: "examined-human-hour-gutter" });
+  for (let hour = 0; hour < 24; hour++) {
+    const label = appendElement2(hourGutter, "div", { cls: "examined-human-hour-label", text: `${String(hour).padStart(2, "0")}:00` });
+    label.style.top = `${hour * 60 * pxPerMinute}px`;
+  }
+  const columns = /* @__PURE__ */ new Map();
+  const recent = /* @__PURE__ */ new Set();
+  const Observer = virtualize ? (_h = (_g = scroll.ownerDocument) == null ? void 0 : _g.defaultView) == null ? void 0 : _h.IntersectionObserver : void 0;
+  const observer = Observer ? new Observer((entries2) => {
+    var _a2, _b2;
+    for (const entry of entries2) {
+      const state = columns.get(entry.target);
+      if (!state) continue;
+      if (!entry.isIntersecting) {
+        if (state.cards) recent.add(state);
+        continue;
+      }
+      recent.delete(state);
+      if (!state.cards) {
+        const column = entry.target;
+        state.cards = appendElement2(column, "div");
+        renderPortableDaySessions(state.cards, makeElement, state.events, pxPerMinute, sessionColors, openSession);
+      }
+    }
+    const active = scroll.ownerDocument.activeElement;
+    for (const state of recent) {
+      if (recent.size <= RECENT_CALENDAR_COLUMNS) break;
+      if ((_a2 = state.cards) == null ? void 0 : _a2.contains(active)) continue;
+      (_b2 = state.cards) == null ? void 0 : _b2.remove();
+      state.cards = void 0;
+      recent.delete(state);
+    }
+  }, { root: scroll, rootMargin: `0px ${2 * dayWidth}px` }) : null;
+  for (let index2 = 0; index2 < days.length; index2++) {
+    const day = days[index2];
+    const date = day.date;
+    const relation = date === today ? "today" : date < today ? "past" : "future";
+    const column = appendElement2(grid, "div", {
+      cls: [
+        "examined-human-day-column",
+        `examined-human-day-column--${relation}`,
+        ((_i = dayStates[date]) == null ? void 0 : _i.overdue) ? "examined-human-day-column--awaiting" : ""
+      ].filter(Boolean).join(" ")
+    });
+    column.style.setProperty("--examined-human-grid-column", String(index2 + 2));
+    column.dataset.date = date;
+    column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
+    const events = eventsByDate.get(date);
+    if (events == null ? void 0 : events.length) {
+      if (observer) {
+        columns.set(column, { events });
+        observer.observe(column);
+      } else renderPortableDaySessions(column, makeElement, events, pxPerMinute, sessionColors, openSession);
+    }
+    if (relation === "today") {
+      const nowLine = appendElement2(column, "div", { cls: "examined-human-now-line" });
+      nowLine.style.top = `${nowMinutes * pxPerMinute}px`;
+    }
+  }
+  return {
+    scroll,
+    timeGutter: hourGutter,
+    setCompactHeaderVisible: compactStrip ? (visible) => {
+      if (visible === compactVisible || !compactStrip) return;
+      compactVisible = visible;
+      if (visible) {
+        compactStrip.classList.add("is-visible");
+        compactStrip.setAttribute("aria-hidden", "false");
+      } else {
+        compactStrip.classList.remove("is-visible");
+        compactStrip.setAttribute("aria-hidden", "true");
+      }
+      for (const child of Array.from(compactStrip.children)) {
+        if (child.tagName === "BUTTON") {
+          if (visible) child.removeAttribute("tabindex");
+          else child.setAttribute("tabindex", "-1");
+        }
+      }
+    } : void 0,
+    dispose: () => {
+      observer == null ? void 0 : observer.disconnect();
+      columns.clear();
+      recent.clear();
+      compactPin == null ? void 0 : compactPin.remove();
+      grid.remove();
+    }
+  };
+}
+
+// src/calendar/calendar-grid.ts
 function canonicalSessionId(event3) {
   const id2 = Number(event3.id);
   return event3.sourceKind === "actual" && /^[1-9]\d*$/.test(event3.id) && Number.isSafeInteger(id2) ? id2 : void 0;
@@ -31079,189 +31552,39 @@ function suggestAvailableSessionSlot(dayEvents, todayDate, targetDate, nowMinute
   return { start: fallbackStart, end: Math.min(1439, fallbackStart + 60) };
 }
 function renderCalendarGrid(parent4, app, rangeStart, rangeEnd, eventsByDate, dayStates, dayWidth, pxPerMinute, sessionColors, openDailyLog, reminders = {}, gutterWidth = GUTTER_WIDTH, stageActions, host) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
   const days = [];
-  for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, "day"); day.add(1, "day"))
-    days.push(day.clone());
-  const scroll = (_a = host == null ? void 0 : host.scroll) != null ? _a : parent4.createDiv({ cls: "examined-human-scroll" });
-  const headerHeight = import_obsidian34.Platform.isMobile ? MOBILE_HEADER_HEIGHT : HEADER_HEIGHT;
-  const hostBody = (_b = host == null ? void 0 : host.body) != null ? _b : scroll;
-  const now = (0, import_obsidian34.moment)();
-  const today = now.format("YYYY-MM-DD");
-  let compactPin = null;
-  let compactStrip = null;
-  let compactVisible = false;
-  if (host == null ? void 0 : host.compactStickyHeader) {
-    compactPin = hostBody.createDiv({ cls: "eh-calendar-compact-header-pin" });
-    compactPin.style.setProperty("--examined-human-header-height", `${headerHeight}px`);
-    compactStrip = compactPin.createDiv({
-      cls: "eh-calendar-compact-strip",
-      attr: { "aria-hidden": "true" }
-    });
-    compactStrip.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
-    compactStrip.createDiv({ cls: "eh-calendar-compact-corner", attr: { "aria-hidden": "true" } });
-    for (const day of days) {
-      const date = day.format("YYYY-MM-DD");
-      const relation = date === today ? "today" : date < today ? "past" : "future";
-      const compactBtn = compactStrip.createEl("button", {
-        text: day.format("MMM D"),
-        attr: { type: "button", "aria-label": `Open daily log for ${date}`, tabindex: "-1" },
-        cls: [
-          "eh-calendar-compact-day",
-          `eh-calendar-compact-day--${relation}`,
-          ((_c = dayStates[date]) == null ? void 0 : _c.overdue) ? "eh-calendar-compact-day--awaiting" : ""
-        ].filter(Boolean).join(" ")
-      });
-      compactBtn.addEventListener("click", () => {
-        void openDailyLog(date).catch((error3) => new import_obsidian34.Notice(`Could not open daily log: ${String(error3)}`));
-      });
-    }
+  for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, "day"); day.add(1, "day")) {
+    days.push({ date: day.format("YYYY-MM-DD"), label: day.format("MMM D"), weekday: day.format("ddd") });
   }
-  const grid = hostBody.createDiv({ cls: "examined-human-grid" });
-  grid.style.setProperty("--examined-human-day-width", `${dayWidth}px`);
-  grid.style.setProperty("--examined-human-px-per-minute", `${pxPerMinute}px`);
-  grid.style.setProperty("--examined-human-header-height", `${headerHeight}px`);
-  grid.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
-  grid.style.gridTemplateRows = `${Object.keys(reminders).length ? headerHeight + 36 : headerHeight}px ${1440 * pxPerMinute}px`;
-  const corner = grid.createDiv({ cls: "examined-human-grid-corner" });
-  corner.setText("Time");
-  for (let index2 = 0; index2 < days.length; index2++) {
-    const day = days[index2];
-    const date = day.format("YYYY-MM-DD");
-    const relation = date === today ? "today" : date < today ? "past" : "future";
-    const dayState = dayStates[date];
-    const dayEvents = (_d = eventsByDate.get(date)) != null ? _d : [];
-    const canAdd = Boolean((stageActions == null ? void 0 : stageActions.onAddSession) && ((_e = stageActions.canAddSession) == null ? void 0 : _e.call(stageActions, date)));
-    const dayHeader = grid.createEl("button", {
-      attr: { type: "button", "aria-label": `Open daily log for ${date}` },
-      cls: [
-        "examined-human-day-header",
-        `examined-human-day-header--${relation}`,
-        (dayState == null ? void 0 : dayState.overdue) ? "examined-human-day-header--awaiting" : "",
-        canAdd ? "eh-day-header--has-add" : ""
-      ].filter(Boolean).join(" ")
-    });
-    dayHeader.style.setProperty("--examined-human-grid-column", String(index2 + 2));
-    dayHeader.addEventListener("click", () => {
-      void openDailyLog(date).catch((error3) => new import_obsidian34.Notice(`Could not open daily log: ${String(error3)}`));
-    });
-    if (dayState) {
-      const guidance = dayState.message || (dayState.overdue ? "This journal note is awaiting historical finalization." : "This date is sourced from a planned journal note.");
-      dayHeader.setAttribute("aria-label", `Open daily log for ${date} \u2014 ${guidance}`);
-    }
-    dayHeader.createSpan({ cls: "examined-human-day-weekday", text: day.format("ddd") });
-    dayHeader.createSpan({ cls: "examined-human-day-date", text: day.format("MMM D") });
-    if (dayState == null ? void 0 : dayState.pendingReview) dayHeader.createSpan({ cls: "examined-human-day-pending", text: "Unimported" });
-    const items = (_f = reminders[date]) != null ? _f : [];
-    if (items.length) dayHeader.createSpan({ cls: "eh-calendar-reminders", text: items.join(" \xB7 "), attr: { "aria-label": items.join("\n") } });
-    if (canAdd) {
-      const addButton = grid.createEl("button", {
-        text: "+",
-        cls: "eh-calendar-add-session",
-        attr: { type: "button", "aria-label": `Add session for ${date}` }
-      });
-      addButton.style.setProperty("--examined-human-grid-column", String(index2 + 2));
-      addButton.addEventListener("click", (clickEvent) => {
-        var _a2, _b2;
-        (_a2 = clickEvent == null ? void 0 : clickEvent.stopPropagation) == null ? void 0 : _a2.call(clickEvent);
-        void Promise.resolve((_b2 = stageActions == null ? void 0 : stageActions.onAddSession) == null ? void 0 : _b2.call(stageActions, date, dayEvents));
-      });
-    }
-  }
-  const hourGutter = grid.createDiv({ cls: "examined-human-hour-gutter" });
-  for (let hour = 0; hour < 24; hour++) {
-    const label = hourGutter.createDiv({ cls: "examined-human-hour-label", text: `${String(hour).padStart(2, "0")}:00` });
-    label.style.top = `${hour * 60 * pxPerMinute}px`;
-  }
-  const columns = /* @__PURE__ */ new Map();
-  const recent = /* @__PURE__ */ new Set();
+  const now = (0, import_obsidian32.moment)();
   const openSession = (event3) => {
-    const onEditSession = (stageActions == null ? void 0 : stageActions.onEditSession) && editableSessionTarget(event3) !== void 0 ? () => {
-      var _a2;
-      return (_a2 = stageActions.onEditSession) == null ? void 0 : _a2.call(stageActions, event3);
+    const edit = (stageActions == null ? void 0 : stageActions.onEditSession) && editableSessionTarget(event3) !== void 0 ? () => {
+      var _a;
+      return (_a = stageActions.onEditSession) == null ? void 0 : _a.call(stageActions, event3);
     } : void 0;
-    new SessionDetailsModal(app, event3, () => openDailyLog(event3.date), onEditSession).open();
+    new SessionDetailsModal(app, event3, () => openDailyLog(event3.date), edit).open();
   };
-  const Observer = (_h = (_g = scroll.ownerDocument) == null ? void 0 : _g.defaultView) == null ? void 0 : _h.IntersectionObserver;
-  const observer = Observer ? new Observer((entries2) => {
-    var _a2, _b2;
-    for (const entry of entries2) {
-      const state = columns.get(entry.target);
-      if (!state) continue;
-      if (!entry.isIntersecting) {
-        if (state.cards) recent.add(state);
-        continue;
-      }
-      recent.delete(state);
-      if (!state.cards) {
-        const column = entry.target;
-        state.cards = column.createDiv();
-        renderDaySessions(state.cards, app, state.events, pxPerMinute, sessionColors, openSession);
-      }
-    }
-    const active = scroll.ownerDocument.activeElement;
-    for (const state of recent) {
-      if (recent.size <= RECENT_CALENDAR_COLUMNS) break;
-      if ((_a2 = state.cards) == null ? void 0 : _a2.contains(active)) continue;
-      (_b2 = state.cards) == null ? void 0 : _b2.remove();
-      state.cards = void 0;
-      recent.delete(state);
-    }
-  }, { root: scroll, rootMargin: `0px ${2 * dayWidth}px` }) : null;
-  for (let index2 = 0; index2 < days.length; index2++) {
-    const day = days[index2];
-    const date = day.format("YYYY-MM-DD");
-    const relation = date === today ? "today" : date < today ? "past" : "future";
-    const column = grid.createDiv({
-      cls: [
-        "examined-human-day-column",
-        `examined-human-day-column--${relation}`,
-        ((_i = dayStates[date]) == null ? void 0 : _i.overdue) ? "examined-human-day-column--awaiting" : ""
-      ].filter(Boolean).join(" ")
-    });
-    column.style.setProperty("--examined-human-grid-column", String(index2 + 2));
-    column.dataset.date = date;
-    column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
-    const events = eventsByDate.get(date);
-    if (events == null ? void 0 : events.length) {
-      if (observer) {
-        columns.set(column, { events });
-        observer.observe(column);
-      } else renderDaySessions(column, app, events, pxPerMinute, sessionColors, openSession);
-    }
-    if (relation === "today") {
-      const nowLine = column.createDiv({ cls: "examined-human-now-line" });
-      nowLine.style.top = `${(now.hours() * 60 + now.minutes()) * pxPerMinute}px`;
-    }
-  }
-  return {
-    scroll,
-    timeGutter: hourGutter,
-    setCompactHeaderVisible: compactStrip ? (visible) => {
-      if (visible === compactVisible || !compactStrip) return;
-      compactVisible = visible;
-      if (visible) {
-        compactStrip.addClass("is-visible");
-        compactStrip.setAttribute("aria-hidden", "false");
-      } else {
-        compactStrip.removeClass("is-visible");
-        compactStrip.setAttribute("aria-hidden", "true");
-      }
-      for (const child of Array.from(compactStrip.children)) {
-        if (child.tagName === "BUTTON") {
-          if (visible) child.removeAttribute("tabindex");
-          else child.setAttribute("tabindex", "-1");
-        }
-      }
-    } : void 0,
-    dispose: () => {
-      observer == null ? void 0 : observer.disconnect();
-      columns.clear();
-      recent.clear();
-      compactPin == null ? void 0 : compactPin.remove();
-      grid.remove();
-    }
-  };
+  return renderPortableCalendarGrid(
+    parent4,
+    createEl,
+    days,
+    eventsByDate,
+    dayStates,
+    dayWidth,
+    pxPerMinute,
+    sessionColors,
+    openDailyLog,
+    openSession,
+    now.format("YYYY-MM-DD"),
+    now.hours() * 60 + now.minutes(),
+    import_obsidian32.Platform.isMobile,
+    reminders,
+    gutterWidth,
+    stageActions,
+    host,
+    (error3) => new import_obsidian32.Notice(`Could not open daily log: ${String(error3)}`),
+    true
+  );
 }
 
 // src/calendar/TimelineView.ts
@@ -31270,7 +31593,6 @@ var EXAMINED_HUMAN_CALENDAR_VIEW_TYPE = "examined-human";
 var INITIAL_DAYS_EACH_SIDE = 45;
 var WINDOW_SHIFT_DAYS = 28;
 var DESKTOP_PX_PER_MINUTE = 1.15;
-var MOBILE_PX_PER_MINUTE = 0.78;
 var ZOOM_LEVELS = [0.7, 0.85, 1, 1.25, 1.5, 2];
 function renderProjectionSummary(container2, overflowMinutes, warningGroups, fallbackWarnings = []) {
   var _a;
@@ -31305,7 +31627,7 @@ function renderProjectionSummary(container2, overflowMinutes, warningGroups, fal
     for (const warning of fallbackWarnings) details.createDiv({ text: warning });
   }
 }
-var CalendarErrorsModal = class extends import_obsidian35.Modal {
+var CalendarErrorsModal = class extends import_obsidian33.Modal {
   constructor(app, plugin, state, onDismissed, restoreFocusTo) {
     super(app);
     this.plugin = plugin;
@@ -31364,8 +31686,8 @@ var TimelineView = class extends ReadingView {
   constructor(leaf, plugin) {
     super(leaf, plugin);
     this.plugin = plugin;
-    this.rangeStart = (0, import_obsidian35.moment)().startOf("day").subtract(INITIAL_DAYS_EACH_SIDE, "days");
-    this.rangeEnd = (0, import_obsidian35.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
+    this.rangeStart = (0, import_obsidian33.moment)().startOf("day").subtract(INITIAL_DAYS_EACH_SIDE, "days");
+    this.rangeEnd = (0, import_obsidian33.moment)().startOf("day").add(INITIAL_DAYS_EACH_SIDE, "days");
     this.zoomIndex = 2;
     this.scrollEl = null;
     this.gridHost = null;
@@ -31407,7 +31729,7 @@ var TimelineView = class extends ReadingView {
     if (generation !== this.renderGeneration) return;
     await this.renderCalendar({
       viewport: {
-        centerDate: (0, import_obsidian35.moment)().format("YYYY-MM-DD"),
+        centerDate: (0, import_obsidian33.moment)().format("YYYY-MM-DD"),
         scrollMinute: this.plugin.settings.initialScrollHour * 60
       }
     });
@@ -31430,14 +31752,14 @@ var TimelineView = class extends ReadingView {
     return true;
   }
   get pxPerMinute() {
-    const base = import_obsidian35.Platform.isMobile ? MOBILE_PX_PER_MINUTE : DESKTOP_PX_PER_MINUTE;
+    const base = import_obsidian33.Platform.isMobile ? MOBILE_PX_PER_MINUTE : DESKTOP_PX_PER_MINUTE;
     return base * ZOOM_LEVELS[this.zoomIndex];
   }
   get gutterWidth() {
-    return import_obsidian35.Platform.isMobile ? MOBILE_GUTTER_WIDTH : GUTTER_WIDTH;
+    return import_obsidian33.Platform.isMobile ? MOBILE_GUTTER_WIDTH : GUTTER_WIDTH;
   }
   get dayWidth() {
-    if (import_obsidian35.Platform.isMobile) {
+    if (import_obsidian33.Platform.isMobile) {
       return this.plugin.settings.mobileDayColumnWidth;
     }
     return this.plugin.settings.dayColumnWidth;
@@ -31459,8 +31781,8 @@ var TimelineView = class extends ReadingView {
     let result;
     let capturedPending = /* @__PURE__ */ new Map();
     try {
-      const today = (0, import_obsidian35.moment)().format("YYYY-MM-DD");
-      const now = (0, import_obsidian35.moment)();
+      const today = (0, import_obsidian33.moment)().format("YYYY-MM-DD");
+      const now = (0, import_obsidian33.moment)();
       const earliest = ((_d = this.plugin.settings.projectionStartHour) != null ? _d : 7) * 60, latest = ((_e = this.plugin.settings.projectionEndHour) != null ? _e : 22) * 60;
       result = await this.plugin.database.sessionsBetween(
         this.plugin.settings.databasePath,
@@ -31478,7 +31800,7 @@ var TimelineView = class extends ReadingView {
       if (generation !== this.renderGeneration) return;
       this.shifting = false;
       if (nextRange) {
-        new import_obsidian35.Notice(`Could not load more Calendar days: ${error3 instanceof Error ? error3.message : String(error3)}`);
+        new import_obsidian33.Notice(`Could not load more Calendar days: ${error3 instanceof Error ? error3.message : String(error3)}`);
       } else {
         loading == null ? void 0 : loading.remove();
         this.renderError(error3);
@@ -31568,7 +31890,7 @@ var TimelineView = class extends ReadingView {
     const chorMessages = issues.filter((message) => message.includes('"chor"'));
     if (chorMessages.length > 0 && !this.warningNoticeShown) {
       this.warningNoticeShown = true;
-      new import_obsidian35.Notice(`Examined Human found ${chorMessages.length} session${chorMessages.length === 1 ? "" : "s"} with type "chor". Correct the data in EH.db.`, 1e4);
+      new import_obsidian33.Notice(`Examined Human found ${chorMessages.length} session${chorMessages.length === 1 ? "" : "s"} with type "chor". Correct the data in EH.db.`, 1e4);
     }
     const count = (input.loadError ? 1 : 0) + issues.length + input.warningGroups.length + (input.warningGroups.length ? 0 : input.warnings.length) + (input.overflowMinutes > 0 && !input.warningGroups.length && !input.warnings.length ? 1 : 0);
     if (count === 0) return;
@@ -31591,7 +31913,7 @@ var TimelineView = class extends ReadingView {
     const canEdit = Boolean(
       this.plugin.logger && "readDailyEditor" in this.plugin.logger && typeof this.plugin.database.commandCatalog === "function"
     );
-    const today = (0, import_obsidian35.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian33.moment)().format("YYYY-MM-DD");
     const editorServices = {
       app: this.app,
       settings: this.plugin.settings,
@@ -31606,7 +31928,7 @@ var TimelineView = class extends ReadingView {
       onAddSession: async (date, dayEvents) => {
         var _a2;
         if (date > today) return;
-        const now = (0, import_obsidian35.moment)();
+        const now = (0, import_obsidian33.moment)();
         const slot = suggestAvailableSessionSlot(
           dayEvents,
           today,
@@ -31713,7 +32035,7 @@ var TimelineView = class extends ReadingView {
     };
   }
   scheduleViewportRestore(viewport2 = {
-    centerDate: (0, import_obsidian35.moment)().format("YYYY-MM-DD"),
+    centerDate: (0, import_obsidian33.moment)().format("YYYY-MM-DD"),
     scrollMinute: this.plugin.settings.initialScrollHour * 60
   }) {
     const scroll = this.scrollEl;
@@ -31724,7 +32046,7 @@ var TimelineView = class extends ReadingView {
       var _a, _b, _c, _d;
       if (scroll !== this.scrollEl || pending !== this.pendingViewport) return;
       this.pendingViewport = void 0;
-      const centerIndex = (0, import_obsidian35.moment)(viewport2.centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
+      const centerIndex = (0, import_obsidian33.moment)(viewport2.centerDate, "YYYY-MM-DD", true).diff(this.rangeStart, "days");
       const centerPixel = this.gutterWidth + (centerIndex + ((_a = viewport2.dayFraction) != null ? _a : 0.5)) * this.dayWidth;
       scroll.scrollLeft = Math.max(0, centerPixel - scroll.clientWidth / 2);
       const timeOrigin = (_c = (_b = this.timeGutter) == null ? void 0 : _b.offsetTop) != null ? _c : 0;
@@ -31734,7 +32056,7 @@ var TimelineView = class extends ReadingView {
     });
   }
   async goToToday() {
-    const today = (0, import_obsidian35.moment)().startOf("day");
+    const today = (0, import_obsidian33.moment)().startOf("day");
     this.rangeStart = today.clone().subtract(INITIAL_DAYS_EACH_SIDE, "days");
     this.rangeEnd = today.clone().add(INITIAL_DAYS_EACH_SIDE, "days");
     await this.renderCalendar({
@@ -31781,10 +32103,10 @@ var TimelineView = class extends ReadingView {
 };
 
 // src/settings.ts
-var import_obsidian37 = require("obsidian");
+var import_obsidian35 = require("obsidian");
 
 // src/sidebar/config-modal.ts
-var import_obsidian36 = require("obsidian");
+var import_obsidian34 = require("obsidian");
 
 // src/sidebar/config.ts
 var DEFAULT_SIDEBAR_CONFIGURATION = `version: 1
@@ -31877,7 +32199,7 @@ function parseSidebarConfiguration(source, today, firstDay) {
 }
 
 // src/sidebar/config-modal.ts
-var SidebarConfigurationModal = class extends import_obsidian36.Modal {
+var SidebarConfigurationModal = class extends import_obsidian34.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -31889,7 +32211,7 @@ var SidebarConfigurationModal = class extends import_obsidian36.Modal {
     const status = this.contentEl.createDiv({ cls: "eh-inline-status" });
     const preview = this.contentEl.createDiv();
     const validate = () => {
-      const sections = parseSidebarConfiguration(input.value, (0, import_obsidian36.moment)().format("YYYY-MM-DD"), this.plugin.settings.firstDayOfWeek);
+      const sections = parseSidebarConfiguration(input.value, (0, import_obsidian34.moment)().format("YYYY-MM-DD"), this.plugin.settings.firstDayOfWeek);
       preview.empty();
       for (const section of sections) {
         const fold = preview.createEl("details");
@@ -32454,7 +32776,7 @@ function scalarString(value, fallback = "") {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : fallback;
 }
 var COLOR_TYPES = [.../* @__PURE__ */ new Set([...SESSION_TYPES, ...ENGAGEMENT_TYPES])];
-var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
+var ExaminedHumanSettingTab = class extends import_obsidian35.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -32500,7 +32822,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
         definition(
           "daily-note-name-format",
           "Daily note naming convention",
-          `Pattern used when creating new Daily Forms inside the Journal folder (for example YYYY-MM-DD or YYYY/MM/YYYY-MM-DD). Today: ${formatDailyNoteRelativePath((_c = (_b = (_a = this.plugin) == null ? void 0 : _a.settings) == null ? void 0 : _b.journalFolder) != null ? _c : DEFAULT_JOURNAL_FOLDER, (_f = (_e = (_d = this.plugin) == null ? void 0 : _d.settings) == null ? void 0 : _e.dailyNoteNameFormat) != null ? _f : DEFAULT_DAILY_NOTE_NAME_FORMAT, (0, import_obsidian37.moment)().format("YYYY-MM-DD"))}.`,
+          `Pattern used when creating new Daily Forms inside the Journal folder (for example YYYY-MM-DD or YYYY/MM/YYYY-MM-DD). Today: ${formatDailyNoteRelativePath((_c = (_b = (_a = this.plugin) == null ? void 0 : _a.settings) == null ? void 0 : _b.journalFolder) != null ? _c : DEFAULT_JOURNAL_FOLDER, (_f = (_e = (_d = this.plugin) == null ? void 0 : _d.settings) == null ? void 0 : _e.dailyNoteNameFormat) != null ? _f : DEFAULT_DAILY_NOTE_NAME_FORMAT, (0, import_obsidian35.moment)().format("YYYY-MM-DD"))}.`,
           {
             control: {
               type: "text",
@@ -32520,7 +32842,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
           control: { type: "dropdown", key: "firstDayOfWeek", defaultValue: "1", options: { "1": "Monday", "2": "Tuesday", "3": "Wednesday", "4": "Thursday", "5": "Friday", "6": "Saturday", "0": "Sunday" } }
         }),
         definition("birthday", "Birthday (optional)", "Use YYYY-MM-DD to anchor the 100-year weekly heatmaps to your birth week. Leave blank for a rolling 5,200-week view.", {
-          control: { type: "text", key: "birthday", placeholder: "YYYY-MM-DD", validate: (value) => !value.trim() || isIsoDate(value.trim()) && value.trim() <= (0, import_obsidian37.moment)().format("YYYY-MM-DD") ? void 0 : "Enter a valid past or current date." }
+          control: { type: "text", key: "birthday", placeholder: "YYYY-MM-DD", validate: (value) => !value.trim() || isIsoDate(value.trim()) && value.trim() <= (0, import_obsidian35.moment)().format("YYYY-MM-DD") ? void 0 : "Enter a valid past or current date." }
         }),
         definition("projection-start", "Earliest projected start", "Automatic commitment blocks will start no earlier than this hour.", {
           control: { type: "number", key: "projectionStartHour", min: 0, max: 23, step: 1, validate: wholeNumber(0, 23) }
@@ -32604,7 +32926,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
           action: () => new SidebarConfigurationModal(this.app, this.plugin).open()
         })
       ]),
-      ...import_obsidian37.Platform.isDesktopApp ? [group("agent-draft-bridge", "Agent Draft Bridge", "Let local desktop agents read and save Bulk Edit drafts. This setting applies to this device.", [
+      ...import_obsidian35.Platform.isDesktopApp ? [group("agent-draft-bridge", "Agent Draft Bridge", "Let local desktop agents read and save Bulk Edit drafts. This setting applies to this device.", [
         definition(
           "mcp-draft-bridge-enabled",
           "Enable MCP draft bridge",
@@ -32692,7 +33014,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
     if (key === "mcpDraftBridgeEnabled" || key === "mcpDraftBridgePort") {
       const change = key === "mcpDraftBridgeEnabled" ? { enabled: Boolean(value) } : { port: Number(value) };
       await this.plugin.configureMcpBridge(change).catch((error3) => {
-        new import_obsidian37.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
+        new import_obsidian35.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
       });
       this.updateDeclarativeOrLegacy();
       return;
@@ -32718,7 +33040,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
         break;
       case "birthday": {
         const date = String(value).trim();
-        if (date && (!isIsoDate(date) || date > (0, import_obsidian37.moment)().format("YYYY-MM-DD"))) throw new Error("Enter a valid birthday in YYYY-MM-DD format.");
+        if (date && (!isIsoDate(date) || date > (0, import_obsidian35.moment)().format("YYYY-MM-DD"))) throw new Error("Enter a valid birthday in YYYY-MM-DD format.");
         this.plugin.settings.birthday = date;
         break;
       }
@@ -32772,12 +33094,12 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
   renderLegacyDefinition(item) {
     var _a;
     if (item.type === "group") {
-      new import_obsidian37.Setting(this.containerEl).setName(item.name).setHeading();
+      new import_obsidian35.Setting(this.containerEl).setName(item.name).setHeading();
       if (item.description) this.containerEl.createEl("p", { text: item.description, cls: "setting-item-description" });
       for (const child of (_a = item.items) != null ? _a : []) this.renderLegacyDefinition(child);
       return;
     }
-    const setting = new import_obsidian37.Setting(this.containerEl).setName(item.name).setDesc(item.description);
+    const setting = new import_obsidian35.Setting(this.containerEl).setName(item.name).setDesc(item.description);
     if (item.render) {
       item.render(setting);
       return;
@@ -32839,7 +33161,7 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
         try {
           await this.setControlValue(control.key, value);
         } catch (caught) {
-          new import_obsidian37.Notice(caught instanceof Error ? caught.message : String(caught), 8e3);
+          new import_obsidian35.Notice(caught instanceof Error ? caught.message : String(caught), 8e3);
         }
       });
     });
@@ -32852,9 +33174,9 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
       try {
         const result = await this.plugin.database.inspect(this.plugin.settings.databasePath);
         const range = result.firstDate && result.lastDate ? `${result.firstDate} to ${result.lastDate}` : "no dated sessions";
-        new import_obsidian37.Notice(`Examined Human database OK: ${result.sessionCount} sessions across ${result.distinctDays} days (${range}).`, 8e3);
+        new import_obsidian35.Notice(`Examined Human database OK: ${result.sessionCount} sessions across ${result.distinctDays} days (${range}).`, 8e3);
       } catch (error3) {
-        new import_obsidian37.Notice(`Examined Human database error: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
+        new import_obsidian35.Notice(`Examined Human database error: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
       } finally {
         button.setDisabled(false);
       }
@@ -32862,10 +33184,10 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
       button.setDisabled(true);
       try {
         const result = await this.plugin.logger.createDatabase(this.plugin.settings.databasePath);
-        new import_obsidian37.Notice(`Created an Examined Human Data Schema v${result.schemaVersion} database with starter foods and exercises at ${result.databasePath}.`, 9e3);
+        new import_obsidian35.Notice(`Created an Examined Human Data Schema v${result.schemaVersion} database with starter foods and exercises at ${result.databasePath}.`, 9e3);
         await this.plugin.refreshViews();
       } catch (error3) {
-        new import_obsidian37.Notice(`Examined Human database creation failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
+        new import_obsidian35.Notice(`Examined Human database creation failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
       } finally {
         button.setDisabled(false);
       }
@@ -32890,16 +33212,16 @@ var ExaminedHumanSettingTab = class extends import_obsidian37.PluginSettingTab {
       }, null, 2);
       try {
         await navigator.clipboard.writeText(config);
-        new import_obsidian37.Notice("Copied Examined Human MCP config to clipboard.");
+        new import_obsidian35.Notice("Copied Examined Human MCP config to clipboard.");
       } catch (e) {
-        new import_obsidian37.Notice("Could not copy the Examined Human MCP config to the clipboard.", 6e3);
+        new import_obsidian35.Notice("Could not copy the Examined Human MCP config to the clipboard.", 6e3);
       }
     })).addButton((button) => button.setButtonText("Regenerate token").onClick(async () => {
       try {
         await this.plugin.configureMcpBridge({ token: generateMcpToken() });
-        new import_obsidian37.Notice("Generated new MCP Bearer token.");
+        new import_obsidian35.Notice("Generated new MCP Bearer token.");
       } catch (error3) {
-        new import_obsidian37.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
+        new import_obsidian35.Notice(`MCP draft bridge error: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
       }
       this.updateDeclarativeOrLegacy();
     }));
@@ -32969,11 +33291,11 @@ Commitment streak preference needed: ${preview.needsStreakPreference ? "yes" : "
           });
           if (!confirmed) return;
           const result = await this.plugin.logger.upgradeToOfficialSchemaV1(databasePath, preview.databaseChecksum);
-          new import_obsidian37.Notice(`Updated ${result.databasePath} to schema v1.`, 12e3);
+          new import_obsidian35.Notice(`Updated ${result.databasePath} to schema v1.`, 12e3);
           await this.plugin.refreshViews();
           this.updateDeclarativeOrLegacy();
         } catch (error3) {
-          new import_obsidian37.Notice(`Database update was not performed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+          new import_obsidian35.Notice(`Database update was not performed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
         } finally {
           await updateState();
         }
@@ -32990,7 +33312,7 @@ Commitment streak preference needed: ${preview.needsStreakPreference ? "yes" : "
 };
 
 // src/daily/DailyImportConfirmationModal.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian36 = require("obsidian");
 
 // src/daily/DailyReplacementWarning.ts
 var RECORD_LABELS = {
@@ -33045,7 +33367,7 @@ function confirmDailyImport(app, options2) {
     new DailyImportConfirmationModal(app, options2, resolve3).open();
   });
 }
-var DailyImportConfirmationModal = class extends import_obsidian38.Modal {
+var DailyImportConfirmationModal = class extends import_obsidian36.Modal {
   constructor(app, options2, resolveChoice) {
     super(app);
     this.options = options2;
@@ -33266,7 +33588,7 @@ var SourceMonitor = class {
 };
 
 // src/sidebar/DashboardSidebarView.ts
-var import_obsidian39 = require("obsidian");
+var import_obsidian37 = require("obsidian");
 
 // src/sidebar/dashboard-navigation.ts
 var DASHBOARD_SIDEBAR_VIEW_TYPE = "examined-human-dashboard-sidebar";
@@ -33314,6 +33636,137 @@ async function navigateToDashboard(workspace, type, newTab = false) {
   }
   await workspace.revealLeaf(leaf);
   return leaf;
+}
+
+// src/sidebar/render.ts
+function sidebarEl(host, tag, cls = "", text2) {
+  const node = host.ownerDocument.createElement(tag);
+  if (cls) node.className = cls;
+  if (text2 !== void 0) node.textContent = text2;
+  host.append(node);
+  return node;
+}
+function mountSidebar(host, options2) {
+  let active = true;
+  const folds = /* @__PURE__ */ new Map();
+  const saveFoldState = () => {
+    if (!active) return;
+    for (const [key, item] of folds) {
+      if (item.saved === item.fold.open) continue;
+      options2.saveFold(key, item.fold.open);
+      item.saved = item.fold.open;
+    }
+  };
+  const retainFold = (fold, key, defaultOpen, onOpen) => {
+    var _a;
+    fold.open = (_a = options2.loadFold(key)) != null ? _a : defaultOpen;
+    folds.set(key, { fold, saved: fold.open });
+    fold.addEventListener("toggle", () => {
+      if (!active) return;
+      saveFoldState();
+      if (fold.open) onOpen == null ? void 0 : onOpen();
+    });
+  };
+  const buttons = [];
+  const updateActive = () => {
+    const current = options2.active();
+    for (const [type, button] of buttons) {
+      button.className = current === type ? "eh-navigation-dashboard is-active" : "eh-navigation-dashboard";
+      if (current === type) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+  };
+  const nav = (el) => {
+    el.className += " eh-navigation-list";
+    for (const item of DASHBOARDS) {
+      const row = sidebarEl(el, "div", "eh-navigation-row");
+      row.style.setProperty("--eh-dashboard-color", DASHBOARD_COLORS[item.color]);
+      const button = sidebarEl(row, "button", "eh-navigation-dashboard");
+      button.type = "button";
+      button.title = item.label;
+      options2.icon(sidebarEl(button, "span", "eh-navigation-icon"), item.icon);
+      sidebarEl(button, "span", "eh-navigation-label", item.label);
+      button.addEventListener("click", (event3) => options2.navigate(item.viewType, !!options2.newTabs && opensDashboardInNewTab(event3)));
+      buttons.push([item.viewType, button]);
+      if (options2.newTabs) {
+        button.addEventListener("auxclick", (event3) => {
+          if (event3.button === 1) {
+            event3.preventDefault();
+            options2.navigate(item.viewType, true);
+          }
+        });
+        const extra = sidebarEl(row, "button", "eh-navigation-new-tab");
+        extra.type = "button";
+        extra.setAttribute("aria-label", "Open " + item.label + " in a new tab");
+        options2.icon(extra, "arrow-up-right");
+        extra.addEventListener("click", () => options2.navigate(item.viewType, true));
+      }
+    }
+    updateActive();
+  };
+  host.replaceChildren();
+  if (!host.className.split(/\s+/).includes("examined-human-dashboard-sidebar")) host.className += " examined-human-dashboard-sidebar";
+  const header = sidebarEl(host, "div", "eh-navigation-header");
+  options2.icon(sidebarEl(header, "span", "eh-navigation-emblem"), "examined-human-stoa");
+  sidebarEl(header, "h2", "", "Examined Human");
+  const refresh = sidebarEl(header, "button", "clickable-icon eh-navigation-refresh");
+  refresh.type = "button";
+  refresh.setAttribute("aria-label", "Refresh all EH dashboards");
+  options2.icon(refresh, "refresh-cw");
+  options2.refresh(refresh);
+  let sections;
+  try {
+    sections = parseSidebarConfiguration(options2.configuration, options2.today, options2.firstDay);
+  } catch (error3) {
+    sidebarEl(header, "div", "eh-inline-status", "Invalid sidebar configuration: " + String(error3));
+    sections = parseSidebarConfiguration("", options2.today, options2.firstDay);
+  }
+  const jobs = [];
+  let hasNavigation = false;
+  for (const section of sections) {
+    hasNavigation || (hasNavigation = section.blocks.some((b) => b.type === "navigation"));
+    const fold = section.bare ? null : sidebarEl(host, "details", "eh-dashboard-fold");
+    if (fold) sidebarEl(fold, "summary", "", section.title);
+    const content = sidebarEl(fold != null ? fold : host, "div", fold ? "eh-sidebar-section" : "eh-sidebar-section eh-sidebar-life");
+    let mounted = false;
+    const mount2 = async () => {
+      if (mounted || !active) return;
+      mounted = true;
+      for (const block of section.blocks) {
+        if (!active) return;
+        const el = sidebarEl(content, "div", "eh-sidebar-block");
+        if (block.type === "navigation") {
+          nav(el);
+          continue;
+        }
+        try {
+          await options2.renderBlock(el, block, () => active);
+        } catch (error3) {
+          if (active) sidebarEl(el, "div", "eh-inline-status", String(error3));
+        }
+      }
+    };
+    if (fold) {
+      const key = "eh-sidebar-fold:" + section.id;
+      retainFold(fold, key, !section.collapsed, () => {
+        void mount2();
+      });
+    } else sidebarEl(content, "h4", "", section.title);
+    if (!fold || fold.open || section.blocks.every((b) => b.type === "navigation")) jobs.push(mount2());
+  }
+  if (!hasNavigation) {
+    const fold = sidebarEl(host, "details", "eh-dashboard-fold");
+    sidebarEl(fold, "summary", "", "Dashboards");
+    nav(fold);
+    retainFold(fold, "eh-sidebar-fold-fallback:dashboards", false);
+  }
+  return { ready: Promise.all(jobs).then(() => {
+  }), updateActive, saveFoldState, dispose: () => {
+    saveFoldState();
+    active = false;
+    folds.clear();
+    buttons.length = 0;
+  } };
 }
 
 // node_modules/@kurkle/color/dist/color.esm.js
@@ -35229,7 +35682,7 @@ function resolve(inputs, context, index2, info) {
 function _addGrace(minmax, grace, beginAtZero) {
   const { min: min4, max: max5 } = minmax;
   const change = toDimension(grace, (max5 - min4) / 2);
-  const keepZero = (value, add3) => beginAtZero && value === 0 ? 0 : value + add3;
+  const keepZero = (value, add4) => beginAtZero && value === 0 ? 0 : value + add4;
   return {
     min: keepZero(min4, -Math.abs(change)),
     max: keepZero(max5, change)
@@ -49266,7 +49719,7 @@ var ObjectSet = /* @__PURE__ */ (function() {
     }
   }, {
     key: "add",
-    value: function add3(val) {
+    value: function add4(val) {
       var o = this._obj;
       if (o[val] !== 1) {
         o[val] = 1;
@@ -50855,7 +51308,7 @@ function inflatePolygon(polygon2, d) {
   if (polygon2.length < 3) {
     throw new Error("Need at least 3 vertices");
   }
-  var add3 = function add4(a, b) {
+  var add4 = function add5(a, b) {
     return {
       x: a.x + b.x,
       y: a.y + b.y
@@ -50899,10 +51352,10 @@ function inflatePolygon(polygon2, d) {
     var s = sub(p4, p3);
     var denom = cross(r, s);
     if (Math.abs(denom) < 1e-9) {
-      return add3(p1, scale2(r, 0.5));
+      return add4(p1, scale2(r, 0.5));
     }
     var t = cross(sub(p3, p1), s) / denom;
-    return add3(p1, scale2(r, t));
+    return add4(p1, scale2(r, t));
   };
   var pts2 = polygon2.map(function(p3) {
     return {
@@ -50923,8 +51376,8 @@ function inflatePolygon(polygon2, d) {
     normals.push(out);
   }
   var offsetEdges = normals.map(function(nrm, i2) {
-    var p1 = add3(pts2[i2], scale2(nrm, d));
-    var p22 = add3(pts2[(i2 + 1) % n], scale2(nrm, d));
+    var p1 = add4(pts2[i2], scale2(nrm, d));
+    var p22 = add4(pts2[(i2 + 1) % n], scale2(nrm, d));
     return {
       p1,
       p2: p22
@@ -56291,16 +56744,16 @@ var elesfn$f = {
   },
   descendants: function descendants(selector) {
     var elements2 = [];
-    function add3(eles) {
+    function add4(eles) {
       for (var i = 0; i < eles.length; i++) {
         var ele = eles[i];
         elements2.push(ele);
         if (ele.children().nonempty()) {
-          add3(ele.children());
+          add4(ele.children());
         }
       }
     }
-    add3(this.children());
+    add4(this.children());
     return this.spawn(elements2, true).filter(selector);
   }
 };
@@ -58221,7 +58674,7 @@ var elesfn$8 = {
     var elements2 = this.spawn();
     var col1 = this;
     var col2 = other;
-    var add3 = function add4(col, other2) {
+    var add4 = function add5(col, other2) {
       for (var i = 0; i < col.length; i++) {
         var ele = col[i];
         var id2 = ele._private.data.id;
@@ -58231,8 +58684,8 @@ var elesfn$8 = {
         }
       }
     };
-    add3(col1, col2);
-    add3(col2, col1);
+    add4(col1, col2);
+    add4(col2, col1);
     return elements2;
   },
   diff: function diff(other) {
@@ -58245,7 +58698,7 @@ var elesfn$8 = {
     var both = this.spawn();
     var col1 = this;
     var col2 = other;
-    var add3 = function add4(col, other2, retEles) {
+    var add4 = function add5(col, other2, retEles) {
       for (var i = 0; i < col.length; i++) {
         var ele = col[i];
         var id2 = ele._private.data.id;
@@ -58257,15 +58710,15 @@ var elesfn$8 = {
         }
       }
     };
-    add3(col1, col2, left);
-    add3(col2, col1, right);
+    add4(col1, col2, left);
+    add4(col2, col1, right);
     return {
       left,
       right,
       both
     };
   },
-  add: function add(toAdd) {
+  add: function add2(toAdd) {
     var cy = this._private.cy;
     if (!toAdd) {
       return this;
@@ -58277,8 +58730,8 @@ var elesfn$8 = {
     var elements2 = this.spawnSelf();
     for (var i = 0; i < toAdd.length; i++) {
       var ele = toAdd[i];
-      var add3 = !this.has(ele);
-      if (add3) {
+      var add4 = !this.has(ele);
+      if (add4) {
         elements2.push(ele);
       }
     }
@@ -58299,8 +58752,8 @@ var elesfn$8 = {
     for (var i = 0; i < toAdd.length; i++) {
       var toAddEle = toAdd[i];
       var id2 = toAddEle._private.data.id;
-      var add3 = !map5.has(id2);
-      if (add3) {
+      var add4 = !map5.has(id2);
+      if (add4) {
         var index2 = this.length++;
         this[index2] = toAddEle;
         map5.set(id2, {
@@ -60017,16 +60470,16 @@ elesfn$1.remove = function() {
   function addConnectedEdges(node) {
     var edges3 = node._private.edges;
     for (var i2 = 0; i2 < edges3.length; i2++) {
-      add3(edges3[i2]);
+      add4(edges3[i2]);
     }
   }
   function addChildren2(node) {
     var children = node._private.children;
     for (var i2 = 0; i2 < children.length; i2++) {
-      add3(children[i2]);
+      add4(children[i2]);
     }
   }
-  function add3(ele2) {
+  function add4(ele2) {
     var alreadyAdded = elesToRemoveIds[ele2.id()];
     if (removeFromPool2 && ele2.removed() || alreadyAdded) {
       return;
@@ -60043,7 +60496,7 @@ elesfn$1.remove = function() {
   }
   for (var i = 0, l = self2.length; i < l; i++) {
     var ele = self2[i];
-    add3(ele);
+    add4(ele);
   }
   function removeEdgeRef(node, edge) {
     var connectedEdges = node._private.edges;
@@ -60180,7 +60633,7 @@ elesfn$1.move = function(struct) {
   extend(elesfn$1, props);
 });
 var corefn$9 = {
-  add: function add2(opts) {
+  add: function add3(opts) {
     var elements2;
     var cy = this;
     if (elementOrCollection(opts)) {
@@ -78289,6 +78742,17 @@ cytoscape.warnings = function(bool) {
 cytoscape.version = version3;
 cytoscape.stylesheet = cytoscape.Stylesheet = _Stylesheet;
 
+// src/ui/record-table.ts
+function createRecordTable2(host, headings, options2) {
+  const table2 = host.createEl("table", options2);
+  const header = table2.createEl("thead").createEl("tr");
+  for (const text2 of headings) header.createEl("th", { text: text2, attr: { scope: "col" } });
+  return table2;
+}
+function appendTextCells(row, values) {
+  for (const text2 of values) row.createEl("td", { text: text2 });
+}
+
 // src/analytics/data-model.ts
 function columnIndex(result, name, fallback, role) {
   if (name === void 0 && fallback < result.columns.length) return fallback;
@@ -78448,7 +78912,7 @@ function table(parent4, result, spec) {
   const wrapper = parent4.createDiv({ cls: "eh-analysis-table-scroll", attr: { "data-eh-scroll-key": "analysis-table" } });
   const draw2 = () => {
     wrapper.empty();
-    const tableEl = createRecordTable(wrapper, result.columns, { cls: "eh-analysis-table" });
+    const tableEl = createRecordTable2(wrapper, result.columns, { cls: "eh-analysis-table" });
     const body = tableEl.createEl("tbody");
     for (const row of result.rows.slice(page * pageSize, (page + 1) * pageSize)) {
       const tr = body.createEl("tr");
@@ -78716,7 +79180,6 @@ var DashboardSidebarView = class extends ReadingView {
     super(leaf, plugin);
     this.plugin = plugin;
     this.generation = 0;
-    this.dashboardButtons = /* @__PURE__ */ new Map();
     this.disposers = [];
     this.activityHosts = [];
   }
@@ -78739,80 +79202,47 @@ var DashboardSidebarView = class extends ReadingView {
     await this.refresh();
   }
   async onClose() {
+    var _a;
     this.generation++;
     this.stopReadingUpdates();
     for (const dispose of this.disposers.splice(0)) dispose();
-    this.dashboardButtons.clear();
+    (_a = this.sidebar) == null ? void 0 : _a.dispose();
     this.contentEl.empty();
   }
   async refreshContent() {
-    var _a, _b, _c;
+    var _a, _b;
     const generation = ++this.generation;
     this.activityHosts = [];
     for (const dispose of this.disposers.splice(0)) dispose();
-    this.contentEl.empty();
-    this.contentEl.addClass("examined-human-dashboard-sidebar");
-    this.dashboardButtons.clear();
-    const header = this.contentEl.createDiv({ cls: "eh-navigation-header" });
-    (0, import_obsidian39.setIcon)(header.createSpan({ cls: "eh-navigation-emblem" }), STOA_ICON);
-    header.createEl("h2", { text: "Examined Human" });
-    const refresh = header.createEl("button", { cls: "clickable-icon eh-navigation-refresh", attr: { "aria-label": "Refresh all EH dashboards" } });
-    (0, import_obsidian39.setIcon)(refresh, "refresh-cw");
-    bindRefreshButton(refresh, () => this.plugin.refreshViews(), { iconOnly: true, onError: (e) => new import_obsidian39.Notice(String(e)) });
-    const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
-    let sections;
-    try {
-      sections = parseSidebarConfiguration((_a = this.plugin.settings.sidebarConfiguration) != null ? _a : "", today, this.plugin.settings.firstDayOfWeek);
-    } catch (error3) {
-      header.createDiv({ cls: "eh-inline-status", text: "Invalid sidebar configuration: " + String(error3) });
-      sections = parseSidebarConfiguration("", today, this.plugin.settings.firstDayOfWeek);
-    }
-    let hasNavigation = false;
-    const jobs = [];
-    for (const section of sections) {
-      if (section.blocks.some((b) => b.type === "navigation")) hasNavigation = true;
-      const fold = section.bare ? null : this.contentEl.createEl("details", { cls: "eh-dashboard-fold" });
-      if (fold) fold.createEl("summary", { text: section.title });
-      const content = fold ? fold.createDiv({ cls: "eh-sidebar-section" }) : this.contentEl.createDiv({ cls: "eh-sidebar-section eh-sidebar-life" });
-      if (fold) {
-        const key = "eh-sidebar-fold:" + section.id, stored = (_c = (_b = this.app).loadLocalStorage) == null ? void 0 : _c.call(_b, key);
-        fold.open = typeof stored === "boolean" ? stored : !section.collapsed;
-        fold.addEventListener("toggle", () => {
-          var _a2, _b2;
-          (_b2 = (_a2 = this.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, key, fold.open);
-          if (fold.open) void mount2();
-        });
-      } else content.createEl("h4", { text: section.title });
-      let mounted = false;
-      const mount2 = async () => {
-        if (mounted || generation !== this.generation) return;
-        mounted = true;
-        for (const block of section.blocks) {
-          if (generation !== this.generation) return;
-          const host = content.createDiv({ cls: "eh-sidebar-block" });
-          try {
-            await this.renderBlock(host, block, today, generation);
-          } catch (error3) {
-            if (generation === this.generation) host.createDiv({ cls: "eh-inline-status", text: String(error3) });
-          }
-        }
-      };
-      if (!fold || fold.open || section.blocks.every((b) => b.type === "navigation")) jobs.push(mount2());
-    }
-    if (!hasNavigation) {
-      const fold = this.contentEl.createEl("details", { cls: "eh-dashboard-fold" });
-      fold.createEl("summary", { text: "Dashboards" });
-      this.renderNavigation(fold);
-    }
-    await Promise.all(jobs);
-    this.updateActiveDashboard();
+    (_a = this.sidebar) == null ? void 0 : _a.dispose();
+    const today = (0, import_obsidian37.moment)().format("YYYY-MM-DD");
+    this.sidebar = mountSidebar(this.contentEl, {
+      configuration: (_b = this.plugin.settings.sidebarConfiguration) != null ? _b : "",
+      today,
+      firstDay: this.plugin.settings.firstDayOfWeek,
+      icon: import_obsidian37.setIcon,
+      active: () => {
+        var _a2;
+        return (_a2 = this.app.workspace.getMostRecentLeaf()) == null ? void 0 : _a2.getViewState().type;
+      },
+      navigate: (type, newTab) => this.openDashboard(type, newTab),
+      newTabs: true,
+      refresh: (button) => bindRefreshButton(button, () => this.plugin.refreshViews(), { iconOnly: true, onError: (e) => new import_obsidian37.Notice(String(e)) }),
+      loadFold: (key) => {
+        var _a2, _b2;
+        const value = (_b2 = (_a2 = this.app).loadLocalStorage) == null ? void 0 : _b2.call(_a2, key);
+        return typeof value === "boolean" ? value : void 0;
+      },
+      saveFold: (key, open) => {
+        var _a2, _b2;
+        return (_b2 = (_a2 = this.app).saveLocalStorage) == null ? void 0 : _b2.call(_a2, key, open);
+      },
+      renderBlock: (host, block) => this.renderBlock(host, block, today, generation)
+    });
+    await this.sidebar.ready;
   }
   async renderBlock(host, block, today, generation) {
     const path = this.plugin.settings.databasePath;
-    if (block.type === "navigation") {
-      this.renderNavigation(host);
-      return;
-    }
     if (block.type === "lifetime") {
       const r = await this.plugin.database.dashboardOverview(path, today).catch(() => null);
       if (generation !== this.generation) return;
@@ -78895,7 +79325,7 @@ var DashboardSidebarView = class extends ReadingView {
   }
   async refreshActivitySummary(date) {
     const generation = this.generation;
-    const today = (0, import_obsidian39.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian37.moment)().format("YYYY-MM-DD");
     const path = this.plugin.settings.databasePath;
     for (const item of this.activityHosts) {
       if (!item.timeEl.isConnected || !item.countEl.isConnected) continue;
@@ -78910,60 +79340,101 @@ var DashboardSidebarView = class extends ReadingView {
       item.countEl.setText(`${r.events.length} sessions`);
     }
   }
-  renderNavigation(nav) {
-    nav.addClass("eh-navigation-list");
-    for (const dashboard of DASHBOARDS) {
-      const row = nav.createDiv({ cls: "eh-navigation-row" });
-      row.style.setProperty("--eh-dashboard-color", DASHBOARD_COLORS[dashboard.color]);
-      const button = row.createEl("button", { cls: "eh-navigation-dashboard", attr: { title: dashboard.label } });
-      (0, import_obsidian39.setIcon)(button.createSpan({ cls: "eh-navigation-icon" }), dashboard.icon);
-      button.createSpan({ text: dashboard.label, cls: "eh-navigation-label" });
-      button.addEventListener("click", (event3) => this.openDashboard(dashboard.viewType, opensDashboardInNewTab(event3)));
-      button.addEventListener("auxclick", (event3) => {
-        if (event3.button === 1) {
-          event3.preventDefault();
-          this.openDashboard(dashboard.viewType, true);
-        }
-      });
-      this.dashboardButtons.set(dashboard.viewType, button);
-      const newTab = row.createEl("button", { cls: "eh-navigation-new-tab", attr: { "aria-label": `Open ${dashboard.label} in a new tab` } });
-      (0, import_obsidian39.setIcon)(newTab, "arrow-up-right");
-      newTab.addEventListener("click", () => this.openDashboard(dashboard.viewType, true));
-    }
-    this.updateActiveDashboard();
-  }
   updateActiveDashboard() {
     var _a;
-    const type = (_a = this.app.workspace.getMostRecentLeaf()) == null ? void 0 : _a.getViewState().type;
-    for (const [viewType, button] of this.dashboardButtons) {
-      if (viewType === type) {
-        button.addClass("is-active");
-        button.setAttribute("aria-current", "page");
-      } else {
-        button.removeClass("is-active");
-        button.removeAttribute("aria-current");
-      }
-    }
+    (_a = this.sidebar) == null ? void 0 : _a.updateActive();
   }
   openDashboard(type, newTab) {
-    void this.plugin.openDashboard(type, newTab).catch((error3) => new import_obsidian39.Notice(String(error3)));
+    void this.plugin.openDashboard(type, newTab).catch((error3) => new import_obsidian37.Notice(String(error3)));
   }
 };
 
 // src/commitments/CommitmentsView.ts
-var import_obsidian40 = require("obsidian");
+var import_obsidian38 = require("obsidian");
+
+// src/commitments/portfolio-render.ts
+function createCommitmentPortfolioState(status = "active") {
+  return { search: "", status, cadence: "all", domain: "all", expanded: /* @__PURE__ */ new Set() };
+}
+var archived = /* @__PURE__ */ new Set(["expired", "discontinued", "superseded"]);
+var cadences = ["all", "once", "daily", "weekdays", "weekly", "monthly", "seasonal", "yearly", "anniversary"];
+var domains = ["all", "sessions", "finance", "exercise", "nutrition", "daily", "health", "manual", "milestones", "sql"];
+function renderCommitmentPortfolio(root, records, state, host) {
+  var _a;
+  if (!host.preserveExistingChildren) {
+    (_a = host.dispose) == null ? void 0 : _a.call(host, root);
+    root.replaceChildren();
+  }
+  const search = dashboardElement(root, "input", { type: "search", value: state.search, attr: {
+    "aria-label": "Search commitments",
+    placeholder: "Search commitment or engagement"
+  } });
+  const filters = dashboardElement(root, "div", { cls: "eh-portfolio-filters" });
+  const list = dashboardElement(root, "div", { cls: "eh-portfolio-list" });
+  const draw2 = () => {
+    var _a2, _b;
+    (_a2 = host.dispose) == null ? void 0 : _a2.call(host, list);
+    list.replaceChildren();
+    const needle = state.search.trim().toLowerCase();
+    const filtered = records.filter((r) => [r.name, ...r.scopeNames].some((n) => n.toLowerCase().includes(needle)) && (state.status === "all" || state.status === "archived" && archived.has(r.lifecycle) || r.lifecycle === state.status) && (state.cadence === "all" || r.schedule.kind === state.cadence) && (state.domain === "all" || r.domains.some((d) => d === state.domain)));
+    for (const record of filtered) {
+      const card = dashboardElement(list, "details", { cls: "eh-portfolio-card" });
+      const summary = dashboardElement(card, "summary");
+      dashboardElement(summary, "span", { text: (record.emoji ? record.emoji + " " : "") + record.name });
+      dashboardElement(summary, "span", { cls: "eh-commitment-muted", text: record.lifecycle + " / " + commitmentScopeLabel(record) });
+      const open = record.outcomes.find((o) => o.state === "open");
+      if (open) renderOutcome(card, record, open, { compact: true, manualDate: host.today, onManual: (_b = host.manual) == null ? void 0 : _b.call(host, record), onError: host.onError });
+      let detailsHost = null;
+      const mountDetails = () => {
+        var _a3;
+        if (card.open && !detailsHost) {
+          detailsHost = dashboardElement(card, "div");
+          host.renderDetails(detailsHost, record);
+        } else if (!card.open && detailsHost) {
+          (_a3 = host.dispose) == null ? void 0 : _a3.call(host, detailsHost);
+          detailsHost.remove();
+          detailsHost = null;
+        }
+      };
+      card.open = state.expanded.has(record.id);
+      mountDetails();
+      card.addEventListener("toggle", () => {
+        if (!list.contains(card)) return;
+        if (card.open) state.expanded.add(record.id);
+        else state.expanded.delete(record.id);
+        mountDetails();
+      });
+    }
+    if (!filtered.length) dashboardElement(list, "div", { text: "No commitments matching these filters." });
+  };
+  const filter4 = (label, values, key) => {
+    const control = dashboardElement(filters, "select", { attr: { "aria-label": label } });
+    for (const value of values) dashboardElement(control, "option", { text: value, value });
+    control.value = state[key];
+    control.addEventListener("change", () => {
+      state[key] = control.value;
+      draw2();
+    });
+  };
+  filter4("Commitment status", ["active", "scheduled", "archived", "all"], "status");
+  filter4("Commitment cadence", cadences, "cadence");
+  filter4("Evidence domain", domains, "domain");
+  search.addEventListener("input", () => {
+    state.search = search.value;
+    draw2();
+  });
+  draw2();
+}
+
+// src/commitments/CommitmentsView.ts
 init_date();
 var CommitmentsView = class extends ReadingView {
   constructor(leaf, plugin) {
     super(leaf, plugin);
     this.plugin = plugin;
     this.generation = 0;
-    this.search = "";
-    this.status = "active";
-    this.cadence = "all";
-    this.domain = "all";
+    this.portfolio = createCommitmentPortfolioState();
     this.range = "past-365-days";
-    this.expanded = /* @__PURE__ */ new Set();
   }
   getViewType() {
     return COMMITMENTS_VIEW_TYPE;
@@ -78997,102 +79468,56 @@ var CommitmentsView = class extends ReadingView {
     const header = this.contentEl.createDiv({ cls: "examined-human-toolbar" });
     header.createEl("h2", { text: "Commitments" });
     const controls = header.createDiv({ cls: "examined-human-toolbar-actions" });
-    const today = (0, import_obsidian40.moment)().format("YYYY-MM-DD");
+    const today = (0, import_obsidian38.moment)().format("YYYY-MM-DD");
     const selection = renderPeriodControl(controls, this.app, "commitments", this.range, (value) => {
       this.range = value;
       void this.refresh();
     });
     this.range = selection;
     bindRefreshButton(controls.createEl("button", { text: "Refresh" }), () => this.plugin.refreshViews());
-    const search = this.contentEl.createEl("input", { type: "search", placeholder: "Search commitment or engagement", value: this.search });
-    const filters = this.contentEl.createDiv({ cls: "eh-portfolio-filters" });
-    const select = (items, value, fn3) => {
-      const el = filters.createEl("select");
-      for (const item of items) el.createEl("option", { text: item, value: item });
-      el.value = value;
-      el.addEventListener("change", () => fn3(el.value));
-      return el;
-    };
-    const list = this.contentEl.createDiv({ cls: "eh-portfolio-list" });
-    list.createDiv({ text: "Loading commitments\u2026" });
+    const loading = this.contentEl.createDiv({ text: "Loading commitments." });
     try {
       const range = resolveDateRange(this.range, today, this.plugin.settings.firstDayOfWeek);
       const from2 = (_a = range == null ? void 0 : range.from) != null ? _a : addIsoDays(today, -3290), through = (_b = range == null ? void 0 : range.to) != null ? _b : addIsoDays(today, 365);
       const records = await loadCommitmentPortfolio(this.app, this.plugin, from2, through, today, true);
       if (generation !== this.generation) return;
-      const draw2 = () => {
-        var _a2;
-        disposeHeatmaps(list);
-        list.empty();
-        const needle = this.search.trim().toLowerCase();
-        const filtered = records.filter((r) => [r.name, ...r.scopeNames].some((n) => n.toLowerCase().includes(needle)) && (this.status === "all" || this.status === "archived" && ["expired", "discontinued", "superseded"].includes(r.lifecycle) || r.lifecycle === this.status) && (this.cadence === "all" || r.schedule.kind === this.cadence) && (this.domain === "all" || r.domains.some((d) => d === this.domain)));
-        for (const record of filtered) {
-          const card = list.createEl("details", { cls: "eh-portfolio-card" });
-          const summary = card.createEl("summary");
-          summary.createSpan({ text: `${(_a2 = record.emoji) != null ? _a2 : ""} ${record.name}`.trim() });
-          summary.createSpan({ cls: "eh-commitment-muted", text: `${record.lifecycle} \xB7 ${commitmentScopeLabel(record)}` });
-          const open = record.outcomes.find((o) => o.state === "open");
-          if (open) renderOutcome(card, record, open, { compact: true, manualDate: today, onManual: today >= record.start && hasManualCondition(record.condition) ? () => recordManualConfirmation(this.plugin, today, record.id, record.name, void 0, void 0, record.condition) : void 0 });
-          let detailsHost = null;
-          const mountDetails = () => {
-            var _a3, _b2;
-            if (card.open && !detailsHost) {
-              detailsHost = card.createDiv();
-              renderCommitmentDetails(detailsHost, record, { app: this.app, services: this.plugin, today, from: (_a3 = range == null ? void 0 : range.from) != null ? _a3 : null, through: (_b2 = range == null ? void 0 : range.to) != null ? _b2 : today });
-            } else if (!card.open && detailsHost) {
-              disposeHeatmaps(detailsHost);
-              detailsHost.remove();
-              detailsHost = null;
-            }
-          };
-          card.open = this.expanded.has(record.id);
-          mountDetails();
-          card.addEventListener("toggle", () => {
-            if (card.open) this.expanded.add(record.id);
-            else this.expanded.delete(record.id);
-            mountDetails();
+      loading.remove();
+      renderCommitmentPortfolio(this.contentEl, records, this.portfolio, {
+        today,
+        preserveExistingChildren: true,
+        dispose: disposeHeatmaps,
+        renderDetails: (host, record) => {
+          var _a2, _b2;
+          return renderCommitmentDetails(host, record, {
+            app: this.app,
+            services: this.plugin,
+            today,
+            from: (_a2 = range == null ? void 0 : range.from) != null ? _a2 : null,
+            through: (_b2 = range == null ? void 0 : range.to) != null ? _b2 : today
           });
-        }
-        if (!filtered.length) list.createDiv({ text: "No commitments matching these filters." });
-      };
-      select(["active", "scheduled", "archived", "all"], this.status, (value) => {
-        this.status = value;
-        draw2();
+        },
+        manual: (record) => today >= record.start && hasManualCondition(record.condition) ? () => recordManualConfirmation(this.plugin, today, record.id, record.name, void 0, void 0, record.condition) : void 0
       });
-      select(["all", "once", "daily", "weekdays", "weekly", "monthly", "seasonal", "yearly", "anniversary"], this.cadence, (v) => {
-        this.cadence = v;
-        draw2();
-      });
-      select(["all", "sessions", "finance", "exercise", "nutrition", "daily", "health", "manual", "milestones"], this.domain, (v) => {
-        this.domain = v;
-        draw2();
-      });
-      search.addEventListener("input", () => {
-        this.search = search.value;
-        draw2();
-      });
-      draw2();
     } catch (error3) {
       if (generation === this.generation) {
-        list.empty();
-        list.createDiv({ text: String(error3) });
+        loading.setText(String(error3));
       }
     }
   }
 };
 
 // src/reports/inline-assessment.ts
-var import_obsidian43 = require("obsidian");
+var import_obsidian41 = require("obsidian");
 init_date();
 
 // src/reports/WeeklyAssessmentReport.ts
-var import_obsidian41 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 function formatDuration(totalMinutes) {
   return formatMinutesAsClock(totalMinutes);
 }
 function formatWeekRange(startDate, endDate) {
-  const start = (0, import_obsidian41.moment)(startDate, "YYYY-MM-DD", true);
-  const end = (0, import_obsidian41.moment)(endDate, "YYYY-MM-DD", true);
+  const start = (0, import_obsidian39.moment)(startDate, "YYYY-MM-DD", true);
+  const end = (0, import_obsidian39.moment)(endDate, "YYYY-MM-DD", true);
   if (!start.isValid() || !end.isValid()) return `${startDate} \u2013 ${endDate}`;
   if (start.year() === end.year() && start.month() === end.month()) {
     return `${start.format("MMM D")}\u2013${end.format("D, YYYY")}`;
@@ -79284,8 +79709,8 @@ async function buildWeeklyNoteList(_app, index2, todayDate, discoveredForms = []
 }
 
 // src/refresh/inline-reading.ts
-var import_obsidian42 = require("obsidian");
-var InlineReading = class extends import_obsidian42.MarkdownRenderChild {
+var import_obsidian40 = require("obsidian");
+var InlineReading = class extends import_obsidian40.MarkdownRenderChild {
   constructor(container2, services) {
     super(container2);
     this.services = services;
@@ -79370,7 +79795,7 @@ var InlineReading = class extends import_obsidian42.MarkdownRenderChild {
 };
 
 // src/reports/inline-assessment.ts
-function parseInlineAssessment(source, firstDayOfWeek = 1, today = (0, import_obsidian43.moment)().format("YYYY-MM-DD")) {
+function parseInlineAssessment(source, firstDayOfWeek = 1, today = (0, import_obsidian41.moment)().format("YYYY-MM-DD")) {
   var _a, _b, _c, _d, _e, _f;
   const calendar = /^calendar\s+([^\r\n]+)$/i.exec(source.trim());
   const commitments = /^commitments\s+([^\r\n]+)$/i.exec(source.trim());
@@ -79426,7 +79851,7 @@ var InlineAssessment = class extends InlineReading {
   render() {
     return this.loadContent(async () => {
       var _a, _b;
-      const today = (0, import_obsidian43.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian41.moment)().format("YYYY-MM-DD");
       const { app, settings } = this.plugin;
       const spec = parseInlineAssessment(this.source, settings.firstDayOfWeek, today);
       const paths = (start, end) => this.plugin.knownForms().filter((form) => form.kind === "daily" && form.date && form.date >= start && form.date <= end || form.kind === "weekly").map((form) => form.filePath);
@@ -79476,11 +79901,11 @@ var InlineAssessment = class extends InlineReading {
           const { scroll, dispose } = renderCalendarGrid(
             host,
             app,
-            (0, import_obsidian43.moment)(spec.date, "YYYY-MM-DD", true),
-            (0, import_obsidian43.moment)(spec.end, "YYYY-MM-DD", true),
+            (0, import_obsidian41.moment)(spec.date, "YYYY-MM-DD", true),
+            (0, import_obsidian41.moment)(spec.end, "YYYY-MM-DD", true),
             days,
             result.dayStates,
-            import_obsidian43.Platform.isMobile ? settings.mobileDayColumnWidth : settings.dayColumnWidth,
+            import_obsidian41.Platform.isMobile ? settings.mobileDayColumnWidth : settings.dayColumnWidth,
             1.15,
             settings.sessionColors,
             (date) => {
@@ -79559,7 +79984,7 @@ var InlineAssessment = class extends InlineReading {
 init_client();
 
 // src/analytics/inline-analysis.ts
-var import_obsidian44 = require("obsidian");
+var import_obsidian42 = require("obsidian");
 var InlineAnalysis = class extends InlineReading {
   constructor(container2, plugin, source, client) {
     super(container2, plugin);
@@ -79570,7 +79995,7 @@ var InlineAnalysis = class extends InlineReading {
   render() {
     return this.loadContent(async () => {
       const { settings } = this.plugin;
-      const spec = parseAnalysis(this.source, (0, import_obsidian44.moment)().format("YYYY-MM-DD"), settings.firstDayOfWeek);
+      const spec = parseAnalysis(this.source, (0, import_obsidian42.moment)().format("YYYY-MM-DD"), settings.firstDayOfWeek);
       const result = await this.client.query(settings.databasePath, spec);
       return () => {
         var _a;
@@ -79582,7 +80007,82 @@ var InlineAnalysis = class extends InlineReading {
 };
 
 // src/plugin-registration.ts
-var import_obsidian45 = require("obsidian");
+var import_obsidian44 = require("obsidian");
+
+// src/medical/MedicalForms.ts
+var import_obsidian43 = require("obsidian");
+function recordsTable2(container2, headings, rows) {
+  const wrapper = container2.createDiv({ cls: "examined-human-records-scroll" });
+  const table2 = createRecordTable2(wrapper, headings, { cls: "examined-human-records-table" });
+  const body = table2.createEl("tbody");
+  for (const row of rows) appendTextCells(body.createEl("tr"), row);
+  if (!rows.length) body.createEl("tr").createEl("td", { text: "No recorded entries.", attr: { colspan: String(headings.length) } });
+}
+function confirmMedical(app, preview) {
+  return new Promise((resolve3) => new MedicalConfirmation(app, preview, resolve3).open());
+}
+var MedicalConfirmation = class extends import_obsidian43.Modal {
+  constructor(app, preview, choose) {
+    super(app);
+    this.preview = preview;
+    this.choose = choose;
+    this.resolved = false;
+  }
+  onOpen() {
+    var _a, _b, _c;
+    const p2 = this.preview;
+    this.contentEl.createEl("h2", { text: p2.reportId ? "Replace imported Medical Form" : "Import Medical Form" });
+    this.contentEl.createEl("p", { text: p2.title });
+    this.contentEl.createEl("p", { text: `Performed: ${(_a = p2.performed) != null ? _a : "unknown"}; Reported: ${(_b = p2.reported) != null ? _b : "unknown"}; Source document: ${(_c = p2.source) != null ? _c : "not attached"}` });
+    this.contentEl.createEl("p", { text: `Measurements: ${p2.measurementState}; Procedures: ${p2.procedureState}` });
+    recordsTable2(this.contentEl, ["Measurement", "Value", "Unit", "Notes"], p2.measurements.map((m) => {
+      var _a2;
+      return [m.name, m.value, (_a2 = m.unit) != null ? _a2 : "\u2014", m.notes];
+    }));
+    recordsTable2(this.contentEl, ["Procedure", "Notes"], p2.procedures.map((p3) => [p3.name, p3.notes]));
+    const actions = this.contentEl.createDiv({ cls: "modal-button-container" });
+    const cancel = actions.createEl("button", { text: "Cancel" });
+    cancel.addEventListener("click", () => this.finish(false));
+    const submit = actions.createEl("button", { text: p2.reportId ? "Delete old entries and reimport" : "Import report", cls: "mod-cta" });
+    if (p2.reportId) {
+      this.contentEl.createEl("p", { cls: "examined-human-daily-confirm-warning", text: `Report ${p2.reportId}: ${p2.previousMeasurements} old measurements and ${p2.previousProcedures} old procedures will be replaced. Omitted entries are deleted. Shared catalogs and other reports are retained.` });
+      submit.disabled = true;
+      new import_obsidian43.Setting(this.contentEl).setName("I understand this replaces the complete report").addToggle((t) => t.onChange((v) => {
+        submit.disabled = !v;
+      }));
+    } else this.contentEl.createEl("p", { text: "Confirmation saves the report to the database. The source form is retained." });
+    submit.addEventListener("click", () => this.finish(true));
+  }
+  finish(value) {
+    this.resolved = true;
+    this.choose(value);
+    this.close();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.resolved) this.choose(false);
+  }
+};
+async function importMedicalActiveFile(plugin) {
+  try {
+    const file = plugin.app.workspace.getActiveFile();
+    if (!(file instanceof import_obsidian43.TFile) || file.extension !== "md") throw new Error("Open the Markdown note containing one Medical Form.");
+    const request = { databasePath: plugin.settings.databasePath, filePath: file.path, sourceText: await plugin.app.vault.read(file), replaceExisting: true };
+    const preview = await plugin.logger.inspectMedical(request);
+    if (!await confirmMedical(plugin.app, preview)) return;
+    const result = await plugin.logger.importMedical({ ...request, expectedDatabaseChecksum: preview.databaseChecksum });
+    new import_obsidian43.Notice(`Medical report ${result.value.reportId} ${result.value.replaced ? "replaced" : "imported"}. Source note retained.`, 8e3);
+    try {
+      await plugin.refreshViews();
+    } catch (error3) {
+      new import_obsidian43.Notice(`Medical import succeeded, but refreshing views failed: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+    }
+  } catch (error3) {
+    new import_obsidian43.Notice(`Medical import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+  }
+}
+
+// src/plugin-registration.ts
 var viewFactories = {
   [DASHBOARD_SIDEBAR_VIEW_TYPE]: (leaf, plugin) => new DashboardSidebarView(leaf, plugin),
   [COMMITMENTS_VIEW_TYPE]: (leaf, plugin) => new CommitmentsView(leaf, plugin),
@@ -79614,7 +80114,7 @@ var commands = [
   ["refresh-calendar", "Reload EH.db and refresh all dashboards", (plugin) => plugin.refreshViews()]
 ];
 function registerPluginViewsAndCommands(plugin) {
-  (0, import_obsidian45.addIcon)(STOA_ICON, STOA_ICON_SVG);
+  (0, import_obsidian44.addIcon)(STOA_ICON, STOA_ICON_SVG);
   for (const [type, factory] of Object.entries(viewFactories)) {
     plugin.registerView(type, (leaf) => factory(leaf, plugin));
   }
@@ -79638,7 +80138,7 @@ var AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1e3;
 var DATABASE_FINGERPRINT_INTERVAL_MS = 1e4;
 var MCP_SETTINGS_KEY = "examined-human.mcp-draft-bridge";
 var DEFAULT_MCP_SETTINGS = { enabled: false, port: 3847, token: "" };
-var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
+var ExaminedHumanPlugin = class extends import_obsidian45.Plugin {
   constructor() {
     super(...arguments);
     this.dailyLogModal = null;
@@ -79688,19 +80188,19 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
     this.addSettingTab(new ExaminedHumanSettingTab(this.app, this));
     if (this.localMcpSettings.enabled) {
       void this.reconcileMcpBridge().catch((error3) => {
-        new import_obsidian46.Notice(`EH MCP draft bridge could not start: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
+        new import_obsidian45.Notice(`EH MCP draft bridge could not start: ${error3 instanceof Error ? error3.message : String(error3)}`, 8e3);
       });
     }
     (_b = (_a = this.app.workspace).onLayoutReady) == null ? void 0 : _b.call(_a, () => {
       for (const leaf of this.app.workspace.getLeavesOfType("examined-human-weekly-assessment")) void leaf.setViewState({ type: COMMITMENTS_VIEW_TYPE, active: false });
       this.watchDashboardSidebarLayout();
-      void this.ensureDashboardSidebar().catch((error3) => new import_obsidian46.Notice(`Could not create EH sidebar: ${String(error3)}`));
+      void this.ensureDashboardSidebar().catch((error3) => new import_obsidian45.Notice(`Could not create EH sidebar: ${String(error3)}`));
     });
     (_d = (_c = this.app.workspace).onLayoutReady) == null ? void 0 : _d.call(_c, () => {
       if (this.settings.lastSeenReleaseNotes === RELEASE_NOTES_ID) return;
       new ReleaseNotesModal(this.app, () => {
         this.settings.lastSeenReleaseNotes = RELEASE_NOTES_ID;
-        void this.saveSettings().catch((error3) => new import_obsidian46.Notice(`Could not save release-note preference: ${String(error3)}`));
+        void this.saveSettings().catch((error3) => new import_obsidian45.Notice(`Could not save release-note preference: ${String(error3)}`));
       }).open();
     });
     this.sourceMonitor = new SourceMonitor({
@@ -79709,7 +80209,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
         if (authoritative && !this.refreshPromise) this.database = new ExaminedHumanDatabase(this.app);
         return this.database.contentSignature(this.settings.databasePath);
       },
-      day: () => (0, import_obsidian46.moment)().format("YYYY-MM-DD"),
+      day: () => (0, import_obsidian45.moment)().format("YYYY-MM-DD"),
       changed: (message) => this.notifySourceUpdates(message)
     });
     void this.sourceMonitor.check(true);
@@ -79746,8 +80246,8 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       changedFile(oldPath);
       changedFile(file.path);
-      if (file instanceof import_obsidian46.TFolder || file instanceof import_obsidian46.TFile && file.extension === "md") {
-        void this.logger.followEngagementNoteRename(this.settings.databasePath, oldPath, file.path).catch((error3) => new import_obsidian46.Notice(`EH linked note path was not updated: ${String(error3)}`, 1e4));
+      if (file instanceof import_obsidian45.TFolder || file instanceof import_obsidian45.TFile && file.extension === "md") {
+        void this.logger.followEngagementNoteRename(this.settings.databasePath, oldPath, file.path).catch((error3) => new import_obsidian45.Notice(`EH linked note path was not updated: ${String(error3)}`, 1e4));
       }
     }));
     this.register(() => {
@@ -79784,9 +80284,9 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
   }
   async loadSettings() {
     var _a, _b;
-    const { settings, hadRetiredSettings } = readSettings(await this.loadData(), (0, import_obsidian46.moment)().format("YYYY-MM-DD"));
+    const { settings, hadRetiredSettings } = readSettings(await this.loadData(), (0, import_obsidian45.moment)().format("YYYY-MM-DD"));
     this.settings = settings;
-    const local = import_obsidian46.Platform.isDesktopApp ? (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, MCP_SETTINGS_KEY) : null;
+    const local = import_obsidian45.Platform.isDesktopApp ? (_b = (_a = this.app).loadLocalStorage) == null ? void 0 : _b.call(_a, MCP_SETTINGS_KEY) : null;
     const token = typeof (local == null ? void 0 : local.token) === "string" && /^[a-f0-9]{48}$/.test(local.token) ? local.token : "";
     const port = Number(local == null ? void 0 : local.port);
     this.localMcpSettings = {
@@ -79807,7 +80307,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
     return [];
   }
   async discoverFormsWithNotice() {
-    new import_obsidian46.Notice("Open a Markdown note and use the explicit Import Form command. Examined Human does not scan the vault.");
+    new import_obsidian45.Notice("Open a Markdown note and use the explicit Import Form command. Examined Human does not scan the vault.");
   }
   /** Legacy Calendar seam; never scan or automatically write drafts. */
   async syncTodayPlanningFromDailyForm() {
@@ -79820,7 +80320,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
   }
   async activeForm(kind) {
     const file = this.app.workspace.getActiveFile();
-    if (!(file instanceof import_obsidian46.TFile) || file.extension !== "md") throw new Error("Open a Markdown note that contains the form you want to import.");
+    if (!(file instanceof import_obsidian45.TFile) || file.extension !== "md") throw new Error("Open a Markdown note that contains the form you want to import.");
     const sourceText = await this.app.vault.read(file);
     const matches33 = formsInText(file, sourceText, [kind]);
     if (matches33.length === 0) throw new Error(`The active note contains no EH ${kind === "daily" ? "Daily" : kind === "weekly" ? "Weekly" : "Budget"} Form.`);
@@ -79833,9 +80333,9 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
   async previewDailyMarkdown(chosen) {
     try {
       let file = chosen != null ? chosen : this.app.workspace.getActiveFile();
-      if (!(file instanceof import_obsidian46.TFile) || file.extension !== "md") {
+      if (!(file instanceof import_obsidian45.TFile) || file.extension !== "md") {
         file = await new Promise((resolve3) => {
-          const modal = new import_obsidian46.Modal(this.app);
+          const modal = new import_obsidian45.Modal(this.app);
           modal.onOpen = () => {
             modal.contentEl.createEl("h2", { text: "Import Daily Form" });
             modal.contentEl.createEl("p", { text: "Choose a recent note or enter its vault-relative path. Nothing is saved until you confirm." });
@@ -79846,13 +80346,13 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
             const recent = this.app.workspace.getLastOpenFiles().slice(0, 12);
             for (const path2 of recent) {
               const note = this.app.vault.getAbstractFileByPath(path2);
-              if (note instanceof import_obsidian46.TFile && note.extension === "md") modal.contentEl.createEl("button", { text: note.path, cls: "eh-entry-row-choice" }).addEventListener("click", () => open(note));
+              if (note instanceof import_obsidian45.TFile && note.extension === "md") modal.contentEl.createEl("button", { text: note.path, cls: "eh-entry-row-choice" }).addEventListener("click", () => open(note));
             }
             const path = modal.contentEl.createEl("input", { type: "text", placeholder: "Folder/Daily note.md", attr: { "aria-label": "Vault-relative Markdown path" } });
             const status = modal.contentEl.createDiv({ attr: { role: "alert" } });
             modal.contentEl.createEl("button", { text: "Review import" }).addEventListener("click", () => {
               const named = this.app.vault.getAbstractFileByPath(path.value.trim());
-              if (named instanceof import_obsidian46.TFile && named.extension === "md") open(named);
+              if (named instanceof import_obsidian45.TFile && named.extension === "md") open(named);
               else status.setText("Markdown note not found.");
             });
           };
@@ -79864,7 +80364,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
       const sourceText = await this.app.vault.read(file);
       const forms = formsInText(file, sourceText, ["daily"]);
       if (forms.length !== 1 || !forms[0].date) throw new Error("Choose a note containing exactly one dated EH Daily Form.");
-      const noteDate = forms[0].date, today = (0, import_obsidian46.moment)().format("YYYY-MM-DD");
+      const noteDate = forms[0].date, today = (0, import_obsidian45.moment)().format("YYYY-MM-DD");
       const request = dailyRequest(this.settings, { noteDate, todayDate: today, fileName: file.name, filePath: file.path, sourceText, replaceExisting: true, activeMarkdownOnly: true });
       const { inspection, partial, plan, databaseChecksum } = await this.logger.inspectDailyDraftImport(request);
       const choices = {};
@@ -79886,18 +80386,18 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
       });
       if (!confirmed) return null;
       await this.logger.importDailyFormDraft({ ...request, expectedDatabaseChecksum: databaseChecksum }, choices);
-      new import_obsidian46.Notice("Saved as a database draft. Validate the day when ready.");
+      new import_obsidian45.Notice("Saved as a database draft. Validate the day when ready.");
       await this.refreshViews();
       return noteDate;
     } catch (error3) {
-      new import_obsidian46.Notice(`Daily Form import: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
+      new import_obsidian45.Notice(`Daily Form import: ${error3 instanceof Error ? error3.message : String(error3)}`, 1e4);
       return null;
     }
   }
   async importActiveForm(kind) {
     try {
       const { file, sourceText, form } = await this.activeForm(kind);
-      const today = (0, import_obsidian46.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian45.moment)().format("YYYY-MM-DD");
       const noteDate = form.date;
       const request = dailyRequest(this.settings, {
         noteDate,
@@ -79928,10 +80428,10 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
       });
       if (!confirmed) return;
       const result = await this.logger.importHistoricalDaily({ ...request, expectedDatabaseChecksum: inspection.databaseChecksum });
-      new import_obsidian46.Notice(result.replaced ? "Day replaced successfully." : "Imported successfully.", 8e3);
+      new import_obsidian45.Notice(result.replaced ? "Day replaced successfully." : "Imported successfully.", 8e3);
       await this.refreshViews();
     } catch (error3) {
-      new import_obsidian46.Notice(`EH Form import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
+      new import_obsidian45.Notice(`EH Form import did not complete: ${error3 instanceof Error ? error3.message : String(error3)}`, 12e3);
     }
   }
   async activateView() {
@@ -79954,7 +80454,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
     await modal.refresh();
   }
   async configureMcpBridge(change) {
-    if (this.mcpBridgeDisposed || !import_obsidian46.Platform.isDesktopApp) return;
+    if (this.mcpBridgeDisposed || !import_obsidian45.Platform.isDesktopApp) return;
     const updated = { ...this.localMcpSettings, ...change };
     if (!Number.isInteger(updated.port) || updated.port < 1024 || updated.port > 65535) {
       throw new Error("Enter a port between 1024 and 65535.");
@@ -79967,18 +80467,18 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
   async reconcileMcpBridge() {
     var _a, _b, _c;
     const { enabled, port, token } = this.localMcpSettings;
-    if (this.mcpBridgeDisposed || !import_obsidian46.Platform.isDesktopApp || !enabled) {
+    if (this.mcpBridgeDisposed || !import_obsidian45.Platform.isDesktopApp || !enabled) {
       await ((_a = this.mcpBridge) == null ? void 0 : _a.stop());
       return;
     }
     if (!this.mcpBridge) {
       this.mcpBridge = new McpDraftBridge({
-        today: () => (0, import_obsidian46.moment)().format("YYYY-MM-DD"),
+        today: () => (0, import_obsidian45.moment)().format("YYYY-MM-DD"),
         version: (_c = (_b = this.manifest) == null ? void 0 : _b.version) != null ? _c : "0.10.3",
         readDraft: (date) => this.logger.readMcpDailyDraft(
           this.settings.databasePath,
           date,
-          (0, import_obsidian46.moment)().format("YYYY-MM-DD"),
+          (0, import_obsidian45.moment)().format("YYYY-MM-DD"),
           dailyNutritionThresholds(this.settings),
           this.settings.valuationReferenceUnit,
           this.settings.sleepDayBoundaryHour
@@ -79987,7 +80487,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
           this.settings.databasePath,
           revision,
           date,
-          (0, import_obsidian46.moment)().format("YYYY-MM-DD"),
+          (0, import_obsidian45.moment)().format("YYYY-MM-DD"),
           input,
           dailyNutritionThresholds(this.settings),
           this.settings.valuationReferenceUnit,
@@ -79999,7 +80499,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
             databasePath,
             revision,
             date,
-            (0, import_obsidian46.moment)().format("YYYY-MM-DD"),
+            (0, import_obsidian45.moment)().format("YYYY-MM-DD"),
             input,
             dailyNutritionThresholds(this.settings),
             this.settings.valuationReferenceUnit,
@@ -80049,7 +80549,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
   openDashboard(type, newTab = false) {
     const navigation = this.dashboardNavigation.then(async () => {
       await navigateToDashboard(this.app.workspace, type, newTab);
-      if (import_obsidian46.Platform.isMobile) this.app.workspace.rightSplit.collapse();
+      if (import_obsidian45.Platform.isMobile) this.app.workspace.rightSplit.collapse();
     });
     this.dashboardNavigation = navigation.catch(() => {
     });
@@ -80090,7 +80590,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
       const leaf = await this.ensureDashboardSidebar();
       if (leaf) await this.app.workspace.revealLeaf(leaf);
     } catch (error3) {
-      new import_obsidian46.Notice(`Could not open EH sidebar: ${String(error3)}`);
+      new import_obsidian45.Notice(`Could not open EH sidebar: ${String(error3)}`);
     }
   }
   async refreshViews() {
@@ -80140,7 +80640,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
     const run = async () => {
       let records;
       try {
-        const today = (0, import_obsidian46.moment)().format("YYYY-MM-DD");
+        const today = (0, import_obsidian45.moment)().format("YYYY-MM-DD");
         const targetedId = change.section === "Commitments" || change.section === void 0 ? change.commitmentId : void 0;
         const fresh = change.sourcePath !== void 0 ? { date: change.date, sourcePath: change.sourcePath } : void 0;
         records = await loadCommitmentPortfolio(this.app, this, change.date, change.date, today, false, targetedId, fresh);
@@ -80193,7 +80693,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
           }
         }
       } catch (error3) {
-        new import_obsidian46.Notice("The row was staged, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
+        new import_obsidian45.Notice("The row was staged, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
       }
     };
     await (typeof db.withReadSnapshot === "function" ? db.withReadSnapshot(path, run) : run());
@@ -80202,7 +80702,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
     var _a;
     try {
       const database = new ExaminedHumanDatabase(this.app);
-      const today = (0, import_obsidian46.moment)().format("YYYY-MM-DD");
+      const today = (0, import_obsidian45.moment)().format("YYYY-MM-DD");
       const records = await loadCommitmentPortfolio(
         this.app,
         { database, settings: this.settings, knownForms: () => this.knownForms() },
@@ -80221,7 +80721,7 @@ var ExaminedHumanPlugin = class extends import_obsidian46.Plugin {
       }
       await ((_a = this.dailyLogModal) == null ? void 0 : _a.refreshSavedDraft(date, records));
     } catch (error3) {
-      new import_obsidian46.Notice("The draft was saved, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
+      new import_obsidian45.Notice("The draft was saved, but its display could not be updated. Refresh the report. " + String(error3), 6e3);
     }
   }
   async performAuthoritativeRefresh() {
