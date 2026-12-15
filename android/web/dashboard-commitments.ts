@@ -39,7 +39,7 @@ export async function openAndroidManualCommitment(page: Page, record: Commitment
   if(!alive()||page.ctx().date!==date)return;
   const existing=matchingConfirmationRows(day.editor.sections.Commitments,record.id,record.name);
   if(existing.length>1){await page.navigate('daily',date);return;}
-  await addRow(page,'Commitments',existing[0],'#'+record.id);
+  await addRow(page,'Commitments',existing[0],{commitment:'#'+record.id});
 }
 
 export function renderAndroidCommitmentDetails(parent: HTMLElement,record: CommitmentRecord,page: Page): void {

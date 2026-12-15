@@ -1,3 +1,5 @@
+import { exerciseSetField, rawValues, serialize } from '../../src/daily/entry-fields.ts';
+import { parseSessionRowFields } from '../../src/forms/session-row.ts';
 import { renderCommitments, renderExercises, renderHealth, renderNotes, renderStagedSourceControls } from '../../src/daily/portable-extra-panels.ts';
 import { dashboardElement } from '../../src/dashboards/dashboard-render.ts';
 import type { DailyEntryActions } from '../../src/daily/daily-entry-ui.ts';
@@ -28,67 +30,115 @@ function checkLine(line:string) {
   if(!line.trim()||/[\r\n]/.test(line))throw new Error('Enter one observation.');
   return line;
 }
-export async function addRow(page:Page,section:DailyEditSection,existing?:DirectDailyRow,commitment?:string,interval?:{start:number;end?:number},transaction?:[string,string,string,string]) {
-  const {date}=page.ctx();
-  const raw=input(existing?.text??'', 'text',hints[section]);
-  const save=(line:string|null)=>page.save({kind:'row',section,key:existing?.key,line},'Saved to '+date+' draft',date);
+export interface EntryOptions {
+  date?: string;
+  sessionType?: string;
+  ownerSessionId?: number;
+  commitment?: string;
+  interval?: {start:number; end?:number};
+  transaction?: [string,string,string,string];
+}
+export async function addRow(page:Page,section:DailyEditSection,existing?:DirectDailyRow,options:EntryOptions={}) {
+  const {commitment,interval,transaction}=options;
+  const date=options.date??page.ctx().date;
+  const save=(line:string|null)=>page.save({kind:'row',section,key:existing?.key,line,entryDate:options.date},
+    'Saved to '+date+' draft',options.date?undefined:date);
   const items:Child[]=[badge(pretty(date,{dateStyle:'medium'}))];
+  let initial:string[]|null=null;
   if(existing) {
-    items.push(field('Observation',raw),muted(hints[section]),button('Save change',()=>save(checkLine(raw.value)),'primary'),
-      button('Remove from draft',()=>confirm('Remove observation?',muted(existing.text),()=>save(null),'Remove'),'danger-text'));
-  }else{
-    const catalog=await page.db.query('catalog');
-    const names=(entries:{name:string}[])=>entries.map(e=>e.name);
-    const values:Record<string,HTMLInputElement>={};
-    function entry(name:string,choices?:string[],type='text',value='',placeholder='') {
-      const node=values[name]=input(value,type,placeholder);
-      if(type==='number')node.step='any';
-      return field(name,choices?suggest(node,choices):node);
-    }
-    const value=(key:string)=>{
-      const text=values[key].value.trim();
-      if(/[|\r\n]/.test(text))throw new Error('Use the raw row editor for special characters.');
-      return text;
-    };
-    const note=()=>entry('Notes');
-    const time=()=>entry('Time',undefined,'time',now());
-    const engagement=()=>entry('Engagement',names(catalog.engagements));
-    let line:()=>string;
-    switch(section) {
-      case 'Sessions': {
-        if(!catalog.engagements.length)items.push(warn('Create your first engagement in Command Center.'),button('Open Command Center',()=>page.navigate('catalog')));
-        items.push(grid(entry('From',undefined,'time',interval?formatTimeOfDay(interval.start):''),entry('Until',undefined,'time',interval?.end===undefined?now():formatTimeOfDay(interval.end))),engagement(),entry('Session type',catalog.sessionTypes,'text','','Optional'),note());
-        line=()=>[value('From')+'-'+value('Until'),...(value('Session type')?[value('Session type')]:[]),value('Engagement'),value('Notes')].join(' | ');
-        break;
-      }
-      case 'Transactions':
-        items.push(entry('Amount',undefined,'number',transaction?.[0]??'','Negative for spending'),
-          entry('Account',names(catalog.accounts),'text',transaction?.[1]??''),
-          entry('Engagement',names(catalog.engagements),'text',transaction?.[2]??''),
-          entry('Description',undefined,'text',transaction?.[3]??''));
-        line=()=>['Amount','Account','Engagement','Description'].map(value).join(' | ');break;
-      case 'Exercise Details':{
-        const {editor}=await page.db.query('daily');
-        const owner=select([['','Automatic'],...editor.sections.Sessions.map((s,i):[string,string]=>[String(i+1),'#'+(i+1)+' · '+s.text])]);
-        items.push(entry('Exercise',names(catalog.exercises)),entry('Sets',undefined,'text','','BWx10, BWx8 or 30min, 5km'),note(),field('Workout session',owner));
-        line=()=>[value('Exercise'),'['+value('Sets').replace(/^\[|\]$/g,'')+']',value('Notes'),...(owner.value?['session: #'+owner.value]:[])].join(' | ');break;
-      }
-      case 'Medication':case 'Symptoms':{
-        const meds=section==='Medication';
-        items.push(time(),entry(section,names(catalog.health.entries[meds?'medication':'symptom'])),
-          meds&&entry('Dose',undefined,'number'),note(),button('Record none',()=>save('none'),'quiet'));
-        line=()=>[value('Time'),value(section),...(meds?[value('Dose')]:[]),value('Notes')||'-'].join(' | ');break;
-      }
-      case 'Commitments':
-        items.push(entry('Commitment',names(catalog.commitmentDefinitions??[]),'text',commitment),time());
-        line=()=>[value('Commitment'),value('Time')].join(' | ');break;
-      default:
-        items.push(entry('Food',names(catalog.foods)),entry('Grams',undefined,'number'));
-        line=()=>[value('Food'),value('Grams')].join(' | ');
-    }
-    items.push(button('Save to draft',()=>save(checkLine(line())),'primary'),
-      fold('Use EH row syntax',field(hints[section],raw),button('Save raw row',()=>save(checkLine(raw.value)))));
+    try { initial=rawValues(section,existing.text); }
+    catch { /* Leave unusual legacy rows available in raw mode. */ }
   }
+  const raw=area(existing?.text??'',3);
+  raw.placeholder=hints[section];
+  const fields=box();
+  const catalog=await page.db.query('catalog');
+  const names=(entries:{name:string}[])=>entries.map(e=>e.name);
+  const values:Record<string,HTMLInputElement>={};
+  let valid=true;
+  function entry(name:string,index:number,choices?:string[],type='text',fallback='',placeholder='',host=fields) {
+    const value=initial?.[index]??fallback;
+    const node=values[name]=input(value,type,placeholder);
+    if(type==='number')node.step='any';
+    if(value && node.value!==value)valid=false;
+    host.append(field(name,choices?suggest(node,choices):node));
+  }
+  const time=()=>entry('Time',0,undefined,'time',now());
+  let line:()=>string;
+  switch(section) {
+    case 'Sessions': {
+      if(!catalog.engagements.length)fields.append(warn('Create your first engagement in Command Center.'),button('Open Command Center',()=>page.navigate('catalog')));
+      const times=grid();
+      fields.append(times);
+      entry('From',0,undefined,'time',interval?formatTimeOfDay(interval.start):'','',times);
+      entry('Until',1,undefined,'time',interval?.end===undefined?now():formatTimeOfDay(interval.end),'',times);
+      entry('Engagement',3,names(catalog.engagements));
+      entry('Session type',2,catalog.sessionTypes,'text',options.sessionType,'Optional');
+      entry('Notes',4);
+      line=()=>serialize(section,['From','Until','Session type','Engagement','Notes'].map(k=>values[k].value.trim()),[],true);
+      break;
+    }
+    case 'Transactions':
+      entry('Amount',0,undefined,'number',transaction?.[0],'Negative for spending');
+      entry('Account',1,names(catalog.accounts),'text',transaction?.[1]);
+      entry('Engagement',2,names(catalog.engagements),'text',transaction?.[2]);
+      entry('Description',3,undefined,'text',transaction?.[3]);
+      line=()=>serialize(section,['Amount','Account','Engagement','Description'].map(k=>values[k].value.trim()),[],true);
+      break;
+    case 'Exercise Details':{
+      const sessions=await page.db.query('entryRows',date,'Sessions');
+      const index=sessions.findIndex(row=>row.key===String(options.ownerSessionId));
+      if(options.ownerSessionId!==undefined && index<0) throw new Error('This workout has changed. Check its Daily draft before adding sets.');
+      const typed=sessions.filter(row=>parseSessionRowFields(row.text)?.type.toLowerCase()==='exercise');
+      const obvious=typed.length===1?String(sessions.indexOf(typed[0])+1):sessions.length===1?'1':'';
+      const selected=initial?.[3] || (index>=0?String(index+1):obvious);
+      const owner=select([['',sessions.length?'Select a session':'Add a session first'],...sessions.map((s,i):[string,string]=>[String(i+1),'#'+(i+1)+' · '+s.text])],selected);
+      entry('Exercise',0,names(catalog.exercises));
+      const sets=exerciseSetField(fields,initial?.[1]??'',initial?.[4]??'');
+      const note=area(initial?.[2]??'',2);
+      fields.append(field('Exercise note',note),field('Workout session',owner));
+      valid=sets.valid && owner.value===selected;
+      line=()=>{
+        const record=sets.read();
+        return serialize(section,[values.Exercise.value.trim(),record.sets,note.value.trim(),owner.value],record.setNotes,true);
+      };
+      break;
+    }
+    case 'Medication':case 'Symptoms':{
+      const meds=section==='Medication';
+      time();
+      entry(section,1,names(catalog.health.entries[meds?'medication':'symptom']));
+      if(meds)entry('Dose',2,undefined,'number');
+      entry('Notes',meds?3:2);
+      if(!existing)fields.append(button('Record none',()=>save('none'),'quiet'));
+      line=()=>serialize(section,[values.Time.value,values[section].value.trim(),...(meds?[values.Dose.value]:[]),values.Notes.value.trim()||'-'],[],true);
+      break;
+    }
+    case 'Commitments':
+      entry('Commitment',0,names(catalog.commitmentDefinitions??[]),'text',commitment);
+      entry('Time',1,undefined,'time',now());
+      line=()=>serialize(section,[values.Commitment.value.trim(),values.Time.value],[],true);
+      break;
+    default:
+      entry('Food',0,names(catalog.foods));
+      entry('Grams',1,undefined,'number');
+      line=()=>serialize(section,[values.Food.value.trim(),values.Grams.value],[],true);
+  }
+  if(!page.isCurrent())return;
+  const expected=Object.keys(values).length;
+  const hasFields=section==='Exercise Details'?initial?.length===4||initial?.length===5:initial?.length===expected;
+  const toggle=input('','checkbox');
+  const rawBox=box(field('Raw row',raw),muted(hints[section]));
+  toggle.checked=!!existing&&(!hasFields||!valid);
+  function mode(){fields.hidden=toggle.checked;rawBox.hidden=!toggle.checked;}
+  toggle.onchange=()=>{
+    if(toggle.checked&&!raw.value.trim()){try{raw.value=line();}catch{/* Allow an incomplete raw row. */}}
+    mode();
+  };
+  mode();
+  items.push(fields,el('label','check',toggle,'Edit raw Markdown row instead'),rawBox,
+    button(existing?'Save change':'Save to draft',()=>save(checkLine(toggle.checked?raw.value:line())),'primary'),
+    existing&&button('Remove from draft',()=>confirm('Remove observation?',muted(existing.text),()=>save(null),'Remove'),'danger-text'));
   const singular:Partial<Record<DailyEditSection,string>>={Sessions:'session',Transactions:'transaction',Symptoms:'symptom',Commitments:'checkoff'};
   sheet((existing?'Edit ':'Add ')+(singular[section]??section.toLowerCase()),...items);
 }
@@ -143,12 +193,12 @@ export async function daily(page:Page) {
           button('Add entry',()=>addRow(page,section)));
         return;
       }
-      void addRow(page,section,undefined,undefined,options.start===undefined?undefined:{start:options.start,end:options.end});
+      void addRow(page,section,undefined,{interval:options.start===undefined?undefined:{start:options.start,end:options.end}});
     },
     async manual(id,name) {
       const rows=matchingConfirmationRows(editor.sections.Commitments,id,name);
       if(rows.length>1){entryActions.open('Commitments',{choose:true});return;}
-      await addRow(page,'Commitments',rows[0],'#'+id);
+      await addRow(page,'Commitments',rows[0],{commitment:'#'+id});
     },
   };
   const reportPanels=box();
@@ -160,7 +210,7 @@ export async function daily(page:Page) {
   const events=assessment.sessionResult.events;
   renderTimeline(columns,events,{
     pxPerMinute:0.6, initialScrollHour:page.ctx().settings.earliest??7,
-    onAdd:(start,end)=>{void addRow(page,'Sessions',undefined,undefined,start===undefined?undefined:{start,end});},
+    onAdd:(start,end)=>{void addRow(page,'Sessions',undefined,{interval:start===undefined?undefined:{start,end}});},
     renderSessions:(column,px)=>renderPortableDaySessions(column,tag=>column.ownerDocument.createElement(tag),events,px,DEFAULT_SESSION_COLORS,event=>{
       const key=editor.display?.keys.Sessions?.[event.id]??event.id;
       const entry=editor.sections.Sessions.find(row=>row.key===key);

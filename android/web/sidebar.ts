@@ -155,7 +155,7 @@ export function mountAndroidSidebar(host:HTMLElement,page:Page,opts:AndroidSideb
               const existing=matchingConfirmationRows(day.editor.sections.Commitments,row.id,row.name);
               if(existing.length>1){opts.navigate('daily',opts.today);return;}
               opts.dismiss?.();
-              return addRow(page,'Commitments',existing[0],'#'+row.id);
+              return addRow(page,'Commitments',existing[0],{commitment:'#'+row.id});
             }).catch(error=>{if(alive())muted(String(error));}).finally(()=>{control.disabled=false;});
           };
         }

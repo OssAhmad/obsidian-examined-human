@@ -6,7 +6,7 @@ import { sha256Bytes } from '../../src/logger/checksum.ts';
 import type { DailyEditSection, DailyMetricValues } from '../../src/logger/daily-row-edit.ts';
 import type { ExerciseMuscleMappingEdit } from '../../src/logger/exercise-muscle-mappings.ts';
 import type { DraftImportChoices } from '../../src/logger/daily-draft-import.ts';
-import { readStoredDailyDrafts } from '../../src/logger/daily-direct.ts';
+import { readDirectDaily, readStoredDailyDrafts } from '../../src/logger/daily-direct.ts';
 import { queryDashboardOverview } from '../../src/read-models/dashboard-overview.ts';
 import { querySessions } from '../../src/read-models/calendar.ts';
 import { queryDailyAssessment } from '../../src/read-models/daily.ts';
@@ -45,7 +45,7 @@ export interface Settings {
 export interface Source {path: string; bytes: Uint8Array}
 export type ImportMode = 'draft' | 'whole' | 'medical';
 export type Edit =
-  | { kind: 'row'; section: DailyEditSection; key?: string; line: string | null }
+  | { kind: 'row'; section: DailyEditSection; key?: string; line: string | null; entryDate?:string }
   | { kind: 'metrics'; values: DailyMetricValues }
   | { kind: 'snippet'; entries: {section: DailyEditSection; lines: string[]}[] }
   | { kind: 'bulk'; text: string }
@@ -112,7 +112,14 @@ export class Model {
     const thresholds = this.daily(ctx).nutritionThresholds;
     const commit = async () => {
       switch (edit.kind) {
-        case 'row': return logger.saveDailyEntry(path, checksum, { ...edit, date, today, thresholds });
+        case 'row': {
+          const {entryDate, ...row} = edit;
+          if (entryDate !== undefined) {
+            requireIsoDate(entryDate,'Entry date');
+            if (entryDate > today) throw new Error('Select an entry date no later than today.');
+          }
+          return logger.saveDailyEntry(path, checksum, { ...row, date:entryDate ?? date, today, thresholds });
+        }
         case 'metrics': return logger.saveDailyMetrics(path, checksum, date, today, edit.values);
         case 'snippet': return logger.saveDailySnippetEntries(path, checksum, date, today, edit.entries);
         case 'bulk': return logger.saveBulkDailyDraft(path, checksum, date, today, edit.text, thresholds);
@@ -181,6 +188,7 @@ export class Model {
         recorded: queryDailyAssessment(db, date, today, valuation, s.boundary, false),
         editor: await logger.readDailyEditor(name, date, this.daily(ctx)),
       }),
+      entryRows: (day:string,section:DailyEditSection) => readDirectDaily(db,day).sections[section],
       bulk: () => logger.readBulkDailyDraft(name, date),
       commands: (commands: string[]) => logger.previewAdminCommands(name, commands, date),
       sidebarLifetime: () => queryDashboardOverview(db,today),

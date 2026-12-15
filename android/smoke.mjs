@@ -109,7 +109,10 @@ try{
   for(const name of ['Push-up','Standing Calf Raise']){
     await click('Add exercise');
     await sheet.getByLabel('Exercise',{exact:true}).fill(name);
-    await sheet.getByLabel('Sets',{exact:true}).fill('BWx10, BWx8');
+    await sheet.getByLabel('Reps',{exact:true}).fill('10');
+    await sheet.getByLabel('Set note',{exact:true}).fill('A | B');
+    await click('＋ Set',sheet);
+    await sheet.getByLabel('Reps',{exact:true}).last().fill('8');
     await sheet.getByLabel('Workout session').selectOption('1');
     await click('Save to draft');
     await sheet.waitFor({state:'hidden'});
