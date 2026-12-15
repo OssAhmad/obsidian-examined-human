@@ -98,11 +98,12 @@ export function createWorkloadIndex(exercises: readonly LoggedExercise[]) {
     }
   }
 
-  return (workouts: readonly { id: number; weight: number }[]): WorkloadSummary => {
+  return (workouts: readonly { id: number; weight: number }[], exerciseId?: number): WorkloadSummary => {
     const result = new Map<string, MuscleWorkload>();
     const unmapped = new Set<string>();
     for (const workout of workouts) {
       for (const { exercise, loads } of scores.get(workout.id)?.values() ?? []) {
+        if (exerciseId !== undefined && exercise.exerciseId !== exerciseId) continue;
         if (exercise.muscles.length === 0) unmapped.add(exercise.name);
         const date = dateMillis(exercise.date);
         const earlier = (history.get(exercise.exerciseId) ?? [])

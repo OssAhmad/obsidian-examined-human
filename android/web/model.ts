@@ -193,7 +193,7 @@ export class Model {
         const { workoutWorkload, ...data } = queryExerciseDashboard(db, start, end, today);
         return data;
       },
-      exerciseWorkload: (id:number) => queryExerciseDashboard(db,start,end,today).workoutWorkload(id),
+      exerciseWorkload: (id:number, exerciseId?:number) => queryExerciseDashboard(db,start,end,today).workoutWorkload(id,exerciseId),
       engagementHeatmap: (id:number, recursive:boolean, range:HeatmapRange, firstDay:number) => queryEngagementHeatmap(db,id,recursive,range,firstDay),
       commitmentHeatmap: (definition:CommitmentDefinition, range:HeatmapRange, firstDay:number) => queryCommitmentHeatmap(db,definition,range,firstDay,today),
       engagements: (id: number | null, recursive: boolean) => {

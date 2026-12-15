@@ -75,7 +75,7 @@ export interface ExerciseDashboardQueryResult {
   muscles: ExerciseMuscleRecord[];
   recentWorkouts: ExerciseWorkoutRecord[];
   details: ReadonlyMap<number, readonly LoggedExercise[]>;
-  workoutWorkload: (id: number) => WorkloadSummary;
+  workoutWorkload: (id: number, exerciseId?: number) => WorkloadSummary;
   recentWorkload: WorkloadSummary;
 }
 
@@ -251,7 +251,7 @@ export function queryExerciseDashboard(
   return {
     details,
     recentWorkload,
-    workoutWorkload: (id) => estimateWorkload([{ id, weight: 1 }]),
+    workoutWorkload: (id, exerciseId) => estimateWorkload([{ id, weight: 1 }], exerciseId),
     startDate,
     endDate,
     workoutCount,

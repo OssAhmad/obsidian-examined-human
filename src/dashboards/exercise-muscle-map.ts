@@ -33,8 +33,9 @@ alias(['front-delts','rear-delts'],'deltoid','deltoids','shoulder','shoulders');
 alias(['front-delts'],'front deltoid','front deltoids','anterior deltoid','anterior deltoids',
   'side deltoid','side deltoids','lateral deltoid','lateral deltoids','middle deltoids');
 alias(['rear-delts'],'rear deltoid','posterior deltoid','posterior deltoids');
-alias(['chest'],'pecs','pectorals','pectoralis major');
-alias(['abs'],'rectus abdominis','core','abdominal');
+alias(['chest'],'pecs','pectorals','pectoralis major','upper chest','lower chest');
+// The drawing shows groups, not individual deep muscle layers.
+alias(['abs'],'rectus abdominis','core','abdominal','transverse abdominis','transversus abdominis');
 alias(['obliques'],'external oblique','external obliques','internal obliques');
 alias(['obliques'],'serratus','serratus anterior');
 alias(['biceps'],'biceps brachii');
@@ -139,7 +140,7 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
   draw();
   const legend=dashboardElement(host, 'div', {cls:'eh-exercise-muscle-legend'});
   for(const [copy,cls] of [
-    ['No logged workload','is-idle'],['Targeted · no baseline','is-target'],['Estimated workload · lower to higher','is-measured'],
+    ['No logged workload','is-idle'],['Targeted · no baseline','is-target'],['Relative to your own history for each exercise — lower to higher','is-measured'],
   ]) {
     const item=dashboardElement(legend, 'span');
     dashboardElement(item, 'span', {cls:'eh-exercise-muscle-key '+cls});

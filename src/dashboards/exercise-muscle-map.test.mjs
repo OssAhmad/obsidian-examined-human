@@ -16,6 +16,10 @@ test('front and back artwork retains separate shoulder, back and leg groups',()=
   assert.deepEqual(muscleGroupsForName('Front-deltoids'),['front-delts']);
   assert.deepEqual(muscleGroupsForName('Deltoids'),['front-delts','rear-delts']);
   assert.deepEqual(muscleGroupsForName('latissimus dorsi'),['lats']);
+  for (const name of ['Chest','Upper Chest','Lower Chest']) assert.deepEqual(muscleGroupsForName(name),['chest']);
+  assert.deepEqual(muscleGroupsForName('Transverse Abdominis'),['abs']);
+  assert.deepEqual(muscleGroupsForName('Brachialis'),[]);
+  assert.deepEqual(muscleGroupsForName('Abductors'),[]);
 });
 
 test('hover identifies a muscle, highlights both sides, and restores a tapped selection',()=>{

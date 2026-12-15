@@ -73,3 +73,18 @@ test('workout reader preserves set order and notes and prefers custom muscle map
     ]);
   } finally { db.close(); }
 });
+
+test('isolating an exercise does not include cardio muscles or discard its own baseline', () => {
+  const running = { exerciseId: 7, name: 'Running', sets: [{ distance: 0.4 }], muscles: [
+    { muscleName: 'Quadriceps', bodyRegion: 'Legs', role: 'primary' },
+  ] };
+  const score = createWorkloadIndex([
+    lift(1, '2026-07-01', 35), lift(2, '2026-07-03', 35), lift(3, '2026-07-05', 42),
+    lift(3, '2026-07-05', null, 0, running),
+  ]);
+  assert.ok(score([{ id: 3, weight: 1 }]).muscles.some(m => m.muscleName === 'Quadriceps'));
+  const isolatingLift = score([{ id: 3, weight: 1 }], 3);
+  assert.deepEqual(isolatingLift.muscles.map(m => m.muscleName), ['Lats', 'Biceps']);
+  assert.equal(isolatingLift.muscles[0].ratio, 1.2);
+  assert.deepEqual(score([{ id: 3, weight: 1 }], 7).muscles.map(m => m.muscleName), ['Quadriceps']);
+});

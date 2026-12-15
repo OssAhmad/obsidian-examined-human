@@ -8,7 +8,7 @@ export interface ExerciseRenderState { selectedWorkout: number|null; visibleCoun
 export const exerciseRenderState = (): ExerciseRenderState => ({selectedWorkout:null,visibleCount:PAGE_SIZE});
 type ExerciseRenderData = Omit<ExerciseDashboardQueryResult,'workoutWorkload'>;
 interface ExerciseRenderActions {
-  workoutWorkload: (id:number)=>WorkloadSummary|Promise<WorkloadSummary>;
+  workoutWorkload: (id:number, exerciseId?:number)=>WorkloadSummary|Promise<WorkloadSummary>;
   openDay?: (date:string)=>unknown;
   editWorkout?: (workout:ExerciseWorkoutRecord)=>unknown;
   addExercise?: (workout:ExerciseWorkoutRecord)=>unknown;
@@ -92,16 +92,38 @@ function renderWorkout(container: HTMLElement, workout: ExerciseWorkoutRecord, r
         actions.editExercise ? () => actions.editExercise?.(workout, exercise) : undefined);
     }
     dashboardElement(container, 'h4', { text: 'Muscles trained' });
-    dashboardElement(container, 'p', { cls: 'eh-exercise-muted', text: 'Estimated workload versus your recent workouts for the same exercises.' });
-    const workload = actions.workoutWorkload(workout.id);
-    if (workload instanceof Promise) {
-      const placeholder=dashboardElement(container,'p',{cls:'eh-exercise-muted',text:'Loading muscle workload…'});
-      void workload.then(value=>{
-        if(!placeholder.isConnected)return;
-        placeholder.remove();
-        renderExerciseMuscles(container,value);
-      }).catch(error=>{placeholder.textContent=String(error);});
-    } else renderExerciseMuscles(container,workload);
+    dashboardElement(container, 'p', { cls: 'eh-exercise-muted', text: 'Includes all logged exercises, even cardio. Color compares each exercise to its own history, not to other exercises.' });
+    const options = new Map(exercises.map(exercise => [exercise.exerciseId, exercise.name]));
+    let selectExercise: HTMLSelectElement | undefined;
+    if (options.size > 1) {
+      const label = dashboardElement(container, 'label', { cls: 'eh-command-inline-controls' });
+      dashboardElement(label, 'span', { text: 'Show muscle workload for' });
+      selectExercise = dashboardElement(label, 'select');
+      dashboardElement(selectExercise, 'option', { value: '', text: 'All exercises' });
+      for (const [id, name] of options) {
+        dashboardElement(selectExercise, 'option', { value: String(id), text: name });
+      }
+    }
+    const map = dashboardElement(container, 'div');
+    let revision = 0;
+    const drawMap = () => {
+      const current = ++revision;
+      const selection = selectExercise?.value;
+      const workload = actions.workoutWorkload(workout.id, selection ? Number(selection) : undefined);
+      map.replaceChildren();
+      if (workload instanceof Promise) {
+        const placeholder = dashboardElement(map, 'p', { cls: 'eh-exercise-muted', text: 'Loading muscle workload…' });
+        void workload.then(value => {
+          if (current !== revision || !placeholder.isConnected) return;
+          placeholder.remove();
+          renderExerciseMuscles(map, value);
+        }).catch(error => {
+          if (current === revision && placeholder.isConnected) placeholder.textContent = String(error);
+        });
+      } else renderExerciseMuscles(map, workload);
+    };
+    selectExercise?.addEventListener('change', drawMap);
+    drawMap();
   }
 
 function describeSet(set: LoggedSet): string {

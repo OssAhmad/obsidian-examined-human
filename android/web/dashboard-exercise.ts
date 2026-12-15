@@ -6,7 +6,7 @@ export async function androidExerciseDashboard(page:Page):Promise<HTMLElement> {
   const data=await page.db.query('exercise');
   renderExerciseDashboard(host,data,exerciseRenderState(),{
     openDay:date=>page.navigate('daily',date),
-    workoutWorkload:id=>page.db.query('exerciseWorkload',id),
+    workoutWorkload:(id,exerciseId)=>page.db.query('exerciseWorkload',id,exerciseId),
     editMapping:()=>page.navigate('catalog'),
   });
   return host;
