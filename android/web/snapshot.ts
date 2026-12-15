@@ -69,6 +69,8 @@ export class Snapshot implements LoggerStorage {
     } finally { db.close(); }
   }
 
+  readAnalysisBytes(): Uint8Array { return this.bytes.slice(); }
+
   async projectionFactory() {
     const SQL = await getSqlJs();
     return () => {

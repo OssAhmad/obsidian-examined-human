@@ -1,10 +1,11 @@
 import { moment, Notice, setIcon, WorkspaceLeaf } from 'obsidian';
-import { DASHBOARDS, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, opensDashboardInNewTab } from './dashboard-navigation.ts';
-import { DASHBOARD_COLORS, formatMinutesAsClock } from '../events.ts';
+import { DASHBOARDS, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON } from './dashboard-navigation.ts';
+import { formatMinutesAsClock } from '../events.ts';
 import type { DashboardNavigationServices } from '../plugin-services.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
-import { parseSidebarConfiguration, type SidebarBlock, type SidebarSection } from './config.ts';
+import type { SidebarBlock } from './config.ts';
+import { mountSidebar } from './render.ts';
 import { resolveDateRange } from '../analytics/spec.ts';
 import { renderAnalysis, type DisposeRenderer } from '../analytics/render.ts';
 import { loadCommitmentPortfolio, renderOutcome } from '../commitments/presentation.ts';
@@ -15,7 +16,7 @@ import { recordManualConfirmation } from '../daily/daily-entry-ui.ts';
 
 export class DashboardSidebarView extends ReadingView {
   private generation = 0;
-  private dashboardButtons = new Map<string, HTMLButtonElement>();
+  private sidebar?: ReturnType<typeof mountSidebar>;
   private disposers: DisposeRenderer[] = [];
   private activityHosts: Array<{ range: string; timeEl: HTMLElement; countEl: HTMLElement }> = [];
   constructor(leaf: WorkspaceLeaf, private plugin: DashboardNavigationServices) { super(leaf, plugin); }
@@ -33,66 +34,29 @@ export class DashboardSidebarView extends ReadingView {
     this.generation++;
     this.stopReadingUpdates();
     for(const dispose of this.disposers.splice(0))dispose();
-    this.dashboardButtons.clear();
+    this.sidebar?.dispose();
     this.contentEl.empty();
   }
   protected async refreshContent(): Promise<void> {
     const generation=++this.generation;
     this.activityHosts=[];
     for(const dispose of this.disposers.splice(0))dispose();
-    this.contentEl.empty();
-    this.contentEl.addClass('examined-human-dashboard-sidebar');
-    this.dashboardButtons.clear();
-    const header=this.contentEl.createDiv({cls:'eh-navigation-header'});
-    setIcon(header.createSpan({cls:'eh-navigation-emblem'}),STOA_ICON);
-    header.createEl('h2',{text:'Examined Human'});
-    const refresh=header.createEl('button',{cls:'clickable-icon eh-navigation-refresh',attr:{'aria-label':'Refresh all EH dashboards'}});
-    setIcon(refresh,'refresh-cw');
-    bindRefreshButton(refresh,()=>this.plugin.refreshViews(),{iconOnly:true,onError:e=>new Notice(String(e))});
+    this.sidebar?.dispose();
     const today=moment().format('YYYY-MM-DD');
-    let sections: SidebarSection[];
-    try { sections=parseSidebarConfiguration(this.plugin.settings.sidebarConfiguration??'',today,this.plugin.settings.firstDayOfWeek); }
-    catch(error){
-      header.createDiv({cls:'eh-inline-status',text:'Invalid sidebar configuration: '+String(error)});
-      sections=parseSidebarConfiguration('',today,this.plugin.settings.firstDayOfWeek);
-    }
-    let hasNavigation=false;
-    const jobs:Promise<void>[]=[];
-    for(const section of sections){
-      if(section.blocks.some(b=>b.type==='navigation'))hasNavigation=true;
-      const fold=section.bare?null:this.contentEl.createEl('details',{cls:'eh-dashboard-fold'});
-      if(fold)fold.createEl('summary',{text:section.title});
-      const content=fold?fold.createDiv({cls:'eh-sidebar-section'}):this.contentEl.createDiv({cls:'eh-sidebar-section eh-sidebar-life'});
-      if(fold){
-        const key='eh-sidebar-fold:'+section.id, stored:unknown=this.app.loadLocalStorage?.(key);
-        fold.open=typeof stored==='boolean'?stored:!section.collapsed;
-        fold.addEventListener('toggle',()=>{
-          this.app.saveLocalStorage?.(key,fold.open);
-          if(fold.open)void mount();
-        });
-      } else content.createEl('h4',{text:section.title});
-      let mounted=false;
-      const mount=async()=>{
-        if(mounted||generation!==this.generation)return;mounted=true;
-        for(const block of section.blocks){
-          if(generation!==this.generation)return;
-          const host=content.createDiv({cls:'eh-sidebar-block'});
-          try{await this.renderBlock(host,block,today,generation);}
-          catch(error){if(generation===this.generation)host.createDiv({cls:'eh-inline-status',text:String(error)});}
-        }
-      };
-      if(!fold||fold.open||section.blocks.every(b=>b.type==='navigation'))jobs.push(mount());
-    }
-    if(!hasNavigation){
-      const fold=this.contentEl.createEl('details',{cls:'eh-dashboard-fold'});
-      fold.createEl('summary',{text:'Dashboards'});this.renderNavigation(fold);
-    }
-    await Promise.all(jobs);
-    this.updateActiveDashboard();
+    this.sidebar=mountSidebar(this.contentEl,{
+      configuration:this.plugin.settings.sidebarConfiguration??'',today,firstDay:this.plugin.settings.firstDayOfWeek,
+      icon:setIcon,active:()=>this.app.workspace.getMostRecentLeaf()?.getViewState().type,
+      navigate:(type,newTab)=>this.openDashboard(type,newTab),newTabs:true,
+      refresh:button=>bindRefreshButton(button,()=>this.plugin.refreshViews(),{iconOnly:true,onError:e=>new Notice(String(e))}),
+      loadFold:key=>{const value:unknown=this.app.loadLocalStorage?.(key);return typeof value==='boolean'?value:undefined;},
+      saveFold:(key,open)=>this.app.saveLocalStorage?.(key,open),
+      renderBlock:(host,block)=>this.renderBlock(host,block,today,generation),
+    });
+    await this.sidebar.ready;
   }
-  private async renderBlock(host:HTMLElement,block:SidebarBlock,today:string,generation:number):Promise<void>{
+  private async renderBlock(host:HTMLElement,block:Exclude<SidebarBlock,{type:'navigation'}>,today:string,generation:number):Promise<void>{
     const path=this.plugin.settings.databasePath;
-    if(block.type==='navigation'){this.renderNavigation(host);return;}
+
     if(block.type==='lifetime'){
       const r=await this.plugin.database.dashboardOverview(path,today).catch(()=>null);
       if(generation!==this.generation)return;
@@ -179,29 +143,7 @@ export class DashboardSidebarView extends ReadingView {
     }
   }
 
-  private renderNavigation(nav:HTMLElement):void{
-    nav.addClass('eh-navigation-list');
-    for(const dashboard of DASHBOARDS){
-      const row=nav.createDiv({cls:'eh-navigation-row'});
-      row.style.setProperty('--eh-dashboard-color',DASHBOARD_COLORS[dashboard.color]);
-      const button=row.createEl('button',{cls:'eh-navigation-dashboard',attr:{title:dashboard.label}});
-      setIcon(button.createSpan({cls:'eh-navigation-icon'}),dashboard.icon);
-      button.createSpan({text:dashboard.label,cls:'eh-navigation-label'});
-      button.addEventListener('click',event=>this.openDashboard(dashboard.viewType,opensDashboardInNewTab(event)));
-      button.addEventListener('auxclick',event=>{if(event.button===1){event.preventDefault();this.openDashboard(dashboard.viewType,true);}});
-      this.dashboardButtons.set(dashboard.viewType,button);
-      const newTab=row.createEl('button',{cls:'eh-navigation-new-tab',attr:{'aria-label':`Open ${dashboard.label} in a new tab`}});
-      setIcon(newTab,'arrow-up-right');newTab.addEventListener('click',()=>this.openDashboard(dashboard.viewType,true));
-    }
-    this.updateActiveDashboard();
-  }
-  private updateActiveDashboard():void{
-    const type=this.app.workspace.getMostRecentLeaf()?.getViewState().type;
-    for(const [viewType,button] of this.dashboardButtons){
-      if(viewType===type){button.addClass('is-active');button.setAttribute('aria-current','page');}
-      else{button.removeClass('is-active');button.removeAttribute('aria-current');}
-    }
-  }
+  private updateActiveDashboard():void{this.sidebar?.updateActive();}
   private openDashboard(type:typeof DASHBOARDS[number]['viewType'],newTab:boolean):void{
     void this.plugin.openDashboard(type,newTab).catch(error=>new Notice(String(error)));
   }

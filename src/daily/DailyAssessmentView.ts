@@ -1,3 +1,4 @@
+import { renderDraftIssueList } from './portable-panels.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { moment, Notice, TFile, WorkspaceLeaf } from 'obsidian';
@@ -382,16 +383,10 @@ export class DailyAssessmentView extends ReadingView {
       const issues=draft?.issues??DAILY_EDIT_SECTIONS.flatMap(section=>
         this.editor?.sections[section].filter(row=>row.draft).map(row=>({...row,section,message:'Preview unavailable.'}))??[]);
       if(this.draftDisplayFailure)host.createDiv({text:this.draftDisplayFailure,cls:'examined-human-daily-validation-callout is-warning'});
-      if(issues.length){
-        const pending=host.createEl('section',{cls:'examined-human-daily-validation'});
-        pending.createEl('h3',{text:'Needs attention'});
-        for(const issue of issues){
-          const row=pending.createDiv();
-          row.createEl('button',{text:issue.section+(issue.text?' · '+issue.text:''),cls:'eh-entry-row-choice',attr:{type:'button'}})
-            .addEventListener('click',()=>issue.section==='Daily Metrics'?edit.openMetrics():edit.open(issue.section,{rowKey:issue.key,choose:!issue.key}));
-          row.createDiv({text:issue.message,cls:'examined-human-daily-validation-note'});
-        }
-      }
+      renderDraftIssueList(host, issues, issue => {
+        if (issue.section === 'Daily Metrics') edit.openMetrics();
+        else edit.open(issue.section, {rowKey: issue.key, choose: !issue.key});
+      });
     }
 
     if(!host.children.length)host.remove();

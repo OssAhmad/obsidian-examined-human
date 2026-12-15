@@ -1,0 +1,69 @@
+/* Obsidian theme tokens resolved by the standalone host for shared EH components.
+   App-only navigation, native dialogs, file handling and report routes remain separate. */
+:root {
+  --font-interface: system-ui, sans-serif;
+  --font-monospace: ui-monospace, monospace;
+  --font-ui-large: 20px; --font-ui-medium: 16px; --font-ui-small: 14px;
+  --font-ui-smaller: 13px; --font-ui-smallest: 12px;
+  --font-small: 13px; --font-smallest: 11px;
+  --font-medium: 500; --font-semibold: 600; --font-bold: 700;
+  --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px;
+  --radius-s: 4px; --radius-m: 8px; --radius-l: 12px; --radius-xl: 16px;
+  --shadow-s: 0 2px 6px #0002; --shadow-l: 0 10px 24px #0004;
+  --background-primary: #fff; --background-primary-alt: #fafafa; --background-secondary: #f6f6f6;
+  --background-modifier-border: #dedede; --background-modifier-border-hover: #c7c7c7;
+  --background-modifier-hover: #0000000c; --background-modifier-active-hover: #775add20;
+  --text-normal: #222; --text-muted: #555; --text-faint: #777;
+  --interactive-accent: #7852db; --text-on-accent: #fff; --text-accent: #6540cb;
+  --link-color: var(--text-accent); --link-color-hover: var(--interactive-accent);
+  --color-blue: #086ddd; --color-cyan: #0089a1; --color-green: #17823e;
+  --color-orange: #c35600; --color-red: #d33f49; --color-yellow: #926900;
+  --text-success: var(--color-green); --text-error: var(--color-red); --text-warning: var(--color-orange);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background-primary: #1e1e1e; --background-primary-alt: #242424; --background-secondary: #262626;
+    --background-modifier-border: #3e3e3e; --background-modifier-border-hover: #606060;
+    --background-modifier-hover: #ffffff10; --background-modifier-active-hover: #a68af42b;
+    --text-normal: #dadada; --text-muted: #b3b3b3; --text-faint: #909090;
+    --interactive-accent: #a88af9; --text-on-accent: #191121; --text-accent: #bea8fc;
+    --color-blue: #53a6fd; --color-cyan: #58c4dc; --color-green: #55b86a;
+    --color-orange: #f28a45; --color-red: #ff6876; --color-yellow: #e5ba56;
+  }
+}
+:root.large {
+  --font-ui-large: 22px; --font-ui-medium: 19px; --font-ui-small: 16px;
+  --font-ui-smaller: 15px; --font-ui-smallest: 14px; --font-small: 15px; --font-smallest: 13px;
+}
+#eh-drawer {
+  position: fixed; inset: 0 auto 0 0; margin: 0; padding: 0; border: 0;
+  width: min(91vw, 360px); max-width: none; height: 100%; max-height: none;
+  background: var(--background-secondary); color: var(--text-normal); box-shadow: var(--shadow-l);
+}
+#eh-drawer::backdrop { background: #0007; }
+.eh-drawer-content {
+  height: 100%; overflow: auto; overscroll-behavior: contain;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  font: var(--font-ui-small)/1.45 var(--font-interface);
+}
+.eh-drawer-top { display: flex; justify-content: flex-end; padding: 2px 8px 0; }
+.eh-drawer-top button, .eh-drawer-utilities button { color: var(--text-normal); }
+.eh-drawer-utilities { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px; border-top: 1px solid var(--background-modifier-border); }
+.eh-drawer-icon { font: 20px/1 var(--font-interface); }
+.eh-sidebar-preview details { margin-top: 6px; }
+.eh-drawer-panels .eh-navigation-header h2 {
+  font-family: var(--font-interface); letter-spacing: normal;
+}
+.eh-drawer-panels .eh-dashboard-fold > summary { color: var(--text-normal); }
+.eh-drawer-panels .eh-navigation-row button { min-height: 44px; }
+.eh-drawer-panels .eh-navigation-refresh, .eh-drawer-top button { background: transparent; border: 0; }
+.eh-drawer-panels .eh-dashboard-fold > summary { cursor: pointer; }
+.eh-drawer-panels .eh-sidebar-block { min-width: 0; }
+#shell { isolation: isolate; }
+#sheets { position: relative; z-index: 25; }
+#busy { z-index: 30; }
+#shell > header h1 { min-width: 0; line-height: 1.15; font-size: clamp(17px, 5vw, 22px); }
+#shell > header .square { flex: 0 0 38px; min-height: 44px; }
+.eh-android-calendar { height: min(68dvh, 640px); max-width: 100%; overflow: auto; }
+.eh-android-calendar .examined-human-event { min-height: 0; border-radius: 0; padding: 0; }
+#toast { bottom: max(16px, env(safe-area-inset-bottom)); }

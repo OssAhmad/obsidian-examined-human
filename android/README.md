@@ -4,13 +4,17 @@ The standalone Android app gives you a quicker way to log sessions, transactions
 
 This offline preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. The app does not request Android's Internet or broad storage permissions. Reports run in a local WebView worker. Only device preferences and the chosen folder and database name persist in app storage.
 
+## Navigation and sidebar
+
+Once a database opens, the app starts in **Daily Assessment** on today. Open the **EH sidebar** from the top left to switch to Calendar, Command Center, or another dashboard. **Settings → Programmable sidebar** uses the same YAML format as the Obsidian plugin; validate or reset the text there and choose **Save preferences** to apply it. Obsidian vault links are not available in the standalone app.
+
 ## First use
 
 1. Transfer only **Examined-Human-0.1.0.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
 2. Start with **Documents/EH** or a similar dedicated local subfolder. Choose the folder in the Android picker and allow access. Android gives the app access to that folder, so keep unrelated private files elsewhere. The picker accepts the system's internal storage and removable volumes. Cloud providers and virtual files are excluded.
 3. Pick an existing **.db** file or choose **Create database**. A new database comes with EH's food and exercise catalogs and no personal history. Add your first engagement in **More → Command Center**. The first launch on another person's phone has no connection to your records.
 4. Save observations in **Daily**, then use **Validate day** to finalize them. **More → Import Markdown** previews one local Daily or Medical Form. The normal Daily import merges into a draft. Whole-day import is a separate historical operation that can remove omitted facts. Source notes stay unchanged. A Medical Form outside the selected folder receives a device-local source identifier. Use its report ID to associate a moved source with an existing report.
-5. Under **More → Settings**, choose the home layout, sleep cutoff, currency reference, projection hours and backup retention. Turn on the optional screen lock there or on the initial screen. Android verifies your existing screen credential. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
+5. Under **More → Settings**, configure the sidebar and overview cards, sleep cutoff, currency reference, projection hours and backup retention. Turn on the optional screen lock there or on the initial screen. Android verifies your existing screen credential. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
 6. **Close or switch database** clears the current session. The last selected file reopens on the next launch. **Forget folder** releases the saved folder grant and clears the path. Neither action removes your files.
 
 ## Safe trial with existing records

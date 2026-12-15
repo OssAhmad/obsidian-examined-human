@@ -25,7 +25,9 @@ for (const name of entries) {
   }
 }
 if (entries.includes('app')) {
-  for (const name of ['index.html','app.css']) await copyFile(resolve(root,'android/web',name),resolve(dir,name));
+  await copyFile(resolve(root,'android/web/index.html'),resolve(dir,'index.html'));
+  const css = await Promise.all(['android/web/app.css','styles.css','android/web/obsidian-host.css'].map(n=>readFile(resolve(root,n),'utf8')));
+  await writeFile(resolve(dir,'app.css'), css.join('\n'));
   const license = await Promise.all(['LICENSE','THIRD_PARTY_NOTICES.md'].map(n=>readFile(resolve(root,n),'utf8')));
   await writeFile(resolve(dir,'notices.txt'), license.join('\n\n'));
 }

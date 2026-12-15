@@ -49,25 +49,43 @@ await page.addInitScript(note=>{
 },replacementNote('2026-03-02'));
 const click=(text,root=page)=>root.getByRole('button',{name:text,exact:true}).last().click();
 const sheet=page.locator('.sheet').last();
-const tab=text=>click(text,page.locator('nav'));
+const drawer=page.getByRole('dialog',{name:'Examined Human sidebar'});
+const openSidebar=async()=>{
+  await click('Open EH sidebar');
+  await drawer.waitFor();
+};
+const tab=async text=>{
+  await openSidebar();
+  if(!['Overview','Settings','Import Markdown','All dashboards'].includes(text)){
+    const navigation=drawer.locator('details').filter({has:page.locator('summary').filter({hasText:/^Dashboards$/})});
+    if(await navigation.getAttribute('open')===null)await navigation.locator('summary').click();
+    await click(text,navigation);
+  } else await click(text,drawer);
+  await drawer.waitFor({state:'hidden'});
+};
 const see=text=>page.getByText(text,{exact:true}).first().waitFor();
 const fit=async()=>{
-  const overflow=await page.evaluate(()=>[...document.querySelectorAll('main, .sheet, nav, header')].some(n=>n.scrollWidth>n.clientWidth+1));
+  const overflow=await page.evaluate(()=>[...document.querySelectorAll('main, .sheet, header, #eh-drawer[open]')].some(n=>n.scrollWidth>n.clientWidth+1));
   assert.equal(overflow,false,'horizontal overflow');
 };
 try{
   await page.goto(origin+'index.html');
   await see('Choose a folder');await screen('welcome');
   await click('Choose a folder');await click('Create database');await click('Create in this folder');
-  await see('Recorded today · 0 sessions');await screen('home');await fit();
-  await page.getByText('Set up an engagement').click();
+  await page.getByRole('heading',{name:'Daily Assessment',exact:true}).waitFor();
+  await see('Daily metrics');
+  const currentDate=await page.evaluate(()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');});
+  assert.equal(await page.getByLabel('Selected date').inputValue(),currentDate);
+  await openSidebar();await see('This day so far');await see('This week so far');await fit();await screen('sidebar');
+  await click('Close sidebar',drawer);await drawer.waitFor({state:'hidden'});
+  await tab('Command Center');
   await click('New engagement');await sheet.getByLabel('Name',{exact:true}).fill('Practice');
   await click('Review changes');await click('Save changes');await click('Other writers are paused');
   await see('Practice');
   await page.getByText('Batch commands and taxonomy').click();
   await page.locator('textarea').fill('COMMITMENT_CREATE | Sample rule | 2025-01-01.. | Practice | daily | sql("SELECT 1")');
   await click('Review commands');await click('Save changes');await see('Practice');
-  await tab('Daily');await see('Daily metrics');
+  await tab('Daily Assessment');await see('Daily metrics');
   await page.locator('section').filter({has:page.getByText('Sessions',{exact:true})}).getByRole('button',{name:'Add',exact:true}).click();
   await sheet.getByLabel('From',{exact:true}).fill('09:00');
   await sheet.getByLabel('Until',{exact:true}).fill('10:30');
@@ -78,28 +96,40 @@ try{
   await click('Validate day');await click('Validate');await see('Day validated');
   assert.doesNotMatch(await sheet.innerText(),/no decision/);
   await click('Done');await see('Validated');
-  await tab('Home');await see('01:30');await screen('recorded');
-  await tab('Calendar');await see('Week view');await screen('calendar');await page.locator('.segment').first().click();
+  await tab('Overview');await see('01:30');await screen('recorded');
+  await tab('Calendar');await see('Week view');await screen('calendar');await page.locator('.examined-human-event').first().click();
   await see('<b>literal</b>');await click('Close',sheet);
   for(const [name,heading] of [['Nutrition','Daily averages'],['Finance','Period flow'],['Exercise','Training'],['Medical','Daily observations'],['Engagements','Milestones'],['Commitments','Open today’s checkoffs']]){
-    await tab('Reports');await page.getByText(name,{exact:true}).click();await see(heading);await fit();
+    await tab(name);await see(heading);await fit();
     if(name==='Commitments'){
       await page.getByText('Sample rule').click();
       await page.locator('summary').filter({hasText:'Periods'}).click();await see('passed');
     }
     if(name==='Nutrition')await screen('nutrition');
   }
-  await tab('More');await page.getByText('Import Markdown').click();await page.getByText('Daily Form',{exact:true}).click();
+  await tab('Import Markdown');await page.getByText('Daily Form',{exact:true}).click();
   await see('Merge · 2026-03-02');await click('Close',sheet);
-  await tab('Daily');await click('Edit');await sheet.getByLabel('Mood').fill('3');await click('Save metrics');
+  await tab('Daily Assessment');await page.locator('.examined-human-daily-metrics-grid').locator('..').getByRole('button').first().click();await sheet.getByLabel('Mood').fill('3');await click('Save metrics');
   await see('Working draft');await click('Validate day');
   assert.equal(await sheet.getByRole('button',{name:'Replace day'}).isDisabled(),true);
   await click('Cancel');
-  await tab('More');await page.getByText('Settings',{exact:true}).click();await see('Appearance');await fit();
+  await tab('Settings');await see('Appearance');await fit();
+  const yaml=page.getByLabel('Sidebar YAML'),defaults=await yaml.inputValue();
+  await yaml.fill('version: 2');await click('Validate / Preview');await page.getByText(/Use version: 1/).waitFor();
+  await click('Save preferences');
+  assert.equal(await page.getByText('Preferences saved',{exact:true}).count(),0);
+  await yaml.fill(defaults.replace('This day so far','Today, my way'));
+  await click('Validate / Preview');await see('Valid configuration.');await click('Save preferences');
+  await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
+  await click('Close sidebar',drawer);await drawer.waitFor({state:'hidden'});
   await click('Close database');await see('Reopen database');
   assert.equal(await page.getByText('Practice',{exact:true}).count(),0);
+  await page.getByRole('button',{name:/EH\.db.*Reopen database/i}).click();
+  await page.getByRole('heading',{name:'Daily Assessment',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Selected date').inputValue(),currentDate);
+  await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
-  console.log('Offline Chromium smoke passed: create, catalog review, draft, validation, calendar, six reports, Markdown preview and close.');
+  console.log('Offline Chromium smoke passed: Daily startup and reopen, sidebar navigation and YAML, draft, validation, Calendar, six reports and Markdown preview.');
 } catch(e) {
   console.error(errors,requests,await page.locator('body').innerText());await screen('failure');throw e;
 } finally {await browser.close();}

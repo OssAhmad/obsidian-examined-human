@@ -26,7 +26,7 @@ export const EXAMINED_HUMAN_CALENDAR_VIEW_TYPE = 'examined-human';
 const INITIAL_DAYS_EACH_SIDE = 45;
 const WINDOW_SHIFT_DAYS = 28;
 const DESKTOP_PX_PER_MINUTE = 1.15;
-const MOBILE_PX_PER_MINUTE = 0.78;
+import { MOBILE_PX_PER_MINUTE } from './grid-renderer.ts';
 const ZOOM_LEVELS = [0.7, 0.85, 1, 1.25, 1.5, 2];
 
 interface CalendarErrorState {

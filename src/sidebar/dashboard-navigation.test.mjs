@@ -225,7 +225,7 @@ test('sidebar keeps navigation usable on a missing database and offers a separat
   assert.equal(separate.length, DASHBOARDS.length);
   separate[0].trigger('click');
   assert.deepEqual(opened.pop(), ['examined-human', true]);
-  const calendar = view.dashboardButtons.get('examined-human');
+  const calendar = buttons.find(el => el.title === 'Calendar' && el.className.startsWith('eh-navigation-dashboard'));
   assert.equal(calendar.attributes['aria-current'], 'page');
   calendar.trigger('click', { ctrlKey: false, metaKey: false, button: 0 });
   assert.deepEqual(opened.pop(), ['examined-human', false]);

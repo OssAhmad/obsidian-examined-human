@@ -5,43 +5,48 @@ import { box, button, card, el, field, fold, grid, icon, input, label, link, mai
   select, sheet, sheets, small, title, toast, today, warn, confirm, dismiss } from './ui.ts';
 import { calendar, home, dashboard } from './reports.ts';
 import { daily, imports, catalogs, addRow } from './edit.ts';
+import { mountAndroidSidebar } from './sidebar.ts';
+import { DEFAULT_SIDEBAR_CONFIGURATION, parseSidebarConfiguration } from '../../src/sidebar/config.ts';
 
-const names={home:'Home',calendar:'Calendar',daily:'Daily',reports:'Reports',more:'More',
+const names={home:'Home',calendar:'Calendar',daily:'Daily Assessment',reports:'Reports',more:'More',
   commitments:'Commitments',engagements:'Engagements',nutrition:'Nutrition',exercise:'Exercise',medical:'Medical',
   finance:'Finance',catalog:'Command Center',settings:'Settings',imports:'Import Markdown'};
 type Route=keyof typeof names;
-const tabs=['home','calendar','daily','reports','more'] as const;
 const reports=['engagements','commitments','nutrition','exercise','finance','medical'] as const;
 const descriptions=['Sessions, milestones and money','History and checkoffs','Recorded meals and nutrients','Workouts, sets and muscles','Flow, balances and ledger','Reports and observations'];
-interface Prefs extends Settings { keep:number; launch:typeof tabs[number]; large:boolean; cards:string[] }
+interface Prefs extends Settings { keep:number; large:boolean; cards:string[]; sidebarConfiguration:string }
 const defaults:Prefs={reference:'USD',boundary:21,firstDay:1,mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0,
-  keep:0,launch:'home',large:false,cards:['week','drafts','totals'],forecasts:true,earliest:7,latest:22};
+  keep:0,large:false,sidebarConfiguration:'',cards:['week','drafts','totals'],forecasts:true,earliest:7,latest:22};
 const prefs:Prefs={...defaults,...JSON.parse(localStorage.getItem('eh.display.1')??'{}')};
 document.documentElement.classList.toggle('large',prefs.large);
-const nav=document.querySelector('nav')!, header=document.querySelector('header')!, busy=document.getElementById('busy')!;
+const header=document.querySelector('header')!, busy=document.getElementById('busy')!;
+const drawer=document.querySelector<HTMLDialogElement>('#eh-drawer')!;
+const drawerContent=drawer.querySelector<HTMLElement>('.eh-drawer-content')!;
+let sidebar:ReturnType<typeof mountAndroidSidebar>|undefined;
 let device:Device={name:'',lock:false};
 let profile:Awaited<ReturnType<Session['open']>>;
 let session:Session|undefined;
-let date=today(),route:Route='home',start=addIsoDays(date,-13),end=date,opened='',generation=0,working=false;
+let date=today(),route:Route='daily',start=addIsoDays(date,-13),end=date,opened='',generation=0,working=false;
 let lastDay=today(),nextFull=0,checking=false,canEdit=false;
 const history:Array<{route:Route;date:string;scroll:number;left:number}>=[];
 const ctx=():Context=>({date,today:today(),start:route==='calendar'?addIsoDays(date,-3):start,
   end:route==='calendar'?addIsoDays(date,3):end,settings:prefs});
-function navTarget() {return reports.some(r=>r===route)?'reports':['settings','catalog','imports'].includes(route)?'more':route;}
 function navigate(to:Route,day?:string,tab=false) {
   document.getElementById('toast')!.textContent='';
   if(tab) history.length=0;
   else if(route!==to) history.push({route,date,scroll:main.scrollTop,left:main.querySelector('.pan')?.scrollLeft??0});
-  route=to;if(day)date=day;else if(to==='home')date=today();
+  closeSidebar();
+  route=to;if(day)date=day;else if(to==='home'||to==='daily')date=today();
   sheets.replaceChildren();
   return draw();
 }
 function back() {
   if(working) return true;
+  if(drawer.open){closeSidebar();return true;}
   if(sheets.childElementCount){dismiss();return true;}
   const prev=history.pop();
   if(prev) {route=prev.route;date=prev.date;void draw(prev.scroll,prev.left);return true;}
-  if(session && route!=='home'){void navigate('home');history.length=0;return true;}
+  if(session && (route!=='daily'||date!==today())){void navigate('daily',today(),true);return true;}
   return false;
 }
 Object.assign(window,{ehBack:back});
@@ -52,7 +57,7 @@ async function exclusive(operation:()=>Promise<void>) {
 }
 function sourceScreen(error?:string) {
   generation++;session?.close();session=undefined;canEdit=false;history.length=0;
-  sheets.replaceChildren();nav.replaceChildren();header.replaceChildren();notice.replaceChildren();
+  closeSidebar();sheets.replaceChildren();header.replaceChildren();notice.replaceChildren();
   document.getElementById('toast')!.textContent='';
   const pick=button(row(icon('folder'),device.folder?'Choose another folder':'Choose a folder'),async()=>{
     device=await host<Device>('folder');sourceScreen();
@@ -100,9 +105,9 @@ async function open(name:string,preserve:boolean) {
     profile=await temp.open();
   } catch(e) {temp.close();throw e;}
   session?.close();session=temp;
-  generation++;sheets.replaceChildren();notice.replaceChildren();
+  generation++;closeSidebar();sheets.replaceChildren();notice.replaceChildren();
   if(!preserve){
-    route=prefs.launch;history.length=0;date=today();start=addIsoDays(date,-13);end=date;canEdit=false;
+    route='daily';history.length=0;date=today();start=addIsoDays(date,-13);end=date;canEdit=false;
   }
   opened=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
   device.name=name;
@@ -154,6 +159,25 @@ function current(){
   }};
 }
 export type Page=ReturnType<typeof current>;
+function closeSidebar(){
+  sidebar?.dispose();sidebar=undefined;
+  if(drawer.open)drawer.close();
+}
+function showSidebar(){
+  if(!session||drawer.open)return;
+  const close=button(icon('close'),closeSidebar,'square');close.ariaLabel='Close sidebar';
+  const host=el('div','eh-drawer-panels');
+  drawerContent.replaceChildren(el('div','eh-drawer-top',close),host,
+    el('div','eh-drawer-utilities',button('Overview',()=>navigate('home'),'quiet'),button('All dashboards',()=>navigate('reports'),'quiet'),
+      button('Import Markdown',()=>navigate('imports'),'quiet'),button('Settings',()=>navigate('settings'),'quiet')));
+  drawer.showModal();close.focus();
+  const controller=mountAndroidSidebar(host,current(),{configuration:prefs.sidebarConfiguration,today:today(),firstDay:prefs.firstDay,
+    activeRoute:route,dismiss:closeSidebar,navigate:(to,day)=>{void navigate(to,day);},refresh:()=>{void load(session!.name,true);}});
+  sidebar=controller;
+  void controller.ready.catch(error=>{if(sidebar===controller)host.append(warn(String(error)));});
+}
+drawer.addEventListener('cancel',event=>{event.preventDefault();closeSidebar();});
+drawer.addEventListener('click',event=>{if(event.target===drawer)closeSidebar();});
 function dateBar() {
   const day=input(date,'date');
   day.setAttribute('aria-label','Selected date');
@@ -176,7 +200,6 @@ function range() {
 function settingsPage(){
   const reference=input(prefs.reference), boundary=input(String(prefs.boundary),'number'), keep=input(String(prefs.keep),'number');
   const first=select(['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[String(i),day]),String(prefs.firstDay));
-  const launch=select(tabs.map(tab=>[tab,names[tab]]),prefs.launch);
   const large=input('','checkbox');large.checked=prefs.large;
   const forecasts=input('','checkbox');forecasts.checked=!!prefs.forecasts;
   const earliest=input(String(prefs.earliest),'number'),latest=input(String(prefs.latest),'number');
@@ -194,7 +217,20 @@ function settingsPage(){
     }));
   }
   configure();
-  return box(card(title('Appearance'),field('Start screen',launch),el('label','check',large,'Larger text'),label('Home cards'),list),
+  const yaml=el('textarea','eh-sidebar-config-editor');yaml.rows=12;yaml.spellcheck=false;
+  yaml.value=prefs.sidebarConfiguration||DEFAULT_SIDEBAR_CONFIGURATION;
+  const details=el('div','eh-sidebar-preview');details.setAttribute('aria-live','polite');
+  const parseYaml=()=>parseSidebarConfiguration(yaml.value,today(),Number(first.value));
+  const preview=()=>{
+    try {
+      const sections=parseYaml();
+      details.replaceChildren(muted('Valid configuration.'),...sections.map(section=>fold(section.title,
+        ...section.blocks.map(block=>small(block.type+('range' in block?' · '+block.range:''))))));
+    } catch (error) {details.replaceChildren(warn(error instanceof Error?error.message:String(error)));}
+  };
+  return box(card(title('Appearance'),el('label','check',large,'Larger text'),label('Overview cards'),list),
+    card(title('Programmable sidebar'),muted('Use the same YAML as Obsidian. Preview it, then save preferences to apply.'),field('Sidebar YAML',yaml),
+      row(button('Validate / Preview',preview),button('Reset to default',()=>{yaml.value=DEFAULT_SIDEBAR_CONFIGURATION;preview();})),details),
     card(title('Day and valuation'),grid(field('Week begins',first),field('Sleep cutoff hour',boundary)),
     field('Reference currency',reference),el('label','check',forecasts,'Show Calendar projections'),
     grid(field('Earliest hour',earliest),field('Latest hour',latest)),
@@ -206,8 +242,9 @@ function settingsPage(){
       if(!reference.value.trim()||nums.some(n=>!Number.isFinite(n)||n<0)||nums[0]>23||!Number.isInteger(nums[0])||!Number.isSafeInteger(nums[1])||nums[1]>2147483647)throw new Error('Check the reference unit, hour (0–23) and backup count.');
       const a=earliest.valueAsNumber,b=latest.valueAsNumber;
       if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b>24||a>=b)throw new Error('Choose a projection window between 0 and 24 hours.');
-      Object.assign(prefs,{forecasts:forecasts.checked,earliest:a,latest:b,reference:reference.value.trim().toUpperCase(),firstDay:Number(first.value),boundary:nums[0],
-        keep:nums[1],launch:launch.value,large:large.checked,cards:order});
+      try {parseYaml();}catch {preview();details.scrollIntoView({block:'nearest'});return;}
+      Object.assign(prefs,{sidebarConfiguration:yaml.value===DEFAULT_SIDEBAR_CONFIGURATION?'':yaml.value,forecasts:forecasts.checked,earliest:a,latest:b,reference:reference.value.trim().toUpperCase(),firstDay:Number(first.value),boundary:nums[0],
+        keep:nums[1],large:large.checked,cards:order});
       numeric.forEach((key,i)=>prefs[key]=nums[i+2]);
       localStorage.setItem('eh.display.1',JSON.stringify(prefs));document.documentElement.classList.toggle('large',prefs.large);
       toast('Preferences saved');
@@ -225,9 +262,11 @@ async function draw(top=0,left?:number) {
   if(!session)return;
   const ticket=++generation,page=current();
   const refresh=button(icon('refresh'),()=>load(session!.name,true),'square');refresh.ariaLabel='Refresh database';
-  header.replaceChildren(row(history.length?button(icon('back'),back,'square'):icon('brand'),
-    el('h1','',route==='home'?'Examined Human':names[route]),refresh));
-  nav.replaceChildren(...tabs.map(tab=>button(box(icon(tab),el('span','',names[tab])),()=>navigate(tab,undefined,true),navTarget()===tab?'active':'')));
+  const menu=button(el('span','eh-drawer-icon','☰'),showSidebar,'square');menu.ariaLabel='Open EH sidebar';
+  menu.setAttribute('aria-haspopup','dialog');menu.setAttribute('aria-controls',drawer.id);
+  const previous=history.length?button(icon('back'),back,'square'):null;
+  if(previous)previous.ariaLabel='Go back';
+  header.replaceChildren(row(menu,previous,el('h1','',route==='home'?'Examined Human':names[route]),refresh));
   const body=box();main.replaceChildren(body);
   if(route==='daily'||route==='calendar')body.append(dateBar());
   if(reports.some(r=>r===route))body.append(range());

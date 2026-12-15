@@ -1,11 +1,14 @@
+import { DEFAULT_SESSION_COLORS, formatTimeOfDay } from '../../src/events.ts';
+import { renderPortableDaySessions } from '../../src/calendar/session-renderer.ts';
 import type { Page } from './app.ts';
 import { DAILY_EDIT_SECTIONS, DAILY_METRIC_KEYS, type DailyEditSection, type DailyMetricValues } from '../../src/logger/daily-row-edit.ts';
 import type { DirectDailyRow } from '../../src/logger/daily-direct.ts';
 import { calendarPeriod } from '../../src/commitments/schedule.ts';
 import { manualWindows, matchingConfirmationRows } from '../../src/commitments/manual-interaction.ts';
-import { formatMinutesAsClock } from '../../src/events.ts';
-import { amount, area, badge, box, button, card, confirm, el, field, fold, grid, icon, input, label, link, muted, pages,
-  pair, pretty, row, select, sheet, small, stat, suggest, title, warn, type Child } from './ui.ts';
+import { renderDraftIssueList, renderFinance, renderFoods, renderMetrics, renderTimeBreakdown, renderTimeline } from '../../src/daily/portable-panels.ts';
+import type { DailyTimeGrouping } from '../../src/daily/daily-time.ts';
+import { area, badge, box, button, card, confirm, el, field, fold, grid, icon, input, label, link, muted, pages,
+  pair, pretty, row, select, sheet, small, suggest, title, warn, type Child } from './ui.ts';
 import type { ImportMode, QueryResult } from './model.ts';
 export { catalogs } from './catalogs.ts';
 
@@ -22,7 +25,7 @@ function checkLine(line:string) {
   if(!line.trim()||/[\r\n]/.test(line))throw new Error('Enter one observation.');
   return line;
 }
-export async function addRow(page:Page,section:DailyEditSection,existing?:DirectDailyRow,commitment?:string) {
+export async function addRow(page:Page,section:DailyEditSection,existing?:DirectDailyRow,commitment?:string,interval?:{start:number;end?:number}) {
   const {date}=page.ctx();
   const raw=input(existing?.text??'', 'text',hints[section]);
   const save=(line:string|null)=>page.save({kind:'row',section,key:existing?.key,line},'Saved to '+date+' draft',date);
@@ -51,7 +54,7 @@ export async function addRow(page:Page,section:DailyEditSection,existing?:Direct
     switch(section) {
       case 'Sessions': {
         if(!catalog.engagements.length)items.push(warn('Create your first engagement in Command Center.'),button('Open Command Center',()=>page.navigate('catalog')));
-        items.push(grid(entry('From',undefined,'time'),entry('Until',undefined,'time',now())),engagement(),entry('Session type',catalog.sessionTypes,'text','','Optional'),note());
+        items.push(grid(entry('From',undefined,'time',interval?formatTimeOfDay(interval.start):''),entry('Until',undefined,'time',interval?.end===undefined?now():formatTimeOfDay(interval.end))),engagement(),entry('Session type',catalog.sessionTypes,'text','','Optional'),note());
         line=()=>[value('From')+'-'+value('Until'),...(value('Session type')?[value('Session type')]:[]),value('Engagement'),value('Notes')].join(' | ');
         break;
       }
@@ -121,6 +124,7 @@ function checks(page:Page,day:QueryResult<'daily'>,catalog:QueryResult<'catalog'
     },'plain');
   }));
 }
+let dailyTimeGrouping:DailyTimeGrouping='engagement';
 export async function daily(page:Page) {
   const day=await page.db.query('daily'),{editor,recorded}=day;
   const {date,today}=page.ctx();
@@ -128,18 +132,48 @@ export async function daily(page:Page) {
   const inspection=editor.display?.inspection;
   const replacesDay=editor.hasMarkdownDraft && (recorded.imported || !!inspection?.replacement);
   const assessment=editor.display?.assessment??recorded;
-  const m=assessment.metrics;
+  const reportPanels=box();
+  renderMetrics(reportPanels, assessment.metrics, ()=>metrics(page,editor.metrics));
+  const reportLayout=el('div','examined-human-daily-report-layout');
+  const columns=el('div','examined-human-daily-report-columns');
+  const details=el('div','examined-human-daily-report-details');
+  const fullWidth=el('div','examined-human-daily-report-full-width');
+  const events=assessment.sessionResult.events;
+  renderTimeline(columns,events,{
+    pxPerMinute:0.6, initialScrollHour:page.ctx().settings.earliest??7,
+    onAdd:(start,end)=>{void addRow(page,'Sessions',undefined,undefined,start===undefined?undefined:{start,end});},
+    renderSessions:(column,px)=>renderPortableDaySessions(column,tag=>column.ownerDocument.createElement(tag),events,px,DEFAULT_SESSION_COLORS,event=>{
+      const key=editor.display?.keys.Sessions?.[event.id]??event.id;
+      const entry=editor.sections.Sessions.find(row=>row.key===key);
+      if(entry) void addRow(page,'Sessions',entry);
+    }),
+  });
+  renderTimeBreakdown(details, events, {
+    timeGrouping: dailyTimeGrouping,
+    onTimeGroupingChange: grouping=>{dailyTimeGrouping=grouping;},
+  });
+  renderFoods(fullWidth, assessment.meals);
+  renderFinance(fullWidth, assessment.transactions, page.ctx().settings.reference);
+  columns.append(details);
+  reportLayout.append(columns,fullWidth);
+  reportPanels.append(reportLayout);
   const issues=[...new Set([...(inspection?.errors??[]),...(editor.display?.issues.map(i=>i.message)??[])])];
+  const invalidRows=editor.display?.issues??[];
+  const issueList=box();
+  renderDraftIssueList(issueList, invalidRows, issue=>{
+    if (issue.section==='Daily Metrics') { metrics(page,editor.metrics); return; }
+    const entry=editor.sections[issue.section].find(row=>row.key===issue.key);
+    if(entry) void addRow(page,issue.section,entry);
+    else void addRow(page,issue.section);
+  });
   const editSection=(key:DailyEditSection)=>{
     const rows=editor.sections[key];
     return card(row(title(key),button(row(icon('plus'),'Add'),()=>addRow(page,key),'quiet')),
       ...rows.map((entry,i)=>button(pair(box(small((entry.draft?'Draft · ':'')+'#'+(i+1)),el('span','pre',entry.text)),icon('next')),()=>addRow(page,key,entry),'plain')));
   };
   return box(card(row(title(pretty(date)),badge(editor.hasDrafts?'Working draft':editor.validated?'Validated':'Open day')),
-      grid(stat(m?.sleepHours==null?'—':formatMinutesAsClock(m.sleepHours*60),'Sleep'),stat(amount(m?.calories),'Calories · kcal'),
-        stat(amount(m?.proteinG),'Protein · g'),stat(editor.sections.Sessions.length,'Session rows')),
       editor.hasDrafts&&muted(editor.display?.assessment?'Preview includes valid draft entries.':'Summary shows the recorded day. Draft entries appear below.'),
-      ...issues.map(warn),...(inspection?.warnings??[]).map(warn),
+      ...issues.filter(message=>!invalidRows.some(issue=>issue.message===message)).map(warn),...(inspection?.warnings??[]).map(warn),
       date>today?muted('Future entries stay in draft until their date.'):
         !editor.validated&&button('Validate day',()=>confirm('Validate '+date+'?',box(
           replacesDay&&warn('This draft replaces the finalized day. Any omitted observations will be removed.'),
@@ -148,10 +182,7 @@ export async function daily(page:Page) {
           editor.hasMarkdownDraft&&muted('A verified copy of the database will be saved first.'),
           ...issues.map(warn)),()=>page.save({kind:'validate'},'Day validated'),replacesDay?'Replace day':'Validate',replacesDay),'primary'),
       grid(button('Bulk edit',()=>bulk(page)),button('Add rows',()=>snippet(page)))),
-    catalog&&checks(page,day,catalog),editSection('Sessions'),
-    card(row(title('Daily metrics'),button('Edit',()=>metrics(page,editor.metrics),'quiet')),
-      ...DAILY_METRIC_KEYS.filter(key=>editor.metrics[key]).map(key=>pair(key,editor.metrics[key])),
-      m&&muted(['studied','worked','exercised'].filter(k=>m[k as keyof typeof m]===1).join(' · '))),
+    issueList,reportPanels,catalog&&checks(page,day,catalog),editSection('Sessions'),
     ...DAILY_EDIT_SECTIONS.slice(1).map(editSection),
     link('Import Markdown','Merge a form or review replacement','import',()=>page.navigate('imports')));
 }

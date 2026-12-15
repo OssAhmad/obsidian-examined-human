@@ -1,37 +1,9 @@
 import { moment, Notice, Platform, type App } from 'obsidian';
 import type { CalendarDayState, CalendarEvent } from '../events.ts';
-import { renderDaySessions } from './session-element.ts';
 import { SessionDetailsModal } from './SessionDetailsModal.ts';
-
-export const GUTTER_WIDTH = 68;
-export const MOBILE_GUTTER_WIDTH = 48;
-const HEADER_HEIGHT = 58;
-const MOBILE_HEADER_HEIGHT = 48;
-const RECENT_CALENDAR_COLUMNS = 4;
-
-export interface CalendarStageActions {
-  canAddSession?: (date: string) => boolean;
-  onAddSession?: (date: string, dayEvents: CalendarEvent[]) => Promise<void> | void;
-  onEditSession?: (event: CalendarEvent) => Promise<void> | void;
-}
-
-export interface CalendarGrid {
-  scroll: HTMLElement;
-  timeGutter: HTMLElement;
-  setCompactHeaderVisible?: (visible: boolean) => void;
-  dispose: () => void;
-}
-
-export interface CalendarGridHost {
-  scroll: HTMLElement;
-  body: HTMLElement;
-  compactStickyHeader?: boolean;
-}
-
-interface DayCards {
-  events: CalendarEvent[];
-  cards?: HTMLElement;
-}
+import { GUTTER_WIDTH, renderPortableCalendarGrid, type CalendarGridDay, type CalendarGrid,
+  type CalendarStageActions, type CalendarGridHost } from './grid-renderer.ts';
+export { GUTTER_WIDTH, MOBILE_GUTTER_WIDTH, type CalendarGrid, type CalendarStageActions, type CalendarGridHost } from './grid-renderer.ts';
 
 export function canonicalSessionId(event: CalendarEvent): number | undefined {
   const id = Number(event.id);
@@ -97,203 +69,25 @@ export function suggestAvailableSessionSlot(
   return { start: fallbackStart, end: Math.min(1439, fallbackStart + 60) };
 }
 
-/** Shared fixed-range Calendar surface, independent of viewport/navigation. */
+/** Obsidian adapter around the shared fixed-range grid. */
 export function renderCalendarGrid(parent: HTMLElement, app: App, rangeStart: moment.Moment, rangeEnd: moment.Moment,
   eventsByDate: Map<string, CalendarEvent[]>, dayStates: Record<string, CalendarDayState>,
   dayWidth: number, pxPerMinute: number, sessionColors: Record<string, string>, openDailyLog: (date: string) => Promise<void>,
   reminders: Record<string,string[]> = {}, gutterWidth = GUTTER_WIDTH, stageActions?: CalendarStageActions,
   host?: CalendarGridHost): CalendarGrid {
-    const days: moment.Moment[] = [];
-    for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, 'day'); day.add(1, 'day'))
-      days.push(day.clone());
-
-    const scroll = host?.scroll ?? parent.createDiv({ cls: 'examined-human-scroll' });
-    const headerHeight = Platform.isMobile ? MOBILE_HEADER_HEIGHT : HEADER_HEIGHT;
-    const hostBody = host?.body ?? scroll;
-    const now = moment();
-    const today = now.format('YYYY-MM-DD');
-
-    let compactPin: HTMLElement | null = null;
-    let compactStrip: HTMLElement | null = null;
-    let compactVisible = false;
-    if (host?.compactStickyHeader) {
-      compactPin = hostBody.createDiv({ cls: 'eh-calendar-compact-header-pin' });
-      compactPin.style.setProperty('--examined-human-header-height', `${headerHeight}px`);
-      compactStrip = compactPin.createDiv({
-        cls: 'eh-calendar-compact-strip',
-        attr: { 'aria-hidden': 'true' },
-      });
-      compactStrip.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
-      compactStrip.createDiv({ cls: 'eh-calendar-compact-corner', attr: { 'aria-hidden': 'true' } });
-      for (const day of days) {
-        const date = day.format('YYYY-MM-DD');
-        const relation = date === today ? 'today' : date < today ? 'past' : 'future';
-        const compactBtn = compactStrip.createEl('button', {
-          text: day.format('MMM D'),
-          attr: { type: 'button', 'aria-label': `Open daily log for ${date}`, tabindex: '-1' },
-          cls: [
-            'eh-calendar-compact-day',
-            `eh-calendar-compact-day--${relation}`,
-            dayStates[date]?.overdue ? 'eh-calendar-compact-day--awaiting' : '',
-          ].filter(Boolean).join(' '),
-        });
-        compactBtn.addEventListener('click', () => {
-          void openDailyLog(date).catch(error => new Notice(`Could not open daily log: ${String(error)}`));
-        });
-      }
-    }
-
-    const grid = hostBody.createDiv({ cls: 'examined-human-grid' });
-    grid.style.setProperty('--examined-human-day-width', `${dayWidth}px`);
-    grid.style.setProperty('--examined-human-px-per-minute', `${pxPerMinute}px`);
-    grid.style.setProperty('--examined-human-header-height', `${headerHeight}px`);
-    grid.style.gridTemplateColumns = `${gutterWidth}px repeat(${days.length}, ${dayWidth}px)`;
-    grid.style.gridTemplateRows = `${Object.keys(reminders).length ? headerHeight + 36 : headerHeight}px ${1440 * pxPerMinute}px`;
-
-    const corner = grid.createDiv({ cls: 'examined-human-grid-corner' });
-    corner.setText('Time');
-    for (let index = 0; index < days.length; index++) {
-      const day = days[index];
-      const date = day.format('YYYY-MM-DD');
-      const relation = date === today ? 'today' : date < today ? 'past' : 'future';
-      const dayState = dayStates[date];
-      const dayEvents = eventsByDate.get(date) ?? [];
-      const canAdd = Boolean(stageActions?.onAddSession && stageActions.canAddSession?.(date));
-      const dayHeader = grid.createEl('button', {
-        attr: { type: 'button', 'aria-label': `Open daily log for ${date}` },
-        cls: [
-          'examined-human-day-header',
-          `examined-human-day-header--${relation}`,
-          dayState?.overdue ? 'examined-human-day-header--awaiting' : '',
-          canAdd ? 'eh-day-header--has-add' : '',
-        ].filter(Boolean).join(' '),
-      });
-      dayHeader.style.setProperty('--examined-human-grid-column', String(index + 2));
-      dayHeader.addEventListener('click', () => {
-        void openDailyLog(date).catch(error => new Notice(`Could not open daily log: ${String(error)}`));
-      });
-      if (dayState) {
-        const guidance = dayState.message
-          || (dayState.overdue
-            ? 'This journal note is awaiting historical finalization.'
-            : 'This date is sourced from a planned journal note.');
-        dayHeader.setAttribute('aria-label', `Open daily log for ${date} — ${guidance}`);
-      }
-      dayHeader.createSpan({ cls: 'examined-human-day-weekday', text: day.format('ddd') });
-      dayHeader.createSpan({ cls: 'examined-human-day-date', text: day.format('MMM D') });
-      if (dayState?.pendingReview) dayHeader.createSpan({ cls: 'examined-human-day-pending', text: 'Unimported' });
-      const items=reminders[date]??[];
-      if(items.length) dayHeader.createSpan({cls:'eh-calendar-reminders',text:items.join(' · '),attr:{'aria-label':items.join('\n')}});
-      if (canAdd) {
-        const addButton = grid.createEl('button', {
-          text: '+',
-          cls: 'eh-calendar-add-session',
-          attr: { type: 'button', 'aria-label': `Add session for ${date}` },
-        });
-        addButton.style.setProperty('--examined-human-grid-column', String(index + 2));
-        addButton.addEventListener('click', (clickEvent) => {
-          clickEvent?.stopPropagation?.();
-          void Promise.resolve(stageActions?.onAddSession?.(date, dayEvents));
-        });
-      }
-    }
-
-    const hourGutter = grid.createDiv({ cls: 'examined-human-hour-gutter' });
-    for (let hour = 0; hour < 24; hour++) {
-      const label = hourGutter.createDiv({ cls: 'examined-human-hour-label', text: `${String(hour).padStart(2, '0')}:00` });
-      label.style.top = `${hour * 60 * pxPerMinute}px`;
-    }
-
-    const columns = new Map<Element, DayCards>();
-    const recent = new Set<DayCards>();
-    const openSession = (event: CalendarEvent) => {
-      const onEditSession = stageActions?.onEditSession && editableSessionTarget(event) !== undefined
-        ? () => stageActions.onEditSession?.(event)
-        : undefined;
-      new SessionDetailsModal(app, event, () => openDailyLog(event.date), onEditSession).open();
-    };
-    const Observer = scroll.ownerDocument?.defaultView?.IntersectionObserver;
-    const observer = Observer ? new Observer(entries => {
-      for (const entry of entries) {
-        const state = columns.get(entry.target);
-        if (!state) continue;
-        if (!entry.isIntersecting) {
-          if (state.cards) recent.add(state);
-          continue;
-        }
-        recent.delete(state);
-        if (!state.cards) {
-          const column = entry.target as HTMLElement;
-          // A static wrapper lets the absolute-positioned cards use the day column.
-          state.cards = column.createDiv();
-          renderDaySessions(state.cards, app, state.events, pxPerMinute, sessionColors, openSession);
-        }
-      }
-      const active = scroll.ownerDocument.activeElement;
-      for (const state of recent) {
-        if (recent.size <= RECENT_CALENDAR_COLUMNS) break;
-        if (state.cards?.contains(active)) continue;
-        state.cards?.remove();
-        state.cards = undefined;
-        recent.delete(state);
-      }
-    }, { root: scroll, rootMargin: `0px ${2 * dayWidth}px` }) : null;
-
-    for (let index = 0; index < days.length; index++) {
-      const day = days[index];
-      const date = day.format('YYYY-MM-DD');
-      const relation = date === today ? 'today' : date < today ? 'past' : 'future';
-      const column = grid.createDiv({
-        cls: [
-          'examined-human-day-column',
-          `examined-human-day-column--${relation}`,
-          dayStates[date]?.overdue ? 'examined-human-day-column--awaiting' : '',
-        ].filter(Boolean).join(' '),
-      });
-      column.style.setProperty('--examined-human-grid-column', String(index + 2));
-      column.dataset.date = date;
-      column.style.backgroundSize = `100% ${60 * pxPerMinute}px, 100% ${30 * pxPerMinute}px`;
-
-      const events = eventsByDate.get(date);
-      if (events?.length) {
-        if (observer) {
-          columns.set(column, { events });
-          observer.observe(column);
-        } else renderDaySessions(column, app, events, pxPerMinute, sessionColors, openSession);
-      }
-
-      if (relation === 'today') {
-        const nowLine = column.createDiv({ cls: 'examined-human-now-line' });
-        nowLine.style.top = `${(now.hours() * 60 + now.minutes()) * pxPerMinute}px`;
-      }
-    }
-
-    return {
-      scroll,
-      timeGutter: hourGutter,
-      setCompactHeaderVisible: compactStrip ? (visible: boolean) => {
-        if (visible === compactVisible || !compactStrip) return;
-        compactVisible = visible;
-        if (visible) {
-          compactStrip.addClass('is-visible');
-          compactStrip.setAttribute('aria-hidden', 'false');
-        } else {
-          compactStrip.removeClass('is-visible');
-          compactStrip.setAttribute('aria-hidden', 'true');
-        }
-        for (const child of Array.from(compactStrip.children)) {
-          if (child.tagName === 'BUTTON') {
-            if (visible) child.removeAttribute('tabindex');
-            else child.setAttribute('tabindex', '-1');
-          }
-        }
-      } : undefined,
-      dispose: () => {
-        observer?.disconnect();
-        columns.clear();
-        recent.clear();
-        compactPin?.remove();
-        grid.remove();
-      },
-    };
+  const days: CalendarGridDay[] = [];
+  for (let day = rangeStart.clone(); day.isSameOrBefore(rangeEnd, 'day'); day.add(1, 'day')) {
+    days.push({date: day.format('YYYY-MM-DD'), label: day.format('MMM D'), weekday: day.format('ddd')});
+  }
+  const now = moment();
+  const openSession = (event: CalendarEvent) => {
+    const edit = stageActions?.onEditSession && editableSessionTarget(event) !== undefined
+      ? () => stageActions.onEditSession?.(event)
+      : undefined;
+    new SessionDetailsModal(app, event, () => openDailyLog(event.date), edit).open();
+  };
+  return renderPortableCalendarGrid(parent, createEl, days, eventsByDate, dayStates, dayWidth, pxPerMinute,
+    sessionColors, openDailyLog, openSession, now.format('YYYY-MM-DD'), now.hours() * 60 + now.minutes(),
+    Platform.isMobile, reminders, gutterWidth, stageActions, host,
+    error => new Notice(`Could not open daily log: ${String(error)}`), true);
 }

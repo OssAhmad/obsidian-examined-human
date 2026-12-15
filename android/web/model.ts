@@ -1,3 +1,5 @@
+import { AnalyticsClient } from '../../src/analytics/client.ts';
+import type { AnalysisQuery } from '../../src/analytics/types.ts';
 import { addIsoDays } from '../../src/domain/date.ts';
 import { LoggerService, type DailyRequest } from '../../src/logger/logger-service.ts';
 import { sha256Bytes } from '../../src/logger/checksum.ts';
@@ -165,6 +167,13 @@ export class Model {
       }),
       bulk: () => logger.readBulkDailyDraft(name, date),
       commands: (commands: string[]) => logger.previewAdminCommands(name, commands, date),
+      sidebarLifetime: () => queryDashboardOverview(db,today),
+      sidebarActivity: (from:string, through:string) => querySessions(db,from,through,today,true),
+      sidebarAnalysis: async (query:AnalysisQuery) => {
+        const client=new AnalyticsClient(async()=>this.data.readAnalysisBytes());
+        try{return await client.query(name,{sql:query.sql,params:query.params,rowLimit:Math.min(query.rowLimit??100,100)});}
+        finally{client.invalidate();}
+      },
       catalog: () => queryCommandCatalog(db),
       foods: () => queryFoodLibrary(db),
       muscles: (id: number) => logger.inspectExerciseMuscleMappings(name, id),
@@ -188,10 +197,10 @@ export class Model {
         observations: queryHealthObservations(db, start, end),
       }),
       report: (id: number) => queryMedicalReport(db, id),
-      commitments: async () => {
-        const drafts = readStoredDailyDrafts(db, addIsoDays(start, -366), end).map(d => d.date);
+      commitments: async (from=start, through=end, raw=false) => {
+        const drafts = readStoredDailyDrafts(db, addIsoDays(from, -366), through).map(d => d.date);
         let sql: CommitmentSqlDraftSnapshot | undefined;
-        const records = queryCommitmentPortfolio(db, start, end, today, new Map(), s.reference, false, undefined, undefined, {
+        const records = queryCommitmentPortfolio(db, from, through, today, new Map(), s.reference, false, undefined, undefined, {
           thresholds: this.daily(ctx).nutritionThresholds,
           sleepBoundary: s.boundary,
           openProjection: await this.data.projectionFactory(),
@@ -205,7 +214,7 @@ export class Model {
           ...item,
           outcomes: item.outcomes.map(period => ({
             ...period,
-            state: drafts.some(day => day >= period.start && day <= period.end) ? 'under review'
+            state: raw ? period.state : drafts.some(day => day >= period.start && day <= period.end) ? 'under review'
               : !period.recorded && period.end < today ? 'no result' : period.state,
           })),
         }));

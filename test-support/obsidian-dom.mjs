@@ -22,6 +22,15 @@ export class TestElement {
     this.clientHeight = 0;
     this.clientWidth = 0;
   }
+  get ownerDocument() { return { createElement: (tag) => new TestElement(tag) }; }
+  set ownerDocument(value) { Object.defineProperty(this,'ownerDocument',{configurable:true,writable:true,value}); }
+  get classList() {
+    const has=(name)=>this.className.split(/\s+/).includes(name);
+    const add=(...names)=>{this.className=[...new Set([...this.className.split(/\s+/).filter(Boolean),...names])].join(' ');};
+    const remove=(...names)=>{this.className=this.className.split(/\s+/).filter(name=>name&&!names.includes(name)).join(' ');};
+    return {add,remove,contains:has,toggle:(name,force=!has(name))=>{if(force)add(name);else remove(name);return force;}};
+  }
+  set classList(value) { Object.defineProperty(this,'classList',{configurable:true,value}); }
   createEl(tag, options) { const child = new TestElement(tag, options); this.appendChild(child); return child; }
   createDiv(options) { return this.createEl('div', options); }
   createSpan(options) { return this.createEl('span', options); }
@@ -33,8 +42,10 @@ export class TestElement {
   setAttribute(name, value) { this.attributes[name] = value; }
   getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
+  append(...children) { for (const child of children) this.appendChild(child); }
   appendChild(child) { child.parent = this; this.children.push(child); }
   prepend(child) { if (child.parent) child.parent.children = child.parent.children.filter(el => el !== child); child.parent = this; this.children.unshift(child); }
+  replaceChildren(...children) { this.empty(); this.append(...children); }
   empty() { for (const element of this.children.flatMap((child) => child.all())) element.isConnected = false; this.children = []; this.scrollTop = 0; this.scrollLeft = 0; }
   remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this); }
   querySelectorAll(selector) {
