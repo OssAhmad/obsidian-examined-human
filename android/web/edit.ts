@@ -134,14 +134,38 @@ export async function addRow(page:Page,section:DailyEditSection,existing?:Direct
   const toggle=input('','checkbox');
   const rawBox=box(field('Raw row',raw),muted(hints[section]));
   toggle.checked=!!existing&&(!hasFields||!valid);
+  let rawOnOpen=raw.value;
+  let needsRawEdit=false;
+  const modeWarning=warn('');
+  modeWarning.hidden=true;
   function mode(){fields.hidden=toggle.checked;rawBox.hidden=!toggle.checked;}
+  function showModeWarning(text:string){
+    modeWarning.textContent=text;
+    modeWarning.hidden=!text;
+  }
   toggle.onchange=()=>{
-    if(toggle.checked&&!raw.value.trim()){try{raw.value=line();}catch{/* Allow an incomplete raw row. */}}
+    showModeWarning('');
+    if(toggle.checked){
+      try { raw.value=line();needsRawEdit=false; }
+      catch {
+        raw.value=existing?.text??'';
+        needsRawEdit=true;
+        showModeWarning('The fields could not be converted. The raw editor shows the original row. Edit it directly or switch back to your fields.');
+      }
+      rawOnOpen=raw.value;
+    }else if(raw.value!==rawOnOpen){
+      toggle.checked=true;
+      showModeWarning('Save or undo your raw Markdown changes before switching back to fields.');
+    }
     mode();
   };
   mode();
-  items.push(fields,el('label','check',toggle,'Edit raw Markdown row instead'),rawBox,
-    button(existing?'Save change':'Save to draft',()=>save(checkLine(toggle.checked?raw.value:line())),'primary'),
+  items.push(fields,el('label','check',toggle,'Edit raw Markdown row instead'),modeWarning,rawBox,
+    button(existing?'Save change':'Save to draft',()=>{
+      if(toggle.checked&&needsRawEdit&&raw.value===rawOnOpen)
+        throw new Error('Edit the raw row or switch back to the fields before saving.');
+      return save(checkLine(toggle.checked?raw.value:line()));
+    },'primary'),
     existing&&button('Remove from draft',()=>confirm('Remove observation?',muted(existing.text),()=>save(null),'Remove'),'danger-text'));
   const singular:Partial<Record<DailyEditSection,string>>={Sessions:'session',Transactions:'transaction',Symptoms:'symptom',Commitments:'checkoff'};
   sheet((existing?'Edit ':'Add ')+(singular[section]??section.toLowerCase()),...items);
