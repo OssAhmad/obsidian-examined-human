@@ -4940,6 +4940,9 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
   border-radius: var(--radius-m);
   background: radial-gradient(ellipse at 50% 32%, var(--background-primary), var(--background-secondary));
 }
+.eh-exercise-muscle-views { display: flex; gap: 4px; margin-block-end: 8px; }
+.eh-exercise-muscle-views button { flex: 1; min-width: 0; }
+.eh-exercise-muscle-views button[aria-pressed="true"] { background: var(--interactive-accent); color: var(--text-on-accent); }
 .eh-exercise-muscle-inspector {
   display: grid;
   align-content: center;
@@ -4958,7 +4961,9 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
   direction: ltr;
 }
 .eh-exercise-muscle-figures figure { margin: 0; text-align: center; min-width: 0; }
-.eh-exercise-muscle-figures svg { display: block; width: 100%; max-height: 435px; margin-inline: auto; overflow: visible; }
+.eh-exercise-muscle-figures svg { display: block; width: 100%; height: auto; max-height: 510px; margin-inline: auto; }
+.eh-exercise-muscle-figures.is-single { grid-template-columns: minmax(0, 1fr); }
+.eh-exercise-muscle-figures.is-single svg { max-height: 760px; }
 .eh-exercise-muscle-figures figcaption { margin-top: 6px; color: var(--text-muted); font-size: var(--font-ui-small); }
 .eh-exercise-muscle-silhouette,
 .eh-exercise-muscle-anatomy {

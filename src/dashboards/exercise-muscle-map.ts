@@ -7,7 +7,7 @@ const labels = {
   neck:'Neck', chest:'Chest', abs:'Abdominals', obliques:'Obliques & serratus',
   'front-delts':'Front & side deltoids', 'rear-delts':'Rear deltoids',
   biceps:'Biceps', triceps:'Triceps', forearms:'Forearms', traps:'Trapezius', 'upper-back':'Upper back',
-  lats:'Lats', 'lower-back':'Lower back', glutes:'Glutes', 'hip-flexors':'Hip flexors', adductors:'Adductors',
+  lats:'Lats', 'lower-back':'Lower back', glutes:'Glutes', adductors:'Adductors',
   quads:'Quadriceps', hamstrings:'Hamstrings', calves:'Calves', shins:'Tibialis anterior',
 } as const;
 type MuscleGroup = keyof typeof labels;
@@ -17,7 +17,7 @@ const shapeGroups: Array<readonly [RegExp, MuscleGroup]> = [
   [/^upper-back-/,'upper-back'],
   [/^deltoid-rear-/,'rear-delts'], [/^biceps-/,'biceps'], [/^triceps-/,'triceps'], [/^forearm-/,'forearms'],
   [/^traps-upper-/,'traps'], [/^traps-(mid|lower)-/,'upper-back'], [/^lats-/,'lats'], [/^lower-back-/,'lower-back'],
-  [/^gluteus-/,'glutes'], [/^hip-flexor-/,'hip-flexors'], [/^adductors-/,'adductors'],
+  [/^gluteus-/,'glutes'], [/^adductors-/,'adductors'],
   [/^quads-/,'quads'], [/^hamstrings-/,'hamstrings'], [/^calves-/,'calves'], [/^tibialis-/,'shins'],
 ];
 export function muscleGroupForShape(id:string):MuscleGroup|undefined {
@@ -52,7 +52,6 @@ alias(['traps'],'upper trapezius','upper traps');
 alias(['upper-back'],'mid traps','middle trapezius','lower traps','lower trapezius','rhomboids');
 alias(['lower-back'],'erector spinae','spinal erectors');
 alias(['lats'],'latissimus dorsi','lat');
-alias(['hip-flexors'],'hip flexor','iliopsoas');
 export function muscleGroupsForName(name:string):readonly MuscleGroup[] {
   return aliases.get(name.trim().toLowerCase().replace(/[-_\s]+/g,' ')) ?? [];
 }
@@ -90,6 +89,7 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
   }
 
   const card=dashboardElement(host, 'div', {cls:'eh-exercise-muscle-card'});
+  const views=dashboardElement(card, 'div', {cls:'eh-exercise-muscle-views',attr:{role:'group','aria-label':'Muscle map view'}});
   const inspector=dashboardElement(card, 'div', {cls:'eh-exercise-muscle-inspector',attr:{role:'status','aria-live':'polite','aria-atomic':'true'}});
   const name=dashboardElement(inspector, 'strong');
   const detail=dashboardElement(inspector, 'span');
@@ -106,10 +106,13 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
     }
   };
   const select=(key:MuscleGroup)=>{pinned=pinned===key?undefined:key;draw();};
+  const sides=new Map<string,HTMLElement>();
+  // Include hands and feet within the drawing bounds even on a narrow phone.
   for(const [side,viewBox,outline,shapes] of [
-    ['Front','115 66 500 1350',frontOutline,frontMuscleShapes],['Back','839 66 500 1350',backOutline,backMuscleShapes],
+    ['Front','40 80 650 1290',frontOutline,frontMuscleShapes],['Back','759 80 650 1290',backOutline,backMuscleShapes],
   ] as const) {
     const figure=dashboardElement(figures, 'figure');
+    sides.set(side,figure);
     const svg=svgNode(figure,'svg',{viewBox,role:'group','aria-label':side+' muscle map'});
     svgNode(svg,'path',{d:outline,class:'eh-exercise-muscle-silhouette','aria-hidden':'true'});
     const groups=new Map<MuscleGroup,SVGGElement>();
@@ -136,6 +139,18 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
       svgNode(group,'path',{d});
     }
     dashboardElement(figure, 'figcaption',{text:side});
+  }
+  const buttons=new Map<string,HTMLButtonElement>();
+  for (const view of ['Both', ...sides.keys()]) {
+    const button=dashboardElement(views,'button',{type:'button',text:view,attr:{'aria-pressed':String(view==='Both')}});
+    buttons.set(view,button);
+    button.addEventListener('click',()=>{
+      for (const [label,control] of buttons) control.setAttribute('aria-pressed',String(label===view));
+      for (const [label,figure] of sides) figure.hidden=view!=='Both' && label!==view;
+      figures.classList.toggle('is-single',view!=='Both');
+      hovered=focused=pinned=undefined;
+      draw();
+    });
   }
   draw();
   const legend=dashboardElement(host, 'div', {cls:'eh-exercise-muscle-legend'});

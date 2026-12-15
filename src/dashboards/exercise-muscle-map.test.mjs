@@ -20,6 +20,7 @@ test('front and back artwork retains separate shoulder, back and leg groups',()=
   assert.deepEqual(muscleGroupsForName('Transverse Abdominis'),['abs']);
   assert.deepEqual(muscleGroupsForName('Brachialis'),[]);
   assert.deepEqual(muscleGroupsForName('Abductors'),[]);
+  assert.deepEqual(muscleGroupsForName('Hip flexors'),[],'groups absent from the artwork stay in the undrawn list');
 });
 
 test('hover identifies a muscle, highlights both sides, and restores a tapped selection',()=>{

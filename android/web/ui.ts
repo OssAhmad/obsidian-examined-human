@@ -54,6 +54,7 @@ const paths = {
 export type Icon=keyof typeof paths;
 export function icon(name:Icon) {
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.classList.add('eh-app-icon');
   svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
   const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[name]);svg.append(path);
   return svg;

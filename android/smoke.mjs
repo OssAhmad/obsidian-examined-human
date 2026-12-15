@@ -129,6 +129,39 @@ try{
   await see('<b>literal</b>');await click('Close',sheet);
   for(const [name,heading] of [['Nutrition','Recent nutrition days'],['Finance','Recent transactions'],['Exercise','My Muscles Today'],['Medical',/Daily observations ·/],['Engagements','Milestones'],['Commitments',/Open today.s checkoffs/]]){
     await tab(name);await see(heading);await fit();
+    if(name==='Exercise'){
+      const figures=page.locator('.eh-exercise-muscle-figures');
+      await figures.scrollIntoViewIfNeeded();
+      await screen('exercise');
+      for(const width of [320,390,720]){
+        await page.setViewportSize({width,height:844});
+        await fit();
+        const sizes=await figures.locator('svg').evaluateAll(nodes=>nodes.map(node=>{
+          const {width,height}=node.getBoundingClientRect();
+          return [Math.round(width),Math.round(height)];
+        }));
+        assert.equal(sizes.length,2);
+        assert.ok(sizes.every(([w,h])=>w>=120 && h>=255),'muscle maps must fill the card at '+width+'px, saw '+JSON.stringify(sizes));
+        assert.ok(await figures.locator('svg').evaluateAll(nodes=>nodes.every(node=>{
+          const box=node.getBBox(),view=node.viewBox.baseVal;
+          return box.x>=view.x && box.y>=view.y && box.x+box.width<=view.x+view.width && box.y+box.height<=view.y+view.height;
+        })),'the entire drawing fits its view box');
+        const nav=page.getByRole('navigation',{name:'Workouts'});
+        const ratio=await nav.evaluate(n=>n.querySelector('button').clientWidth/n.clientWidth);
+        assert.ok(ratio>.9,'workout buttons use the full navigation width');
+      }
+      await page.setViewportSize({width:390,height:844});
+      await click('Front');
+      assert.equal(await figures.locator('svg:visible').count(),1);
+      assert.ok((await figures.locator('svg:visible').boundingBox()).height>600);
+      const chest=figures.locator('[data-muscle-group="chest"] path').first();
+      await chest.tap();
+      await see('Chest');
+      await click('Back');
+      await figures.getByRole('group',{name:'Back muscle map'}).waitFor();
+      await click('Both');
+      assert.equal(await figures.locator('svg:visible').count(),2);
+    }
     if(name==='Commitments'){
       await page.getByText('Sample rule',{exact:true}).first().waitFor();
       const portfolio=page.locator('.eh-portfolio-card').filter({hasText:'Sample rule'}).first();

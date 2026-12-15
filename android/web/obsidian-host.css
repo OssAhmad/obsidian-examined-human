@@ -65,3 +65,11 @@
 .eh-android-calendar { height: min(68dvh, 640px); max-width: 100%; overflow: auto; }
 .eh-android-calendar .examined-human-event { min-height: 0; border-radius: 0; padding: 0; }
 #toast { bottom: max(16px, env(safe-area-inset-bottom)); }
+
+.eh-exercise-muscle-card { margin-block-start: 12px; }
+.eh-exercise-muscle-inspector { position: sticky; top: 0; z-index: 1; background: var(--background-secondary); border-radius: var(--radius-m); padding: 6px; }
+.eh-exercise-detail > h3 { margin: 0 0 6px; }
+.eh-exercise-muted { font-size: var(--font-ui-small); margin-block: 4px; }
+.eh-exercise-muscle-legend { font-size: var(--font-ui-smaller); }
+.eh-exercise-navigation-workouts:empty { display: none; }
+.eh-exercise-nav button[aria-pressed=false] { background: var(--background-secondary); color: var(--text-normal); }
