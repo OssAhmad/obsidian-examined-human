@@ -1,3 +1,4 @@
+import { renderCommandTabs, renderCommandBatch, renderCommandCatalogRow, type CommandCenterTab } from '../../src/commands/command-center-presentation.ts';
 import type { Page } from './app.ts';
 import { formatNamedCommand } from '../../src/forms/command-fields.ts';
 import { formatConditionSyntax } from '../../src/commitments/conditions.ts';
@@ -128,27 +129,44 @@ function editor(page:Page,catalog:Catalog,kind:Kind,item?:Item) {
 }
 
 export async function catalogs(page:Page) {
-  const catalog=await page.db.query('catalog');
-  const kind=select((Object.keys(definitions) as Kind[]).map(k=>[k,caption(k)]));
-  const search=input('','search','Search name or alias'),list=box();
-  const commands=area('',6);
-  commands.placeholder='ENGAGEMENT_CREATE | Reading | type=practice';
-  let token=0;
+  const [catalog,foods] = await Promise.all([page.db.query('catalog'), page.db.query('foods')]);
+  const tabs = box(), panel = box();
+  const counts = { foods:foods.length, engagements:catalog.engagements.length, commitments:catalog.commitmentDefinitions?.length,
+    exercises:catalog.exercises.length, accounts:catalog.accounts.length,
+    health:catalog.health.available?Object.values(catalog.health.entries).reduce((total, items)=>total+items.length,0):null };
+  const lookup = { foods:'food', engagements:'engagement', commitments:'commitment', exercises:'exercise', accounts:'account' } as const;
+  const healthKinds = ['measurement','medication','symptom','procedure'] as const;
+  let active:CommandCenterTab='foods', healthKind:typeof healthKinds[number]='measurement', generation=0;
   async function show(){
-    const run=++token;
-    const key=kind.value as Kind;
-    const source:Item[]=key==='food'?await page.db.query('foods'):key==='commitment'?catalog.commitmentDefinitions??[]:
+    const run=++generation;
+    tabs.replaceChildren(); panel.replaceChildren();
+    renderCommandTabs(tabs,active,counts,tab=>{active=tab;void show().catch(report);});
+    if (active==='batch') { renderCommandBatch(panel,lines=>{void review(page,lines).catch(report);});return; }
+    if (active==='valuation') {
+      const result=await page.db.query('finance',null);
+      if(run!==generation)return;
+      panel.append(title('Valuation Rates'),muted('These are the current recorded rates. To log an observation, use Daily.'),
+        ...result.accounts.map(account=>pair(account.accountName+' ('+account.currency+')',account.valuationRate==null?'Missing':String(account.valuationRate))));
+      return;
+    }
+    const key:Kind=active==='health'?healthKind:lookup[active];
+    if(active==='health'){
+      if(!catalog.health.available){panel.append(muted('Health catalogs require the current database schema.'));return;}
+      const kind=select(healthKinds.map(k=>[k,caption(k)]));
+      kind.value=healthKind;kind.onchange=()=>{healthKind=kind.value as typeof healthKind;void show().catch(report);};
+      panel.append(field('Health catalog',kind));
+    }
+    const search=input('','search','Search name or alias'),list=box();
+    const source:Item[]=key==='food'?foods:key==='commitment'?catalog.commitmentDefinitions??[]:
       key==='engagement'?catalog.engagements:key==='account'?catalog.accounts:key==='exercise'?catalog.exercises:catalog.health.entries[key];
-    if(run!==token)return;
-    const q=search.value.trim().toLowerCase();
-    const filtered=source.filter(s=>[s.name,...s.aliases??[]].some(name=>name.toLowerCase().includes(q)));
-    list.replaceChildren(row(label(filtered.length+' records'),button('New '+key,()=>editor(page,catalog,key),'primary')),
-      pages(filtered,s=>button(pair(box(el('strong','',s.name),small(s.aliases?.join(', ')??'')),'#'+s.id),()=>editor(page,catalog,key,s),'plain'),20));
+    function draw(){
+      const q=search.value.trim().toLowerCase();
+      const filtered=source.filter(s=>[s.name,...s.aliases??[]].some(name=>name.toLowerCase().includes(q)));
+      list.replaceChildren(row(label(filtered.length+' records'),button('New '+key,()=>editor(page,catalog,key),'primary')),
+        pages(filtered,s=>{const host=box();renderCommandCatalogRow(host,s.name,s.aliases?.join(', ') || '#'+s.id,false,()=>editor(page,catalog,key,s));return host;},20));
+    }
+    panel.append(search,list);search.oninput=draw;draw();
   }
-  kind.onchange=()=>{search.value='';void show().catch(report);};
-  search.oninput=()=>void show().catch(report);await show();
-  return box(card(title('Command Center'),muted('Changes apply directly after review. Effective date · '+page.ctx().date),
-    fold('Batch commands and taxonomy',muted('One EH command per line. Use this for advanced updates, aliases and type management.'),commands,
-      button('Review commands',()=>review(page,commands.value.split(/\r?\n/).filter(v=>v.trim()))))),
-    card(field('Catalog',kind),search,list));
+  await show();
+  return box(card(title('Command Center'),muted('Review and apply changes to canonical records in the database.'),tabs),card(panel));
 }

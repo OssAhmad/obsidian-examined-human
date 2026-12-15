@@ -1,3 +1,4 @@
+import { renderCommandTabs, renderCommandBatch, renderCommandCatalogRow, type CommandCenterTab } from './command-center-presentation.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import { Modal, moment, Notice, Setting, TFile, WorkspaceLeaf } from 'obsidian';
@@ -19,7 +20,7 @@ import { HEALTH_CATALOG_LABELS, openHealthEditor } from './HealthCommandForms.ts
 import type { HealthCatalogEntry, HealthCatalogKind } from '../read-models/medical.ts';
 
 export const EXAMINED_HUMAN_COMMAND_CENTER_VIEW_TYPE = 'examined-human-command-center';
-type CommandCenterTab = 'foods' | 'commitments' | 'engagements' | 'exercises' | 'accounts' | 'health' | 'valuation' | 'batch';
+
 
 function number(value: number | null, digits = 1): string {
   return value == null ? '—' : new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
@@ -121,22 +122,11 @@ export class CommandCenterView extends ReadingView {
     this.renderPrimaryAction(actions);
     bindRefreshButton(actions.createEl('button', { cls: 'examined-human-toolbar-button', text: 'Refresh' }), () => this.plugin.refreshViews());
 
-    const tabs = this.contentEl.createDiv({ cls: 'examined-human-command-tabs' });
-    const tabDefinitions: Array<[CommandCenterTab, string, number | null]> = [
-      ['foods', 'Foods', this.foods.length],
-      ['engagements', 'Engagements', this.catalog?.engagements.length ?? null],
-      ['commitments', 'Commitments', this.catalog?.commitmentDefinitions?.length ?? null],
-      ['exercises', 'Exercises', this.catalog?.exercises.length ?? null],
-      ['accounts', 'Accounts', this.catalog?.accounts.length ?? null],
-      ['health', 'Health', this.catalog?.health?.available
-        ? Object.values(this.catalog.health.entries).reduce((sum, entries) => sum + entries.length, 0) : null],
-      ['valuation', 'Valuation', null],
-      ['batch', 'Batch', null],
-    ];
-    for (const [tab, label, count] of tabDefinitions) {
-      const button = tabs.createEl('button', { text: count == null ? label : `${label} (${count})`, cls: tab === this.activeTab ? 'is-selected' : '' });
-      button.addEventListener('click', () => { this.activeTab = tab; this.selectedEntityId = null; this.search = ''; this.render(); });
-    }
+    renderCommandTabs(this.contentEl, this.activeTab, {
+      foods: this.foods.length, commitments: this.catalog?.commitmentDefinitions?.length,
+      engagements: this.catalog?.engagements.length, exercises: this.catalog?.exercises.length, accounts: this.catalog?.accounts.length,
+      health: this.catalog?.health.available ? Object.values(this.catalog.health.entries).reduce((sum, entries) => sum + entries.length, 0) : null,
+    }, tab => { this.activeTab = tab; this.selectedEntityId = null; this.search = ''; this.render(); });
 
     if (this.activeTab === 'commitments') {
       if (this.catalog) renderCommitmentCommands(this.contentEl, this.plugin, this.catalog, async () => this.refresh());
@@ -437,18 +427,7 @@ export class CommandCenterView extends ReadingView {
   }
 
   private renderBatch(): void {
-    const panel = this.contentEl.createEl('section', { cls: 'examined-human-daily-panel examined-human-command-batch' });
-    panel.createEl('h3', { text: 'Batch commands' });
-    panel.createDiv({
-      cls: 'examined-human-daily-section-subtitle',
-      text: 'Paste one command per line. Review the validated batch and confirm to save it to the database.',
-    });
-    const input = panel.createEl('textarea', { attr: { rows: '12', placeholder: 'SESSION_TYPE_ADD | code | label | description\nENGAGEMENT_TYPE_REMOVE | code\nFOOD_CREATE | …\nENGAGEMENT_CREATE | …' } });
-    const actions = panel.createDiv({ cls: 'examined-human-modal-actions' });
-    actions.createEl('button', { cls: 'mod-cta', text: 'Review batch' }).addEventListener('click', () => {
-      const commands = input.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      void this.stage(commands);
-    });
+    renderCommandBatch(this.contentEl, commands => { void this.stage(commands); });
   }
 
   private renderValuation(): void {
@@ -504,16 +483,8 @@ export class CommandCenterView extends ReadingView {
       return;
     }
     for (const food of foods) {
-      const button = container.createEl('button', {
-        cls: `examined-human-command-food-item${food.id === this.selectedFoodId ? ' is-selected' : ''}`,
-        attr: { title: food.name },
-      });
-      button.createEl('strong', { cls: 'examined-human-command-item-name', text: food.name });
-      button.createSpan({
-        cls: 'examined-human-command-item-meta',
-        text: `${number(food.caloriesKcalPer100g, 0)} kcal / 100 g · ${food.timesLogged} logs`,
-      });
-      button.addEventListener('click', () => { this.selectedFoodId = food.id; this.render(); });
+      renderCommandCatalogRow(container, food.name, number(food.caloriesKcalPer100g, 0) + ' kcal / 100 g, ' + food.timesLogged + ' logs',
+        food.id === this.selectedFoodId, () => { this.selectedFoodId = food.id; this.render(); });
     }
   }
 
