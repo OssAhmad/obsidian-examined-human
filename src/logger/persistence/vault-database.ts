@@ -21,13 +21,13 @@ export interface CreatedDatabaseResult {
   schemaVersion: 1;
 }
 
-interface DatabaseMutation<T> extends BackupMutationMetadata {
+export interface DatabaseMutation<T> extends BackupMutationMetadata {
   value: T;
   databasePath: string;
   databaseChecksum: string;
 }
 
-interface DatabaseMutationOptions<T> {
+export interface DatabaseMutationOptions<T> {
   createDailyBackup?: boolean;
   enforceForeignKeys?: boolean;
   expectedDatabaseChecksum?: string | ((actualChecksum: string) => Promise<boolean>);
