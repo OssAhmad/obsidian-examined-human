@@ -3,11 +3,12 @@ import test from 'node:test';
 import { mountWindowedHeatmapRows } from './windowed-rows.ts';
 
 test('100-year grid mounts only nearby rows, evicts them, preserves focus and disconnects', () => {
-  const document = { activeElement: null };
+  const document = { activeElement: null, createElement: () => make() };
   const make = () => {
     const el = { children: [], ownerDocument: document,
       createDiv() { const child = make(); this.children.push(child); return child; },
-      empty() { this.children = []; },
+      appendChild(child) { this.children.push(child); return child; },
+      replaceChildren() { this.children = []; },
       contains(target) { return this.children.includes(target); },
       addEventListener() {},
     };

@@ -5,8 +5,7 @@ import { resolveDateRange } from '../analytics/spec.ts';
 import { renderPeriodControl } from '../dashboards/dashboard-range.ts';
 import { loadCommitmentPortfolio,renderOutcome,renderCommitmentDetails } from '../commitments/presentation.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
-import { engagementMatchesSearch } from './engagement-search.ts';
-import { renderHierarchyTree } from '../ui/hierarchy-tree.ts';
+import { renderEngagementHierarchy, renderEngagementSearch } from './portable-report.ts';
 import { renderEngagementReport } from './engagement-panels.ts';
 import type { CommandServices } from '../plugin-services.ts';
 import type { EngagementDashboardQueryResult, EngagementDashboardSummaryRecord } from '../read-models/engagement.ts';
@@ -143,51 +142,8 @@ export class EngagementDashboardView extends ReadingView {
   }
 
   private mountSearch(header: HTMLElement): void {
-    const chooser = header.createDiv({ cls: 'eh-engagement-chooser' });
-    const input = chooser.createEl('input', {
-      type: 'search', attr: { 'aria-label': 'Search engagements and aliases', placeholder: 'Search engagements or aliases', 'aria-expanded': 'false' },
-    });
-    this.search = input;
-    const list = chooser.createDiv({ cls: 'eh-engagement-options' });
-    list.hidden = true;
-    const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); };
-    const select = (id: number) => {
-      this.selectedId = id;
-      input.value = '';
-      input.focus();
-      close();
-      void this.refreshContent();
-    };
-    const open = () => {
-      list.empty();
-      const matches = this.engagements.filter(engagement => engagementMatchesSearch(engagement.name, engagement.aliases, input.value)).slice(0, 30);
-      for (const match of matches) {
-        const option = list.createEl('button', { text: match.name, attr: { type: 'button' } });
-        option.addEventListener('click', () => select(match.id));
-      }
-      if (!matches.length) list.createDiv({ text: 'No matching engagements.' });
-      list.hidden = false;
-      input.setAttribute('aria-expanded', 'true');
-    };
-    input.addEventListener('focus', open);
-    input.addEventListener('click', open);
-    input.addEventListener('input', open);
-    chooser.addEventListener('focusout', event => {
-      if (!(event.relatedTarget instanceof Node) || !chooser.contains(event.relatedTarget)) close();
-    });
-    chooser.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        input.focus();
-        close();
-      }
-      if (event.target === input && (event.key === 'ArrowDown' || event.key === 'Enter')) {
-        event.preventDefault();
-        open();
-        const first = list.querySelector('button');
-        if (event.key === 'Enter') first?.click();
-        else first?.focus();
-      }
-    });
+    this.search = renderEngagementSearch(header, () => this.engagements,
+      id => { this.selectedId = id; void this.refreshContent(); });
   }
 
   private mountRange(header:HTMLElement):void{
@@ -198,19 +154,9 @@ export class EngagementDashboardView extends ReadingView {
     scope.addEventListener('change',()=>{this.recursive=scope.value==='recursive';void this.refreshContent();});
   }
   private renderHierarchy(parent:HTMLElement,selected:EngagementDashboardSummaryRecord):void{
-    const panel=parent.createEl('section',{cls:'examined-human-engagement-panel eh-local-tree'});
-    panel.createEl('h3',{text:'Engagement hierarchy'});
-    const byId = new Map(this.engagements.map(e => [e.id, e]));
-    renderHierarchyTree(panel, this.engagements.map(e => ({
-      id: e.id, parentId: e.parentId ?? null, label: [e.emoji, e.name].filter(Boolean).join(' '),
-    })), {
-      rootId: selected.id,
-      color: id => byId.get(id)?.color,
-      navigate: node => { this.selectedId = node.id; void this.refreshContent(); },
-    });
-    const linkedNote = selected.linkedNotePath;
-    if (linkedNote) panel.createEl('button', { cls: 'eh-text-control eh-hierarchy-link', text: 'Open linked workspace note' })
-      .addEventListener('click', () => { void this.app.workspace.openLinkText(linkedNote, '', false); });
+    renderEngagementHierarchy(parent, selected, this.engagements,
+      id => { this.selectedId = id; void this.refreshContent(); },
+      path => { void this.app.workspace.openLinkText(path, '', false); });
   }
   private renderContextualCommitments(parent:HTMLElement,records:CommitmentRecord[],selected:EngagementDashboardSummaryRecord,today:string,from:string|null,through:string):void{
     const scope=new Set([selected.id]);

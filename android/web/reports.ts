@@ -1,3 +1,4 @@
+import { engagementDashboard } from './dashboard-engagements.ts';
 import { dashboardCommitments } from './dashboard-commitments.ts';
 import { androidMedicalDashboard } from './dashboard-medical.ts';
 import { androidExerciseDashboard } from './dashboard-exercise.ts';
@@ -7,8 +8,7 @@ import type { Page } from './app.ts';
 import { addIsoDays } from '../../src/domain/date.ts';
 import { formatMinutesAsClock as clock, formatTimeOfDay as time,
   type CalendarEvent } from '../../src/events.ts';
-import { amount, badge, box, button, card, el, field, fold, grid, icon, input, label, link, muted, pages, pair, pretty,
-  report, row, select, sheet, small, stat, title, warn, type Child } from './ui.ts';
+import { badge, box, button, card, el, fold, grid, icon, label, link, muted, pair, pretty, row, sheet, small, stat, title, warn } from './ui.ts';
 
 function detail(page:Page,e:CalendarEvent) {
   sheet(e.title,badge(e.planningSource==='commitment'?'Commitment projection':e.pendingReview||e.sourceKind==='planned'?'Draft or planned':'Recorded'),muted(pretty(e.date)+' · '+time(e.startMinutes)+'–'+time(e.endMinutes)+' · '+clock(e.durationMinutes)),
@@ -59,46 +59,11 @@ export async function home(page:Page) {
     !data.medical&&muted('Medical reports require a newer database schema.'));
 }
 export { calendar } from './calendar-view.ts';
-function averages(values:(number|null)[]) {
-  const observed=values.filter((n):n is number=>n!==null);
-  return observed.length?amount(observed.reduce((a,b)=>a+b,0)/observed.length):'—';
-}
-function record(name:string,meta:string,value:Child) {return pair(box(el('strong','',name),small(meta)),value);}
-function money(n:number,unit:string){return amount(n)+' '+unit;}
-
 export async function dashboard(page:Page,key:'nutrition'|'exercise'|'finance'|'engagements'|'commitments'|'medical') {
-  const {db}=page,{end}=page.ctx();
   if(key==='nutrition')return nutritionDashboard(page);
   if(key==='exercise')return androidExerciseDashboard(page);
   if(key==='finance')return financeDashboard(page);
-  if(key==='engagements'){
-    const search=input('','search','Search name or alias'),list=box(),result=box();
-    const recursive=input('','checkbox');recursive.checked=true;
-    const initial=await db.query('engagements',null,true);
-    let id=initial.selectedEngagement?.id??null,run=0;
-    async function show(first=false){
-      const token=++run;
-      const data=first?initial:await db.query('engagements',id,recursive.checked);
-      if(token!==run)return;
-      const s=data.selectedEngagement;
-      if(!s){result.replaceChildren(muted('Add an engagement in Command Center.'));return;}
-      const net=data.netFlow;
-      result.replaceChildren(card(title(s.name),muted([s.type,s.status].join(' · ')),grid(stat(clock(s.totalMinutes),'Recorded time'),stat(s.sessionCount,'Sessions')),
-        pair('Converted net flow',money(net.value,net.unit)),!!net.missingCount&&warn(net.missingCount+' transactions lack rates.'),
-        ...data.transactionTotals.map(t=>pair('Net · '+t.currency,amount(t.net))),!!data.unassignedTransactionCount&&warn('Unlinked transactions are excluded.')),
-        card(title('Sessions'),pages(data.sessions,e=>button(record(e.engagementName??s.name,e.date+' · '+e.startTime,clock(e.durationMinutes)),()=>page.navigate('daily',e.date),'plain'))),
-        card(title('Milestones'),pages(data.milestones,m=>fold(m.name,muted(m.date??m.ownerSessionDate??''),...m.measurements.map(v=>pair(v.metricName,v.metricValue))))),
-        card(title('Ledger'),pages(data.transactions,t=>record(t.description||t.accountName,t.date,money(t.amount,t.currency)))));
-    }
-    function filter(){
-      const q=search.value.toLowerCase();
-      const items=initial.engagements.filter(e=>[e.name,...e.aliases].some(v=>v.toLowerCase().includes(q)));
-      list.replaceChildren(pages(items,e=>button(e.name,async()=>{id=e.id;search.value=e.name;list.replaceChildren();await show();},'plain'),6));
-    }
-    search.oninput=filter;search.onfocus=filter;recursive.onchange=()=>void show().catch(report);
-    await show(true);
-    return box(search,list,el('label','check',recursive,'Include child engagements'),result);
-  }
+  if(key==='engagements')return engagementDashboard(page);
   if(key==='medical')return androidMedicalDashboard(page);
   return dashboardCommitments(page);
 }
