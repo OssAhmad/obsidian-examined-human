@@ -82,38 +82,60 @@ try{
   await openSidebar();await see('This day so far');await see('This week so far');await fit();await screen('sidebar');
   await click('Close sidebar',drawer);await drawer.waitFor({state:'hidden'});
   await tab('Command Center');
+  const commandTabs=page.locator('.examined-human-command-tabs');
+  const selectEngagements=()=>commandTabs.getByRole('button',{name:/^Engagements/}).click();
+  await selectEngagements();
   await click('New engagement');await sheet.getByLabel('Name',{exact:true}).fill('Practice');
   await click('Review changes');await click('Save changes');await click('Other writers are paused');
-  await see('Practice');
-  await page.getByText('Batch commands and taxonomy').click();
-  await page.locator('textarea').fill('COMMITMENT_CREATE | Sample rule | 2025-01-01.. | Practice | daily | sql("SELECT 1")');
-  await click('Review commands');await click('Save changes');await see('Practice');
+  await selectEngagements();await see('Practice');
+  await click('Batch',commandTabs);
+  await page.getByLabel('Batch commands',{exact:true}).fill('COMMITMENT_CREATE | Sample rule | 2025-01-01.. | Practice | daily | sql("SELECT 1")');
+  await click('Review batch');await click('Save changes');await selectEngagements();await see('Practice');
   await tab('Daily Assessment');await see('Daily metrics');
-  await page.locator('section').filter({has:page.getByText('Sessions',{exact:true})}).getByRole('button',{name:'Add',exact:true}).click();
+  await page.getByRole('button',{name:'Add session',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'Add rows',exact:true}).count(),0);
   await sheet.getByLabel('From',{exact:true}).fill('09:00');
   await sheet.getByLabel('Until',{exact:true}).fill('10:30');
   await sheet.getByLabel('Engagement',{exact:true}).fill('Practice');
   await sheet.getByLabel('Notes',{exact:true}).fill('<b>literal</b>');
   await screen('entry');
-  await click('Save to draft');await see('Working draft');await see('Validate day');await screen('daily');
-  await click('Validate day');await click('Validate');await see('Day validated');
+  await click('Save to draft');await see(/Working draft/);await see('Validate Day');await screen('daily');
+  await click('Validate Day');await click('Validate');await see('Day validated');
   assert.doesNotMatch(await sheet.innerText(),/no decision/);
-  await click('Done');await see('Validated');
+  await click('Done');await see(/Validated/);
   await tab('Overview');await see('01:30');await screen('recorded');
-  await tab('Calendar');await see('Week view');await screen('calendar');await page.locator('.examined-human-event').first().click();
+  await tab('Calendar');await see('Calendar timeline');await screen('calendar');
+  const pan=page.locator('.eh-android-calendar');
+  const dates=()=>pan.locator('.examined-human-day-column[data-date]').evaluateAll(nodes=>nodes.map(node=>node.dataset.date));
+  const initial=await dates();assert.equal(initial.length,21);
+  const x=day=>pan.locator(`.examined-human-day-column[data-date="${day}"]`).evaluate(node=>node.getBoundingClientRect().left);
+  const prevX=await pan.evaluate((node,day)=>{node.scrollLeft=0;return node.querySelector(`[data-date="${day}"].examined-human-day-column`).getBoundingClientRect().left},initial[0]);
+  await page.waitForFunction(old=>document.querySelector('.eh-android-calendar .examined-human-day-column')?.dataset.date<old,initial[0]);
+  assert.ok(Math.abs((await x(initial[0]))-prevX)<3,'backward shift preserves the visible date');
+  const earlier=await dates();assert.equal(earlier.length,21);
+  for(let i=0;i<2;i++){
+    const before=(await dates()).at(-1);
+    await pan.evaluate(node=>{node.scrollLeft=node.scrollWidth});
+    await page.waitForFunction(old=>Array.from(document.querySelectorAll('.eh-android-calendar .examined-human-day-column')).at(-1)?.dataset.date>old,before);
+  }
+  assert.ok((await dates()).at(-1)>initial.at(-1));
+  await click('Today');
+  await page.locator('.eh-android-calendar .examined-human-event').first().click();
   await see('<b>literal</b>');await click('Close',sheet);
-  for(const [name,heading] of [['Nutrition','Daily averages'],['Finance','Period flow'],['Exercise','Training'],['Medical','Daily observations'],['Engagements','Milestones'],['Commitments','Open today’s checkoffs']]){
+  for(const [name,heading] of [['Nutrition','Recent nutrition days'],['Finance','Recent transactions'],['Exercise','My Muscles Today'],['Medical',/Daily observations ·/],['Engagements','Milestones'],['Commitments',/Open today.s checkoffs/]]){
     await tab(name);await see(heading);await fit();
     if(name==='Commitments'){
-      await page.getByText('Sample rule').click();
-      await page.locator('summary').filter({hasText:'Periods'}).click();await see('passed');
+      await page.getByText('Sample rule',{exact:true}).first().waitFor();
+      const portfolio=page.locator('.eh-portfolio-card').filter({hasText:'Sample rule'}).first();
+      const summary=portfolio.locator(':scope > summary');if(await summary.count())await summary.click();
+      const evidence=portfolio.locator('summary').filter({hasText:/^Evidence$/});if(await evidence.count())await evidence.click();
     }
     if(name==='Nutrition')await screen('nutrition');
   }
   await tab('Import Markdown');await page.getByText('Daily Form',{exact:true}).click();
   await see('Merge · 2026-03-02');await click('Close',sheet);
-  await tab('Daily Assessment');await page.locator('.examined-human-daily-metrics-grid').locator('..').getByRole('button').first().click();await sheet.getByLabel('Mood').fill('3');await click('Save metrics');
-  await see('Working draft');await click('Validate day');
+  await tab('Daily Assessment');await page.getByRole('button',{name:'Edit daily metrics'}).click();await sheet.getByLabel('Mood').fill('3');await click('Save metrics');
+  await see(/Working draft/);await click('Validate Day');
   assert.equal(await sheet.getByRole('button',{name:'Replace day'}).isDisabled(),true);
   await click('Cancel');
   await tab('Settings');await see('Appearance');await fit();
@@ -136,6 +158,7 @@ try{
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--text-accent').trim()),'#a91f33');
   await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
+  assert.notEqual(await drawer.locator('summary').filter({hasText:/^Dashboards$/}).locator('..').getAttribute('open'),null,'drawer restores the previously expanded dashboard section');
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
   console.log('Offline Chromium smoke passed: Daily startup and reopen, sidebar navigation and YAML, draft, validation, Calendar, six reports and Markdown preview.');
 } catch(e) {

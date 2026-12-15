@@ -1,3 +1,5 @@
+import { renderCommitments, renderExercises, renderHealth, renderNotes, renderStagedSourceControls } from './portable-extra-panels.ts';
+export { renderDraftConfirmations } from './portable-extra-panels.ts';
 import { renderFinance, renderFoods, renderMetrics, renderTimeBreakdown, renderTimeline } from './portable-panels.ts';
 import type { DailyHealth } from '../logger/daily-health.ts';
 import type { DraftPreviewKeys } from '../logger/daily-direct.ts';
@@ -11,15 +13,12 @@ import type {
 import type { CalendarEvent, ExerciseSetDetails } from '../events.ts';
 import { formatMinutesAsClock } from '../events.ts';
 import { previewExerciseDetails, previewSessionEvents } from '../read-models/daily-preview-events.ts';
-import { renderExerciseSetTables } from '../ui/exercise-set-tables.ts';
 import { type DailyTimeGrouping } from './daily-time.ts';
 import { renderDaySessions } from '../calendar/session-element.ts';
 import { unresolvedReferencesFromErrors, type UnresolvedReference } from '../commands/unresolved-references.ts';
 import type { DailyEntryActions } from './daily-entry-ui.ts';
 import type { CommitmentEvaluation } from '../commitments/evaluation.ts';
 import type { CommitmentRecord } from '../read-models/commitment-progress.ts';
-import { renderOutcome } from '../commitments/presentation.ts';
-import { hasManualCondition } from '../commitments/definitions.ts';
 
 const dayPxPerMinute = () => Platform.isMobile ? 0.6 : 0.8;
 
@@ -255,58 +254,6 @@ function renderTimelineForObsidian(app: App, container: HTMLElement, events: Cal
   });
 }
 
-function renderExercises(container: HTMLElement, exercises: DailyReportExercise[],edit?:DailyEntryActions): void {
-  const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
-  const heading = section.createDiv({ cls: 'examined-human-daily-section-heading' });
-  heading.createEl('h3', { text: 'Exercise details' });
-  if(edit)heading.createEl('button',{text:'+',attr:{'aria-label':'Add exercise'}}).addEventListener('click',()=>edit.open('Exercise Details'));
-  heading.createSpan({ text: String(exercises.length), cls: 'examined-human-daily-section-meta' });
-  if (exercises.length === 0) {
-    section.createDiv({ cls: 'examined-human-daily-empty-inline', text: 'No exercise details recorded.' });
-    return;
-  }
-  const grid = section.createDiv({ cls: 'examined-human-daily-exercise-grid' });
-  for (const exercise of exercises) {
-    const card = grid.createDiv({ cls: 'examined-human-daily-exercise-card' });
-    const cardHeader = card.createDiv({ cls: 'examined-human-daily-exercise-heading' });
-    cardHeader.createEl('h4', { text: exercise.name });
-    if (edit) cardHeader.createEl('button', { text: 'Edit sets / delete', attr: { type: 'button' } }).addEventListener('click', () => edit.open('Exercise Details', { name: exercise.name }));
-    if (exercise.category) card.createDiv({ cls: 'examined-human-exercise-category', text: exercise.category });
-    renderExerciseSetTables(card,exercise.sets);
-    if (exercise.notes) card.createDiv({ cls: 'examined-human-session-notes', text: exercise.notes });
-  }
-}
-
-function renderNotes(container: HTMLElement, report: DailyAssessmentReport): void {
-  const notes = [
-    ...(report.metrics?.notes ? [{ label: 'Daily note', text: report.metrics.notes }] : []),
-    ...report.events.flatMap((event) => event.notes ? [{ label: event.engagementName, text: event.notes }] : []),
-    ...report.exercises.flatMap((exercise) => exercise.notes ? [{ label: exercise.name, text: exercise.notes }] : []),
-  ];
-  if (notes.length === 0) return;
-  const section = container.createEl('section', { cls: 'examined-human-daily-panel' });
-  section.createEl('h3', { text: 'Notes' });
-  const list = section.createEl('ul', { cls: 'examined-human-daily-notes-list' });
-  for (const note of notes) {
-    const item = list.createEl('li');
-    item.createEl('strong', { text: `${note.label}: ` });
-    item.appendText(note.text);
-  }
-}
-
-export function renderDraftConfirmations(host:HTMLElement,confirmations:DailyAssessmentReport['draftConfirmations'],
-  records:CommitmentRecord[]|undefined,edit?:DailyEntryActions):void{
-  host.empty();
-  for(const confirmation of confirmations??[]){
-    const name=records?.find(record=>record.id===confirmation.id)?.name??'Commitment #'+confirmation.id;
-    const text=name+' · '+confirmation.time+' (draft)';
-    if(edit)host.createEl('button',{text,cls:'eh-entry-row-choice',attr:{type:'button'}})
-      .addEventListener('click',()=>edit.open('Commitments',{rowKey:confirmation.key}));
-    else host.createDiv({text});
-  }
-}
-
-/** Returns false when hard blockers intentionally suppress the report body. */
 export function renderDailyAssessmentReport(
   app: App,
   container: HTMLElement,
@@ -333,91 +280,9 @@ export function renderDailyAssessmentReport(
   renderFoods(fullWidth, report.foods,edit);
   renderFinance(fullWidth, report.transactions, options.valuationLabel,edit,report.validationChecked===true||options.inspectionOrdinals===true,options.draftKeys?.Transactions);
   renderExercises(fullWidth, report.exercises,edit);
-  if (report.health||edit) {
-    const panel = fullWidth.createEl('section', { cls: 'examined-human-daily-panel' });
-    const heading = panel.createDiv({ cls: 'examined-human-daily-section-heading' });
-    heading.createEl('h3', { text: 'Medication and symptoms' });
-    if (edit) {
-      const actions = heading.createDiv({ cls: 'examined-human-daily-section-actions' });
-      for (const name of ['Medication', 'Symptoms'] as const) {
-        actions.createEl('button', { text: '＋ ' + name, attr: { type: 'button' } }).addEventListener('click', () => edit.open(name));
-      }
-    }
-    if(report.health){
-      panel.createEl('p', { text: `Medication: ${report.health.medicationState}; Symptoms: ${report.health.symptomsState}` });
-      for (const i of report.health.intakes) {
-        const row = panel.createDiv({ cls: 'eh-health-entry-row' });
-        row.createSpan({ text: `${i.time} | ${i.name} | ${i.amount} ${i.unit} | ${i.notes}` });
-        if (edit) {
-          row.addClass('eh-editable-row');
-          row.addEventListener('click', () => edit.open('Medication', { name: i.name }));
-          row.createEl('button', {
-            text: 'Edit',
-            cls: 'eh-row-edit-button',
-            attr: { type: 'button', 'aria-label': `Edit medication ${i.name}` },
-          }).addEventListener('click', (event) => {
-            event.stopPropagation();
-            edit.open('Medication', { name: i.name });
-          });
-        }
-      }
-      for (const s of report.health.occurrences) {
-        const row = panel.createDiv({ cls: 'eh-health-entry-row' });
-        row.createSpan({ text: `${s.time} | ${s.name} | ${s.notes}` });
-        if (edit) {
-          row.addClass('eh-editable-row');
-          row.addEventListener('click', () => edit.open('Symptoms', { name: s.name }));
-          row.createEl('button', {
-            text: 'Edit',
-            cls: 'eh-row-edit-button',
-            attr: { type: 'button', 'aria-label': `Edit symptom ${s.name}` },
-          }).addEventListener('click', (event) => {
-            event.stopPropagation();
-            edit.open('Symptoms', { name: s.name });
-          });
-        }
-      }
-    }
-  }
-  if(report.commitmentResults?.length||report.commitmentRecords?.length||report.draftConfirmations?.length){
-    const panel=fullWidth.createEl('section',{cls:'examined-human-daily-panel'});
-    panel.createEl('h3',{text:report.commitmentResults?'Commitment import evaluations':'Commitments'});
-    renderDraftConfirmations(panel.createDiv({cls:'eh-daily-draft-confirmations'}),report.draftConfirmations,report.commitmentRecords,edit);
-    const results=report.commitmentResults??[];
-    const groups=[{label:'Daily and date-specific closing results',items:results.filter(r=>r.period.start===r.period.end)},
-      {label:'Longer-period closing results',items:results.filter(r=>r.period.start!==r.period.end)}];
-    for(const group of groups){
-      if(!group.items.length)continue;
-      panel.createEl('h4',{text:group.label});
-      for(const result of group.items){
-      const definition=report.commitmentRecords?.find(record=>record.id===result.commitmentId);
-      const row=panel.createDiv({cls:`eh-commitment-row is-${result.passed?'passed':'failed'}`});
-      if(definition?.color)row.style.setProperty('--eh-commitment-color',definition.color);
-      const head=row.createDiv({cls:'eh-check-heading'});
-      head.createEl('strong',{text:`${result.passed?'✓':'✕'} ${result.name} · ${result.period.start}–${result.period.end}`});
-      if(edit&&definition&&report.date>=definition.start&&hasManualCondition(definition.condition)){
-        const manualDone=result.evidence.some(item=>item.predicate.kind==='manual'&&item.passed);
-        head.createEl('button',{cls:'eh-check-toggle eh-text-control',text:result.passed?'✓':manualDone?'◉':'○',attr:{type:'button','aria-pressed':String(manualDone),'aria-label':'Record or edit manual confirmation'}}).addEventListener('click',()=>{void edit.manual(definition.id,definition.name,definition.condition);});
-      }
-      if(result.previousPassed!==undefined)row.createDiv({text:`Previous: ${result.previousPassed?'passed':'failed'} → Proposed: ${result.passed?'passed':'failed'}`});
-      row.createDiv({cls:'eh-commitment-muted',text:`${result.importedDays}/${result.expectedDays} imported days`});
-      for(const e of result.evidence){const p=e.predicate;const display=(value:number)=>p.kind==='duration'?formatMinutesAsClock(value):String(value);
-        row.createDiv({text:`${p.kind}: ${display(e.value)}${'target' in p?' / '+display(p.target):''}`});}
-      }
-    }
-    for(const record of report.commitmentRecords??[])for(const outcome of record.outcomes){
-      if(report.imported&&outcome.end!==report.date&&outcome.state!=='open')continue;
-      if(results.some(r=>r.commitmentId===record.id&&r.period.end===outcome.end))continue;
-      renderOutcome(panel,record,outcome,{manualDate:report.date,manualStatus:options.manualStatus,onManual:edit&&report.date>=record.start&&hasManualCondition(record.condition)?()=>edit.manual(record.id,record.name,record.condition):undefined});
-    }
-  }
-  if(edit){
-    const details=fullWidth.createEl('details',{cls:'examined-human-daily-panel'});
-    details.createEl('summary',{text:'Inspect or repair staged source rows'});
-    const actions=details.createDiv({cls:'examined-human-daily-section-actions'});
-    for(const section of ['Sessions','Breakfast','Lunch','Dinner','Snacks','Transactions','Exercise Details','Medication','Symptoms','Commitments'] as const)
-      actions.createEl('button',{text:section,attr:{type:'button'}}).addEventListener('click',()=>edit.open(section,{choose:true}));
-  }
+  renderHealth(fullWidth, report.health, edit);
+  renderCommitments(fullWidth, report, options.manualStatus, edit);
+  renderStagedSourceControls(fullWidth, edit);
   renderNotes(fullWidth, report);
   if (blockers) renderBlockers(fullWidth, report, options);
   else if (report.validationChecked) {

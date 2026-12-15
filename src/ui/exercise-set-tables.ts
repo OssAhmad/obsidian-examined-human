@@ -1,5 +1,5 @@
 import { formatExerciseNumber, type ExerciseSetDetails } from '../events.ts';
-import { appendTextCells, createRecordTable } from './record-table.ts';
+import { dashboardCells, dashboardElement, dashboardTable } from '../dashboards/dashboard-render.ts';
 
 function formatSetDuration(minutes: number|null):string{
   if(minutes==null)return '-';
@@ -19,17 +19,17 @@ export function renderExerciseSetTables(host:HTMLElement,sets:readonly ExerciseS
   });
   const numeric=(value:number|null)=>value==null?'-':formatExerciseNumber(value);
   for(const {resistance,rows} of groups){
-    const wrapper=host.createDiv({cls:'examined-human-exercise-table-wrap'});
+    const wrapper=dashboardElement(host, 'div', {cls:'examined-human-exercise-table-wrap'});
     const showNotes=rows.some(({set})=>set.notes);
     const labels=['Set',...(resistance?['Weight','Reps']:['Distance']),'Duration',...(showNotes?['Notes']:[])];
-    const table=createRecordTable(wrapper,labels,{cls:'examined-human-exercise-table',
-      attr:{'aria-label':resistance?'Resistance sets':'Endurance sets'}});
-    const body=table.createEl('tbody');
+    const table=dashboardTable(wrapper,labels,{cls:'examined-human-exercise-table'});
+    table.setAttribute('aria-label',resistance?'Resistance sets':'Endurance sets');
+    const body=dashboardElement(table, 'tbody');
     for(const {set,number} of rows){
-      const row=body.createEl('tr');
+      const row=dashboardElement(body, 'tr');
       const values=[String(number),...(resistance?[numeric(set.weight),numeric(set.reps)]:[numeric(set.distance)]),
         formatSetDuration(set.durationMinutes),...(showNotes?[set.notes??'-']:[])];
-      appendTextCells(row,values);
+      dashboardCells(row,values);
     }
   }
 }

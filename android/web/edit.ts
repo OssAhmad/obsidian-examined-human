@@ -1,15 +1,18 @@
+import { renderCommitments, renderExercises, renderHealth, renderNotes, renderStagedSourceControls } from '../../src/daily/portable-extra-panels.ts';
+import { dashboardElement } from '../../src/dashboards/dashboard-render.ts';
+import type { DailyEntryActions } from '../../src/daily/daily-entry-ui.ts';
+import { decodeSelector, splitQuotedFields } from '../../src/forms/command-fields.ts';
 import { DEFAULT_SESSION_COLORS, formatTimeOfDay } from '../../src/events.ts';
 import { renderPortableDaySessions } from '../../src/calendar/session-renderer.ts';
 import type { Page } from './app.ts';
 import { DAILY_EDIT_SECTIONS, DAILY_METRIC_KEYS, type DailyEditSection, type DailyMetricValues } from '../../src/logger/daily-row-edit.ts';
 import type { DirectDailyRow } from '../../src/logger/daily-direct.ts';
-import { calendarPeriod } from '../../src/commitments/schedule.ts';
-import { manualWindows, matchingConfirmationRows } from '../../src/commitments/manual-interaction.ts';
+import { draftManualStatus, matchingConfirmationRows } from '../../src/commitments/manual-interaction.ts';
 import { renderDraftIssueList, renderFinance, renderFoods, renderMetrics, renderTimeBreakdown, renderTimeline } from '../../src/daily/portable-panels.ts';
 import type { DailyTimeGrouping } from '../../src/daily/daily-time.ts';
-import { area, badge, box, button, card, confirm, el, field, fold, grid, icon, input, label, link, muted, pages,
-  pair, pretty, row, select, sheet, small, suggest, title, warn, type Child } from './ui.ts';
-import type { ImportMode, QueryResult } from './model.ts';
+import { area, badge, box, button, card, confirm, el, field, fold, grid, input, label, link, muted, pages,
+  pair, pretty, row, select, sheet, suggest, title, warn, type Child } from './ui.ts';
+import type { ImportMode } from './model.ts';
 export { catalogs } from './catalogs.ts';
 
 const now=()=>new Date().toTimeString().slice(0,5);
@@ -112,29 +115,42 @@ function snippet(page:Page) {
     return page.save({kind:'snippet',entries:[{section:section.value as DailyEditSection,lines:entries}]});
   },'primary'));
 }
-function checks(page:Page,day:QueryResult<'daily'>,catalog:QueryResult<'catalog'>) {
-  const {date}=page.ctx();
-  const visible=(catalog.commitmentDefinitions??[]).filter(def=>manualWindows(def.condition).length&&def.start<=date&&
-    (!def.end||def.end>=date)&&(!def.discontinued||def.discontinued>date)&&calendarPeriod(def.schedule,date,def.weekStart,def));
-  if(!visible.length)return null;
-  return card(title('Manual checkoffs'),...visible.map(def=>{
-    const found=matchingConfirmationRows(day.editor.sections.Commitments,def.id,def.name);
-    const valid=found.some(r=>!r.draft||day.editor.display?.confirmations.some(saved=>saved.key===r.key));
-    return button(pair(def.name,badge(valid?'✓ Checked':'Check off')),()=>{
-      if(found.length>1)throw new Error('There are several confirmations. Edit the individual rows in Commitments.');
-      if(found.length===1)return addRow(page,'Commitments',found[0]);
-      return addRow(page,'Commitments',undefined,'#'+def.id);
-    },'plain');
-  }));
-}
 let dailyTimeGrouping:DailyTimeGrouping='engagement';
 export async function daily(page:Page) {
   const day=await page.db.query('daily'),{editor,recorded}=day;
   const {date,today}=page.ctx();
-  const catalog=await page.db.query('catalog').catch(()=>undefined);
+  const commitments=await page.db.query('commitments',date,date,true).catch(()=>undefined);
   const inspection=editor.display?.inspection;
   const replacesDay=editor.hasMarkdownDraft && (recorded.imported || !!inspection?.replacement);
   const assessment=editor.display?.assessment??recorded;
+  const entryActions:Pick<DailyEntryActions,'open'|'manual'>={
+    open(section, options={}) {
+      const rows=editor.sections[section];
+      const key=options.rowKey??(options.recordId===undefined?undefined:String(options.recordId));
+      const selected=key?rows.find(row=>row.key===key):options.ordinal?rows[options.ordinal-1]:undefined;
+      if(selected){void addRow(page,section,selected);return;}
+      if(options.choose||options.name!==undefined||key!==undefined||options.ordinal!==undefined){
+        const keyword=options.name?.toLowerCase();
+        const matches=keyword?rows.filter(row=>{
+          try{const fields=splitQuotedFields(row.text,'|');
+            const name=section==='Medication'||section==='Symptoms'?fields[1]:fields[0];
+            return !!name&&decodeSelector(name).trim().toLowerCase()===keyword&&
+              (options.amount===undefined||Number(fields[1]?.replace(/g$/i,'').trim())===options.amount);
+          }catch{return false;}
+        }):[];
+        if(matches.length===1){void addRow(page,section,matches[0]);return;}
+        sheet('Edit '+section,...(matches.length?matches:rows).map(entry=>button(entry.text,()=>addRow(page,section,entry))),
+          button('Add entry',()=>addRow(page,section)));
+        return;
+      }
+      void addRow(page,section,undefined,undefined,options.start===undefined?undefined:{start:options.start,end:options.end});
+    },
+    async manual(id,name) {
+      const rows=matchingConfirmationRows(editor.sections.Commitments,id,name);
+      if(rows.length>1){entryActions.open('Commitments',{choose:true});return;}
+      await addRow(page,'Commitments',rows[0],'#'+id);
+    },
+  };
   const reportPanels=box();
   renderMetrics(reportPanels, assessment.metrics, ()=>metrics(page,editor.metrics));
   const reportLayout=el('div','examined-human-daily-report-layout');
@@ -149,14 +165,27 @@ export async function daily(page:Page) {
       const key=editor.display?.keys.Sessions?.[event.id]??event.id;
       const entry=editor.sections.Sessions.find(row=>row.key===key);
       if(entry) void addRow(page,'Sessions',entry);
+      else if(event.sourceKind!=='planned') entryActions.open('Sessions',{choose:true});
     }),
   });
   renderTimeBreakdown(details, events, {
     timeGrouping: dailyTimeGrouping,
     onTimeGroupingChange: grouping=>{dailyTimeGrouping=grouping;},
   });
-  renderFoods(fullWidth, assessment.meals);
-  renderFinance(fullWidth, assessment.transactions, page.ctx().settings.reference);
+  const exercises=events.flatMap(event=>(event.exerciseDetails??[]).map(exercise=>({
+    name:exercise.name,category:exercise.category,sets:exercise.sets,notes:exercise.notes??null,
+  })));
+  renderFoods(fullWidth, assessment.meals, entryActions);
+  renderFinance(fullWidth, assessment.transactions, page.ctx().settings.reference,entryActions,
+    Boolean(inspection),editor.display?.keys.Transactions);
+  renderExercises(fullWidth,exercises,entryActions);
+  renderHealth(fullWidth,assessment.health,entryActions);
+  renderCommitments(fullWidth,{date,imported:editor.validated,commitmentRecords:commitments,
+    draftConfirmations:editor.display?.confirmations},record=>draftManualStatus(editor,record),entryActions);
+  if(!commitments) fullWidth.append(warn('Commitments could not be loaded.'));
+  renderStagedSourceControls(fullWidth,entryActions);
+  renderNotes(fullWidth,{date,metrics:assessment.metrics,events,exercises,imported:editor.validated,ready:false,
+    errors:[],warnings:[],completeness:null,foods:assessment.meals,transactions:assessment.transactions});
   columns.append(details);
   reportLayout.append(columns,fullWidth);
   reportPanels.append(reportLayout);
@@ -169,25 +198,25 @@ export async function daily(page:Page) {
     if(entry) void addRow(page,issue.section,entry);
     else void addRow(page,issue.section);
   });
-  const editSection=(key:DailyEditSection)=>{
-    const rows=editor.sections[key];
-    return card(row(title(key),button(row(icon('plus'),'Add'),()=>addRow(page,key),'quiet')),
-      ...rows.map((entry,i)=>button(pair(box(small((entry.draft?'Draft · ':'')+'#'+(i+1)),el('span','pre',entry.text)),icon('next')),()=>addRow(page,key,entry),'plain')));
-  };
-  return box(card(row(title(pretty(date)),badge(editor.hasDrafts?'Working draft':editor.validated?'Validated':'Open day')),
-      editor.hasDrafts&&muted(editor.display?.assessment?'Preview includes valid draft entries.':'Summary shows the recorded day. Draft entries appear below.'),
-      ...issues.filter(message=>!invalidRows.some(issue=>issue.message===message)).map(warn),...(inspection?.warnings??[]).map(warn),
-      date>today?muted('Future entries stay in draft until their date.'):
-        !editor.validated&&button('Validate day',()=>confirm('Validate '+date+'?',box(
-          replacesDay&&warn('This draft replaces the finalized day. Any omitted observations will be removed.'),
-          muted('Finalize the draft and evaluate commitments closing on this date.'),
-          ...DAILY_EDIT_SECTIONS.filter(s=>editor.sections[s].length).map(s=>pair(s,editor.sections[s].length)),
-          editor.hasMarkdownDraft&&muted('A verified copy of the database will be saved first.'),
-          ...issues.map(warn)),()=>page.save({kind:'validate'},'Day validated'),replacesDay?'Replace day':'Validate',replacesDay),'primary'),
-      grid(button('Bulk edit',()=>bulk(page)),button('Add rows',()=>snippet(page)))),
-    issueList,reportPanels,catalog&&checks(page,day,catalog),editSection('Sessions'),
-    ...DAILY_EDIT_SECTIONS.slice(1).map(editSection),
-    link('Import Markdown','Merge a form or review replacement','import',()=>page.navigate('imports')));
+  const toolbar=el('div','examined-human-toolbar examined-human-daily-toolbar');
+  const identity=dashboardElement(toolbar,'div',{cls:'examined-human-toolbar-identity'});
+  dashboardElement(identity,'h2',{text:'Examined Human - Daily Assessment'});
+  dashboardElement(identity,'div',{cls:'examined-human-toolbar-status',text:pretty(date,{dateStyle:'full'})+' - '+
+    (editor.validated?'Validated':editor.hasDrafts?'Working draft':'Not validated')});
+  const actions=dashboardElement(toolbar,'div',{cls:'examined-human-toolbar-actions'});
+  const toolbarButton=(text:string,action:()=>unknown)=>button(text,action,'examined-human-toolbar-button');
+  const validate=toolbarButton('Validate Day',()=>confirm('Validate '+date+'?',box(
+    replacesDay&&warn('This draft replaces the finalized day. Any omitted observations will be removed.'),
+    muted('Finalize the draft and evaluate commitments closing on this date.'),
+    ...DAILY_EDIT_SECTIONS.filter(s=>editor.sections[s].length).map(s=>pair(s,editor.sections[s].length)),
+    editor.hasMarkdownDraft&&muted('A verified copy of the database will be saved first.'),
+    ...issues.map(warn)),()=>page.save({kind:'validate'},'Day validated'),replacesDay?'Replace day':'Validate',replacesDay));
+  validate.disabled=date>today||editor.validated;
+  actions.append(validate,toolbarButton('Import Daily Form',()=>page.navigate('imports')),
+    toolbarButton('Add Snippet',()=>snippet(page)),toolbarButton('Bulk Edit',()=>bulk(page)));
+  return box(toolbar,...issues.filter(message=>!invalidRows.some(issue=>issue.message===message)).map(warn),
+    ...(inspection?.warnings??[]).map(warn),issueList,reportPanels);
+
 }
 
 async function preview(page:Page,mode:ImportMode) {
