@@ -44,6 +44,7 @@ await page.addInitScript(note=>{
       case 'hash':case 'fingerprint':value=files[m.name].digest;break;
       case 'part':value=btoa(atob(source).slice(m.offset,m.offset+196608));break;
       case 'remember':selected=m.name;persistMock();break;
+      case 'forget':selected=folder='';persistMock();value=state();break;
       case 'close':break;
       default:throw Error('Unexpected request '+m.action);
     }
@@ -293,6 +294,15 @@ try{
   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--text-accent').trim()),'#a91f33');
   await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
   assert.notEqual(await drawer.locator('summary').filter({hasText:/^Dashboards$/}).locator('..').getAttribute('open'),null,'drawer restores the previously expanded dashboard section');
+  await click('Close sidebar',drawer);
+  await tab('Settings');await click('Close database');
+  await page.getByRole('button',{name:/^EH\.db.*Reopen database/i}).click();
+  await see('Daily metrics');
+  await tab('Settings');await click('Forget folder');await click('Forget folder',sheet);
+  await see('Choose a folder');await page.reload();await see('Choose a folder');
+  const forgotten=await page.evaluate(()=>JSON.parse(localStorage.getItem('eh.mock.files')));
+  assert.equal(forgotten.selected+forgotten.folder,'');
+  assert.ok(forgotten.files['EH.db']&&forgotten.files['Second.db']);
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
   console.log('Offline Chromium smoke passed: Daily startup and reopen, sidebar navigation and YAML, draft, validation, Calendar, six reports and Markdown preview.');
 } catch(e) {

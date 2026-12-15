@@ -103,6 +103,12 @@ async function forget(){
   device=await host<Device>('forget');
   sourceScreen();
 }
+async function closeDatabase(){
+  const available=await host<Device>('state');
+  await host('close');
+  device=available;
+  sourceScreen();
+}
 function create(){
   const name=input('EH.db');
   sheet('Create database',field('File name',name),muted('Includes starter food and exercise catalogs. Your personal records start empty.'),
@@ -313,7 +319,10 @@ function settingsPage(){
         if(!review.needed){toast('Schema is up to date');return;}
         confirm('Update schema',box(warn('Keep a separate copy before updating. This changes the database schema.'),muted(Object.entries(review).filter(([k,v])=>k.startsWith('needs')&&v).map(([k])=>k.slice(5)).join(', '))),
           ()=>save({kind:'upgrade'},'Schema updated'),'Update',true);
-      }),button('Change database',changeDatabase),button('Change folder',changeFolder,'quiet')),
+      }),button('Change database',changeDatabase),button('Change folder',changeFolder,'quiet'),
+      button('Close database',closeDatabase),
+      button('Forget folder',()=>confirm('Forget folder?',muted('Close the database and release folder access. Your files and backups stay where they are.'),
+        forget,'Forget folder'),'quiet'),small(versionLabel)),
     button('License and acknowledgments',async()=>sheet('Acknowledgments',el('p','pre',await (await fetch('notices.txt')).text())),'quiet'));
 }
 async function draw(top=0,left?:number) {
