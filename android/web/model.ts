@@ -204,9 +204,9 @@ export class Model {
         });
         return data;
       },
-      medical: (page: number) => ({
-        ...queryMedicalDashboardPage(db, page, start, end),
-        observations: queryHealthObservations(db, start, end),
+      medical: (page: number, bounded=false) => ({
+        ...queryMedicalDashboardPage(db, page, bounded?start:null, bounded?end:undefined),
+        observations: queryHealthObservations(db, bounded?start:null, bounded?end:today),
       }),
       report: (id: number) => queryMedicalReport(db, id),
       commitments: async (from=start, through=end, raw=false, includeHistory=false) => {

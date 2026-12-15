@@ -90,7 +90,8 @@ test('Medical preview distinguishes unrecorded and explicit absence and permits 
   const {stage}=await model.edit(ctx,model.data.checksum,{kind:'import',choices:{}});
   assert.equal(stage.dailyBackup,false);
   const next=await open(stage.bytes);
-  assert.equal(next.queries(ctx).medical(0).total,1);
+  assert.equal(next.queries(ctx).medical(0).total,1,'undated imported reports remain visible by default');
+  assert.equal(next.queries(ctx).medical(0,true).total,0,'explicit bounded dates omit undated reports');
   assert.ok((await next.preview(ctx,'medical',source)).review.reportId);
   const saved=await next.edit(ctx,next.data.checksum,{kind:'import',choices:{}});
   assert.equal(saved.result.value.replaced,true);

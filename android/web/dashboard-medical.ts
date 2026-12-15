@@ -1,19 +1,22 @@
 import type { Page } from './app.ts';
 import { renderMedicalDashboard } from '../../src/medical/medical-render.ts';
 import { addRow } from './edit.ts';
-import { button, el, report, row, warn } from './ui.ts';
+import { button, el, field, report, row, select, warn } from './ui.ts';
 export async function androidMedicalDashboard(page:Page):Promise<HTMLElement> {
   const shell=el('div','examined-human-medical-view');
   const out=el('div','eh-mobile-medical-body');
+  const range=select([['all','All time'],['selected','Selected app dates']]);
   let generation=0;
+  const query=(index:number)=>page.db.query('medical',index,range.value==='selected');
+  range.onchange=()=>{void show(0).catch(report);};
   async function show(index:number, key?:string):Promise<void> {
     const run=++generation;
-    let data=await page.db.query('medical',index);
+    let data=await query(index);
     if(run!==generation)return;
     if(data.needsMigration){out.replaceChildren(warn('Medical records need a schema update in Settings.'));return;}
     if(!data.items.length&&index>0&&data.total>0){
       index=Math.floor((data.total-1)/50);
-      data=await page.db.query('medical',index);
+      data=await query(index);
       if(run!==generation)return;
     }
     const item=data.items.find(entry=>entry.key===key)??data.items[0]??null;
@@ -34,7 +37,7 @@ export async function androidMedicalDashboard(page:Page):Promise<HTMLElement> {
     if(nextMain)nextMain.scrollTop=preserveDetail;
     if(nextList)nextList.scrollTop=preserveList;
   }
-  shell.append(row(button('Medication intake',()=>addRow(page,'Medication'),'quiet'),
+  shell.append(field('Medical date range',range),row(button('Medication intake',()=>addRow(page,'Medication'),'quiet'),
     button('Symptom',()=>addRow(page,'Symptoms'),'quiet'),button('Import Medical Form',()=>page.navigate('imports'),'quiet')),out);
   await show(0);
   return shell;
