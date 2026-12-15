@@ -19,42 +19,35 @@ test('front and back artwork retains separate shoulder, back and leg groups',()=
 });
 
 test('hover identifies a muscle, highlights both sides, and restores a tapped selection',()=>{
-  const root=new TestElement();
-  const proto = TestElement.prototype;
-  const previous = Object.getOwnPropertyDescriptor(proto,'ownerDocument');
-  const doc = { createElementNS: (_namespace,tag) => {
+  const doc = { createElement: tag => {
     const node=new TestElement(tag);
+    Object.defineProperty(node,'ownerDocument',{value:doc});
     node.classList={toggle:(name,on)=>{ if(on)node.addClass(name);else node.removeClass(name); }};
     return node;
-  }};
-  Object.defineProperty(proto,'ownerDocument',{configurable:true,value:doc});
-  try {
-    renderExerciseMuscles(root,{muscles:[{muscleName:'latissimus dorsi',bodyRegion:'back',ratio:1.23}],unmappedExercises:[]});
-    const group=(id)=>root.all().filter(node=>node.getAttribute('data-muscle-group')===id);
-    const inspector=root.all().find(node=>node.getAttribute('role')==='status');
-    const [lats]=group('lats');
-    assert.equal(lats.getAttribute('tabindex'),'0');
-    assert.match(lats.getAttribute('aria-label'),/123% of recent baseline/);
-    assert.ok(lats.children.length>=4);
-    lats.trigger('pointerenter',{pointerType:'mouse'});
-    assert.match(inspector.text(),/Lats/);
-    assert.match(lats.className,/is-highlighted/);
-    lats.trigger('pointerleave');
-    assert.match(inspector.text(),/Explore the muscle map/);
-    lats.trigger('click');
-    assert.equal(lats.getAttribute('aria-pressed'),'true');
-    const forearms=group('forearms');
-    assert.equal(forearms.length,2);
-    forearms[0].trigger('focus');
-    assert.match(inspector.text(),/Forearms/);
-    assert.ok(forearms.every(node=>node.className.includes('is-highlighted')));
-    forearms[0].trigger('blur');
-    assert.match(inspector.text(),/Lats/);
-    lats.trigger('keydown',{key:'Escape'});
-    assert.equal(lats.getAttribute('aria-pressed'),'false');
-    assert.match(inspector.text(),/Explore the muscle map/);
-  } finally {
-    if (previous) Object.defineProperty(proto,'ownerDocument',previous);
-    else delete proto.ownerDocument;
-  }
+  }, createElementNS: (_namespace,tag) => doc.createElement(tag) };
+  const root=doc.createElement('div');
+  renderExerciseMuscles(root,{muscles:[{muscleName:'latissimus dorsi',bodyRegion:'back',ratio:1.23}],unmappedExercises:[]});
+  const group=(id)=>root.all().filter(node=>node.getAttribute('data-muscle-group')===id);
+  const inspector=root.all().find(node=>node.getAttribute('role')==='status');
+  const [lats]=group('lats');
+  assert.equal(lats.getAttribute('tabindex'),'0');
+  assert.match(lats.getAttribute('aria-label'),/123% of recent baseline/);
+  assert.ok(lats.children.length>=4);
+  lats.trigger('pointerenter',{pointerType:'mouse'});
+  assert.match(inspector.text(),/Lats/);
+  assert.match(lats.className,/is-highlighted/);
+  lats.trigger('pointerleave');
+  assert.match(inspector.text(),/Explore the muscle map/);
+  lats.trigger('click');
+  assert.equal(lats.getAttribute('aria-pressed'),'true');
+  const forearms=group('forearms');
+  assert.equal(forearms.length,2);
+  forearms[0].trigger('focus');
+  assert.match(inspector.text(),/Forearms/);
+  assert.ok(forearms.every(node=>node.className.includes('is-highlighted')));
+  forearms[0].trigger('blur');
+  assert.match(inspector.text(),/Lats/);
+  lats.trigger('keydown',{key:'Escape'});
+  assert.equal(lats.getAttribute('aria-pressed'),'false');
+  assert.match(inspector.text(),/Explore the muscle map/);
 });

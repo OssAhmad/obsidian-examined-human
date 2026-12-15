@@ -1,3 +1,4 @@
+import { androidExerciseDashboard } from './dashboard-exercise.ts';
 import { financeDashboard } from './dashboard-finance.ts';
 import { nutritionDashboard } from './dashboard-nutrition.ts';
 import type { Page } from './app.ts';
@@ -68,17 +69,7 @@ function money(n:number,unit:string){return amount(n)+' '+unit;}
 export async function dashboard(page:Page,key:'nutrition'|'exercise'|'finance'|'engagements'|'commitments'|'medical') {
   const {db}=page,{end}=page.ctx();
   if(key==='nutrition')return nutritionDashboard(page);
-  if(key==='exercise'){
-    const x=await db.query('exercise');
-    return box(card(title('Training'),grid(stat(clock(x.totalMinutes),'Workout time'),stat(x.workoutCount,'Workouts'),stat(x.trainingDays,'Training days'),stat(x.totalSets,'Recorded sets')),
-      muted(x.detailedWorkoutCount+' workouts with details · '+x.setsWithoutMeasurements+' sets without measurements.')),
-      card(title('Exercises'),pages(x.exercises,e=>record(e.exerciseName,e.workoutCount+' workouts · Load × reps '+amount(e.loadVolume),e.setCount+' sets'))),
-      card(title('Muscle exposure'),muted('One set can contribute to multiple muscles.'),pages(x.muscles,m=>button(record(m.muscleName,[m.bodyRegion,m.role].filter(Boolean).join(' · '),m.exposureSets+' sets'),()=>{
-        const ratio=x.recentWorkload.muscles.find(r=>r.muscleName===m.muscleName)?.ratio;
-        sheet(m.muscleName,pair('Recent workload ratio',amount(ratio)),muted('Measured through today. A dash means no comparison is available.'));
-      },'plain'))),
-      card(title('Recent workouts'),pages(x.recentWorkouts,w=>button(record(w.engagementName,w.date+' · '+w.setCount+' sets',clock(w.durationMinutes)),()=>page.navigate('daily',w.date),'plain'))));
-  }
+  if(key==='exercise')return androidExerciseDashboard(page);
   if(key==='finance')return financeDashboard(page);
   if(key==='engagements'){
     const search=input('','search','Search name or alias'),list=box(),result=box();

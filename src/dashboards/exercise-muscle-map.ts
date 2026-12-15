@@ -1,3 +1,4 @@
+import { dashboardElement } from './dashboard-render.ts';
 import type { WorkloadSummary } from '../read-models/exercise-workload.ts';
 import { backMuscleShapes, backOutline, frontMuscleShapes, frontOutline } from './exercise-muscle-art.ts';
 
@@ -87,17 +88,17 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
     }
   }
 
-  const card=host.createDiv({cls:'eh-exercise-muscle-card'});
-  const inspector=card.createDiv({cls:'eh-exercise-muscle-inspector',attr:{role:'status','aria-live':'polite','aria-atomic':'true'}});
-  const name=inspector.createEl('strong');
-  const detail=inspector.createSpan();
-  const figures=card.createDiv({cls:'eh-exercise-muscle-figures'});
+  const card=dashboardElement(host, 'div', {cls:'eh-exercise-muscle-card'});
+  const inspector=dashboardElement(card, 'div', {cls:'eh-exercise-muscle-inspector',attr:{role:'status','aria-live':'polite','aria-atomic':'true'}});
+  const name=dashboardElement(inspector, 'strong');
+  const detail=dashboardElement(inspector, 'span');
+  const figures=dashboardElement(card, 'div', {cls:'eh-exercise-muscle-figures'});
   const controls:Array<{key:MuscleGroup;node:SVGGElement}>=[];
   let hovered:MuscleGroup|undefined, focused:MuscleGroup|undefined, pinned:MuscleGroup|undefined;
   const draw=()=>{
     const active=hovered??focused??pinned;
-    name.setText(active?labels[active]:'Explore the muscle map');
-    detail.setText(active?description(regions.get(active)):'Hover, tap, or use Tab to identify a muscle.');
+    name.textContent = active?labels[active]:'Explore the muscle map';
+    detail.textContent = active?description(regions.get(active)):'Hover, tap, or use Tab to identify a muscle.';
     for(const {key,node} of controls) {
       node.classList.toggle('is-highlighted',key===active);
       node.setAttribute('aria-pressed',String(key===pinned));
@@ -107,7 +108,7 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
   for(const [side,viewBox,outline,shapes] of [
     ['Front','115 66 500 1350',frontOutline,frontMuscleShapes],['Back','839 66 500 1350',backOutline,backMuscleShapes],
   ] as const) {
-    const figure=figures.createEl('figure');
+    const figure=dashboardElement(figures, 'figure');
     const svg=svgNode(figure,'svg',{viewBox,role:'group','aria-label':side+' muscle map'});
     svgNode(svg,'path',{d:outline,class:'eh-exercise-muscle-silhouette','aria-hidden':'true'});
     const groups=new Map<MuscleGroup,SVGGElement>();
@@ -133,18 +134,18 @@ export function renderExerciseMuscles(host:HTMLElement,summary:WorkloadSummary):
       }
       svgNode(group,'path',{d});
     }
-    figure.createEl('figcaption',{text:side});
+    dashboardElement(figure, 'figcaption',{text:side});
   }
   draw();
-  const legend=host.createDiv({cls:'eh-exercise-muscle-legend'});
+  const legend=dashboardElement(host, 'div', {cls:'eh-exercise-muscle-legend'});
   for(const [copy,cls] of [
     ['No logged workload','is-idle'],['Targeted · no baseline','is-target'],['Estimated workload · lower to higher','is-measured'],
   ]) {
-    const item=legend.createSpan();
-    item.createSpan({cls:'eh-exercise-muscle-key '+cls});
-    item.createSpan({text:copy});
+    const item=dashboardElement(legend, 'span');
+    dashboardElement(item, 'span', {cls:'eh-exercise-muscle-key '+cls});
+    dashboardElement(item, 'span', {text:copy});
   }
-  if(summary.muscles.length) host.createEl('p',{cls:'eh-exercise-muted',text:'Muscles targeted: '+summary.muscles.map(m=>m.muscleName).join(', ')});
-  if(extra.length) host.createEl('p',{cls:'eh-exercise-muted',text:'Mapped in your catalog but not drawn: '+extra.join(', ')});
-  if(summary.unmappedExercises.length) host.createEl('p',{cls:'eh-exercise-muted',text:'No muscle mapping for: '+summary.unmappedExercises.join(', ')+'.'});
+  if(summary.muscles.length) dashboardElement(host, 'p',{cls:'eh-exercise-muted',text:'Muscles targeted: '+summary.muscles.map(m=>m.muscleName).join(', ')});
+  if(extra.length) dashboardElement(host, 'p',{cls:'eh-exercise-muted',text:'Mapped in your catalog but not drawn: '+extra.join(', ')});
+  if(summary.unmappedExercises.length) dashboardElement(host, 'p',{cls:'eh-exercise-muted',text:'No muscle mapping for: '+summary.unmappedExercises.join(', ')+'.'});
 }
