@@ -1,7 +1,7 @@
 import type { Database, SqlValue } from 'sql.js';
 import { queryRows, validateDashboardSchema } from './sql.ts';
 import { nullableNumber, nullableText } from './values.ts';
-import { createWorkloadIndex, queryLoggedExercises } from './exercise-workload.ts';
+import { createWorkloadIndex, EXERCISE_BASELINE_DAYS, queryLoggedExercises } from './exercise-workload.ts';
 import type { LoggedExercise, WorkloadSummary } from './exercise-workload.ts';
 
 const EXERCISE_DASHBOARD_COLUMNS: Record<string, string[]> = {
@@ -80,17 +80,97 @@ export interface ExerciseDashboardQueryResult {
 }
 
 
+const workoutPredicate = `(session_type.code = 'exercise'
+    OR EXISTS (SELECT 1 FROM session_exercises AS detail WHERE detail.session_id = session_row.id))`;
+
+export type ExerciseReport = Pick<ExerciseDashboardQueryResult, 'recentWorkouts' | 'details' | 'recentWorkload' | 'workoutWorkload'>;
+
+// The interactive workout view doesn't need per-day, performance or quality aggregates.
+export function queryExerciseReport(
+  db: Database,
+  startDate: string | null,
+  endDate: string,
+  asOfDate = endDate,
+): ExerciseReport {
+  validateDashboardSchema(db, 'Exercise Dashboard', EXERCISE_DASHBOARD_COLUMNS);
+  const rangeParams: SqlValue[] = [startDate, startDate, endDate];
+  const recentWorkouts = queryRows(db, `
+    SELECT session_row.id,
+           session_row.date,
+           session_row.duration_minutes,
+           session_row.notes,
+           engagement.name AS engagement_name,
+           COUNT(DISTINCT link.exercise_id) AS exercise_count,
+           COUNT(set_row.id) AS set_count,
+           COALESCE(SUM(CASE
+             WHEN set_row.weight IS NOT NULL AND set_row.reps IS NOT NULL THEN set_row.weight * set_row.reps
+             ELSE 0 END), 0) AS load_volume,
+           COALESCE(SUM(set_row.distance), 0) AS total_distance,
+           COALESCE(SUM(COALESCE(set_row.duration_minutes, set_row.duration_seconds / 60.0, 0)), 0) AS measured_duration_minutes
+    FROM sessions AS session_row
+    LEFT JOIN session_types AS session_type ON session_type.id = session_row.session_type_id
+    JOIN engagements AS engagement ON engagement.id = session_row.engagement_id
+    LEFT JOIN session_exercises AS link ON link.session_id = session_row.id
+    LEFT JOIN exercise_sets AS set_row ON set_row.session_exercise_id = link.id
+    WHERE ${workoutPredicate}
+      AND (? IS NULL OR session_row.date >= ?)
+      AND session_row.date <= ?
+    GROUP BY session_row.id, session_row.date, session_row.duration_minutes, session_row.notes, engagement.name
+    ORDER BY session_row.date DESC, session_row.id DESC
+  `, rangeParams).map((row): ExerciseWorkoutRecord => ({
+    id: Number(row.id),
+    date: String(row.date),
+    engagementName: String(row.engagement_name),
+    durationMinutes: Math.max(0, Number(row.duration_minutes ?? 0)),
+    exerciseCount: Number(row.exercise_count ?? 0),
+    setCount: Number(row.set_count ?? 0),
+    loadVolume: Number(row.load_volume ?? 0),
+    totalDistance: Number(row.total_distance ?? 0),
+    measuredDurationMinutes: Number(row.measured_duration_minutes ?? 0),
+    notes: nullableText(row.notes),
+  }));
+
+  const asOf = Date.parse(asOfDate);
+  const firstRecentDate = new Date(asOf - 2 * 864e5).toISOString().slice(0, 10);
+  const historyStart = startDate && startDate > firstRecentDate ? firstRecentDate : startDate;
+  // Don't load years of intervening sets between a historical report and today's map.
+  const exerciseHistory = asOf - Date.parse(endDate) > (EXERCISE_BASELINE_DAYS + 2) * 864e5
+    ? queryLoggedExercises(db, startDate, endDate).concat(queryLoggedExercises(db, firstRecentDate, asOfDate))
+    : queryLoggedExercises(db, historyStart, endDate > asOfDate ? endDate : asOfDate);
+  const recentById = new Map<number, number>();
+  const workoutIds = new Set(recentWorkouts.map((workout) => workout.id));
+  const recentWeights = [1, 0.6, 0.3];
+  const details = new Map<number, LoggedExercise[]>();
+  for (const exercise of exerciseHistory) {
+    if (workoutIds.has(exercise.workoutId)) {
+      const current = details.get(exercise.workoutId) ?? [];
+      current.push(exercise);
+      details.set(exercise.workoutId, current);
+    }
+    const ageDays = (asOf - Date.parse(exercise.date)) / 864e5;
+    const weight = recentWeights[ageDays];
+    if (weight !== undefined) recentById.set(exercise.workoutId, weight);
+  }
+  const estimateWorkload = createWorkloadIndex(exerciseHistory);
+  const recentWorkload = estimateWorkload([...recentById].map(([id, weight]) => ({ id, weight })));
+
+  return {
+    details,
+    recentWorkload,
+    workoutWorkload: (id, exerciseId) => estimateWorkload([{ id, weight: 1 }], exerciseId),
+    recentWorkouts,
+  };
+}
+
 export function queryExerciseDashboard(
   db: Database,
   startDate: string | null,
   endDate: string,
   asOfDate = endDate,
 ): ExerciseDashboardQueryResult {
-  validateDashboardSchema(db, 'Exercise Dashboard', EXERCISE_DASHBOARD_COLUMNS);
+  const report = queryExerciseReport(db, startDate, endDate, asOfDate);
+  const { recentWorkouts } = report;
   const rangeParams: SqlValue[] = [startDate, startDate, endDate];
-  const workoutPredicate = `(session_type.code = 'exercise'
-    OR EXISTS (SELECT 1 FROM session_exercises AS detail WHERE detail.session_id = session_row.id))`;
-
   const daily = queryRows(db, `
     SELECT session_row.date,
            COUNT(*) AS workout_count,
@@ -176,42 +256,6 @@ export function queryExerciseDashboard(
     workoutCount: Number(row.workout_count ?? 0),
   }));
 
-  const recentWorkouts = queryRows(db, `
-    SELECT session_row.id,
-           session_row.date,
-           session_row.duration_minutes,
-           session_row.notes,
-           engagement.name AS engagement_name,
-           COUNT(DISTINCT link.exercise_id) AS exercise_count,
-           COUNT(set_row.id) AS set_count,
-           COALESCE(SUM(CASE
-             WHEN set_row.weight IS NOT NULL AND set_row.reps IS NOT NULL THEN set_row.weight * set_row.reps
-             ELSE 0 END), 0) AS load_volume,
-           COALESCE(SUM(set_row.distance), 0) AS total_distance,
-           COALESCE(SUM(COALESCE(set_row.duration_minutes, set_row.duration_seconds / 60.0, 0)), 0) AS measured_duration_minutes
-    FROM sessions AS session_row
-    LEFT JOIN session_types AS session_type ON session_type.id = session_row.session_type_id
-    JOIN engagements AS engagement ON engagement.id = session_row.engagement_id
-    LEFT JOIN session_exercises AS link ON link.session_id = session_row.id
-    LEFT JOIN exercise_sets AS set_row ON set_row.session_exercise_id = link.id
-    WHERE ${workoutPredicate}
-      AND (? IS NULL OR session_row.date >= ?)
-      AND session_row.date <= ?
-    GROUP BY session_row.id, session_row.date, session_row.duration_minutes, session_row.notes, engagement.name
-    ORDER BY session_row.date DESC, session_row.id DESC
-  `, rangeParams).map((row): ExerciseWorkoutRecord => ({
-    id: Number(row.id),
-    date: String(row.date),
-    engagementName: String(row.engagement_name),
-    durationMinutes: Math.max(0, Number(row.duration_minutes ?? 0)),
-    exerciseCount: Number(row.exercise_count ?? 0),
-    setCount: Number(row.set_count ?? 0),
-    loadVolume: Number(row.load_volume ?? 0),
-    totalDistance: Number(row.total_distance ?? 0),
-    measuredDurationMinutes: Number(row.measured_duration_minutes ?? 0),
-    notes: nullableText(row.notes),
-  }));
-
   const quality = queryRows(db, `
     SELECT COUNT(set_row.id) AS total_sets,
            SUM(CASE WHEN set_row.weight IS NULL
@@ -228,30 +272,8 @@ export function queryExerciseDashboard(
   `, rangeParams)[0];
   const workoutCount = daily.reduce((sum, day) => sum + day.workoutCount, 0);
 
-  const firstRecentDate = new Date(Date.parse(asOfDate) - 2 * 864e5).toISOString().slice(0, 10);
-  const historyStart = startDate && startDate > firstRecentDate ? firstRecentDate : startDate;
-  const exerciseHistory = queryLoggedExercises(db, historyStart, endDate > asOfDate ? endDate : asOfDate);
-  const recentById = new Map<number, number>();
-  const workoutIds = new Set(recentWorkouts.map((workout) => workout.id));
-  const recentWeights = [1, 0.6, 0.3];
-  const details = new Map<number, LoggedExercise[]>();
-  for (const exercise of exerciseHistory) {
-    if (workoutIds.has(exercise.workoutId)) {
-      const current = details.get(exercise.workoutId) ?? [];
-      current.push(exercise);
-      details.set(exercise.workoutId, current);
-    }
-    const ageDays = (Date.parse(asOfDate) - Date.parse(exercise.date)) / 864e5;
-    const weight = recentWeights[ageDays];
-    if (weight !== undefined) recentById.set(exercise.workoutId, weight);
-  }
-  const estimateWorkload = createWorkloadIndex(exerciseHistory);
-  const recentWorkload = estimateWorkload([...recentById].map(([id, weight]) => ({ id, weight })));
-
   return {
-    details,
-    recentWorkload,
-    workoutWorkload: (id, exerciseId) => estimateWorkload([{ id, weight: 1 }], exerciseId),
+    ...report,
     startDate,
     endDate,
     workoutCount,
@@ -272,7 +294,6 @@ export function queryExerciseDashboard(
     daily,
     exercises,
     muscles,
-    recentWorkouts,
   };
 }
 

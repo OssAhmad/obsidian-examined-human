@@ -52,6 +52,35 @@ test('creating a file, staging a draft, validating it and opening a second snaps
 });
 import {replacementDatabase, replacementInput} from '../test-support/daily-reimport.mjs';
 import {writeHistoricalDailyNote} from '../src/logger/daily-note.ts';
+import {queryExerciseDashboard} from '../src/read-models/exercise.ts';
+test('workout filters reuse the snapshot index and never carry old mappings into another file',async t=>{
+  const db=replacementDatabase();
+  t.after(()=>db.close());
+  writeHistoricalDailyNote(db,replacementInput(date));
+  const model=await open(db.export());
+  t.after(()=>model.data.reader.close());
+  const queries=model.queries(ctx);
+  const report=queries.exercise();
+  const full=queryExerciseDashboard(db,ctx.start,ctx.end,date);
+  for (const key of ['recentWorkouts','details','recentWorkload']) assert.deepEqual(report[key],full[key]);
+  const workout=report.recentWorkouts[0].id;
+  const exerciseId=report.details.get(workout)[0].exerciseId;
+  const statements=t.mock.method(model.data.reader,'prepare');
+  for (const filter of [undefined,exerciseId,exerciseId+1]) {
+    assert.deepEqual(model.queries(ctx).exerciseWorkload(workout,filter),full.workoutWorkload(workout,filter));
+  }
+  assert.equal(statements.mock.callCount(),0,'no repeat SQL to select a workout or change an exercise');
+  const old={...ctx,start:'2025-01-01',end:'2025-01-02'};
+  model.queries(old).exerciseWorkload(workout);
+  assert.ok(statements.mock.callCount()>0);
+  assert.deepEqual(model.queries(old).exercise().recentWorkload,report.recentWorkload);
+  const {stage}=await model.edit(ctx,model.data.checksum,{kind:'muscles',edit:{exerciseId,
+    mappings:[{muscleName:'Calves',bodyRegion:'Legs',role:'primary'}]}});
+  const saved=await open(stage.bytes);
+  t.after(()=>saved.data.reader.close());
+  assert.deepEqual(saved.queries(ctx).exerciseWorkload(workout).muscles.map(m=>m.muscleName),['Calves']);
+  assert.deepEqual(queries.exerciseWorkload(workout).unmappedExercises,['Run']);
+});
 const note = (text, path='Notes/form.md') => ({path, bytes:new TextEncoder().encode(text)});
 test('Daily preview and replacement preserve the original source until the guarded save', async()=>{
   const db=replacementDatabase();

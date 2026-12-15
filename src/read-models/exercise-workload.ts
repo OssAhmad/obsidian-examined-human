@@ -40,7 +40,7 @@ export interface WorkloadSummary {
 
 type Mode = 'volume' | 'repetitions' | 'duration' | 'distance';
 const DAY = 864e5;
-const BASELINE_DAYS = 90;
+export const EXERCISE_BASELINE_DAYS = 90;
 
 function dateMillis(date: string): number {
   return Date.parse(date + 'T00:00:00Z');
@@ -84,17 +84,20 @@ export function createWorkloadIndex(exercises: readonly LoggedExercise[]) {
     if (existing) existing.sets.push(...exercise.sets);
     else group.set(exercise.exerciseId, { ...exercise, sets: exercise.sets.slice() });
   }
-  const scores = new Map<number, Map<number, { exercise: LoggedExercise; loads: ReturnType<typeof summarize> }>>();
+  // Keep the measurements needed for comparison, without retaining full sets or notes in the index.
+  type Score = Pick<LoggedExercise,'name'|'muscles'> & { date:number; loads:ReturnType<typeof summarize> };
+  const scores = new Map<number, Map<number, Score>>();
   const history = new Map<number, { date: number; loads: ReturnType<typeof summarize> }[]>();
   for (const [workoutId, group] of workoutGroups) {
-    const workoutScores = new Map<number, { exercise: LoggedExercise; loads: ReturnType<typeof summarize> }>();
+    const workoutScores = new Map<number, Score>();
     scores.set(workoutId, workoutScores);
     for (const exercise of group.values()) {
       const loads = summarize(exercise);
-      workoutScores.set(exercise.exerciseId, { exercise, loads });
+      const date = dateMillis(exercise.date);
+      workoutScores.set(exercise.exerciseId, { name: exercise.name, muscles: exercise.muscles, date, loads });
       const series = history.get(exercise.exerciseId) ?? [];
       if (series.length === 0) history.set(exercise.exerciseId, series);
-      series.push({ date: dateMillis(exercise.date), loads });
+      series.push({ date, loads });
     }
   }
 
@@ -102,19 +105,18 @@ export function createWorkloadIndex(exercises: readonly LoggedExercise[]) {
     const result = new Map<string, MuscleWorkload>();
     const unmapped = new Set<string>();
     for (const workout of workouts) {
-      for (const { exercise, loads } of scores.get(workout.id)?.values() ?? []) {
-        if (exerciseId !== undefined && exercise.exerciseId !== exerciseId) continue;
-        if (exercise.muscles.length === 0) unmapped.add(exercise.name);
-        const date = dateMillis(exercise.date);
-        const earlier = (history.get(exercise.exerciseId) ?? [])
-          .filter((entry) => entry.date < date && entry.date >= date - BASELINE_DAYS * DAY);
+      for (const [id, { name, muscles, date, loads }] of scores.get(workout.id) ?? []) {
+        if (exerciseId !== undefined && id !== exerciseId) continue;
+        if (muscles.length === 0) unmapped.add(name);
+        const earlier = (history.get(id) ?? [])
+          .filter((entry) => entry.date < date && entry.date >= date - EXERCISE_BASELINE_DAYS * DAY);
         let ratio: number | null = null;
         for (const [mode, total] of Object.entries(loads) as [Mode, number][]) {
           const samples = earlier.map((entry) => entry.loads[mode]).filter((n): n is number => n != null && n > 0);
           const baseline = middle(samples);
           if (baseline) ratio = Math.max(ratio ?? 0, Math.min(3, total / baseline));
         }
-        for (const muscle of exercise.muscles) {
+        for (const muscle of muscles) {
           const key = muscle.muscleName.toLowerCase();
           const item = result.get(key) ?? { muscleName: muscle.muscleName, bodyRegion: muscle.bodyRegion, ratio: null };
           if (ratio != null) {
@@ -133,7 +135,7 @@ export function queryLoggedExercises(db: Database, firstDate: string | null, end
   const sets = tableColumns(db, 'exercise_sets');
   const links = tableColumns(db, 'session_exercises');
   const columns = (name: string, known: Set<string>, alias: string) => known.has(name) ? alias + '.' + name : 'NULL';
-  const date = firstDate ? new Date(dateMillis(firstDate) - BASELINE_DAYS * DAY).toISOString().slice(0, 10) : null;
+  const date = firstDate ? new Date(dateMillis(firstDate) - EXERCISE_BASELINE_DAYS * DAY).toISOString().slice(0, 10) : null;
   const explicit = readExplicitExerciseMuscleOverrideIds(db);
   const mappings = new Map<number, MuscleMapping[]>();
   for (const row of queryRows(db, `SELECT exercise_id, muscle.name, muscle.body_region, link.role

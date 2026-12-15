@@ -1,12 +1,12 @@
 import { dashboardElement, formatDashboardDate, formatDashboardDuration, formatDashboardNumber } from './dashboard-render.ts';
 import { renderExerciseMuscles } from './exercise-muscle-map.ts';
-import type { ExerciseDashboardQueryResult, ExerciseWorkoutRecord } from '../read-models/exercise.ts';
+import type { ExerciseReport, ExerciseWorkoutRecord } from '../read-models/exercise.ts';
 import type { LoggedExercise, LoggedSet, WorkloadSummary } from '../read-models/exercise-workload.ts';
 
 const PAGE_SIZE = 30;
 export interface ExerciseRenderState { selectedWorkout: number|null; visibleCount: number }
 export const exerciseRenderState = (): ExerciseRenderState => ({selectedWorkout:null,visibleCount:PAGE_SIZE});
-type ExerciseRenderData = Omit<ExerciseDashboardQueryResult,'workoutWorkload'>;
+type ExerciseRenderData = Omit<ExerciseReport,'workoutWorkload'>;
 interface ExerciseRenderActions {
   workoutWorkload: (id:number, exerciseId?:number)=>WorkloadSummary|Promise<WorkloadSummary>;
   openDay?: (date:string)=>unknown;

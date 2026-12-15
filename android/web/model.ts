@@ -13,7 +13,7 @@ import { queryDailyAssessment } from '../../src/read-models/daily.ts';
 import { queryCommandCatalog, queryFoodLibrary } from '../../src/read-models/command-catalog.ts';
 import { queryNutritionDashboard } from '../../src/read-models/nutrition.ts';
 import { queryFinancialDashboard } from '../../src/read-models/finance.ts';
-import { queryExerciseDashboard } from '../../src/read-models/exercise.ts';
+import { queryExerciseReport, type ExerciseReport } from '../../src/read-models/exercise.ts';
 import { queryEngagementDashboard } from '../../src/read-models/engagement.ts';
 import { queryMedicalDashboardPage, queryMedicalReport, queryHealthObservations, hasMedicalSchema } from '../../src/read-models/medical.ts';
 import { queryCalendarWindow } from '../../src/read-models/calendar-window.ts';
@@ -58,6 +58,8 @@ export type Context = { date: string; today: string; start: string; end: string;
 
 export class Model {
   private source?: {path: string; text: string; hash: string; mode: ImportMode};
+  // The worker and its single range index are discarded on save, refresh or file change.
+  private workload?: { start:string; end:string; today:string; compute:ExerciseReport['workoutWorkload'] };
   constructor(readonly data: Snapshot) {}
 
   private logger(settings: Settings) {
@@ -154,6 +156,11 @@ export class Model {
     const { reader: db, name } = this.data;
     const logger = this.logger(s);
     const valuation = { referenceUnit: s.reference, label: 'EHM', includeLegacyBudget: false };
+    const exercise = () => {
+      const { workoutWorkload:compute, ...report } = queryExerciseReport(db, start, end, today);
+      this.workload = { start, end, today, compute };
+      return report;
+    };
     return {
       home: () => ({
         overview: queryDashboardOverview(db, today),
@@ -189,11 +196,12 @@ export class Model {
       upgrade: () => logger.inspectSchemaV1Upgrade(name),
       nutrition: () => queryNutritionDashboard(db, start, end),
       finance: (selectedAccountId: number | null) => queryFinancialDashboard(db, start, end, { ...valuation, selectedAccountId, completeLedger: true }),
-      exercise: () => {
-        const { workoutWorkload, ...data } = queryExerciseDashboard(db, start, end, today);
-        return data;
+      exercise,
+      exerciseWorkload: (id:number, exerciseId?:number) => {
+        const index=this.workload;
+        if (!index || index.start!==start || index.end!==end || index.today!==today) exercise();
+        return this.workload!.compute(id,exerciseId);
       },
-      exerciseWorkload: (id:number, exerciseId?:number) => queryExerciseDashboard(db,start,end,today).workoutWorkload(id,exerciseId),
       engagementHeatmap: (id:number, recursive:boolean, range:HeatmapRange, firstDay:number) => queryEngagementHeatmap(db,id,recursive,range,firstDay),
       commitmentHeatmap: (definition:CommitmentDefinition, range:HeatmapRange, firstDay:number) => queryCommitmentHeatmap(db,definition,range,firstDay,today),
       engagements: (id: number | null, recursive: boolean) => {
