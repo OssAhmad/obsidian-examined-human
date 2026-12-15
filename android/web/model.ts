@@ -14,7 +14,11 @@ import { queryFinancialDashboard } from '../../src/read-models/finance.ts';
 import { queryExerciseDashboard } from '../../src/read-models/exercise.ts';
 import { queryEngagementDashboard } from '../../src/read-models/engagement.ts';
 import { queryMedicalDashboardPage, queryMedicalReport, queryHealthObservations, hasMedicalSchema } from '../../src/read-models/medical.ts';
-import { queryCommitmentOccurrences } from '../../src/read-models/commitment-occurrences.ts';
+import { queryCalendarWindow } from '../../src/read-models/calendar-window.ts';
+import { queryCommitmentPortfolio } from '../../src/read-models/commitment-progress.ts';
+import { attachLiveSqlProgress } from '../../src/read-models/live-sql-progress.ts';
+import type { CommitmentSqlDraftSnapshot } from '../../src/read-models/daily-commitment-projection.ts';
+import { executeSqlRules } from '../../src/commitments/sql-runner.ts';
 import { findAllEhForms } from '../../src/forms/form-document.ts';
 import { requireIsoDate } from '../../src/domain/date.ts';
 import { Snapshot } from './snapshot.ts';
@@ -23,6 +27,9 @@ export interface Settings {
   reference: string;
   boundary: number;
   firstDay: number;
+  forecasts?: boolean;
+  earliest?: number;
+  latest?: number;
   mealCalorieLimitKcal: number;
   dailyCalorieLimitKcal: number;
   minimumProteinG: number;
@@ -146,7 +153,12 @@ export class Model {
         pending: readStoredDailyDrafts(db, addIsoDays(today, -30), addIsoDays(today, 90)).map(d => d.date),
         medical: hasMedicalSchema(db),
       }),
-      calendar: () => querySessions(db, start, end, today, true),
+      calendar: () => {
+        const now = new Date();
+        return queryCalendarWindow(db, start, end, today, true, undefined, s.forecasts === false ? undefined : {
+          now: now.getHours() * 60 + now.getMinutes(), earliest: (s.earliest ?? 7) * 60, latest: (s.latest ?? 22) * 60,
+        });
+      },
       daily: async () => ({
         recorded: queryDailyAssessment(db, date, today, valuation, s.boundary, false),
         editor: await logger.readDailyEditor(name, date, this.daily(ctx)),
@@ -176,9 +188,20 @@ export class Model {
         observations: queryHealthObservations(db, start, end),
       }),
       report: (id: number) => queryMedicalReport(db, id),
-      commitments: () => {
+      commitments: async () => {
         const drafts = readStoredDailyDrafts(db, addIsoDays(start, -366), end).map(d => d.date);
-        return queryCommitmentOccurrences(db, start, end, today).map(item => ({
+        let sql: CommitmentSqlDraftSnapshot | undefined;
+        const records = queryCommitmentPortfolio(db, start, end, today, new Map(), s.reference, false, undefined, undefined, {
+          thresholds: this.daily(ctx).nutritionThresholds,
+          sleepBoundary: s.boundary,
+          openProjection: await this.data.projectionFactory(),
+          captureSqlDraft: value => { sql = value; },
+        });
+        if (sql) {
+          const snapshot = sql;
+          await attachLiveSqlProgress(snapshot, today, records, (_, inputs) => executeSqlRules(async () => snapshot.bytes, inputs));
+        }
+        return records.map(item => ({
           ...item,
           outcomes: item.outcomes.map(period => ({
             ...period,

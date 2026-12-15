@@ -15,7 +15,7 @@ const reports=['engagements','commitments','nutrition','exercise','finance','med
 const descriptions=['Sessions, milestones and money','History and checkoffs','Recorded meals and nutrients','Workouts, sets and muscles','Flow, balances and ledger','Reports and observations'];
 interface Prefs extends Settings { keep:number; launch:typeof tabs[number]; large:boolean; cards:string[] }
 const defaults:Prefs={reference:'USD',boundary:21,firstDay:1,mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0,
-  keep:0,launch:'home',large:false,cards:['week','drafts','totals']};
+  keep:0,launch:'home',large:false,cards:['week','drafts','totals'],forecasts:true,earliest:7,latest:22};
 const prefs:Prefs={...defaults,...JSON.parse(localStorage.getItem('eh.display.1')??'{}')};
 document.documentElement.classList.toggle('large',prefs.large);
 const nav=document.querySelector('nav')!, header=document.querySelector('header')!, busy=document.getElementById('busy')!;
@@ -32,7 +32,7 @@ function navigate(to:Route,day?:string,tab=false) {
   document.getElementById('toast')!.textContent='';
   if(tab) history.length=0;
   else if(route!==to) history.push({route,date,scroll:main.scrollTop,left:main.querySelector('.pan')?.scrollLeft??0});
-  route=to;if(day)date=day;
+  route=to;if(day)date=day;else if(to==='home')date=today();
   sheets.replaceChildren();
   return draw();
 }
@@ -170,6 +170,8 @@ function settingsPage(){
   const first=select(['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[String(i),day]),String(prefs.firstDay));
   const launch=select(tabs.map(tab=>[tab,names[tab]]),prefs.launch);
   const large=input('','checkbox');large.checked=prefs.large;
+  const forecasts=input('','checkbox');forecasts.checked=!!prefs.forecasts;
+  const earliest=input(String(prefs.earliest),'number'),latest=input(String(prefs.latest),'number');
   const numeric=['mealCalorieLimitKcal','dailyCalorieLimitKcal','minimumProteinG'] as const;
   const thresholds=numeric.map(key=>input(String(prefs[key]),'number'));
   const list=box(),order=[...prefs.cards];
@@ -186,13 +188,17 @@ function settingsPage(){
   configure();
   return box(card(title('Appearance'),field('Start screen',launch),el('label','check',large,'Larger text'),label('Home cards'),list),
     card(title('Day and valuation'),grid(field('Week begins',first),field('Sleep cutoff hour',boundary)),
-    field('Reference currency',reference),fold('Nutrition thresholds',...thresholds.map((node,i)=>field(['Meal kcal','Daily kcal','Minimum protein (g)'][i],node)))),
+    field('Reference currency',reference),el('label','check',forecasts,'Show Calendar projections'),
+    grid(field('Earliest hour',earliest),field('Latest hour',latest)),
+    fold('Nutrition thresholds',...thresholds.map((node,i)=>field(['Meal kcal','Daily kcal','Minimum protein (g)'][i],node)))),
     card(title('File safety'),field('Daily backups to keep',keep),muted('Zero keeps all backups. Cleanup runs only after a successful whole-form write.'),
       link('Screen lock',device.lock?'Enabled':'Disabled','lock',toggleLock)),
     button('Save preferences',()=>{
       const nums=[boundary,keep,...thresholds].map(n=>Number(n.value));
       if(!reference.value.trim()||nums.some(n=>!Number.isFinite(n)||n<0)||nums[0]>23||!Number.isInteger(nums[0])||!Number.isSafeInteger(nums[1])||nums[1]>2147483647)throw new Error('Check the reference unit, hour (0–23) and backup count.');
-      Object.assign(prefs,{reference:reference.value.trim().toUpperCase(),firstDay:Number(first.value),boundary:nums[0],
+      const a=earliest.valueAsNumber,b=latest.valueAsNumber;
+      if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b>24||a>=b)throw new Error('Choose a projection window between 0 and 24 hours.');
+      Object.assign(prefs,{forecasts:forecasts.checked,earliest:a,latest:b,reference:reference.value.trim().toUpperCase(),firstDay:Number(first.value),boundary:nums[0],
         keep:nums[1],launch:launch.value,large:large.checked,cards:order});
       numeric.forEach((key,i)=>prefs[key]=nums[i+2]);
       localStorage.setItem('eh.display.1',JSON.stringify(prefs));document.documentElement.classList.toggle('large',prefs.large);

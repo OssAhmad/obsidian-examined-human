@@ -1,3 +1,4 @@
+import { attachLiveSqlProgress } from './read-models/live-sql-progress.ts';
 import { queryMedicalDashboardPage, queryHealthObservations, queryDailyHealth, queryHealthCatalog, queryMedicalReport, medicalImportPaths, type HealthCatalogKind } from './read-models/medical.ts';
 import { App } from 'obsidian';
 import type { Database } from 'sql.js';
@@ -12,8 +13,8 @@ import type {
   FoodLibraryRecord,
 } from './read-models/command-catalog.ts';
 import { queryCommandCatalog, queryFoodLibrary } from './read-models/command-catalog.ts';
-import type { ParsedCalendarDrafts, SessionQueryResult } from './read-models/calendar.ts';
-import { querySessions } from './read-models/calendar.ts';
+import type { SessionQueryResult } from './read-models/calendar.ts';
+import { queryCalendarWindow } from './read-models/calendar-window.ts';
 import { queryCommitmentOccurrences } from './read-models/commitment-occurrences.ts';
 import { queryEngagementScope } from './read-models/engagement-scope.ts';
 import type { DailyAssessmentQueryResult, DailyNoteIndexQueryResult } from './read-models/daily.ts';
@@ -46,10 +47,7 @@ import type { DailyDraftPreviewRequest } from './logger/service.ts';
 import type { SqlRuleResult } from './commitments/sql-rules.ts';
 import { queryDashboardOverview, type DashboardOverview } from './read-models/dashboard-overview.ts';
 import { ANALYSIS_LIMITS } from './analytics/types.ts';
-import { addIsoDays } from './domain/date.ts';
-import { queryRows } from './read-models/sql.ts';
-import { projectCommitments, type ProjectionOptions } from './commitments/projection.ts';
-import { hasEngagementHierarchy } from './domain/engagement-hierarchy.ts';
+import type { ProjectionOptions } from './commitments/projection.ts';
 import { planCommitmentPortfolioDraftDates, queryCommitmentPortfolio } from './read-models/commitment-progress.ts';
 import { queryEngagementHeatmap, queryCommitmentHeatmap } from './read-models/heatmap.ts';
 import type { HeatmapRange } from './heatmap/calendar.ts';
@@ -134,35 +132,8 @@ export class ExaminedHumanDatabase {
     pendingSources?: PendingDailySources | ((from: string, through: string) => Promise<PendingDailySources>),
     projectionOptions?: Pick<ProjectionOptions,'now'|'earliest'|'latest'>,
   ): Promise<SessionQueryResult> {
-    return this.withDatabase(databasePath, async db => {
-      const defs = projectionOptions && endDate >= todayDate
-        ? queryCommitmentOccurrences(db, addIsoDays(startDate > todayDate ? startDate : todayDate, -1), endDate, todayDate)
-          .filter(def => def.scopeIds.length && def.outcomes.some(period =>
-            (period.end >= todayDate && (period.state === 'open' || period.state === 'upcoming')) ||
-            (period.end >= addIsoDays(todayDate,-1) && (def.schedule.overnight ||
-              (def.schedule.kind === 'weekly' && def.schedule.fixedSlots?.some(slot => slot.start > slot.end))))))
-        : [];
-      const projectionStart = defs.length ? addIsoDays(todayDate, -366) : startDate;
-      const historyStart = startDate < projectionStart ? startDate : projectionStart;
-      const deadline = defs.flatMap(def => def.outcomes.filter(period =>
-        period.state === 'open' || period.state === 'upcoming').map(period => period.end)).sort().at(-1) ?? endDate;
-      const cap = defs.length ? addIsoDays(endDate, 366) : endDate;
-      const historyEnd = deadline < endDate ? endDate : deadline > cap ? cap : deadline;
-      const pending = typeof pendingSources === 'function'
-        ? await pendingSources(historyStart, historyEnd)
-        : pendingSources;
-      const parsedDrafts: ParsedCalendarDrafts | undefined = defs.length ? new Map() : undefined;
-      const result = querySessions(db, startDate, endDate, todayDate, includePlanning, pending, true, parsedDrafts);
-      if (projectionOptions && defs.length) {
-        const history = querySessions(db, historyStart, historyEnd, todayDate, true, pending, false, parsedDrafts);
-        const engagements = queryRows(db, `SELECT e.id,e.name,t.code AS type,${hasEngagementHierarchy(db)?'e.color':'NULL'} AS color
-          FROM engagements e JOIN engagement_types t ON t.id=e.type_id`).map(row => ({
-            id: Number(row.id), name: String(row.name), type: String(row.type), color: row.color == null ? null : String(row.color),
-          }));
-        result.projection = projectCommitments(defs, engagements, history.events, {from:startDate,through:endDate,today:todayDate,importedDates:new Set(history.importedDates),...projectionOptions});
-      }
-      return result;
-    });
+    return this.withDatabase(databasePath, db =>
+      queryCalendarWindow(db, startDate, endDate, todayDate, includePlanning, pendingSources, projectionOptions));
   }
 
 
@@ -202,7 +173,16 @@ export class ExaminedHumanDatabase {
         captureSqlDraft: snapshot => { sqlDraft = snapshot; },
       };
       const records = queryCommitmentPortfolio(db, from, through, today, resolved, reference, includeHistory, commitmentId, plan, projection);
-      if (sqlDraft && bytes) await this.attachLiveSqlProgress(bytes, sqlDraft, today, records);
+      if (sqlDraft && bytes) {
+        const snapshot = sqlDraft;
+        await attachLiveSqlProgress(snapshot, today, records, (key, inputs) => {
+          let cache = this.liveSqlBatches.get(bytes);
+          if (!cache) { cache = new Map(); this.liveSqlBatches.set(bytes, cache); }
+          let task = cache.get(key);
+          if (!task) { task = this.runLiveSql(snapshot.bytes, inputs); cache.set(key, task); }
+          return task;
+        });
+      }
       return records;
     }));
   }
@@ -258,42 +238,6 @@ export class ExaminedHumanDatabase {
   private async runLiveSql(bytes:Uint8Array,rules:readonly {sql:string;date:string}[]):Promise<SqlRuleResult[]>{
     const {executeSqlRules}=await import('./commitments/sql-runner.ts');
     return executeSqlRules(async()=>bytes,rules);
-  }
-
-  private async attachLiveSqlProgress(bytes:Uint8Array,snapshot:CommitmentSqlDraftSnapshot,today:string,
-    records:ReturnType<typeof queryCommitmentPortfolio>):Promise<void>{
-    const dates=[...snapshot.dates], incomplete=[...snapshot.incomplete];
-    const rules=records.flatMap(record=>{
-      if(record.condition.kind!=='sql')return [];
-      const predicate=record.condition;
-      return record.outcomes.flatMap(outcome=>{
-        const evaluationDate=outcome.end<today?outcome.end:today;
-        const inPeriod=(date:string)=>outcome.start<=date&&date<=evaluationDate;
-        if(outcome.state!=='open'||!dates.some(inPeriod))return [];
-        if(incomplete.some(inPeriod)){
-          outcome.progress={evidence:[],passed:false,draft:true,warning:'SQL preview needs a complete, valid replacement form. No result was recorded.'};
-          return [];
-        }
-        return [{outcome,predicate,evaluationDate}];
-      });
-    });
-    if(!rules.length)return;
-    const inputs=rules.map(({predicate,evaluationDate})=>({sql:predicate.sql,date:evaluationDate}));
-    const key=JSON.stringify([dates,inputs]);
-    let cache=this.liveSqlBatches.get(bytes);
-    if(!cache){cache=new Map();this.liveSqlBatches.set(bytes,cache);}
-    let task=cache.get(key);
-    if(!task){task=this.runLiveSql(snapshot.bytes,inputs);cache.set(key,task);}
-    let results:SqlRuleResult[];
-    try{results=await task;}
-    catch(error){results=inputs.map(()=>({status:'error',message:String(error)}));}
-    rules.forEach(({outcome,predicate},index)=>{
-      const result=results[index];
-      const decided=result?.status==='pass'||result?.status==='fail';
-      const passed=result?.status==='pass';
-      outcome.progress={evidence:decided?[{predicate,value:Number(passed),passed}]:[],passed,draft:true,
-        warning:decided?undefined:result&&'message' in result?result.message:'SQL preview returned no data.'};
-    });
   }
 
   engagementHeatmap(databasePath:string,id:number,recursive:boolean,range:HeatmapRange,firstDay:number){

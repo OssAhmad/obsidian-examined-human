@@ -69,6 +69,15 @@ export class Snapshot implements LoggerStorage {
     } finally { db.close(); }
   }
 
+  async projectionFactory() {
+    const SQL = await getSqlJs();
+    return () => {
+      const disposable = new SQL.Database(this.bytes);
+      disposable.run('PRAGMA trusted_schema=OFF');
+      return disposable;
+    };
+  }
+
   async mutate<T>(path: string, operation: (db: Database) => T, options: DatabaseMutationOptions<T> = {}) {
     const expected = options.expectedDatabaseChecksum;
     if (!expected || (typeof expected === 'string' ? expected !== this.checksum : !await expected(this.checksum))) {

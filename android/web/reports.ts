@@ -10,7 +10,8 @@ import { amount, badge, box, button, card, el, field, fold, grid, icon, input, l
   report, row, select, sheet, small, stat, title, warn, type Child } from './ui.ts';
 
 function detail(page:Page,e:CalendarEvent) {
-  sheet(e.title,badge(e.pendingReview||e.sourceKind==='planned'?'Draft or planned':'Recorded'),muted(pretty(e.date)+' · '+time(e.startMinutes)+'–'+time(e.endMinutes)+' · '+clock(e.durationMinutes)),
+  sheet(e.title,badge(e.planningSource==='commitment'?'Commitment projection':e.pendingReview||e.sourceKind==='planned'?'Draft or planned':'Recorded'),muted(pretty(e.date)+' · '+time(e.startMinutes)+'–'+time(e.endMinutes)+' · '+clock(e.durationMinutes)),
+    ...(e.planningWarnings??[]).map(muted),
     e.sessionType&&pair('Session type',e.sessionType),e.notes&&el('p','pre',e.notes),e.dataWarning&&warn(e.dataWarning),
     ...(e.exerciseDetails??[]).map(x=>box(title(x.name),muted(x.notes??''),...x.sets.map((set,i)=>pair('Set '+(i+1),
       [set.weight!=null?'Load '+set.weight:'',set.reps!=null?set.reps+' reps':'',set.durationMinutes!=null?clock(set.durationMinutes):'',set.distance!=null?'Distance '+set.distance:'',set.notes].filter(Boolean).join(' · '))))),
@@ -58,9 +59,11 @@ export async function home(page:Page) {
 }
 export async function calendar(page:Page){
   const result=await page.db.query('calendar');
+  const forecast=result.projection;
+  const all=[...result.events,...forecast?.events??[]];
   const {start,date}=page.ctx();
   const scale=1.1;
-  const firstHour=result.events.length?Math.min(7,...result.events.map(e=>Math.floor(e.startMinutes/60))):7;
+  const firstHour=all.length?Math.min(7,...all.map(e=>Math.floor(e.startMinutes/60))):7;
   const origin=firstHour*60;
   const track=el('div','timeline');
   track.style.setProperty('--hour',scale*60+'px');
@@ -71,18 +74,18 @@ export async function calendar(page:Page){
   for(let i=0;i<7;i++){
     const day=addIsoDays(start,i),draft=result.dayStates[day]?.pendingReview;
     const lane=el('div','lane'),header=button(box(pretty(day),small(draft?'Draft':'Open Daily')),()=>page.navigate('daily',day),'day-head'+(date===day?' chosen':''));
-    const events=result.events.filter(e=>e.date===day);
-    const packed=layoutVisualStack(events,scale);
+    const events=all.filter(e=>e.date===day);
+    const packed=events.some(e=>e.planningSource==='commitment')?null:layoutVisualStack(events,scale);
     for(const {event:e,spans} of layoutOverlappingEvents(events)){
-      const compact=spans.some(s=>s.columnCount>1)?undefined:packed.get(e.id);
+      const compact=spans.some(s=>s.columnCount>1)?undefined:packed?.get(e.id);
       const pieces=compact?[{startMinutes:compact.startMinutes,endMinutes:compact.startMinutes+compact.durationMinutes,column:0,columnCount:1}]:spans;
       const b=button('',()=>detail(page,e),'event'+(e.sourceKind==='planned'?' draft':''));
       b.setAttribute('aria-label',[e.title,e.sessionType,time(e.startMinutes),time(e.endMinutes),clock(e.durationMinutes),e.notes].filter(Boolean).join(', '));
-      b.style.setProperty('--color',colorForSession(e,DEFAULT_SESSION_COLORS));
+      b.style.setProperty('--color',e.projectionColor&&/^#[a-f0-9]{6}$/i.test(e.projectionColor)?e.projectionColor:colorForSession(e,DEFAULT_SESSION_COLORS));
       let tallest=0;for(let j=1;j<pieces.length;j++)if(pieces[j].endMinutes-pieces[j].startMinutes>pieces[tallest].endMinutes-pieces[tallest].startMinutes)tallest=j;
       pieces.forEach((s,j)=>{
         const h=(s.endMinutes-s.startMinutes)*scale;
-        const segment=el('span','segment',j===tallest&&box(el('strong','',e.title),small(clock(e.durationMinutes)),
+        const segment=el('span','segment',j===tallest&&box(el('strong','',(e.planningSource==='commitment'?'Plan · ':'')+e.title),small(clock(e.durationMinutes)),
           shouldShowSessionTypeFooter(h,!!compact?.stacked)&&small(sessionFooterText(e))));
         Object.assign(segment.style,{top:(s.startMinutes-origin)*scale+'px',height:h+'px',left:s.column*100/s.columnCount+'%',width:100/s.columnCount+'%'});
         b.append(segment);
@@ -92,7 +95,10 @@ export async function calendar(page:Page){
     track.append(el('div','day',header,lane));
   }
   return box(row(title('Week view'),button('Add session',()=>page.entry('Sessions'),'quiet')),
-    ...result.issues.map(i=>warn(i.message)),el('div','pan',track),muted('Swipe to browse. Dashed cards show drafts or plans. Tap a date to edit.'));
+    ...result.issues.map(i=>warn(i.message)),
+    forecast&&Object.keys(forecast.reminders).length>0&&fold('Reminders',...Object.entries(forecast.reminders).map(([day,items])=>pair(day,items.join(', ')))),
+    forecast&&!!forecast.warnings.length&&fold('Projection notices',...forecast.warnings.map(warn)),
+    el('div','pan',track),muted('Swipe to browse. Dashed cards show drafts or plans. Tap a date to edit.'));
 }
 function averages(values:(number|null)[]) {
   const observed=values.filter((n):n is number=>n!==null);
@@ -197,5 +203,7 @@ export async function dashboard(page:Page,key:'nutrition'|'exercise'|'finance'|'
   return box(muted('Only saved decisions count as outcomes. Open a day to check off a manual commitment.'),
     button('Open today’s checkoffs',()=>page.navigate('daily',page.ctx().today),'primary'),
     pages(commitments,c=>card(row(title(c.name),badge(c.lifecycle)),muted(scheduleReadableText(c)),el('p','',describeConditionPlain(c.condition)),
+      ...c.outcomes.filter(p=>p.progress).map(p=>p.progress!.warning?warn(p.progress!.warning!):
+        pair('Provisional · '+p.end,p.progress!.passed?'Met so far':'In progress')),
       fold('Periods · '+c.outcomes.length,...[...c.outcomes].reverse().map(p=>button(pair(p.end,p.state),()=>page.navigate('daily',p.end),'plain'))))));
 }

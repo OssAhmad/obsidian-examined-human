@@ -107,3 +107,27 @@ test('the mobile ledger includes transactions beyond the plugin recent list with
   assert.equal(report.explorer.nativeNet,32);
   model.data.reader.close();db.close();
 });
+test('scheduled blocks stay virtual and valid manual checks show as provisional until Validate Day', async()=>{
+  const db=replacementDatabase();
+  const base=await open(db.export());
+  const admin={kind:'admin',commands:['COMMITMENT_CREATE | Practice | 2026-03-01.. | Practice | daily | manual | planned_start=10:00 | planned_end=11:00']};
+  const setup=await base.edit(ctx,base.data.checksum,admin);
+  const model=await open(setup.stage.bytes);
+  const calendar=await model.queries({...ctx,end:'2026-03-09'}).calendar();
+  assert.ok(calendar.projection.events.some(e=>e.date==='2026-03-09'&&e.planningSource==='commitment'));
+  assert.equal(model.queries(ctx).home().overview.sessionCount,0);
+  const state=await model.edit(ctx,model.data.checksum,{kind:'row',section:'Commitments',line:'#1 | 10:30'});
+  const draft=await open(state.stage.bytes);
+  const [record]=await draft.queries(ctx).commitments();
+  assert.equal(record.outcomes.at(-1).state,'under review');
+  assert.equal(record.outcomes.at(-1).progress.passed,true);
+  assert.equal(record.outcomes.at(-1).recorded,false);
+  assert.equal(record.outcomes[0].state,'no result');
+  const saved=await draft.edit(ctx,draft.data.checksum,{kind:'validate'});
+  const verified=await open(saved.stage.bytes);
+  const [committed]=await verified.queries(ctx).commitments();
+  assert.equal(committed.outcomes.at(-1).state,'passed');
+  assert.equal(committed.outcomes.at(-1).recorded,true);
+  for(const item of [base,model,draft,verified])item.data.reader.close();
+  db.close();
+});
