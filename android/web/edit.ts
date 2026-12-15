@@ -25,7 +25,7 @@ function checkLine(line:string) {
   if(!line.trim()||/[\r\n]/.test(line))throw new Error('Enter one observation.');
   return line;
 }
-export async function addRow(page:Page,section:DailyEditSection,existing?:DirectDailyRow,commitment?:string,interval?:{start:number;end?:number}) {
+export async function addRow(page:Page,section:DailyEditSection,existing?:DirectDailyRow,commitment?:string,interval?:{start:number;end?:number},transaction?:[string,string,string,string]) {
   const {date}=page.ctx();
   const raw=input(existing?.text??'', 'text',hints[section]);
   const save=(line:string|null)=>page.save({kind:'row',section,key:existing?.key,line},'Saved to '+date+' draft',date);
@@ -59,7 +59,10 @@ export async function addRow(page:Page,section:DailyEditSection,existing?:Direct
         break;
       }
       case 'Transactions':
-        items.push(entry('Amount',undefined,'number','','Negative for spending'),entry('Account',names(catalog.accounts)),engagement(),entry('Description'));
+        items.push(entry('Amount',undefined,'number',transaction?.[0]??'','Negative for spending'),
+          entry('Account',names(catalog.accounts),'text',transaction?.[1]??''),
+          entry('Engagement',names(catalog.engagements),'text',transaction?.[2]??''),
+          entry('Description',undefined,'text',transaction?.[3]??''));
         line=()=>['Amount','Account','Engagement','Description'].map(value).join(' | ');break;
       case 'Exercise Details':{
         const {editor}=await page.db.query('daily');

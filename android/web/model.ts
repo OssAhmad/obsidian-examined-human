@@ -17,6 +17,9 @@ import { queryExerciseDashboard } from '../../src/read-models/exercise.ts';
 import { queryEngagementDashboard } from '../../src/read-models/engagement.ts';
 import { queryMedicalDashboardPage, queryMedicalReport, queryHealthObservations, hasMedicalSchema } from '../../src/read-models/medical.ts';
 import { queryCalendarWindow } from '../../src/read-models/calendar-window.ts';
+import { queryEngagementHeatmap, queryCommitmentHeatmap } from '../../src/read-models/heatmap.ts';
+import type { HeatmapRange } from '../../src/heatmap/calendar.ts';
+import type { CommitmentDefinition } from '../../src/commitments/definitions.ts';
 import { queryCommitmentPortfolio } from '../../src/read-models/commitment-progress.ts';
 import { attachLiveSqlProgress } from '../../src/read-models/live-sql-progress.ts';
 import type { CommitmentSqlDraftSnapshot } from '../../src/read-models/daily-commitment-projection.ts';
@@ -155,9 +158,12 @@ export class Model {
         pending: readStoredDailyDrafts(db, addIsoDays(today, -30), addIsoDays(today, 90)).map(d => d.date),
         medical: hasMedicalSchema(db),
       }),
-      calendar: () => {
+      calendar: (from=start, through=end) => {
+        const first=requireIsoDate(from,'Calendar start'), last=requireIsoDate(through,'Calendar end');
+        const span=Date.parse(last)-Date.parse(first);
+        if(span<0||span>92*86400000)throw new Error('Calendar windows support 1 to 93 days at a time.');
         const now = new Date();
-        return queryCalendarWindow(db, start, end, today, true, undefined, s.forecasts === false ? undefined : {
+        return queryCalendarWindow(db, first, last, today, true, undefined, s.forecasts === false ? undefined : {
           now: now.getHours() * 60 + now.getMinutes(), earliest: (s.earliest ?? 7) * 60, latest: (s.latest ?? 22) * 60,
         });
       },
@@ -184,6 +190,9 @@ export class Model {
         const { workoutWorkload, ...data } = queryExerciseDashboard(db, start, end, today);
         return data;
       },
+      exerciseWorkload: (id:number) => queryExerciseDashboard(db,start,end,today).workoutWorkload(id),
+      engagementHeatmap: (id:number, recursive:boolean, range:HeatmapRange, firstDay:number) => queryEngagementHeatmap(db,id,recursive,range,firstDay),
+      commitmentHeatmap: (definition:CommitmentDefinition, range:HeatmapRange, firstDay:number) => queryCommitmentHeatmap(db,definition,range,firstDay,today),
       engagements: (id: number | null, recursive: boolean) => {
         const data = queryEngagementDashboard(db, id, start, end, { ...valuation, recursive });
         data.milestones = data.milestones.filter(item => {
@@ -193,14 +202,14 @@ export class Model {
         return data;
       },
       medical: (page: number) => ({
-        ...queryMedicalDashboardPage(db, page),
+        ...queryMedicalDashboardPage(db, page, start, end),
         observations: queryHealthObservations(db, start, end),
       }),
       report: (id: number) => queryMedicalReport(db, id),
-      commitments: async (from=start, through=end, raw=false) => {
+      commitments: async (from=start, through=end, raw=false, includeHistory=false) => {
         const drafts = readStoredDailyDrafts(db, addIsoDays(from, -366), through).map(d => d.date);
         let sql: CommitmentSqlDraftSnapshot | undefined;
-        const records = queryCommitmentPortfolio(db, from, through, today, new Map(), s.reference, false, undefined, undefined, {
+        const records = queryCommitmentPortfolio(db, from, through, today, new Map(), s.reference, includeHistory, undefined, undefined, {
           thresholds: this.daily(ctx).nutritionThresholds,
           sleepBoundary: s.boundary,
           openProjection: await this.data.projectionFactory(),
@@ -214,6 +223,7 @@ export class Model {
           ...item,
           outcomes: item.outcomes.map(period => ({
             ...period,
+            draftReview: drafts.some(day => day >= period.start && day <= period.end),
             state: raw ? period.state : drafts.some(day => day >= period.start && day <= period.end) ? 'under review'
               : !period.recorded && period.end < today ? 'no result' : period.state,
           })),

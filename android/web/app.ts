@@ -33,6 +33,11 @@ let profile:Awaited<ReturnType<Session['open']>>;
 let session:Session|undefined;
 let date=today(),route:Route='daily',start=addIsoDays(date,-13),end=date,opened='',generation=0,working=false;
 let lastDay=today(),nextFull=0,checking=false,canEdit=false;
+const viewCleanups=new Set<()=>void>();
+function disposeView(){
+  for(const cleanup of viewCleanups){try{cleanup();}catch { /* replace the view even if cleanup failed */ }}
+  viewCleanups.clear();
+}
 const history:Array<{route:Route;date:string;scroll:number;left:number}>=[];
 const ctx=():Context=>({date,today:today(),start:route==='calendar'?addIsoDays(date,-3):start,
   end:route==='calendar'?addIsoDays(date,3):end,settings:prefs});
@@ -61,7 +66,7 @@ async function exclusive(operation:()=>Promise<void>) {
   try {await operation();} finally {working=false;busy.hidden=true;}
 }
 function sourceScreen(error?:string) {
-  generation++;session?.close();session=undefined;canEdit=false;history.length=0;
+  generation++;disposeView();session?.close();session=undefined;canEdit=false;history.length=0;
   closeSidebar();sheets.replaceChildren();header.replaceChildren();notice.replaceChildren();
   document.getElementById('toast')!.textContent='';
   const pick=button(row(icon('folder'),device.folder?'Choose another folder':'Choose a folder'),async()=>{
@@ -156,9 +161,19 @@ function save(edit:Edit,message='Draft saved',day?:string):Promise<void>|void {
 const actions={navigate,save,ctx,draw, setDay:(day:string)=>{date=day;return draw();},
   entry:(section:'Sessions'|'Commitments')=>addRow(current(),section),
   settings:prefs};
+async function openDashboardTransaction(day:string, options:{id?:number;prefill?:[string,string,string,string]}){
+  await navigate('daily',day);
+  const target=current();
+  const {editor}=await target.db.query('daily');
+  const row=options.id===undefined?undefined:editor.sections.Transactions.find(entry=>entry.key===String(options.id));
+  if(options.id!==undefined&&!row){toast('Open the matching entry in Daily Assessment to edit it.');return;}
+  await addRow(target,'Transactions',row,undefined,undefined,options.prefill);
+}
 function current(){
   const active=session!,ticket=generation,day=date;
-  return {...actions,db:active,save:(edit:Edit,message?:string,target?:string)=>{
+  return {...actions,db:active,openDashboardTransaction,onDispose:(cleanup:()=>void)=>{
+    if(generation!==ticket||session!==active)cleanup();else viewCleanups.add(cleanup);
+  },save:(edit:Edit,message?:string,target?:string)=>{
     if(session!==active||ticket!==generation||day!==date)throw new Error('The active day or database changed. Reopen this action.');
     return save(edit,message,target);
   }};
@@ -267,6 +282,7 @@ function settingsPage(){
 async function draw(top=0,left?:number) {
   if(!session)return;
   const ticket=++generation,page=current();
+  disposeView();
   const refresh=button(icon('refresh'),()=>load(session!.name,true),'square');refresh.ariaLabel='Refresh database';
   const menu=button(el('span','eh-drawer-icon','☰'),showSidebar,'square');menu.ariaLabel='Open EH sidebar';
   menu.setAttribute('aria-haspopup','dialog');menu.setAttribute('aria-controls',drawer.id);
