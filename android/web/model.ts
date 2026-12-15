@@ -28,6 +28,9 @@ import { findAllEhForms } from '../../src/forms/form-document.ts';
 import { requireIsoDate } from '../../src/domain/date.ts';
 import { Snapshot } from './snapshot.ts';
 
+declare const __EH_APP_VERSION__:string;
+const loggerVersion='android-'+(typeof __EH_APP_VERSION__==='undefined'?'test':__EH_APP_VERSION__);
+
 export interface Settings {
   reference: string;
   boundary: number;
@@ -65,7 +68,7 @@ export class Model {
         read: async () => file.text,
         process: async () => { throw new Error('Source notes are read-only.'); },
       };
-    }, 'android-0.1.0', () => settings.firstDay);
+    }, loggerVersion, () => settings.firstDay);
   }
 
   private daily(ctx: Context, date = ctx.date): Omit<DailyRequest, 'sourceText'> {

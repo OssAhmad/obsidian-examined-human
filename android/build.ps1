@@ -2,6 +2,9 @@ param([switch] $TestOnly)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
+[xml] $manifest = Get-Content -Raw -LiteralPath 'AndroidManifest.xml'
+$version = $manifest.DocumentElement.GetAttribute('versionName','http://schemas.android.com/apk/res/android')
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'AndroidManifest.xml must declare a numeric version name.' }
 function Invoke-EhTool([string] $program, [string[]] $arguments) {
     & $program @arguments
     if ($LASTEXITCODE -ne 0) {throw "$program failed (exit $LASTEXITCODE)"}
@@ -54,7 +57,7 @@ try {
         $protected = Get-Content -LiteralPath $secret | ConvertTo-SecureString
         $env:EH_KEY_PASS = [Net.NetworkCredential]::new('',$protected).Password
     }
-    $output = Join-Path $PSScriptRoot 'build\Examined-Human-0.1.0.apk'
+    $output = Join-Path $PSScriptRoot "build\Examined-Human-$version.apk"
     Invoke-EhTool $java @('-jar',"$tools\lib\apksigner.jar",'sign','--ks',$key,'--ks-key-alias','preview','--ks-pass','env:EH_KEY_PASS','--v4-signing-enabled','false','--out',$output,"$work\aligned.apk")
     Invoke-EhTool $java @('-jar',"$tools\lib\apksigner.jar",'verify','--verbose','--print-certs',$output)
     Invoke-EhTool "$tools\aapt2.exe" @('dump','permissions',$output)

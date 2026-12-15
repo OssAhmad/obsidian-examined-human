@@ -9,6 +9,8 @@ import { daily, imports, catalogs, addRow } from './edit.ts';
 import { mountAndroidSidebar } from './sidebar.ts';
 import { DEFAULT_SIDEBAR_CONFIGURATION, parseSidebarConfiguration } from '../../src/sidebar/config.ts';
 
+declare const __EH_APP_VERSION__:string;
+const versionLabel='Examined Human · v'+__EH_APP_VERSION__+' preview';
 const names={home:'Home',calendar:'Calendar',daily:'Daily Assessment',reports:'Reports',more:'More',
   commitments:'Commitments',engagements:'Engagements',nutrition:'Nutrition',exercise:'Exercise',medical:'Medical',
   finance:'Finance',catalog:'Command Center',settings:'Settings',imports:'Import Markdown'};
@@ -85,7 +87,7 @@ function sourceScreen(error?:string) {
     !device.folder&&muted('Choose the local folder containing your EH .db file, or choose an empty folder to start fresh.'),
     pick,device.folder&&button('Forget folder',forget,'quiet'),
     link('Screen lock',device.lock?'On · Tap to turn off':'Off · Use your phone’s screen lock','lock',toggleLock),
-    small('Examined Human  ·  0.1.0 preview')));
+    small(versionLabel)));
   main.scrollTop=0;
 }
 async function toggleLock(){
@@ -310,7 +312,7 @@ async function draw(top=0,left?:number) {
         case 'more':return box(card(link('Command Center','Catalogs, commitments and batch commands','engagements',()=>navigate('catalog')),
           link('Import Markdown','Daily and Medical Forms','import',()=>navigate('imports')),link('Settings','Home, dates, backup retention and screen lock','settings',()=>navigate('settings'))),
           card(label('Current database'),title(session!.name),muted(device.folder+' · Opened at '+opened),
-            button('Database settings',()=>navigate('settings'))),small('Examined Human · 0.1.0 preview'));
+            button('Database settings',()=>navigate('settings'))),small(versionLabel));
         case 'imports':return imports(page);
         case 'catalog':return catalogs(page);
         case 'settings':return settingsPage();
