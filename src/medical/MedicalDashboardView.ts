@@ -2,7 +2,7 @@ import { moment, WorkspaceLeaf } from 'obsidian';
 import { ReadingView } from '../refresh/reading-view.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
 import type { MedicalDashboardItem } from '../read-models/medical.ts';
-import { recordsTable } from './MedicalForms.ts';
+import { renderMedicalDashboard } from './medical-render.ts';
 import { renderPeriodControl } from '../dashboards/dashboard-range.ts';
 import { renderDashboardCapture, type ContextualDashboardServices } from '../dashboards/contextual-capture.ts';
 import { resolveDateRange } from '../analytics/spec.ts';
@@ -67,61 +67,11 @@ export class MedicalDashboardView extends ReadingView {
       });
       const observations=await this.plugin.database.healthObservations(this.plugin.settings.databasePath,from,through).catch(()=>null);
       if(generation!==this.generation)return;
-      if(observations){
-        const summary=this.contentEl.createEl('details',{cls:'eh-portfolio-card'});
-        summary.createEl('summary',{text:`Daily observations · ${observations.days} recorded days`});
-        summary.createEl('h4',{text:'Recorded medication entries'});
-        recordsTable(summary,['Medication','Entries'],observations.medication.map(r=>[r.name,String(r.count)]));
-        summary.createEl('h4',{text:'Recorded symptom entries'});
-        recordsTable(summary,['Symptom','Entries'],observations.symptoms.map(r=>[r.name,String(r.count)]));
-      }
-
-      const layout = this.contentEl.createDiv({ cls: 'examined-human-medical-layout' });
-      const sidebar = layout.createEl('aside', { cls: 'examined-human-medical-sidebar', attr: { 'aria-label': 'Imported medical records, newest first' } });
-      const main = layout.createEl('main', { cls: 'examined-human-medical-report', attr: { 'aria-label': 'Selected medical record' } });
-      main.dataset.ehScrollKey = 'medical-report';
-      if (!item) {
-        main.createEl('p', { text: 'No imported medical records yet. Import an EH Medical Form to begin.' });
-      } else {
-        main.createEl('h3', { text: item.title });
-        main.createEl('p', { cls: 'examined-human-medical-meta', text: item.date || 'Unknown date' });
-        main.createEl('button', { text: 'Open source note', cls: 'examined-human-toolbar-button' }).addEventListener('click', () => {
-          void this.app.workspace.openLinkText(item.sourcePath, '');
-        });
-        if (report) {
-          main.createEl('p', { cls: 'examined-human-medical-meta', text: `Report ID: ${String(report.report.report_id)} · Performed: ${String(report.report.performed ?? 'unknown')} · Reported: ${String(report.report.reported ?? 'unknown')}` });
-          main.createEl('h4', { text: 'Measurements' });
-          main.createEl('p', { text: `Recording state: ${String(report.report.measurements_state)}` });
-          recordsTable(main, ['Measurement', 'Value', 'Unit', 'Notes'], report.measurements.map(m => [String(m.name), String(m.value_text), String(m.unit_at_time ?? '—'), String(m.notes ?? '')]));
-          main.createEl('h4', { text: 'Procedures' });
-          main.createEl('p', { text: `Recording state: ${String(report.report.procedures_state)}` });
-          recordsTable(main, ['Procedure', 'Notes'], report.procedures.map(p => [String(p.name), String(p.notes)]));
-        }
-      }
-
-      sidebar.dataset.ehScrollKey = 'medical-list';
-      sidebar.createEl('h3', { text: 'Imported records' });
-      sidebar.createEl('p', { text: `${index.total} records` });
-      for (const entry of index.items) {
-        const button = sidebar.createEl('button', {
-          cls: `examined-human-daily-date-button${entry.key === this.selectedKey ? ' is-selected' : ''}`,
-          attr: { 'aria-pressed': String(entry.key === this.selectedKey) },
-        });
-        button.createSpan({ cls: 'examined-human-daily-date-primary', text: entry.title });
-        button.createSpan({ cls: 'examined-human-daily-date-secondary', text: `${entry.date || 'Unknown date'} · Medical report` });
-        button.addEventListener('click', () => {
-          if (entry.key === this.selectedKey) return;
-          this.selectedKey = entry.key;
-          void this.refresh();
-        });
-      }
-      if (index.total > 50) {
-        const paging = sidebar.createDiv({ cls: 'examined-human-medical-paging' });
-        const previous = paging.createEl('button', { text: 'Newer' }); previous.disabled = this.page === 0;
-        previous.addEventListener('click', () => { this.page--; this.selectedKey = null; void this.refresh(); });
-        const next = paging.createEl('button', { text: 'Older' }); next.disabled = (this.page + 1) * 50 >= index.total;
-        next.addEventListener('click', () => { this.page++; this.selectedKey = null; void this.refresh(); });
-      }
+      renderMedicalDashboard(this.contentEl,index,observations,item,report,this.page,{
+        openSource:path=>this.app.workspace.openLinkText(path,''),
+        select:key=>{this.selectedKey=key;void this.refresh();},
+        turnPage:page=>{this.page=page;this.selectedKey=null;void this.refresh();},
+      });
     } catch (error) {
       if (generation !== this.generation) return;
       this.contentEl.empty(); this.contentEl.createEl('p', { text: error instanceof Error ? error.message : String(error) });

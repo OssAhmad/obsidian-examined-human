@@ -1,3 +1,4 @@
+import { androidMedicalDashboard } from './dashboard-medical.ts';
 import { androidExerciseDashboard } from './dashboard-exercise.ts';
 import { financeDashboard } from './dashboard-finance.ts';
 import { nutritionDashboard } from './dashboard-nutrition.ts';
@@ -99,23 +100,7 @@ export async function dashboard(page:Page,key:'nutrition'|'exercise'|'finance'|'
     await show(true);
     return box(search,list,el('label','check',recursive,'Include child engagements'),result);
   }
-  if(key==='medical'){
-    const out=box();
-    async function show(i:number) {
-      const m=await db.query('medical',i);
-      if(m.needsMigration){out.replaceChildren(warn('Medical records need a schema update in Settings.'));return;}
-      const o=m.observations!;
-      out.replaceChildren(card(title('Daily observations'),muted(o.days+' days in this range'),
-        ...o.medication.map(v=>pair(v.name,v.count+' intakes')),...o.symptoms.map(v=>pair(v.name,v.count+' entries'))),
-        card(title('All reports · '+m.total),...m.items.map(item=>button(record(item.title,item.date||'Undated',icon('next')),async()=>{
-          const {report:r,measurements,procedures}=await db.query('report',item.reportId);
-          sheet(item.title,muted(item.date),pair('Measurements',String(r.measurements_state)),
-            ...measurements.map(v=>record(String(v.name),String(v.notes??''),[v.value_text,v.unit_at_time].filter(Boolean).join(' '))),
-            pair('Procedures',String(r.procedures_state)),...procedures.map(v=>pair(String(v.name),String(v.notes??''))));
-        },'plain')),row(i>0&&button('Previous',()=>show(i-1)),(i+1)*50<m.total&&button('Next',()=>show(i+1)))));
-    }
-    await show(0);return out;
-  }
+  if(key==='medical')return androidMedicalDashboard(page);
   const commitments=await db.query('commitments');
   return box(muted('Only saved decisions count as outcomes. Open a day to check off a manual commitment.'),
     button('Open today’s checkoffs',()=>page.navigate('daily',page.ctx().today),'primary'),
