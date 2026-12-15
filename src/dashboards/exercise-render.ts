@@ -1,5 +1,6 @@
 import { dashboardElement, formatDashboardDate, formatDashboardDuration, formatDashboardNumber } from './dashboard-render.ts';
 import { renderExerciseMuscles } from './exercise-muscle-map.ts';
+import { MUSCLE_ROLES } from '../domain/muscle-roles.ts';
 import type { ExerciseReport, ExerciseWorkoutRecord } from '../read-models/exercise.ts';
 import type { LoggedExercise, LoggedSet, WorkloadSummary } from '../read-models/exercise-workload.ts';
 
@@ -150,7 +151,7 @@ function renderExerciseSets(host: HTMLElement, exercise: LoggedExercise, editMap
   dashboardElement(headingRow, 'h4', { text: exercise.name });
   if (editMapping) dashboardElement(headingRow, 'button', {type:'button',text:'Edit muscle mappings'}).addEventListener('click', editMapping);
   if (editEntry) dashboardElement(headingRow, 'button', { type: 'button', text: 'Edit sets' }).addEventListener('click', editEntry);
-  for (const [role, label] of [['primary','Primary'],['secondary','Secondary']]) {
+  for (const [role, label] of MUSCLE_ROLES) {
     const names = exercise.muscles.filter(m => m.role?.toLowerCase() === role).map(m => m.muscleName);
     if (names.length) dashboardElement(group, 'p', { cls: 'eh-exercise-muted', text: label + ' · ' + names.join(', ') });
   }

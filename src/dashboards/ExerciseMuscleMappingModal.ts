@@ -2,6 +2,7 @@ import { App, Modal, Notice, Setting } from 'obsidian';
 import type { ExerciseMuscleMappingEntry } from '../logger/exercise-muscle-mappings.ts';
 import type { LoggerService } from '../logger/service.ts';
 import type { DashboardServices } from '../plugin-services.ts';
+import { MUSCLE_ROLES, muscleRole } from '../domain/muscle-roles.ts';
 
 type Snapshot = Awaited<ReturnType<LoggerService['inspectExerciseMuscleMappings']>>;
 interface ExerciseChoice { id: number; name: string }
@@ -90,8 +91,9 @@ export class ExerciseMuscleMappingModal extends Modal {
         control.setValue(row.bodyRegion ?? '').onChange(value => { row.bodyRegion = value || null; });
       });
       new Setting(group).setName('Role').addDropdown(control => {
-        control.addOption('', 'Choose a role').addOption('primary', 'Primary').addOption('secondary', 'Secondary')
-          .setValue(row.role ?? '').onChange(value => { row.role = value === 'primary' || value === 'secondary' ? value : null; });
+        control.addOption('', 'Choose a role');
+        for (const [role,label] of MUSCLE_ROLES) control.addOption(role,label);
+        control.setValue(row.role ?? '').onChange(value => { row.role = muscleRole(value); });
       }).addButton(control => control.setButtonText('Remove group').onClick(() => {
         entries.delete(row);
         group.remove();

@@ -1,5 +1,6 @@
 import type { ExerciseMuscleMappingEntry } from '../../src/logger/exercise-muscle-mappings.ts';
 import { STARTER_EXERCISES } from '../../src/domain/starter-catalog.ts';
+import { MUSCLE_ROLES, muscleRole } from '../../src/domain/muscle-roles.ts';
 import { muscleGroupsForName } from '../../src/dashboards/exercise-muscle-map.ts';
 import type { Page } from './app.ts';
 import { box, button, card, confirm, field, grid, input, muted, select, sheet, suggest, title, warn } from './ui.ts';
@@ -22,11 +23,12 @@ export async function editMuscles(page: Page, initialId?: number) {
       function add(entry?: ExerciseMuscleMappingEntry) {
         const name = input(entry?.muscleName);
         const region = input(entry?.bodyRegion ?? '');
-        const role = select([['','Choose a role'], ['primary','Primary'], ['secondary','Secondary']], entry?.role ?? '');
+        const role = select([['','Choose a role'], ...MUSCLE_ROLES.map(([id,label]):[string,string]=>[id,label])], entry?.role ?? '');
         const read = (): ExerciseMuscleMappingEntry => {
           if (!name.value.trim()) throw new Error('Enter a muscle group or remove the empty row.');
-          if (role.value !== 'primary' && role.value !== 'secondary') throw new Error('Choose a role for ' + name.value + '.');
-          return { muscleName:name.value.trim(), bodyRegion:region.value.trim() || null, role:role.value };
+          const selected=muscleRole(role.value);
+          if (!selected) throw new Error('Choose a role for ' + name.value + '.');
+          return { muscleName:name.value.trim(), bodyRegion:region.value.trim() || null, role:selected };
         };
         const hint = muted('This group will be listed separately because it has no matching shape.');
         const updateHint = () => { hint.hidden = !name.value.trim() || !!muscleGroupsForName(name.value).length; };

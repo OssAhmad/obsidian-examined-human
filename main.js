@@ -28782,6 +28782,18 @@ function renderExerciseMuscles(host, summary) {
   if (summary.unmappedExercises.length) dashboardElement(host, "p", { cls: "eh-exercise-muted", text: "No muscle mapping for: " + summary.unmappedExercises.join(", ") + "." });
 }
 
+// src/domain/muscle-roles.ts
+var MUSCLE_ROLES = [
+  ["primary", "Primary"],
+  ["secondary", "Secondary"],
+  ["stabilizer", "Stabilizer"]
+];
+function muscleRole(value) {
+  var _a, _b;
+  const code2 = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return (_b = (_a = MUSCLE_ROLES.find(([role]) => role === code2)) == null ? void 0 : _a[0]) != null ? _b : null;
+}
+
 // src/dashboards/exercise-render.ts
 var PAGE_SIZE = 30;
 var exerciseRenderState = () => ({ selectedWorkout: null, visibleCount: PAGE_SIZE });
@@ -28935,7 +28947,7 @@ function renderExerciseSets(host, exercise2, editMapping, editEntry) {
   dashboardElement(headingRow, "h4", { text: exercise2.name });
   if (editMapping) dashboardElement(headingRow, "button", { type: "button", text: "Edit muscle mappings" }).addEventListener("click", editMapping);
   if (editEntry) dashboardElement(headingRow, "button", { type: "button", text: "Edit sets" }).addEventListener("click", editEntry);
-  for (const [role, label] of [["primary", "Primary"], ["secondary", "Secondary"]]) {
+  for (const [role, label] of MUSCLE_ROLES) {
     const names2 = exercise2.muscles.filter((m) => {
       var _a;
       return ((_a = m.role) == null ? void 0 : _a.toLowerCase()) === role;
@@ -29043,8 +29055,10 @@ var ExerciseMuscleMappingModal = class extends import_obsidian28.Modal {
       });
       new import_obsidian28.Setting(group3).setName("Role").addDropdown((control) => {
         var _a;
-        control.addOption("", "Choose a role").addOption("primary", "Primary").addOption("secondary", "Secondary").setValue((_a = row.role) != null ? _a : "").onChange((value) => {
-          row.role = value === "primary" || value === "secondary" ? value : null;
+        control.addOption("", "Choose a role");
+        for (const [role, label] of MUSCLE_ROLES) control.addOption(role, label);
+        control.setValue((_a = row.role) != null ? _a : "").onChange((value) => {
+          row.role = muscleRole(value);
         });
       }).addButton((control) => control.setButtonText("Remove group").onClick(() => {
         entries2.delete(row);
@@ -29885,7 +29899,7 @@ function readExerciseForMuscleEditor(db, exerciseId) {
   `, [exerciseId]).map((row) => ({
     muscleName: String(row.muscle_name),
     bodyRegion: nullableText(row.body_region),
-    role: row.role === "primary" || row.role === "secondary" ? row.role : null
+    role: muscleRole(row.role)
   }));
   const explicit = hasTableColumns(db, EXERCISE_MUSCLE_OVERRIDE_TABLE, ["exercise_id"]) && queryRows(db, `SELECT exercise_id FROM ${EXERCISE_MUSCLE_OVERRIDE_TABLE} WHERE exercise_id = ?`, [exerciseId]).length > 0;
   const reference = findReferenceExerciseMuscles(name);
@@ -29906,7 +29920,7 @@ function writeExerciseMuscleMappings(db, edit) {
     }
     const normalized = normalizeName(muscleName);
     if (names2.has(normalized)) throw new Error(`List "${muscleName}" only once.`);
-    if (role !== "primary" && role !== "secondary") throw new Error(`Choose a role for "${muscleName}".`);
+    if (!role || role !== muscleRole(role)) throw new Error(`Choose a role for "${muscleName}".`);
     names2.add(normalized);
   }
   db.run("DELETE FROM exercise_muscles WHERE exercise_id = ?", [edit.exerciseId]);

@@ -3,11 +3,12 @@ import { EXERCISE_MUSCLE_OVERRIDE_TABLE } from '../domain/exercise-muscle-overri
 import { findReferenceExerciseMuscles } from '../domain/starter-catalog.ts';
 import { hasTableColumns, queryRows, validateDashboardSchema } from '../read-models/sql.ts';
 import { nullableText } from '../read-models/values.ts';
+import { muscleRole, type MuscleRole } from '../domain/muscle-roles.ts';
 
 export interface ExerciseMuscleMappingEntry {
   muscleName: string;
   bodyRegion: string | null;
-  role: 'primary' | 'secondary' | null;
+  role: MuscleRole | null;
 }
 
 export interface ExerciseMuscleMappingEdit {
@@ -35,7 +36,7 @@ export function readExerciseForMuscleEditor(db: Database, exerciseId: number) {
   `, [exerciseId]).map((row): ExerciseMuscleMappingEntry => ({
     muscleName: String(row.muscle_name),
     bodyRegion: nullableText(row.body_region),
-    role: row.role === 'primary' || row.role === 'secondary' ? row.role : null,
+    role: muscleRole(row.role),
   }));
   const explicit = hasTableColumns(db, EXERCISE_MUSCLE_OVERRIDE_TABLE, ['exercise_id'])
     && queryRows(db, `SELECT exercise_id FROM ${EXERCISE_MUSCLE_OVERRIDE_TABLE} WHERE exercise_id = ?`, [exerciseId]).length > 0;
@@ -58,7 +59,7 @@ export function writeExerciseMuscleMappings(db: Database, edit: ExerciseMuscleMa
     }
     const normalized = normalizeName(muscleName);
     if (names.has(normalized)) throw new Error(`List "${muscleName}" only once.`);
-    if (role !== 'primary' && role !== 'secondary') throw new Error(`Choose a role for "${muscleName}".`);
+    if (!role || role !== muscleRole(role)) throw new Error(`Choose a role for "${muscleName}".`);
     names.add(normalized);
   }
 

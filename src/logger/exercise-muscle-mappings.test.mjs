@@ -47,6 +47,17 @@ test('custom mapping writes only the selected exercise, in place of its referenc
   assert.equal(state.writes, 1);
 });
 
+test('a stabilizer mapping survives an editor save and reopen', async () => {
+  const {service}=fixture();
+  const review=await service.inspectExerciseMuscleMappings('EH.db',10);
+  const mappings=[{muscleName:'Front Deltoid',bodyRegion:'Shoulders',role:'stabilizer'}];
+  await service.saveExerciseMuscleMappings('EH.db',{exerciseId:10,mappings},review.databaseChecksum);
+  const saved=await service.inspectExerciseMuscleMappings('EH.db',10);
+  assert.deepEqual(saved.ownMappings,mappings);
+  await service.saveExerciseMuscleMappings('EH.db',{exerciseId:10,mappings:saved.ownMappings},saved.databaseChecksum);
+  assert.deepEqual((await service.inspectExerciseMuscleMappings('EH.db',10)).ownMappings,mappings);
+});
+
 test('explicit empty list suppresses default and reset restores reference without backfilling the catalog', async () => {
   const { service, state } = fixture();
   const review = await service.inspectExerciseMuscleMappings('EH.db', 10);

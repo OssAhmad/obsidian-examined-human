@@ -143,6 +143,9 @@ try{
   await see('<b>literal</b>');await click('Close',sheet);
   for(const [name,heading] of [['Nutrition','Recent nutrition days'],['Finance','Recent transactions'],['Exercise','My Muscles Today'],['Medical',/Daily observations ·/],['Engagements','Milestones'],['Commitments',/Open today.s checkoffs/]]){
     await tab(name);await see(heading);await fit();
+    await page.setViewportSize({width:320,height:740});
+    await fit();
+    await page.setViewportSize({width:390,height:844});
     if(name==='Exercise'){
       const ranges=page.getByLabel('Date range',{exact:true});
       assert.equal(await ranges.inputValue(),'past-14-days');
@@ -178,6 +181,8 @@ try{
       const chest=figures.locator('[data-muscle-group="chest"] path').first();
       await chest.tap();
       await see('Chest');
+      await figures.evaluate(node=>node.closest('.eh-exercise-muscle-card').scrollIntoView());
+      await screen('exercise-front');
       await click('Back');
       await figures.getByRole('group',{name:'Back muscle map'}).waitFor();
       await click('Both');
@@ -197,11 +202,12 @@ try{
       await sheet.getByRole('heading',{name:'Standing Calf Raise'}).waitFor();
       assert.equal(await sheet.getByLabel('Muscle group').inputValue(),'Calves');
       await sheet.getByLabel('Muscle group').fill('Quadriceps');
-      await sheet.getByLabel('Role').selectOption('secondary');
+      await sheet.getByLabel('Role').selectOption('stabilizer');
       await click('Save custom mapping');await click('Save',sheet);
       await see('Muscles targeted: Quadriceps');
+      await see('Stabilizer · Quadriceps');
       await click('Edit muscle mappings',calf);
-      assert.equal(await sheet.getByLabel('Role').inputValue(),'secondary');
+      assert.equal(await sheet.getByLabel('Role').inputValue(),'stabilizer');
       await click('Use bundled defaults');await click('Save',sheet);
       await see('Muscles targeted: Calves');
       await click('Refresh database');
@@ -295,6 +301,9 @@ try{
   await openSidebar();await drawer.getByText('Today, my way',{exact:true}).waitFor();
   assert.notEqual(await drawer.locator('summary').filter({hasText:/^Dashboards$/}).locator('..').getAttribute('open'),null,'drawer restores the previously expanded dashboard section');
   await click('Close sidebar',drawer);
+  await tab('Exercise');
+  await page.locator('.eh-exercise-muscle-figures').scrollIntoViewIfNeeded();
+  await fit();await screen('exercise-light');
   await tab('Settings');await click('Close database');
   await page.getByRole('button',{name:/^EH\.db.*Reopen database/i}).click();
   await see('Daily metrics');
@@ -304,7 +313,7 @@ try{
   assert.equal(forgotten.selected+forgotten.folder,'');
   assert.ok(forgotten.files['EH.db']&&forgotten.files['Second.db']);
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
-  console.log('Offline Chromium smoke passed: Daily startup and reopen, sidebar navigation and YAML, draft, validation, Calendar, six reports and Markdown preview.');
+  console.log('Offline Chromium smoke passed: reopen, sidebar, draft, validation, Calendar, six dashboards, exercise filters, sets and mappings, Markdown preview and Forget.');
 } catch(e) {
   console.error(errors,requests,await page.locator('body').innerText());await screen('failure');throw e;
 } finally {await browser.close();}
