@@ -1,3 +1,4 @@
+import { dashboardCommitments } from './dashboard-commitments.ts';
 import { androidMedicalDashboard } from './dashboard-medical.ts';
 import { androidExerciseDashboard } from './dashboard-exercise.ts';
 import { financeDashboard } from './dashboard-finance.ts';
@@ -6,8 +7,6 @@ import type { Page } from './app.ts';
 import { addIsoDays } from '../../src/domain/date.ts';
 import { formatMinutesAsClock as clock, formatTimeOfDay as time,
   type CalendarEvent } from '../../src/events.ts';
-import { describeConditionPlain } from '../../src/commitments/conditions.ts';
-import { scheduleReadableText } from '../../src/commands/commitment-command.ts';
 import { amount, badge, box, button, card, el, field, fold, grid, icon, input, label, link, muted, pages, pair, pretty,
   report, row, select, sheet, small, stat, title, warn, type Child } from './ui.ts';
 
@@ -101,11 +100,5 @@ export async function dashboard(page:Page,key:'nutrition'|'exercise'|'finance'|'
     return box(search,list,el('label','check',recursive,'Include child engagements'),result);
   }
   if(key==='medical')return androidMedicalDashboard(page);
-  const commitments=await db.query('commitments');
-  return box(muted('Only saved decisions count as outcomes. Open a day to check off a manual commitment.'),
-    button('Open today’s checkoffs',()=>page.navigate('daily',page.ctx().today),'primary'),
-    pages(commitments,c=>card(row(title(c.name),badge(c.lifecycle)),muted(scheduleReadableText(c)),el('p','',describeConditionPlain(c.condition)),
-      ...c.outcomes.filter(p=>p.progress).map(p=>p.progress!.warning?warn(p.progress!.warning!):
-        pair('Provisional · '+p.end,p.progress!.passed?'Met so far':'In progress')),
-      fold('Periods · '+c.outcomes.length,...[...c.outcomes].reverse().map(p=>button(pair(p.end,p.state),()=>page.navigate('daily',p.end),'plain'))))));
+  return dashboardCommitments(page);
 }

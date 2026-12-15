@@ -1,7 +1,7 @@
 import type { Evidence } from './evaluation.ts';
 import { CONDITION_FACT_META } from './conditions.ts';
 import { formatMinutesAsClock } from '../events.ts';
-import { formatDashboardDate } from '../dashboards/DashboardViewBase.ts';
+import { dashboardElement as el, formatDashboardDate } from '../dashboards/dashboard-render.ts';
 import type { ServingEvidenceRow, SessionEvidenceRow } from './evidence-details.ts';
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -41,25 +41,25 @@ function renderSessions(parent: HTMLElement, evidence: Evidence[]): boolean {
   const groupMinutes = [...byEngagement.values()].map(group => observationMinutes(group.flatMap(entry => entry.slices)));
   const allMinutes = observationMinutes([...byId.values()].flatMap(entry => entry.slices));
   const nonAdditive = groupMinutes.reduce((sum, minutes) => sum + minutes, 0) > allMinutes;
-  const section = parent.createDiv({ cls: 'eh-evidence-category' });
-  section.createEl('strong', { text: 'Sessions by engagement' });
-  section.createDiv({ cls: 'eh-commitment-muted', text: nonAdditive
+  const section = el(parent,'div',{ cls: 'eh-evidence-category' });
+  el(section,'strong', { text: 'Sessions by engagement' });
+  el(section,'div',{ cls: 'eh-commitment-muted', text: nonAdditive
     ? 'Engagement times overlap. Do not add these times; the rule totals above already count overlap once.'
     : 'Times below count each eligible minute once. The result above remains separate for each rule.' });
   let index = 0;
   for (const [engagementId, group] of byEngagement) {
-    const details = section.createEl('details');
+    const details = el(section,'details');
     const name = group[0].row.engagementName ?? 'Engagement #' + engagementId;
-    details.createEl('summary', { text: name + ' · ' + formatMinutesAsClock(groupMinutes[index++]) });
+    el(details,'summary', { text: name + ' · ' + formatMinutesAsClock(groupMinutes[index++]) });
     details.addEventListener('toggle', () => {
       if (!details.open || details.children.length > 1) return;
-      const list = details.createEl('ul');
+      const list = el(details,'ul');
       for (const entry of group.sort((a,b) => a.row.date.localeCompare(b.row.date) || a.row.start - b.row.start)) {
         const { row, slices } = entry;
         const range = (start: number, end: number) => formatMinutesAsClock(start) + '–' + formatMinutesAsClock(end);
         const included = slices.length !== 1 || slices[0].start !== row.start || slices[0].end !== row.end;
         const source = row.id.startsWith('pending:') ? ' · Draft' : '';
-        list.createEl('li', { text: formatDashboardDate(row.date) + ' · ' + range(row.start, row.end)
+        el(list,'li', { text: formatDashboardDate(row.date) + ' · ' + range(row.start, row.end)
           + (row.sessionType ? ' · ' + row.sessionType : '') + (included ? ' · Rule windows: ' + slices.map(s => range(s.start, s.end)).join(', ') : '') + source });
       }
     });
@@ -88,23 +88,23 @@ function renderNutrition(parent: HTMLElement, evidence: Evidence[]): boolean {
     foods.set(foodKey, group);
     for (const [field, value] of entry.amount) servingTotals.set(field, (servingTotals.get(field) ?? 0) + value);
   }
-  const section = parent.createDiv({ cls: 'eh-evidence-category' });
-  section.createEl('strong', { text: 'Nutrition by food' });
-  section.createDiv({ cls: 'eh-commitment-muted', text: 'Servings show the recorded date and meal; exact eating times are not recorded.' });
+  const section = el(parent,'div',{ cls: 'eh-evidence-category' });
+  el(section,'strong', { text: 'Nutrition by food' });
+  el(section,'div',{ cls: 'eh-commitment-muted', text: 'Servings show the recorded date and meal; exact eating times are not recorded.' });
   if (evidence.some(item => item.predicate.kind === 'fact' && item.predicate.field.startsWith('nutrition.')
     && Math.abs(item.value - (servingTotals.get(item.predicate.field) ?? 0)) > 0.01)) {
-    section.createDiv({ cls: 'eh-commitment-muted', text: 'Serving subtotals may differ from the recorded rule total because of daily rounding or incomplete serving records.' });
+    el(section,'div',{ cls: 'eh-commitment-muted', text: 'Serving subtotals may differ from the recorded rule total because of daily rounding or incomplete serving records.' });
   }
   for (const group of foods.values()) {
     const totals = new Map<string, number>();
     for (const entry of group) for (const [field, value] of entry.amount) totals.set(field, (totals.get(field) ?? 0) + value);
-    const details = section.createEl('details');
-    details.createEl('summary', { text: group[0].row.food + ' · ' + [...totals].map(([field, value]) => measureText(field, value)).join(' · ') });
+    const details = el(section,'details');
+    el(details,'summary', { text: group[0].row.food + ' · ' + [...totals].map(([field, value]) => measureText(field, value)).join(' · ') });
     details.addEventListener('toggle', () => {
       if (!details.open || details.children.length > 1) return;
-      const list = details.createEl('ul');
+      const list = el(details,'ul');
       for (const { row, amount } of group) {
-        list.createEl('li', { text: [formatDashboardDate(row.date), row.meal, row.grams == null ? null : quantity(row.grams) + ' g',
+        el(list,'li', { text: [formatDashboardDate(row.date), row.meal, row.grams == null ? null : quantity(row.grams) + ' g',
           ...[...amount].map(([field, value]) => measureText(field, value)), row.id.startsWith('draft:') ? 'Draft' : null].filter(Boolean).join(' · ') });
       }
     });
@@ -117,20 +117,20 @@ export function renderOccurrenceBreakdown(parent: HTMLElement, evidence: Evidenc
   const hasNutrition = renderNutrition(parent, evidence);
   const historical = evidence.filter(item => Object.keys(item.contributions ?? {}).length && !item.sessions);
   if (historical.length) {
-    const section = parent.createDiv({ cls: 'eh-evidence-category' });
-    section.createEl('strong', { text: 'Recorded engagement contributions' });
-    section.createDiv({ cls: 'eh-commitment-muted', text: 'These amounts are shown per rule. Do not combine subtotals across rules or overlapping time.' });
+    const section = el(parent,'div',{ cls: 'eh-evidence-category' });
+    el(section,'strong', { text: 'Recorded engagement contributions' });
+    el(section,'div',{ cls: 'eh-commitment-muted', text: 'These amounts are shown per rule. Do not combine subtotals across rules or overlapping time.' });
     for (const item of historical) {
       const predicate = item.predicate;
       const label = predicate.kind === 'money' ? predicate.direction + ' (' + predicate.currency + ')' : predicate.kind;
-      const list = section.createEl('ul');
+      const list = el(section,'ul');
       for (const [id, value] of Object.entries(item.contributions ?? {})) {
         const amount = predicate.kind === 'duration' ? formatMinutesAsClock(value) : quantity(value);
-        list.createEl('li', { text: label + ': ' + (names.get(Number(id)) ?? 'Engagement #' + id) + ' (' + amount + ')' });
+        el(list,'li', { text: label + ': ' + (names.get(Number(id)) ?? 'Engagement #' + id) + ' (' + amount + ')' });
       }
     }
   }
   if (!hasSessions && !hasNutrition && !historical.length) {
-    parent.createDiv({ cls: 'eh-commitment-muted', text: 'No contributing session or serving details were recorded for this occurrence.' });
+    el(parent,'div',{ cls: 'eh-commitment-muted', text: 'No contributing session or serving details were recorded for this occurrence.' });
   }
 }
