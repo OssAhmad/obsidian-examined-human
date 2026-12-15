@@ -1,0 +1,195 @@
+import { addIsoDays } from '../../src/domain/date.ts';
+import { LoggerService, type DailyRequest } from '../../src/logger/logger-service.ts';
+import { sha256Bytes } from '../../src/logger/checksum.ts';
+import type { DailyEditSection, DailyMetricValues } from '../../src/logger/daily-row-edit.ts';
+import type { ExerciseMuscleMappingEdit } from '../../src/logger/exercise-muscle-mappings.ts';
+import type { DraftImportChoices } from '../../src/logger/daily-draft-import.ts';
+import { readStoredDailyDrafts } from '../../src/logger/daily-direct.ts';
+import { queryDashboardOverview } from '../../src/read-models/dashboard-overview.ts';
+import { querySessions } from '../../src/read-models/calendar.ts';
+import { queryDailyAssessment } from '../../src/read-models/daily.ts';
+import { queryCommandCatalog, queryFoodLibrary } from '../../src/read-models/command-catalog.ts';
+import { queryNutritionDashboard } from '../../src/read-models/nutrition.ts';
+import { queryFinancialDashboard } from '../../src/read-models/finance.ts';
+import { queryExerciseDashboard } from '../../src/read-models/exercise.ts';
+import { queryEngagementDashboard } from '../../src/read-models/engagement.ts';
+import { queryMedicalDashboardPage, queryMedicalReport, queryHealthObservations, hasMedicalSchema } from '../../src/read-models/medical.ts';
+import { queryCommitmentOccurrences } from '../../src/read-models/commitment-occurrences.ts';
+import { findAllEhForms } from '../../src/forms/form-document.ts';
+import { requireIsoDate } from '../../src/domain/date.ts';
+import { Snapshot } from './snapshot.ts';
+
+export interface Settings {
+  reference: string;
+  boundary: number;
+  firstDay: number;
+  mealCalorieLimitKcal: number;
+  dailyCalorieLimitKcal: number;
+  minimumProteinG: number;
+}
+export interface Source {path: string; bytes: Uint8Array}
+export type ImportMode = 'draft' | 'whole' | 'medical';
+export type Edit =
+  | { kind: 'row'; section: DailyEditSection; key?: string; line: string | null }
+  | { kind: 'metrics'; values: DailyMetricValues }
+  | { kind: 'snippet'; entries: {section: DailyEditSection; lines: string[]}[] }
+  | { kind: 'bulk'; text: string }
+  | { kind: 'validate' }
+  | { kind: 'admin'; commands: string[] }
+  | { kind: 'muscles'; edit: ExerciseMuscleMappingEdit }
+  | { kind: 'upgrade' }
+  | { kind: 'import'; choices: DraftImportChoices };
+export type Context = { date: string; today: string; start: string; end: string; settings: Settings };
+
+export class Model {
+  private source?: {path: string; text: string; hash: string; mode: ImportMode};
+  constructor(readonly data: Snapshot) {}
+
+  private logger(settings: Settings) {
+    return new LoggerService(this.data, path => {
+      const file = this.source;
+      if (!file || file.path !== path) throw new Error('Choose the Markdown note again.');
+      return {
+        read: async () => file.text,
+        process: async () => { throw new Error('Source notes are read-only.'); },
+      };
+    }, 'android-0.1.0', () => settings.firstDay);
+  }
+
+  private daily(ctx: Context, date = ctx.date): Omit<DailyRequest, 'sourceText'> {
+    const s = ctx.settings;
+    return {
+      databasePath: this.data.name, noteDate: date, todayDate: ctx.today, fileName: date, filePath: '@eh/days/' + date,
+      nutritionThresholds: { dailyCalorieLimitKcal: s.dailyCalorieLimitKcal, mealCalorieLimitKcal: s.mealCalorieLimitKcal, minimumProteinG: s.minimumProteinG },
+      sleepDayBoundaryHour: s.boundary, firstDayOfWeek: s.firstDay, valuationReferenceUnit: s.reference, valuationLabel: 'EHM',
+    };
+  }
+
+  async preview(ctx: Context, mode: ImportMode, file: Source) {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes);
+    const hash = await sha256Bytes(file.bytes);
+    this.source = { text, path: file.path, mode, hash };
+    const request = this.importRequest(ctx);
+    const logger = this.logger(ctx.settings);
+    if (mode === 'medical') return { mode, review: await logger.inspectMedical(request) } as const;
+    if (mode === 'whole') return { mode, review: await logger.inspectDaily(request) } as const;
+    return { mode, review: await logger.inspectDailyDraftImport(request) } as const;
+  }
+
+  private importRequest(ctx: Context): DailyRequest {
+    if (!this.source) throw new Error('Review the source note again.');
+    const { text, path, mode } = this.source;
+    const forms = findAllEhForms(text, [mode === 'medical' ? 'medical' : 'daily']);
+    if (forms.length !== 1) throw new Error('Choose a note containing exactly one matching EH Form.');
+    const date = mode === 'medical' ? ctx.today : /^date:[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/mi.exec(forms[0].body)?.[1] ?? '';
+    requireIsoDate(date, 'Daily Form date');
+    return { ...this.daily(ctx, date), filePath: path, fileName: path.split('/').pop()!, sourceText: text,
+      activeMarkdownOnly: true, replaceExisting: mode !== 'draft', expectedDatabaseChecksum: this.data.checksum };
+  }
+
+  async edit(ctx: Context, checksum: string, edit: Edit) {
+    if (this.data.checksum !== checksum) throw new Error('Refresh and review your changes again.');
+    const { settings: s, date, today } = ctx;
+    const path = this.data.name;
+    const logger = this.logger(s);
+    const thresholds = this.daily(ctx).nutritionThresholds;
+    const commit = async () => {
+      switch (edit.kind) {
+        case 'row': return logger.saveDailyEntry(path, checksum, { ...edit, date, today, thresholds });
+        case 'metrics': return logger.saveDailyMetrics(path, checksum, date, today, edit.values);
+        case 'snippet': return logger.saveDailySnippetEntries(path, checksum, date, today, edit.entries);
+        case 'bulk': return logger.saveBulkDailyDraft(path, checksum, date, today, edit.text, thresholds);
+        case 'validate': return logger.validateDailyDay(path, checksum, date, today, thresholds, s.reference, s.boundary);
+        case 'admin': return logger.applyConfirmedAdminCommands(await logger.previewAdminCommands(path, edit.commands, date));
+        case 'muscles': return logger.saveExerciseMuscleMappings(path, edit.edit, checksum);
+        case 'upgrade': return logger.upgradeToOfficialSchemaV1(path, checksum);
+        case 'import': {
+          const input = this.importRequest(ctx);
+          switch (this.source!.mode) {
+            case 'medical': return logger.importMedical(input);
+            case 'whole': return logger.importHistoricalDaily(input);
+            case 'draft': return logger.importDailyFormDraft(input, edit.choices);
+          }
+        }
+      }
+    };
+    this.data.stage = undefined;
+    const result = await commit();
+    const stage = this.getStage();
+    if (edit.kind === 'import') stage.noteHash = this.source!.hash;
+    return { stage, result };
+  }
+
+  private getStage() {
+    if (!this.data.stage) throw new Error('No changes were staged.');
+    return this.data.stage;
+  }
+
+  static async create(name: string, settings: Settings) {
+    const snapshot = await Snapshot.empty(name);
+    try {
+      const model = new Model(snapshot);
+      await model.logger(settings).createDatabase(name);
+      return model.getStage();
+    } finally { snapshot.reader.close(); }
+  }
+
+  queries(ctx: Context) {
+    const { date, today, start, end, settings: s } = ctx;
+    const { reader: db, name } = this.data;
+    const logger = this.logger(s);
+    const valuation = { referenceUnit: s.reference, label: 'EHM', includeLegacyBudget: false };
+    return {
+      home: () => ({
+        overview: queryDashboardOverview(db, today),
+        week: querySessions(db, addIsoDays(today, -6), today, today, false),
+        pending: readStoredDailyDrafts(db, addIsoDays(today, -30), addIsoDays(today, 90)).map(d => d.date),
+        medical: hasMedicalSchema(db),
+      }),
+      calendar: () => querySessions(db, start, end, today, true),
+      daily: async () => ({
+        recorded: queryDailyAssessment(db, date, today, valuation, s.boundary, false),
+        editor: await logger.readDailyEditor(name, date, this.daily(ctx)),
+      }),
+      bulk: () => logger.readBulkDailyDraft(name, date),
+      commands: (commands: string[]) => logger.previewAdminCommands(name, commands, date),
+      catalog: () => queryCommandCatalog(db),
+      foods: () => queryFoodLibrary(db),
+      muscles: (id: number) => logger.inspectExerciseMuscleMappings(name, id),
+      upgrade: () => logger.inspectSchemaV1Upgrade(name),
+      nutrition: () => queryNutritionDashboard(db, start, end),
+      finance: (selectedAccountId: number | null) => queryFinancialDashboard(db, start, end, { ...valuation, selectedAccountId }),
+      exercise: () => {
+        const { workoutWorkload, ...data } = queryExerciseDashboard(db, start, end, today);
+        return data;
+      },
+      engagements: (id: number | null, recursive: boolean) => {
+        const data = queryEngagementDashboard(db, id, start, end, { ...valuation, recursive });
+        data.milestones = data.milestones.filter(item => {
+          const day = item.date ?? item.ownerSessionDate;
+          return day && day >= start && day <= end;
+        });
+        return data;
+      },
+      medical: (page: number) => ({
+        ...queryMedicalDashboardPage(db, page),
+        observations: queryHealthObservations(db, start, end),
+      }),
+      report: (id: number) => queryMedicalReport(db, id),
+      commitments: () => {
+        const drafts = readStoredDailyDrafts(db, addIsoDays(start, -366), end).map(d => d.date);
+        return queryCommitmentOccurrences(db, start, end, today).map(item => ({
+          ...item,
+          outcomes: item.outcomes.map(period => ({
+            ...period,
+            state: drafts.some(day => day >= period.start && day <= period.end) ? 'under review'
+              : !period.recorded && period.end < today ? 'no result' : period.state,
+          })),
+        }));
+      },
+    };
+  }
+}
+export type Queries = ReturnType<Model['queries']>;
+export type QueryResult<K extends keyof Queries> = Awaited<ReturnType<Queries[K]>>;
+export type Preview = Awaited<ReturnType<Model['preview']>>;

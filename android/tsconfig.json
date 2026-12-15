@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "target": "ES2022",
+    "useDefineForClassFields": false
+  },
+  "include": ["web/**/*.ts", "../src/assets.d.ts"]
+}
