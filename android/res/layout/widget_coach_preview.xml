@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Picker preview only (Android 12+); the live widget is drawn by Glance in Widgets.kt. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_bg" android:orientation="horizontal" android:gravity="bottom">
+    <ImageView android:layout_width="130dp" android:layout_height="130dp" android:src="@drawable/coach_marcus_cheer" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+        android:orientation="vertical" android:gravity="center_vertical" android:paddingEnd="12dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/widget_preview_bubble"
+            android:paddingHorizontal="11dp" android:paddingVertical="8dp" android:textColor="#FF2A2018" android:textSize="13sp"
+            android:text="Twelve days of examined life. Do not let the thirteenth slip by unexamined." />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+            android:drawableStart="@drawable/lamp_lit" android:drawablePadding="6dp" android:gravity="center_vertical"
+            android:textColor="#FFFFB347" android:textSize="20sp" android:textStyle="bold" android:text="12" />
+    </LinearLayout>
+</LinearLayout>

@@ -238,9 +238,10 @@ export function renderDashboardTrend(container: HTMLElement, records: DashboardT
       cls: 'examined-human-domain-trend-item',
       attr: { 'aria-label': `${record.ariaLabel}: ${record.displayValue}`, title: `${record.ariaLabel}: ${record.displayValue}` },
     });
+    // A zero day is a faint baseline, not a full-height bar; the item's label still states the value.
     dashboardElement(item, 'div', {
-      cls: 'examined-human-domain-trend-value',
-      text: record.displayValue,
+      cls: record.value === 0 ? 'examined-human-domain-trend-value is-zero' : 'examined-human-domain-trend-value',
+      text: record.value === 0 ? '' : record.displayValue,
       attr: { style: `--examined-human-domain-height:${Math.max(4, (record.value / max) * 100)}%` },
     });
     dashboardElement(item, 'div', { cls: 'examined-human-domain-trend-label', text: record.label });

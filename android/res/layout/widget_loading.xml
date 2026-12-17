@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown for a moment while a widget is first drawn (for example right after an update). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_preview_bg">
+    <ImageView android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center"
+        android:src="@drawable/lamp_ember" android:importantForAccessibility="no" />
+</FrameLayout>

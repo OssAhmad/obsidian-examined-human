@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Coach portraits are looked up by name (coach_<id>_<mood>); keep them through resource shrinking. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/coach_*,@drawable/lamp_*" />
