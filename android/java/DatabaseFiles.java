@@ -6,6 +6,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
@@ -38,7 +39,24 @@ final class DatabaseFiles {
     static final class Saved {
         String backup = "";
         String warning = "";
+        /** Fingerprint of the file as saved, so the page can skip re-reading it. */
+        String stamp = "";
+        /** Milliseconds per step, for opt-in profiling in the page. */
+        final Map<String, Long> timings = new LinkedHashMap<>();
+        private long mark = System.nanoTime();
+        void lap(String step) {
+            long now = System.nanoTime();
+            timings.put(step, (now - mark) / 1_000_000);
+            mark = now;
+        }
     }
+    static final class Loaded {
+        final byte[] bytes;
+        final String stamp;
+        Loaded(byte[] bytes, String stamp) { this.bytes = bytes; this.stamp = stamp; }
+    }
+    private static final String CHANGED = "The database changed since you opened it. Refresh and review the edit again.";
+    private static final String RACED = "Another writer changed this file. Inspect the folder before retrying.";
     private final Folder folder;
     DatabaseFiles(Folder folder) { this.folder = folder; }
 
@@ -58,8 +76,12 @@ final class DatabaseFiles {
     private Entry guard(String name) throws Exception { return guard(name, ""); }
 
     private Entry guard(String name, String ownRollback) throws Exception {
+        return guard(folder.list(), name, ownRollback);
+    }
+
+    /** Rejects a pending SQLite write, a foreign interrupted save or a case mismatch in one folder listing. */
+    private static Entry guard(Map<String, Entry> entries, String name, String ownRollback) throws Exception {
         if (!validName(name)) throw new IOException("Choose a local file ending in .db.");
-        Map<String, Entry> entries = folder.list();
         for (String file : entries.keySet()) {
             if (file.equalsIgnoreCase(name) && !file.equals(name)) throw new IOException("Use the exact database name.");
             Entry item = entries.get(file);
@@ -81,35 +103,40 @@ final class DatabaseFiles {
         return entry.fingerprint();
     }
 
-    byte[] read(String name) throws Exception {
+    /** Reads the file while its fingerprint stays the same, and returns that fingerprint. */
+    Loaded load(String name) throws Exception {
         String before = fingerprint(name);
         byte[] bytes = folder.read(name);
-        if (!before.equals(fingerprint(name))) throw new IOException("The file changed while opening. Refresh and retry.");
-        return bytes;
+        String after = fingerprint(name);
+        if (!before.equals(after)) throw new IOException("The file changed while opening. Refresh and retry.");
+        return new Loaded(bytes, after);
     }
 
-    private void check(String name, String expected) throws Exception {
-        if (expected.isEmpty()) {
-            if (guard(name) != null) throw new IOException("That file already exists. Choose another name.");
-        } else if (!hash(read(name)).equals(expected)) {
-            throw new IOException("The database changed since you opened it. Refresh and review the edit again.");
-        }
-    }
+    byte[] read(String name) throws Exception { return load(name).bytes; }
 
+    // The folder implementation creates only the exact name requested and never replaces a file.
     private static void createVerified(Folder target, String name, byte[] bytes, String hash) throws Exception {
-        if (target.list().containsKey(name)) throw new IOException("A file already exists at the requested destination.");
         target.create(name, bytes);
         if (!hash(target.read(name)).equals(hash)) throw new IOException("Could not verify the new file. The database was not replaced.");
     }
 
     // SAF cannot lock other writers or atomically replace an existing document.
     // Stage alongside the original, verify, then use two renames. A crash leaves a recoverable original.
-    Saved save(String name, String expected, byte[] bytes, String checksum, boolean daily, int keep,
+    // `stamp` is the fingerprint the page last opened or saved. When it still matches, the early content check
+    // is skipped; the copy moved aside is always hashed against `expected` before the new file takes its place.
+    Saved save(String name, String expected, String stamp, byte[] bytes, String checksum, boolean daily, int keep,
                RunnableCheck checkNote) throws Exception {
+        Saved result = new Saved();
         if (bytes.length > LIMIT || bytes.length < 100 || !hash(bytes).equals(checksum))
             throw new IOException("The staged database is incomplete.");
-        check(name, expected);
-        Saved result = new Saved();
+        if (expected.isEmpty()) {
+            if (guard(name) != null) throw new IOException("That file already exists. Choose another name.");
+        } else {
+            Entry current = guard(name);
+            if (current == null) throw new IOException("File unavailable. Choose the folder and database again.");
+            if (!current.fingerprint().equals(stamp) && !hash(read(name)).equals(expected)) throw new IOException(CHANGED);
+        }
+        result.lap("check");
         Folder backups = null;
         if (daily && !expected.isEmpty()) {
             backups = folder.backups();
@@ -119,24 +146,36 @@ final class DatabaseFiles {
             byte[] original = read(name);
             if (!hash(original).equals(expected)) throw new IOException("Database changed before backup.");
             createVerified(backups, result.backup, original, expected);
+            result.lap("backup");
         }
         String prefix = name + ".eh-" + UUID.randomUUID();
         String temp = prefix + ".new", old = prefix + ".old";
         boolean moved = false;
+        Entry aside = null;
+        Map<String, Entry> entries;
         try {
             createVerified(folder, temp, bytes, checksum);
             checkNote.run();
-            check(name, expected);
+            result.lap("stage");
             if (!expected.isEmpty()) {
                 folder.rename(name, old);
                 moved = true;
             }
-            // Only our own .old may exist during this swap.
-            if (guard(name, old) != null || (moved && !hash(folder.read(old)).equals(expected))) {
-                throw new IOException("Another writer changed this file. Inspect the folder before retrying.");
+            // Only our own .old may exist during this swap, and it must hold exactly the reviewed bytes.
+            entries = folder.list();
+            if (guard(entries, name, old) != null) throw new IOException(RACED);
+            if (moved) {
+                aside = entries.get(old);
+                if (aside == null || !hash(folder.read(old)).equals(expected)) throw new IOException(RACED);
             }
+            result.lap("aside");
             folder.rename(temp, name);
-            if (guard(name, old) == null || !hash(folder.read(name)).equals(checksum) || guard(name, old) == null) throw new IOException("The saved database did not pass verification.");
+            entries = folder.list();
+            Entry saved = guard(entries, name, old);
+            if (saved == null || saved.size != bytes.length || !hash(folder.read(name)).equals(checksum))
+                throw new IOException("The saved database did not pass verification.");
+            result.stamp = saved.fingerprint();
+            result.lap("swap");
         } catch (Exception failure) {
             if (moved) {
                 try {
@@ -152,10 +191,13 @@ final class DatabaseFiles {
             throw failure;
         }
         if (moved) {
+            // Remove the copy moved aside only while it is still the file whose content was verified above.
+            Entry still = entries.get(old);
             try {
-                if (!hash(folder.read(old)).equals(expected)) throw new IOException();
+                if (still == null || still.size != aside.size || still.modified != aside.modified) throw new IOException();
                 folder.remove(old);
             } catch (Exception failure) { result.warning = "Saved. The recovery file " + old + " needs review."; }
+            result.lap("cleanup");
         }
         if (backups != null && keep > 0) {
             try {

@@ -5,3 +5,5 @@ build/
 *.jks
 *.p12
 local.properties
+.gradle/
+.kotlin/

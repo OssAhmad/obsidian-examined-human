@@ -1,8 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.examinedhuman.app" android:versionCode="3" android:versionName="0.1.2">
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    xmlns:tools="http://schemas.android.com/tools"
+    android:versionCode="4" android:versionName="0.2.0">
+    <!-- Nudges are opt-in; Android 13+ also asks the person before any notification can appear. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Re-arms the person's chosen nudge times after a restart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Glance refreshes widgets through WorkManager, which keeps WAKE_LOCK. The app has no network
+         access and no foreground work, so the library's other two requests are dropped. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
     <application android:allowBackup="false" android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/backup" android:debuggable="false"
+        android:dataExtractionRules="@xml/backup"
         android:usesCleartextTraffic="false" android:icon="@drawable/portico"
         android:label="Examined Human" android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
@@ -13,5 +21,23 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <receiver android:name=".CoachWidgetReceiver" android:exported="true" android:label="@string/widget_coach_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/coach_widget" />
+        </receiver>
+        <receiver android:name=".StreakBoardWidgetReceiver" android:exported="true" android:label="@string/widget_board_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/streak_board_widget" />
+        </receiver>
+        <receiver android:name=".NudgeReceiver" android:exported="false" />
+        <!-- Exported only for protected broadcasts that just the system can send. -->
+        <receiver android:name=".SystemEventsReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
