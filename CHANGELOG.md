@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add the coach: type what you did, and it is saved to the day's draft with Undo. Run **Coach: log by typing** to open it in the side panel. Uncertain names show a card to pick from, removals and new catalog items always ask first, and days are never validated for you. The coach can also open dashboards for a day or period and, if you allow it, answer questions from validated records. Set the provider and API key in **Settings → Examined Human → Coach**. The key stays on this device, in Obsidian's keychain where available.
+- Show days with nothing recorded as a faint baseline in dashboard trend charts, so they no longer look like small values.
+
 ## [0.10.3] - 2026-12-10
 
 - Add Bulk Edit for the selected day's prefilled Markdown. Apply merges edits into the draft and reports overwritten entries inline; Validate Day remains separate. The form includes guidance for use with an LLM.

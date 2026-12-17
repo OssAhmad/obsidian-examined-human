@@ -15,12 +15,10 @@ small,.muted{display:block;color:var(--sub);font-size:.875rem;line-height:1.45;f
 .label{font-size:.72rem;text-transform:uppercase;letter-spacing:.13em;font-weight:700;color:var(--sub)}
 .eh-app-icon{width:21px;height:21px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 #shell>main{width:100%;margin:0 auto;overflow-y:auto;flex:1;overscroll-behavior:contain}
-#shell>main>.stack{max-width:740px;margin:auto;padding:16px 14px 36px;gap:15px}
+#shell>main>.stack{max-width:740px;margin:auto;padding:16px 14px 100px;gap:15px}
 .stack{display:flex;flex-direction:column;gap:10px}
 .row,.pair{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .row>h2{flex:1}
-.date-bar{display:grid;grid-template-columns:38px minmax(0,1fr) 38px auto;gap:4px}
-.date-bar button{white-space:nowrap}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .pair{font-size:.95rem;gap:14px;padding:4px 0}
 .pair>strong{text-align:end;font-weight:600;max-width:60%;flex-shrink:0}
@@ -34,8 +32,7 @@ small,.muted{display:block;color:var(--sub);font-size:.875rem;line-height:1.45;f
 .code{color:var(--ink);background:var(--paper);font-family:monospace}
 .pre{white-space:pre-wrap}
 button,input,textarea,select{font:inherit;color:inherit;min-height:46px;border-radius:13px;outline-offset:3px}
-button{border:0;background:var(--soft);font-size:.95rem;font-weight:600;padding:11px 15px;cursor:pointer;touch-action:manipulation;color:var(--accent);transition:background .15s}
-button:active{filter:brightness(.91)}
+button{border:0;background:var(--soft);font-size:.95rem;font-weight:600;padding:11px 15px;cursor:pointer;touch-action:manipulation;color:var(--accent)}
 button:disabled{opacity:.52}
 button>.row{justify-content:center;gap:8px}
 button.primary{color:#fff;background:var(--accent-solid)}
@@ -63,10 +60,17 @@ textarea{resize:vertical;font: .94rem/1.5 monospace}
 summary{font-size:.94rem;color:var(--accent);font-weight:600;padding:11px 0;cursor:pointer}
 #notice{background:#fce0ab;color:#532d0b;padding:0 15px}
 #toast{pointer-events:none}
+#toast[data-state]::before{display:inline-block;margin-right:8px;vertical-align:-1px}
+#toast[data-state=busy]::before{content:'';width:11px;height:11px;border:2px solid #fff5;border-top-color:#fff;border-radius:50%;animation:eh-spin .7s linear infinite}
+#toast[data-state=done]::before{content:'✓';color:var(--highlight);font-weight:700}
+@keyframes eh-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#toast[data-state=busy]::before{animation:none;border-color:#fff8}}
 #sheets:not(:empty) ~ #toast{display:none}
 #notice small,#notice button{color:inherit}
-#toast,#busy{position:fixed;z-index:20;bottom:85px;left:50%;transform:translateX(-50%);border-radius:15px;padding:12px 18px;font-size:.92rem;background:var(--chrome);color:white;box-shadow:0 10px 40px #0002;text-align:center;width:max-content;max-width:90vw}
-#busy{inset:0;background:#0009;transform:none;width:auto;max-width:none;display:grid;place-items:center;border-radius:0;font-weight:600}
+#toast{position:fixed;z-index:20;bottom:85px;left:50%;transform:translateX(-50%);border-radius:15px;padding:12px 18px;font-size:.92rem;background:var(--chrome);color:white;box-shadow:0 10px 40px #0002;text-align:center;width:max-content;max-width:90vw}
+/* Holds input during a write. Clear at first; it dims only when the work runs long. */
+#busy{position:fixed;inset:0;z-index:30;display:grid;place-items:center;font-weight:600;background:transparent;color:transparent;transition:background-color .2s ease-out,color .2s ease-out}
+#busy.is-slow{background:#0008;color:#fff}
 .overlay{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;background:#0008}
 .sheet{max-height:94vh;overflow-y:auto;overscroll-behavior:contain;border-radius:24px 24px 0 0;background:var(--card);width:min(100%,620px);box-shadow:0 -4px 26px #14141427;padding:0 18px 26px;gap:15px}
 .sheet>*{flex-shrink:0}
@@ -114,3 +118,11 @@ summary{font-size:.94rem;color:var(--accent);font-weight:600;padding:11px 0;curs
 :root[data-theme='dark'] .warn{background:#482f1d;color:#ffddac}
 :root[data-theme='dark'] button.danger-text{background:#44212a;color:#ffc4cc}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* A redraw holds the previous frame, inert, until the new content is ready; it dims only if that takes a while. */
+.eh-stale{pointer-events:none;user-select:none;animation:eh-stale var(--motion-150) var(--ease-out) .25s both}
+.eh-stale *{animation:none!important;transition:none!important}
+@keyframes eh-stale{to{opacity:.55}}
+/* "Loading…" appears only when a screen takes long enough to need it. */
+.eh-loading{animation:eh-late var(--motion-150) var(--ease-out) .25s both}
+@keyframes eh-late{from{opacity:0}}

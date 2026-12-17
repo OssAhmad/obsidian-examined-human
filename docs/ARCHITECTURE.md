@@ -154,6 +154,8 @@ The source database is read into memory for standalone inspections and range que
 | `src/sidebar/` | Dashboard and sidebar registry, fold state, default/programmable sections and safe YAML configuration. |
 | `src/reports/`, `src/analytics/` | Native inline reports, historical weekly read compatibility, bounded SQL worker and visual rendering/color options. |
 | `src/refresh/`, `src/ui/` | Shared reading lifecycle, scroll restoration, record table markup, and reusable modals. Features own their table data, scroll wrappers and row actions. |
+| `src/agent/` | The coach agent, shared by Android and the plugin: tools that take the person's words, name and time resolution, the loop, provider presets and parsing, and an in-process MCP tool server. It reads through `database.ts` and writes only through its `AgentHost`. See `docs/COACH-AGENT.md`. |
+| `src/coach/` | The coach in Obsidian: host over `LoggerService` and the read-only database, `requestUrl` transport, key and preference store, side panel and settings section. |
 | `styles.css` | Obsidian-loaded UI styles. |
 
 Tests live beside the code they exercise. Use the official-schema fixture under `test-support/` for current-schema tests; use hand-built partial or obsolete schemas only when testing compatibility/migrations. The former native-logger reexport tree, obsolete Weekly dashboard, standalone Meals modals, appointment panels and old heatmaps are removed. Keep historical data and the saved Obsidian view-type IDs intact.
@@ -395,6 +397,72 @@ These are boundaries, not accidental promises. Add future behavior behind a clea
 - Add filters as view state operating on mapped events, not as ad hoc DOM hiding.
 - Add schema/version adaptation before changing the required column contract.
 - Keep format and color policy in `events.ts` so cards, modals, exports, and future views agree.
+
+## Android practice, coaches, widgets and nudges
+
+The Android app (`android/`) is a Gradle project. Its WebView runs the shared TypeScript engine and dashboard renderers; Kotlin (`android/kotlin/`) owns everything that must work while the app is closed: two Glance home-screen widgets and opt-in nudges. The Obsidian plugin is unaffected; `android/web/dashboards.css` and `dashboard-polish.ts` restyle the shared renderers for phones only.
+
+Data flow:
+
+1. `queries.practice` (`android/web/model.ts`, `practice.ts`) derives a `PracticeSnapshot` in the worker: validated dates, the examined-day streak, and for each commitment its name, engagement, emoji, color, cadence, streaks, period progress and today's status. It contains no notes, amounts or journal text.
+2. The page sends it with the `coach-snapshot` host action. `CoachStore` keeps it in app-private preferences, then widgets refresh and alarms are rescheduled.
+3. Kotlin recomputes "today" from the stored dates (`CoachContent.examined`), so widgets stay right on later days without opening the app. Commitment statuses are trusted only on the snapshot's own date.
+4. Before a nudge decides, `DbProbe` refreshes validated dates from the database through the folder grant. It copies the main file to private storage, opens the copy read-only and deletes it. It skips whenever the `-wal` or `-journal` sidecar is nonempty, and never writes to the user's folder.
+
+Invariants:
+
+- Nudges are off by default (Practice → Nudges, also linked from Settings) and need `POST_NOTIFICATIONS`, which is requested only when the person switches them on. `Nudges.fire` posts only if nudges and that kind are on, they are not paused, the daily cap (1, at most 2) is unused, it is outside quiet hours, and a guarded streak is actually at risk; the weekly letter instead needs an examined day in the last seven. Three unanswered nudges in a row pause them; opening the app or tapping **Not now** counts as an answer. Alarms are inexact windows, so no exact-alarm permission is needed.
+- Privacy protections are opt-in device preferences, all off by default and changed in **Settings → Privacy and notifications**: `lock` (screen lock; on Android 13+ it also disables the recent-apps snapshot), `secure` (`FLAG_SECURE`, applied at startup and on every toggle; while on it is also offered on the welcome screen, so it can be undone without a database) and `hideNames`. Screenshots are allowed unless `secure` is on. With `hideNames` on, widgets, picker previews and nudges never name a commitment: rows say "Daily promise" and lines say "today's promise". Notifications are always `VISIBILITY_PRIVATE` with a public version that names only the coach, so Android's own lock-screen setting decides what shows there.
+- Coach art lives only in `android/web/coach-art.ts`. `web-build.mjs` compiles it to `coach_<id>_<mood>` and `lamp_*` VectorDrawables and exports `coach-lines.json`. `res/raw/keep.xml` keeps them through resource shrinking, because Kotlin resolves them by name. A VectorDrawable paints its paths in the order given, so `coachShapes()` and `lampShapes()` return shapes back to front in the order the page layers their parts (`COACH_LAYERS`, `LAMP_LAYERS`); `coach-art.test.mjs` checks every coach mood and lamp state.
+- The same FNV-1a pick (`hash` in `coach-lines.ts` and `CoachContent.kt`) selects a line, so the app, widget and notification say the same thing on the same day. Placeholders are `{streak}`, `{next}`, `{days}` and `{name}`; `practice.test.mjs` checks that every coach covers every situation.
+- Glance widgets store a version stamp in their state; `Widgets.updateAll` bumps it, which is the only way a live Glance session reloads its model.
+- Release builds are minified with R8 full mode, which the debug build does not exercise. Glance pulls in WorkManager 2.7 and Room 2.2, whose bundled keep rules omit the constructors they create by reflection; `proguard-rules.pro` restores them. Without it the release app crashes at startup. Test the signed APK, not only `assembleDebug`, after dependency changes.
+
+Extension seam: each coach in `COACHES` carries a `persona` string for a future LLM-backed coach. Keep any generated text behind the same snapshot boundary (derived numbers and names only) unless the person explicitly opts into sharing more.
+
+## Android saves and screen switching
+
+The page keeps the open database in its worker. Android storage is the verified tail of each edit, not something the screen waits for.
+
+- **Opening.** The `open` host action returns the file's length, its fingerprint (`stamp`: document id, size and modification time from one folder listing) and a one-time `token`. The page fetches the bytes from `transfer/<token>` on its own origin as one binary response. Base64 parts over the message port are the fallback. A token works once.
+- **Ordinary draft edits** (`row`, `metrics` and `snippet`) are speculative. The worker applies them through `LoggerService`, promotes the staged bytes at once, and the screen redraws from them; the save is queued behind earlier ones. Each save sends its stage as raw `chunk:` messages, then `save`. Android checks the length and SHA-256, skips the early content check when `stamp` still matches the file, hashes the copy it moves aside against `expected`, renames the new file in, and returns the new fingerprint, so the page never re-reads its own write. `confirm` retires each saved state. A failed save rolls back to the last confirmed bytes (`Snapshot.rollback`), drops the later unsaved states with it, and lists what was not saved.
+- **Every other write** (Validate Day, imports, batch commands, schema upgrades and muscle mappings) waits for the queue. Android verifies the written file, and only then does the page adopt it. `Snapshot.promote` refuses such a stage while speculative saves are pending, and whole-form validation keeps its verified pre-write backup.
+- The storage guards are unchanged. A nonempty `-journal`, a `-wal` holding frames, a foreign `.eh-…old` file or a case mismatch stops a save before any byte is written.
+- **Reports** for the reusable screens (Daily, Calendar, Home and the domain dashboards) are cached per database checksum and arguments, so Back and day switches reuse work. A new checksum invalidates them.
+- **Redraws.** A redraw of the same screen (a save, another day, Refresh) holds an inert copy of the current content until the new content is ready: `stillFrame` in `app.ts` copies scroll positions and chart pixels too. "Loading…" appears only when a different screen takes more than 250 ms. Cards animate when a screen opens, not on redraws.
+- Timing is opt-in. Set `localStorage['eh.timing']='1'`, then read `window.__ehTimings` in DevTools. On the Pixel 8 emulator an ordinary draft edit shows in 140–240 ms and is saved in about 0.9–1.1 s; before this design, nothing changed on screen for 1.3–2.1 s.
+
+### Android screens and controls
+
+- Daily Assessment is the home screen and the fallback for Back. Its date control (`day-strip.ts`) is the week around the selected day: swipe or use the arrows for other weeks, and tap the month to choose any date.
+- The coach is a floating button (`coach-dock.ts`) on every screen except Practice. It hides while a sheet is open or a field has focus. It offers the day's line, then short original thoughts (`MAXIMS` in `coach-lines.ts`), and links to Practice for streaks and the coach choice.
+- Calendar (`calendar-view.ts`, `calendar.css`) is a single scroller. Day headers stick to the top, a 32 px hour gutter sticks to the left, and the month title in the app bar opens a sheet with the number of days on screen and a month grid. It shows 1, 3 or 7 days (remembered on the device), keeps its position across saves, Refresh and Back, and still moves its 21-day window in seven-day steps. Tapping an empty slot starts a session at that quarter hour.
+- Catalog fields (engagements, foods and exercises) use an inline picker (`suggest` in `ui.ts`). It ranks matches on names and aliases, lists recent choices first, supports the keyboard, and notes a value that is not in the catalog. The list renders in the sheet's flow instead of covering other fields.
+- `controls.css` is the one button system: raised primary and secondary buttons that press down, flat quiet and icon buttons, pill chips, and a spinner only after 250 ms of work. It loads last, after the plugin's and the Android layers' CSS.
+
+## Coach agent (Android 0.2.5 and the plugin)
+
+The coach turns typed messages into draft rows, opened screens and answers. One agent (`src/agent/`) serves both apps; each app supplies an `AgentHost` (catalog and day reads, draft writes, navigation, optional SQL and catalog commands) and a `Transport` (one HTTPS request to the provider). The full action catalog is in `docs/COACH-AGENT.md`.
+
+Data flow for one message:
+
+1. `matchLocal` answers plain navigation and undo on the device, with no model call.
+2. Otherwise the agent sends the system prompt (rules, examples and, if allowed, catalog names: byte-identical for the conversation so providers can cache it), the conversation and the tools that the host can carry out. A context line gives the date, time, day in focus and screen.
+3. Tool calls are repaired if needed, validated against their schemas, and run in a fixed order (sessions before their exercise sets). Writes are staged, then saved as one snippet batch per date. Guesses, removals and catalog changes become cards instead.
+4. When every write succeeded, the agent writes the reply itself. It calls the model again only for reads, errors or questions, and stops after six steps.
+
+Invariants:
+
+- The coach writes only working-draft rows and metrics, through the same `LoggerService` methods and checksum guard as Daily Assessment's editors. It never validates a day, never writes a future date and never imports.
+- Removals, new catalog items and aliases are applied only from a card the person tapped. Admin commands go through `previewAdminCommands` and then `applyConfirmedAdminCommands`.
+- A host declares its screens (`AgentHost.screens`). Tools and local commands drop a day, period or engagement that a screen cannot show, so a reply never claims more than happened. A tool the host cannot run (`query_data` without `sql`, `show_dashboard` without `showDashboard`, aliases and new items without `admin`) is not offered at all.
+- `query_data` runs one read-only SELECT on an isolated copy (`query_only`, 5 s, 200 rows to the agent, 50 to the model), and only while "Let the coach read my records" is on.
+- Keys never reach page code on Android: `CoachAgent.kt` seals them with a non-exportable Android Keystore key, bound to the provider's https origin, and attaches them natively. The WebView stays offline. In Obsidian, keys sit in Obsidian's keychain when available (1.11.4 and later), otherwise in device-local storage; never in the vault, `data.json` or Sync. Both send a key only over HTTPS, only to its own origin, and only on the two chat paths.
+- Coach preferences are device-local (`eh.coach.agent.1` on Android, `eh-coach-settings` in Obsidian's local storage) and parsed by `readCoachSettings`, which keeps only well-typed fields.
+- Android's coach saves use the app's speculative save queue. `coachSave` waits for any running save, and `coachDraw` keeps the panel open across the redraw that follows.
+- The Android web bundles keep their boundary: the agent's database reads run only in the worker, and `web-build.mjs` refuses `logger-service` or sql.js in the page bundles. Custom dashboards load the chart renderer lazily (`analysis.js`).
+
+Extension seams: new tools in `tools.ts` (flat schema, the person's words in, resolution in code); new screens through `Screen`, the hints in `tools.ts` and each host's `screens`. Exposing the tools to outside agents over the desktop MCP bridge would need the loop's grouped saving and cards; it is not done.
 
 ## Fork history
 

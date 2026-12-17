@@ -4,6 +4,7 @@ import cytoscape from 'cytoscape';
 import { formatMinutesAsClock } from '../events.ts';
 import { renderHierarchyTree } from '../ui/hierarchy-tree.ts';
 import { createRecordTable } from '../ui/record-table.ts';
+import { appendElement } from '../ui/portable-dom.ts';
 import type { AnalysisResult, AnalysisValue } from './types.ts';
 import type { AnalysisSpec } from './spec.ts';
 import { categoricalData, columnIndex, hierarchyData, matrixData, metricColumns, numeric } from './data-model.ts';
@@ -26,22 +27,22 @@ function table(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
   const rowColor=rowColorResolver(result,spec);
   const pageSize = 100;
   let page = 0;
-  const controls = parent.createDiv({ cls: 'eh-analysis-table-controls' });
-  const previous = controls.createEl('button', { text: 'Previous' });
-  const status = controls.createSpan();
-  const next = controls.createEl('button', { text: 'Next' });
-  const wrapper = parent.createDiv({ cls: 'eh-analysis-table-scroll', attr: { 'data-eh-scroll-key': 'analysis-table' } });
+  const controls = appendElement(parent, 'div', { cls: 'eh-analysis-table-controls' });
+  const previous = appendElement(controls, 'button', { text: 'Previous' });
+  const status = appendElement(controls, 'span');
+  const next = appendElement(controls, 'button', { text: 'Next' });
+  const wrapper = appendElement(parent, 'div', { cls: 'eh-analysis-table-scroll', attr: { 'data-eh-scroll-key': 'analysis-table' } });
   const draw = () => {
-    wrapper.empty();
+    wrapper.replaceChildren();
     const tableEl = createRecordTable(wrapper, result.columns, { cls: 'eh-analysis-table' });
-    const body = tableEl.createEl('tbody');
+    const body = appendElement(tableEl, 'tbody');
     for (const row of result.rows.slice(page * pageSize, (page + 1) * pageSize)) {
-      const tr = body.createEl('tr');
+      const tr = appendElement(body, 'tr');
       const color=rowColor(row,colorKeys(row,result,spec));
-      if(color){tr.addClass('eh-analysis-colored-row');tr.style.setProperty('--eh-analysis-row-color',color);}
-      for (const value of row) tr.createEl('td', { text: formatValue(value, spec) });
+      if(color){tr.classList.add('eh-analysis-colored-row');tr.style.setProperty('--eh-analysis-row-color',color);}
+      for (const value of row) appendElement(tr, 'td', { text: formatValue(value, spec) });
     }
-    status.setText(`${Math.min(result.rows.length, page * pageSize + 1)}–${Math.min(result.rows.length, (page + 1) * pageSize)} of ${result.rows.length}`);
+    status.textContent = `${Math.min(result.rows.length, page * pageSize + 1)}–${Math.min(result.rows.length, (page + 1) * pageSize)} of ${result.rows.length}`;
     previous.disabled = page === 0;
     next.disabled = (page + 1) * pageSize >= result.rows.length;
     controls.hidden = result.rows.length <= pageSize;
@@ -61,34 +62,34 @@ function cards(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
     ? columnIndex(result, undefined, 1, 'target') : null;
   const status = spec.status || isCommitments ? columnIndex(result, spec.status, 1, 'status') : null;
   if (target !== null && metric === null) throw new Error('Progress requires a value column.');
-  const list = parent.createDiv({ cls: 'eh-analysis-cards' });
+  const list = appendElement(parent, 'div', { cls: 'eh-analysis-cards' });
   const rowColor=rowColorResolver(result,spec);
   for (const row of result.rows) {
-    const card = list.createDiv({ cls: 'eh-analysis-card' });
+    const card = appendElement(list, 'div', { cls: 'eh-analysis-card' });
     const caption=label === null ? result.columns[metric!] : String(row[label] ?? '—');
     const statusValue=status===null?'':String(row[status]??'');
     const color=rowColor(row,[statusValue,caption])??(isCommitments?statusValue.toLowerCase()==='passed'?'#22C55E':statusValue.toLowerCase()==='failed'?'#EF4444':undefined:undefined);
-    if(color){card.addClass('eh-analysis-colored-card');card.style.setProperty('--eh-analysis-card-color',color);}
-    card.createDiv({ cls: 'eh-analysis-card-label', text: caption });
-    if (metric !== null) card.createEl('strong', { text: formatValue(row[metric], spec) });
-    if (status !== null) card.createSpan({ cls: 'eh-analysis-status', text: String(row[status] ?? '—') });
+    if(color){card.classList.add('eh-analysis-colored-card');card.style.setProperty('--eh-analysis-card-color',color);}
+    appendElement(card, 'div', { cls: 'eh-analysis-card-label', text: caption });
+    if (metric !== null) appendElement(card, 'strong', { text: formatValue(row[metric], spec) });
+    if (status !== null) appendElement(card, 'span', { cls: 'eh-analysis-status', text: String(row[status] ?? '—') });
     if (target !== null && metric !== null) {
       const value = numeric(row[metric], 'Progress value'), maximum = numeric(row[target], 'Progress target');
       if (value === null || maximum === null || maximum <= 0) {
-        card.createDiv({ text: 'Progress unavailable.' });
+        appendElement(card, 'div', { text: 'Progress unavailable.' });
       } else {
-        const progress = card.createEl('progress', { attr: { max: String(maximum), value: String(Math.max(0, Math.min(value, maximum))) } });
+        const progress = appendElement(card, 'progress', { attr: { max: String(maximum), value: String(Math.max(0, Math.min(value, maximum))) } });
         progress.setAttribute('aria-label', `${formatValue(value, spec)} of ${formatValue(maximum, spec)}`);
-        card.createDiv({ text: `${formatValue(value, spec)} / ${formatValue(maximum, spec)}` });
+        appendElement(card, 'div', { text: `${formatValue(value, spec)} / ${formatValue(maximum, spec)}` });
       }
     }
   }
 }
 
 function chartHost(parent: HTMLElement, spec: AnalysisSpec): HTMLCanvasElement {
-  const host = parent.createDiv({ cls: 'eh-analysis-chart' });
+  const host = appendElement(parent, 'div', { cls: 'eh-analysis-chart' });
   host.style.height = `${spec.height}px`;
-  return host.createEl('canvas', { attr: { role: 'img', 'aria-label': spec.title ?? `${spec.render} chart` } });
+  return appendElement(host, 'canvas', { attr: { role: 'img', 'aria-label': spec.title ?? `${spec.render} chart` } });
 }
 
 function chart(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec): DisposeRenderer {
@@ -151,7 +152,7 @@ function chart(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec):
 
 function graph(parent: HTMLElement, result: AnalysisResult, spec: AnalysisSpec): DisposeRenderer {
   const { nodes, edges } = hierarchyData(result, spec);
-  const host = parent.createDiv({ cls: 'eh-analysis-graph', attr: { role: 'img', 'aria-label': spec.title ?? 'Engagement relationships' } });
+  const host = appendElement(parent, 'div', { cls: 'eh-analysis-graph', attr: { role: 'img', 'aria-label': spec.title ?? 'Engagement relationships' } });
   host.style.height = `${spec.height}px`;
   const color = spec.text_color??(getComputedStyle(parent).getPropertyValue('--text-normal').trim() || '#888');
   const rowColor=rowColorResolver(result,spec);
@@ -180,26 +181,26 @@ export function renderAnalysis(parent: HTMLElement, result: AnalysisResult, spec
   parent.style.setProperty('--eh-analysis-background',spec.background??'');
   parent.style.setProperty('--eh-analysis-text',spec.text_color??'');
   if (!result.rows.length) {
-    parent.createDiv({ cls: 'eh-analysis-empty', text: 'No rows returned.' });
+    appendElement(parent, 'div', { cls: 'eh-analysis-empty', text: 'No rows returned.' });
     return noop;
   }
-  if (result.truncated) parent.createDiv({ cls: 'eh-analysis-notice', text: 'Showing the first 5,000 rows. Narrow the query for complete results.' });
+  if (result.truncated) appendElement(parent, 'div', { cls: 'eh-analysis-notice', text: 'Showing the first 5,000 rows. Narrow the query for complete results.' });
   if (spec.render === 'table') { table(parent, result, spec); return noop; }
   if (['metric', 'progress', 'commitments'].includes(spec.render)) { cards(parent, result, spec); return noop; }
   const dispose = spec.render === 'tree' || spec.render === 'graph' ? graph(parent, result, spec) : chart(parent, result, spec);
   if (spec.render === 'tree') {
     const { nodes, edges } = hierarchyData(result, spec);
     const parents = new Map(edges.map(edge => [edge.target, edge.source]));
-    const tree = parent.createEl('details', { cls: 'eh-analysis-raw-results' });
-    tree.createEl('summary', { text: 'Browse expandable hierarchy' });
+    const tree = appendElement(parent, 'details', { cls: 'eh-analysis-raw-results' });
+    appendElement(tree, 'summary', { text: 'Browse expandable hierarchy' });
     tree.addEventListener('toggle', () => {
       if (!tree.open || tree.dataset.loaded) return;
       renderHierarchyTree(tree, nodes.map(node => ({ ...node, parentId: parents.get(node.id) ?? null })));
       tree.dataset.loaded = 'true';
     });
   }
-  const details = parent.createEl('details', { cls: 'eh-analysis-raw-results' });
-  details.createEl('summary', { text: 'View result table' });
+  const details = appendElement(parent, 'details', { cls: 'eh-analysis-raw-results' });
+  appendElement(details, 'summary', { text: 'View result table' });
   const listener = () => { if (details.open && !details.querySelector('table')) table(details, result, spec); };
   details.addEventListener('toggle', listener);
   return () => { details.removeEventListener('toggle', listener); dispose(); };

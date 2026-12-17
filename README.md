@@ -194,6 +194,12 @@ On Obsidian 1.13 and later, Examined Human preferences are organized into search
 
 Most days do not need a form. Add or edit entries in **Daily Assessment** and choose **Save**, or use the editor's delete action. These changes remain drafts until you select **Validate Day**. Calendar, Finance, Nutrition, Exercise, and Medical use the same editors where they offer entry controls. **Add Snippet** lets you search your saved templates by partial name or initials and open a prefilled editor. In a snippet with both Sessions and Exercise Details, `session: #N` refers to the Nth session in the snippet itself.
 
+### Coach: log by typing
+
+Run **Coach: log by typing** to open the coach in the side panel. Type what you did, in your own words: “worked on the acme job 11 to 3, wrote the onboarding docs”, “squats 3x5 at 100kg”, “paid 12.50 for lunch, acme”. Clear entries are saved to that day's draft at once, with **Undo**. Uncertain names show a card to pick from, and removing entries or adding catalog items always asks first. It never validates a day.
+
+The coach can also open dashboards (“finance for last month”) and, if you allow it, answer questions from your validated records. It needs an API key from a model provider. Add it in **Settings → Examined Human → Coach**; until then, only opening screens and “undo” work. The key stays on this device, in Obsidian's keychain where available, and never in your vault or plugin data. See `docs/COACH-AGENT.md` for everything the coach can do.
+
 ### Bulk Edit and AI-assisted logging
 
 Use the ordinary entry editors for routine logging. The optional Daily Form is mainly a portable Markdown format for editing several entries at once, especially with an LLM.

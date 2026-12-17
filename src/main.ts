@@ -29,6 +29,7 @@ import { InlineAnalysis } from './analytics/inline-analysis.ts';
 import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, navigateToDashboard, pruneDashboardSidebarDuplicates, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
 import { McpDraftBridge, generateMcpToken } from './mcp/draft-bridge.ts';
 import { refreshRegisteredViews, registerPluginViewsAndCommands } from './plugin-registration.ts';
+import { COACH_VIEW_TYPE, CoachView } from './coach/CoachView.ts';
 
 const AUTHORITATIVE_DATABASE_RELOAD_INTERVAL_MS = 10 * 60 * 1000;
 const DATABASE_FINGERPRINT_INTERVAL_MS = 10_000;
@@ -487,6 +488,28 @@ export default class ExaminedHumanPlugin extends Plugin {
       return pruneDashboardSidebarDuplicates(workspace);
     })().finally(() => { this.sidebarCreation = null; });
     return this.sidebarCreation;
+  }
+
+  /** Opens the coach in the right sidebar with the cursor in its message box. */
+  async activateCoach(): Promise<void> {
+    const { workspace } = this.app;
+    let leaf: WorkspaceLeaf | null = workspace.getLeavesOfType(COACH_VIEW_TYPE)[0] ?? null;
+    if (!leaf) {
+      leaf = workspace.getRightLeaf(false);
+      if (!leaf) return;
+      await leaf.setViewState({ type: COACH_VIEW_TYPE, active: true });
+    }
+    await workspace.revealLeaf(leaf);
+    if (leaf.view instanceof CoachView) leaf.view.focusInput();
+  }
+
+  /** Opens Settings at this plugin's tab. Obsidian has no public call for this, so it is checked first. */
+  openPluginSettings(): boolean {
+    const setting = (this.app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => unknown } }).setting;
+    if (typeof setting?.open !== 'function' || typeof setting.openTabById !== 'function') return false;
+    setting.open();
+    setting.openTabById(this.manifest.id);
+    return true;
   }
 
   async activateDashboardSidebar(): Promise<void> {

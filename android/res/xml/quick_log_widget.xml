@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quick log: one tap opens the app with the coach's message box ready. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_quick_description"
+    android:initialLayout="@layout/widget_loading"
+    android:minWidth="50dp" android:minHeight="50dp"
+    android:targetCellWidth="3" android:targetCellHeight="1"
+    android:minResizeWidth="50dp" android:minResizeHeight="50dp"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:previewImage="@drawable/coach_marcus_calm"
+    android:updatePeriodMillis="0" />

@@ -62,8 +62,6 @@
 #busy { z-index: 30; }
 #shell > header h1 { min-width: 0; line-height: 1.15; font-size: clamp(17px, 5vw, 22px); }
 #shell > header .square { flex: 0 0 38px; min-height: 44px; }
-.eh-android-calendar { height: min(68dvh, 640px); max-width: 100%; overflow: auto; }
-.eh-android-calendar .examined-human-event { min-height: 0; border-radius: 0; padding: 0; }
 #toast { bottom: max(16px, env(safe-area-inset-bottom)); }
 
 .eh-exercise-muscle-card { margin-block-start: 12px; }

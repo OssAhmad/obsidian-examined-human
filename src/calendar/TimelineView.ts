@@ -535,12 +535,18 @@ export class TimelineView extends ReadingView {
   }
 
   private async goToToday(): Promise<void> {
-    const today = moment().startOf('day');
-    this.rangeStart = today.clone().subtract(INITIAL_DAYS_EACH_SIDE, 'days');
-    this.rangeEnd = today.clone().add(INITIAL_DAYS_EACH_SIDE, 'days');
+    await this.goToDate(moment().format('YYYY-MM-DD'));
+  }
+
+  /** Centres the calendar on one day, as Today does for today (the coach's "calendar for monday"). */
+  async goToDate(date: string): Promise<void> {
+    const day = moment(date, 'YYYY-MM-DD', true).startOf('day');
+    if (!day.isValid()) return;
+    this.rangeStart = day.clone().subtract(INITIAL_DAYS_EACH_SIDE, 'days');
+    this.rangeEnd = day.clone().add(INITIAL_DAYS_EACH_SIDE, 'days');
     await this.renderCalendar({
       viewport: {
-        centerDate: today.format('YYYY-MM-DD'),
+        centerDate: day.format('YYYY-MM-DD'),
         scrollMinute: this.plugin.settings.initialScrollHour * 60,
       },
     });

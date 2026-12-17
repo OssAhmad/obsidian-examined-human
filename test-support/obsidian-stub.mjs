@@ -62,3 +62,11 @@ export function moment(value) {
 export function setIcon() {}
 export function setTooltip() {}
 export function addIcon() {}
+/** Provider requests from the coach: tests set the answer and read what was sent. */
+export const requestUrlCalls = [];
+let requestUrlAnswer = async () => ({ status: 200, text: '', headers: {}, json: null, arrayBuffer: new ArrayBuffer(0) });
+export function answerRequestUrl(answer) { requestUrlAnswer = answer; }
+export function requestUrl(request) {
+  requestUrlCalls.push(request);
+  return requestUrlAnswer(request);
+}
