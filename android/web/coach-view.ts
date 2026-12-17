@@ -1,6 +1,6 @@
 // Animated coach, lamp and celebration rendering for the WebView. Motion lives in practice.css;
 // everything here also works with prefers-reduced-motion (animations collapse to final states).
-import { COACHES, coachShapes, lampShapes, LAMP_VIEWBOX, leaf, type CoachId, type LampState, type Mood } from './coach-art.ts';
+import { COACHES, coachShapes, FACE_PARTS, lampShapes, LAMP_LAYERS, LAMP_VIEWBOX, leaf, type CoachId, type LampState, type Mood } from './coach-art.ts';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svgEl = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) => {
@@ -26,7 +26,8 @@ export interface CoachHandle {
   react(kind?: 'hop' | 'nod' | 'shake'): void;
   talk(ms: number): void;
 }
-/** Layered SVG: prop / figure(body, head(face parts)) so CSS can breathe, sway, blink and talk. */
+/** Layered SVG: prop / figure(body, head(face parts)) so CSS can breathe, sway, blink and talk.
+ *  COACH_LAYERS in coach-art.ts records this order for native art; change both together. */
 export function coachFigure(id: CoachId, mood: Mood, size = 120): CoachHandle {
   const node = svgEl('svg', { viewBox: '0 0 200 200', width: size, height: size, role: 'img', class: `coach coach-${id} mood-${mood}` });
   const parts = { prop: svgEl('g', { class: 'c-prop' }), figure: svgEl('g', { class: 'c-figure' }), body: svgEl('g', { class: 'c-body' }),
@@ -37,7 +38,7 @@ export function coachFigure(id: CoachId, mood: Mood, size = 120): CoachHandle {
     const shapes = coachShapes(id, m);
     for (const g of [parts.prop, parts.body, parts.head, parts.face]) g.replaceChildren();
     const groups: Record<string, SVGGElement> = {};
-    for (const key of ['blush', 'eyes', 'brows', 'mouth']) groups[key] = svgEl('g', { class: 'c-' + key });
+    for (const key of FACE_PARTS) groups[key] = svgEl('g', { class: 'c-' + key });
     paint(parts.prop, shapes.filter(s => s.part === 'prop'));
     paint(parts.body, shapes.filter(s => s.part === 'body'));
     paint(parts.head, shapes.filter(s => s.part === 'head'));
@@ -98,7 +99,7 @@ export function lamp(state: LampState, size = 64): SVGSVGElement {
   const node = svgEl('svg', { viewBox: LAMP_VIEWBOX, width: size, height: Math.round(size * 104 / 120), class: `lamp lamp-${state}`, 'aria-hidden': 'true' });
   const groups: Record<string, SVGGElement> = { glow: svgEl('g', { class: 'l-glow' }), body: svgEl('g', { class: 'l-body' }), flame: svgEl('g', { class: 'l-flame' }), smoke: svgEl('g', { class: 'l-smoke' }) };
   const shapes = lampShapes(state);
-  for (const key of ['glow', 'body', 'flame', 'smoke']) { paint(groups[key], shapes.filter(s => s.part === key)); node.append(groups[key]); }
+  for (const key of LAMP_LAYERS) { paint(groups[key], shapes.filter(s => s.part === key)); node.append(groups[key]); }
   return node;
 }
 

@@ -24,7 +24,7 @@ $javac = Join-Path $env:JAVA_HOME 'bin\javac.exe'
 Invoke-EhTool $javac @('-encoding','UTF-8','-d','build/tests','java/DatabaseFiles.java','tests/DatabaseFilesTest.java')
 Invoke-EhTool $java @('-ea','-cp','build/tests','org.examinedhuman.app.DatabaseFilesTest')
 Invoke-EhTool 'node' @('../node_modules/typescript/bin/tsc','-p','.')
-Invoke-EhTool 'node' @('--test','model.test.mjs','web/calendar-window.test.mjs','web/practice.test.mjs')
+Invoke-EhTool 'node' @('--test','model.test.mjs','web/calendar-window.test.mjs','web/practice.test.mjs','web/coach-art.test.mjs')
 if ($TestOnly) { Invoke-EhTool 'node' @('web-build.mjs'); return }
 
 # Stable, per-developer sideload identity. Never put secrets in source or command arguments.

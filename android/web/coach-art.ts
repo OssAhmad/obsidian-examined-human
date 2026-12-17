@@ -1,7 +1,9 @@
 // One source of truth for the Stoic coaches and the streak lamp.
 // Rendered as animated inline SVG in the app (coach-view.ts) and compiled to Android
-// VectorDrawables for widgets and notifications (tools/coach-drawables.mjs).
+// VectorDrawables for widgets and notifications (web-build.mjs).
 // Keep to features both targets support: path data, solid fill, stroke, alpha.
+// coachShapes() and lampShapes() return shapes back to front, in the order the page layers their parts
+// (COACH_LAYERS, LAMP_LAYERS), so native art can paint them as given.
 
 export type CoachId = 'marcus' | 'seneca' | 'epictetus' | 'porcia';
 export type Mood = 'calm' | 'cheer' | 'worried' | 'stern' | 'sleepy';
@@ -9,6 +11,19 @@ export type Part = 'prop' | 'body' | 'head' | 'eyes' | 'brows' | 'mouth' | 'blus
 export interface Shape { d: string; fill?: string; stroke?: string; width?: number; alpha?: number; part: Part }
 export const MOODS: Mood[] = ['calm', 'cheer', 'worried', 'stern', 'sleepy'];
 export const COACH_IDS: CoachId[] = ['marcus', 'seneca', 'epictetus', 'porcia'];
+/** Face parts, back to front. The page groups them inside the head so CSS can blink and talk. */
+export const FACE_PARTS: Part[] = ['blush', 'eyes', 'brows', 'mouth'];
+/** How the page stacks a coach, back to front: the prop, then the figure's body, and its head with the face. */
+export const COACH_LAYERS: Part[] = ['prop', 'body', 'head', ...FACE_PARTS];
+/** How the page stacks a lamp, back to front. */
+export const LAMP_LAYERS: LampPart[] = ['glow', 'body', 'flame', 'smoke'];
+/** Shapes in painting order, back to front, as the page stacks them; shapes keep their listed order within a
+ *  part. A shape whose part has no layer is refused rather than dropped. */
+export function stacked<S extends { part: string }>(shapes: S[], layers: readonly string[]): S[] {
+  const stray = shapes.find(shape => !layers.includes(shape.part));
+  if (stray) throw new Error('Coach art part "' + stray.part + '" has no layer.');
+  return layers.flatMap(part => shapes.filter(shape => shape.part === part));
+}
 
 const f = (n: number) => +n.toFixed(2);
 export function ellipse(cx: number, cy: number, rx: number, ry = rx): string {
@@ -239,7 +254,7 @@ function porcia(mood: Mood): Shape[] {
   ];
 }
 export function coachShapes(id: CoachId, mood: Mood): Shape[] {
-  return id === 'marcus' ? marcus(mood) : id === 'seneca' ? seneca(mood) : id === 'porcia' ? porcia(mood) : epictetus(mood);
+  return stacked(id === 'marcus' ? marcus(mood) : id === 'seneca' ? seneca(mood) : id === 'porcia' ? porcia(mood) : epictetus(mood), COACH_LAYERS);
 }
 
 // ---------- Streak lamp: a Roman oil lamp (lucerna) ----------
@@ -266,6 +281,6 @@ export function lampShapes(state: LampState): LampShape[] {
     { part: 'flame', d: 'M94 49C92 46 94 42 96 39C97 43 99 45 97 48Z', fill: '#FFB347' },
   );
   if (state === 'out') shapes.push({ part: 'smoke', d: 'M95 48C90 38 100 32 95 22C92 16 98 10 96 4', stroke: '#9AA0A6', width: 3, alpha: 0.6 });
-  return shapes;
+  return stacked(shapes, LAMP_LAYERS);
 }
 export const LAMP_VIEWBOX = '0 0 120 104';
