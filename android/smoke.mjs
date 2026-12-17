@@ -17,7 +17,7 @@ await page.context().route('**/*',async route=>{
   const url=route.request().url();
   if(!url.startsWith(origin)){requests.push(url);return route.abort();}
   const name=url.slice(origin.length);
-  if(!['app.js','worker.js','index.html','app.css','notices.txt'].includes(name))return route.abort();
+  if(!['app.js','worker.js','analysis.js','index.html','app.css','notices.txt'].includes(name))return route.abort();
   return route.fulfill({path:fileURLToPath(new URL('./build/assets/'+name,import.meta.url))});
 });
 await page.addInitScript(note=>{
@@ -32,7 +32,8 @@ await page.addInitScript(note=>{
     evening:{on:true,time:'20:30',days:[0,1,2,3,4,5,6],guard:['examined']},rescue:{on:false,time:'09:30'},weekly:{on:false,day:0,time:'18:00'}};
   const coach=()=>({coach:coachSaved.coach??'marcus',nudges:{...nudgeDefaults,...coachSaved.nudges},
     status:{paused:false,ignored:0,permission:'granted',lastNudge:null}});
-  window.__eh={snapshots:[],previews:[]};
+  // agent: the coach's provider, scripted by the test. notes: Markdown notes saved next to the database.
+  window.__eh={snapshots:[],previews:[],agent:{keys:{},replies:[],requests:[]},notes:[]};
   // Android serves offered bytes once at transfer/<token>; the mock answers the page's fetch the same way.
   const offered=new Map();
   const offer=text=>{const token=String(Math.random()).slice(2);offered.set(token,text);return token;};
@@ -79,6 +80,25 @@ await page.addInitScript(note=>{
         if(m.snapshot?.version!==1||!Array.isArray(m.snapshot.validated))throw Error('Unsupported snapshot.');
         window.__eh.snapshots.push(m.snapshot);break;
       case 'coach-test':window.__eh.previews.push(m.kind);break;
+      // Mirrors CoachAgent.kt: keys stay native, and the page learns only which addresses have one.
+      case 'agent-state':value={keys:window.__eh.agent.keys};break;
+      case 'agent-key':window.__eh.agent.keys[m.baseUrl]='test';value={keys:window.__eh.agent.keys};break;
+      case 'agent-forget':
+        if(m.baseUrl)delete window.__eh.agent.keys[m.baseUrl];else window.__eh.agent.keys={};
+        value={keys:window.__eh.agent.keys};break;
+      case 'agent-cancel':break;
+      case 'agent-send':{
+        // Each scripted reply is a list of SSE payloads, streamed by number before the final status.
+        const agent=window.__eh.agent;
+        agent.requests.push({url:m.url,dialect:m.dialect,sse:m.sse,body:JSON.parse(m.body)});
+        const reply=agent.replies.shift();
+        if(!reply){value={status:500,body:'No scripted reply.'};break;}
+        for(const data of reply)pair.port1.postMessage(JSON.stringify({stream:m.stream,data}));
+        value={status:200};break;
+      }
+      case 'note-save':
+        if(window.__eh.notes.some(note=>note.fileName===m.fileName))throw Error('A file with that name already exists.');
+        window.__eh.notes.push({fileName:m.fileName,text:m.text});value={name:m.fileName+'.md'};break;
       default:throw Error('Unexpected request '+m.action);
     }}catch(error){pair.port1.postMessage(JSON.stringify({id:m.id,error:error.message}));return;}
     pair.port1.postMessage(JSON.stringify({id:m.id,value}));
@@ -162,7 +182,48 @@ try{
   await click('Batch',commandTabs);
   await page.getByLabel('Batch commands',{exact:true}).fill('COMMITMENT_CREATE | Sample rule | 2025-01-01.. | Practice | daily | sql("SELECT 1")');
   await click('Review batch');await click('Save changes');await selectEngagements();await see('Practice');
+  // The coach. Plain navigation runs on the device; logging asks for a key in Settings, then saves to the
+  // day in focus through the draft writer, with Undo. The provider is scripted: one tool call per message.
+  const yesterday=await page.evaluate(()=>{const d=new Date();d.setDate(d.getDate()-1);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');});
+  const coachPop=page.locator('#coach-pop');
+  const say=async text=>{
+    if(await fab('Seneca').getAttribute('aria-expanded')!=='true')await fab('Seneca').click();
+    await coachPop.getByLabel('Message the coach',{exact:true}).fill(text);
+    await coachPop.getByRole('button',{name:'Send',exact:true}).click();
+  };
+  const sent=()=>page.evaluate(()=>window.__eh.agent.requests);
+  const shownDay=day=>page.waitForFunction(value=>document.querySelector('[aria-label="Selected date"]')?.value===value,day);
+  await say('open daily for yesterday');
+  await page.getByRole('heading',{name:'Daily Assessment',exact:true}).waitFor();await shownDay(yesterday);
+  await say('practice 7 to 8, read chapter 3');
+  await coachPop.locator('.coach-error').getByText(/Settings → Coach/).waitFor();
+  assert.equal((await sent()).length,0,'without a key nothing is sent');
+  await click('Open Settings',coachPop);
+  await click('Add API key');await see('On · Key for api.deepseek.com ends in test.');await fit();await screen('coach-settings');
+  await say('open daily for yesterday');await shownDay(yesterday);
+  const toolCall=(name,args)=>[
+    JSON.stringify({choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'call_1',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]}),
+    JSON.stringify({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:1200,completion_tokens:40}}),'[DONE]'];
+  await page.evaluate(reply=>window.__eh.agent.replies.push(reply),toolCall('log_session',{engagement:'practice',start:'7',end:'8',notes:'read chapter 3'}));
+  await say('practice 7 to 8, read chapter 3');
+  const savedBlock=coachPop.locator('.coach-saved').last();
+  await savedBlock.waitFor();
+  assert.match(await savedBlock.innerText(),/Practice/);
+  const [coachRequest,...more]=await sent();
+  assert.equal(more.length,0,'a reply whose saves all succeeded needs no second model call');
+  assert.equal(coachRequest.url,'https://api.deepseek.com/chat/completions');
+  assert.ok(coachRequest.body.tools.some(tool=>tool.function.name==='log_session'));
+  assert.ok(coachRequest.body.messages.some(message=>message.role==='user'&&String(message.content).includes('practice 7 to 8')));
+  await page.waitForFunction(()=>document.querySelector('#shell main')?.textContent.includes('read chapter 3'));
+  await fit();await screen('coach-saved');
+  await click('Undo',savedBlock);
+  await coachPop.locator('.coach-saved.is-undone').waitFor();
+  await page.waitForFunction(()=>!document.querySelector('#shell main')?.textContent.includes('read chapter 3'));
+  assert.equal((await sent()).length,1,'Undo needs no model call');
+  // Opening a screen folds the panel away.
+  await say('open daily for today');await shownDay(currentDate);await coachPop.waitFor({state:'hidden'});
   await tab('Daily Assessment');await see('Daily metrics');
+  assert.equal(await page.getByLabel('Selected date').inputValue(),currentDate);
   await page.getByRole('button',{name:'Add session',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Add rows',exact:true}).count(),0);
   await sheet.getByLabel('From',{exact:true}).fill('09:00');
@@ -211,6 +272,20 @@ try{
   assert.doesNotMatch(await sheet.innerText(),/no decision|mood/i);
   await click('Done');await see(/Validated/);
   await tab('Overview');await see('01:30');await screen('recorded');
+  // Custom dashboards: pasted eh-analysis code renders with the plugin's renderer and saves as a note.
+  await tab('All dashboards');await page.getByRole('button',{name:/^Custom dashboards/}).click();
+  await see('Nothing to show yet.');
+  await page.getByLabel('Dashboard code',{exact:true}).fill(['render: table','title: Minutes by engagement','---',
+    'SELECT e.name AS engagement, SUM(s.duration_minutes) AS minutes FROM sessions s JOIN engagements e ON e.id = s.engagement_id GROUP BY e.name'].join('\n'));
+  await click('Show dashboard');
+  const customBlock=page.locator('.eh-custom-block');
+  await customBlock.getByText('Minutes by engagement',{exact:true}).waitFor();
+  await customBlock.getByText('Practice',{exact:true}).waitFor();
+  await fit();await screen('custom-dashboard');
+  await click('Save as note…');await click('Save next to the database',sheet);
+  await see(/Saved EH Dashboard .*\.md next to the database/);
+  const [note]=await page.evaluate(()=>window.__eh.notes);
+  assert.match(note.text,/^```eh-analysis\nrender: table\n[\s\S]*\n```\n$/);
   await tab('Calendar');
   const pan=page.locator('.eh-cal');
   await pan.locator('.examined-human-day-column').first().waitFor();
@@ -478,7 +553,7 @@ try{
   assert.equal(forgotten.selected+forgotten.folder,'');
   assert.ok(forgotten.files['EH.db']&&forgotten.files['Second.db']);
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
-  console.log('Offline Chromium smoke passed: reopen, sidebar, draft, validation, Calendar, six dashboards, exercise filters, sets and mappings, Markdown preview and Forget.');
+  console.log('Offline Chromium smoke passed: reopen, sidebar, the coach (local commands, key setup, a scripted save and Undo), draft, validation, Calendar, six dashboards, Custom dashboards, exercise filters, sets and mappings, Markdown preview and Forget.');
 } catch(e) {
   console.error(errors,requests,await page.locator('body').innerText());await screen('failure');throw e;
 } finally {await browser.close();}

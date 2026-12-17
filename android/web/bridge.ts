@@ -7,17 +7,27 @@ import { record, timed } from './timing.ts';
 /** `secure` blocks screenshots; `hideNames` keeps commitment names off widgets and nudges. Both opt-in. */
 export interface Device { name: string; folder?: string; files?: string[]; lock: boolean; secure?: boolean; hideNames?: boolean }
 export interface Profile {profile:DatabaseInspection; checksum:string}
-type Reply = {id:number; value?:unknown; error?:string; result?:unknown};
+type Reply = {id:number; value?:unknown; error?:string; result?:unknown; stream?:number; data?:string};
 type Waiter = {resolve:(value:unknown)=>void; reject:(error:Error)=>void};
 let id = 0;
 const pending = new Map<number, Waiter>();
 let port: MessagePort;
+/** Payloads Android streams for one coach request, by stream number. */
+const streams = new Map<number, (payload: string) => void>();
+let streamId = 0;
+/** Registers a stream listener; returns its number and a function that removes it. */
+export function openStream(listener:(payload:string)=>void):{stream:number;close:()=>void} {
+  const stream = ++streamId;
+  streams.set(stream, listener);
+  return { stream, close: () => { streams.delete(stream); } };
+}
 export const connected = new Promise<void>(resolve => {
   window.addEventListener('message', event => {
     if (port || event.data !== 'eh' || !event.ports[0] || (event.source && event.source !== window)) return;
     port = event.ports[0];
     port.onmessage = message => {
       const reply = JSON.parse(message.data) as Reply;
+      if (reply.stream !== undefined) { streams.get(reply.stream)?.(reply.data ?? ''); return; }
       const waiter = pending.get(reply.id);
       if (reply.error) waiter?.reject(new Error(reply.error));
       else waiter?.resolve(reply.value);

@@ -154,6 +154,8 @@ The source database is read into memory for standalone inspections and range que
 | `src/sidebar/` | Dashboard and sidebar registry, fold state, default/programmable sections and safe YAML configuration. |
 | `src/reports/`, `src/analytics/` | Native inline reports, historical weekly read compatibility, bounded SQL worker and visual rendering/color options. |
 | `src/refresh/`, `src/ui/` | Shared reading lifecycle, scroll restoration, record table markup, and reusable modals. Features own their table data, scroll wrappers and row actions. |
+| `src/agent/` | The coach agent, shared by Android and the plugin: tools that take the person's words, name and time resolution, the loop, provider presets and parsing, and an in-process MCP tool server. It reads through `database.ts` and writes only through its `AgentHost`. See `docs/COACH-AGENT.md`. |
+| `src/coach/` | The coach in Obsidian: host over `LoggerService` and the read-only database, `requestUrl` transport, key and preference store, side panel and settings section. |
 | `styles.css` | Obsidian-loaded UI styles. |
 
 Tests live beside the code they exercise. Use the official-schema fixture under `test-support/` for current-schema tests; use hand-built partial or obsolete schemas only when testing compatibility/migrations. The former native-logger reexport tree, obsolete Weekly dashboard, standalone Meals modals, appointment panels and old heatmaps are removed. Keep historical data and the saved Obsidian view-type IDs intact.
@@ -437,6 +439,30 @@ The page keeps the open database in its worker. Android storage is the verified 
 - Calendar (`calendar-view.ts`, `calendar.css`) is a single scroller. Day headers stick to the top, a 32 px hour gutter sticks to the left, and the month title in the app bar opens a sheet with the number of days on screen and a month grid. It shows 1, 3 or 7 days (remembered on the device), keeps its position across saves, Refresh and Back, and still moves its 21-day window in seven-day steps. Tapping an empty slot starts a session at that quarter hour.
 - Catalog fields (engagements, foods and exercises) use an inline picker (`suggest` in `ui.ts`). It ranks matches on names and aliases, lists recent choices first, supports the keyboard, and notes a value that is not in the catalog. The list renders in the sheet's flow instead of covering other fields.
 - `controls.css` is the one button system: raised primary and secondary buttons that press down, flat quiet and icon buttons, pill chips, and a spinner only after 250 ms of work. It loads last, after the plugin's and the Android layers' CSS.
+
+## Coach agent (Android 0.2.5 and the plugin)
+
+The coach turns typed messages into draft rows, opened screens and answers. One agent (`src/agent/`) serves both apps; each app supplies an `AgentHost` (catalog and day reads, draft writes, navigation, optional SQL and catalog commands) and a `Transport` (one HTTPS request to the provider). The full action catalog is in `docs/COACH-AGENT.md`.
+
+Data flow for one message:
+
+1. `matchLocal` answers plain navigation and undo on the device, with no model call.
+2. Otherwise the agent sends the system prompt (rules, examples and, if allowed, catalog names: byte-identical for the conversation so providers can cache it), the conversation and the tools that the host can carry out. A context line gives the date, time, day in focus and screen.
+3. Tool calls are repaired if needed, validated against their schemas, and run in a fixed order (sessions before their exercise sets). Writes are staged, then saved as one snippet batch per date. Guesses, removals and catalog changes become cards instead.
+4. When every write succeeded, the agent writes the reply itself. It calls the model again only for reads, errors or questions, and stops after six steps.
+
+Invariants:
+
+- The coach writes only working-draft rows and metrics, through the same `LoggerService` methods and checksum guard as Daily Assessment's editors. It never validates a day, never writes a future date and never imports.
+- Removals, new catalog items and aliases are applied only from a card the person tapped. Admin commands go through `previewAdminCommands` and then `applyConfirmedAdminCommands`.
+- A host declares its screens (`AgentHost.screens`). Tools and local commands drop a day, period or engagement that a screen cannot show, so a reply never claims more than happened. A tool the host cannot run (`query_data` without `sql`, `show_dashboard` without `showDashboard`, aliases and new items without `admin`) is not offered at all.
+- `query_data` runs one read-only SELECT on an isolated copy (`query_only`, 5 s, 200 rows to the agent, 50 to the model), and only while "Let the coach read my records" is on.
+- Keys never reach page code on Android: `CoachAgent.kt` seals them with a non-exportable Android Keystore key, bound to the provider's https origin, and attaches them natively. The WebView stays offline. In Obsidian, keys sit in Obsidian's keychain when available (1.11.4 and later), otherwise in device-local storage; never in the vault, `data.json` or Sync. Both send a key only over HTTPS, only to its own origin, and only on the two chat paths.
+- Coach preferences are device-local (`eh.coach.agent.1` on Android, `eh-coach-settings` in Obsidian's local storage) and parsed by `readCoachSettings`, which keeps only well-typed fields.
+- Android's coach saves use the app's speculative save queue. `coachSave` waits for any running save, and `coachDraw` keeps the panel open across the redraw that follows.
+- The Android web bundles keep their boundary: the agent's database reads run only in the worker, and `web-build.mjs` refuses `logger-service` or sql.js in the page bundles. Custom dashboards load the chart renderer lazily (`analysis.js`).
+
+Extension seams: new tools in `tools.ts` (flat schema, the person's words in, resolution in code); new screens through `Screen`, the hints in `tools.ts` and each host's `screens`. Exposing the tools to outside agents over the desktop MCP bridge would need the loop's grouped saving and cards; it is not done.
 
 ## Fork history
 

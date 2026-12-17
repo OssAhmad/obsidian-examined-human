@@ -80,7 +80,7 @@ object Widgets {
     suspend fun updateAll(c: Context) {
         val manager = GlanceAppWidgetManager(c)
         val stamp = System.currentTimeMillis()
-        for (widget in listOf(CoachWidget(), StreakBoardWidget())) {
+        for (widget in listOf(CoachWidget(), StreakBoardWidget(), QuickLogWidget())) {
             for (id in manager.getGlanceIds(widget.javaClass)) {
                 // One widget that cannot refresh (removed mid-update, storage error) must not stop the others.
                 try {
@@ -280,6 +280,38 @@ private fun CommitmentRow(item: Commitment, accent: Int) {
         Image(ImageProvider(CoachContent.lampDrawable(if (lit) "lit" else if (item.streak > 0) "ember" else "out")), null, GlanceModifier.size(20.dp))
         Spacer(GlanceModifier.width(4.dp))
         Text(item.streak.toString(), style = TextStyle(color = cp(Amber), fontSize = 16.sp, fontWeight = FontWeight.Bold))
+    }
+}
+
+/** Quick log: one tap opens the app with the coach's message box ready. Shows the chosen coach only. */
+class QuickLogWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+    override val stateDefinition = PreferencesGlanceStateDefinition
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        provideContent {
+            val version = currentState(VERSION) ?: 0L
+            val coachId = remember(version) { CoachStore.coach(context) }
+            QuickLog(context, coachId)
+        }
+    }
+}
+class QuickLogWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = QuickLogWidget() }
+
+@Composable
+private fun QuickLog(c: Context, coachId: String) {
+    val coach = CoachContent.coach(c, coachId)
+    val size = LocalSize.current
+    val wide = size.width >= 150.dp
+    val face = minOf(size.height.value - 8f, 56f).coerceAtLeast(32f)
+    Row(GlanceModifier.fillMaxSize().background(cp(coach.tint)).cornerRadius(26.dp).clickable(openApp(c, "coach")).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally) {
+        Image(ImageProvider(CoachContent.coachDrawable(c, coachId, "calm")), "Log with " + coach.short, GlanceModifier.size(face.dp))
+        if (wide) {
+            Spacer(GlanceModifier.width(6.dp))
+            Box(GlanceModifier.defaultWeight().background(cp(Cream)).cornerRadius(20.dp).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text("Log with " + coach.short + "…", maxLines = 1, style = TextStyle(color = cp(Ink), fontSize = 14.sp, fontWeight = FontWeight.Medium))
+            }
+        }
     }
 }
 

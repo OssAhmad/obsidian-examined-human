@@ -1,12 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    android:versionCode="4" android:versionName="0.2.0">
+    android:versionCode="5" android:versionName="0.2.5">
     <!-- Nudges are opt-in; Android 13+ also asks the person before any notification can appear. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Re-arms the person's chosen nudge times after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Glance refreshes widgets through WorkManager, which keeps WAKE_LOCK. The app has no network
-         access and no foreground work, so the library's other two requests are dropped. -->
+    <!-- Only the optional coach uses the network, from native code, and only after the person adds an
+         API key in Settings. The WebView stays offline (blockNetworkLoads, connect-src 'self'). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Glance refreshes widgets through WorkManager, which keeps WAKE_LOCK. The app needs no network
+         state and no foreground work, so the library's other two requests are dropped. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
     <application android:allowBackup="false" android:fullBackupContent="false"
@@ -20,6 +23,12 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Share text from another app: it lands in the coach's message box, unsent. -->
+            <intent-filter android:label="@string/share_coach_label">
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
         </activity>
         <receiver android:name=".CoachWidgetReceiver" android:exported="true" android:label="@string/widget_coach_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -28,6 +37,10 @@
         <receiver android:name=".StreakBoardWidgetReceiver" android:exported="true" android:label="@string/widget_board_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/streak_board_widget" />
+        </receiver>
+        <receiver android:name=".QuickLogWidgetReceiver" android:exported="true" android:label="@string/widget_quick_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quick_log_widget" />
         </receiver>
         <receiver android:name=".NudgeReceiver" android:exported="false" />
         <!-- Exported only for protected broadcasts that just the system can send. -->

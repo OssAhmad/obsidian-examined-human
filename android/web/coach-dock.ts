@@ -5,18 +5,30 @@ import { COACHES, type CoachId } from './coach-art.ts';
 import { maxim, pickLine, situationFor } from './coach-lines.ts';
 import { coachColors, coachFigure, reducedMotion, typewrite, type CoachHandle } from './coach-view.ts';
 import type { PracticeSnapshot } from './practice.ts';
+import { mountCoachChat } from './coach-chat.ts';
+import type { CoachAgent } from './agent-host.ts';
 
 interface Options {
   /** Today's streaks, for the first line of the day. */
   snapshot: () => Promise<PracticeSnapshot>;
   /** Opens Practice, where streaks, nudges and the guide choice live. */
   practice: () => void;
+  /** Logs, opens screens and answers questions from typed messages. */
+  coach: CoachAgent;
+  /** Opens Settings → Coach. */
+  settings: () => void;
 }
 export interface Dock {
   setCoach(id: CoachId): void;
   setVisible(visible: boolean): void;
   /** Closes the thought; true when it was open (the back button uses this). */
   close(): boolean;
+  /** Opens the panel and sends a message, as if typed. */
+  ask(text: string): void;
+  /** Opens the panel with the message box ready, holding `text` unsent (widget, shortcut, Share). */
+  compose(text?: string): void;
+  /** Whether the panel is open. */
+  readonly isOpen: boolean;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
@@ -28,6 +40,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') 
 
 export function mountCoachDock(root: HTMLElement, options: Options): Dock {
   let coach: CoachId | null = null, visible = false, open = false, last = '', closing = 0;
+  /** A quick-capture request that arrived before the coach was known. */
+  let waiting: string | undefined;
   let fabFigure: CoachHandle | undefined, popFigure: CoachHandle | undefined;
 
   const fab = el('button', 'coach-fab');
@@ -63,6 +77,10 @@ export function mountCoachDock(root: HTMLElement, options: Options): Dock {
   actions.append(another, streaks);
   pop.append(head, line, actions);
   root.append(pop, fab);
+  const chat = mountCoachChat(pop, options.coach, {
+    collapse: () => { hide(); },
+    settings: () => { hide(); options.settings(); },
+  });
 
   function paint(id: CoachId) {
     coachColors(root, id);
@@ -93,6 +111,7 @@ export function mountCoachDock(root: HTMLElement, options: Options): Dock {
     fab.setAttribute('aria-expanded', 'true');
     fabFigure?.react('hop');
     line.textContent = '…';
+    chat.focus();
     const id = coach;
     try {
       const snapshot = await options.snapshot();
@@ -137,17 +156,31 @@ export function mountCoachDock(root: HTMLElement, options: Options): Dock {
 
   return {
     setCoach(id) {
-      if (id === coach) return;
-      coach = id;
-      hide();
-      paint(id);
-      sync();
+      if (id !== coach) {
+        coach = id;
+        hide();
+        paint(id);
+        sync();
+      }
+      if (waiting !== undefined) { const text = waiting; waiting = undefined; this.compose(text); }
     },
     setVisible(next) {
       if (!next) hide();
       visible = next;
       sync();
+      if (next && coach && waiting !== undefined) { const text = waiting; waiting = undefined; this.compose(text); }
     },
     close: hide,
+    ask(text) {
+      if (!coach || !visible) return;
+      void show();
+      chat.send(text);
+    },
+    compose(text = '') {
+      if (!coach || !visible) { waiting = text; return; }
+      void show();
+      chat.compose(text);
+    },
+    get isOpen() { return open; },
   };
 }

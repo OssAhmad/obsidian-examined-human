@@ -54,6 +54,14 @@ export abstract class DashboardViewBase<T, TServices extends DashboardServices =
     this.contentEl.empty();
   }
 
+  /** Shows another period, as if picked in the range control (the coach's "finance last month"). */
+  async showPeriod(period: string): Promise<void> {
+    this.app.saveLocalStorage?.('eh-dashboard-range:'+this.dashboardTitle(), period);
+    this.period = period;
+    this.endDateOverride = null;
+    await this.refresh(true);
+  }
+
   protected async refreshContent(): Promise<void> {
     const generation = ++this.renderGeneration;
     this.endDate = this.endDateOverride ?? moment().format('YYYY-MM-DD');

@@ -19,12 +19,17 @@ import { dayStrip } from './day-strip.ts';
 import type { CoachId } from './coach-art.ts';
 import { record } from './timing.ts';
 import { DEFAULT_SIDEBAR_CONFIGURATION, parseSidebarConfiguration } from '../../src/sidebar/config.ts';
+import { CoachAgent, type CoachApp } from './agent-host.ts';
+import { coachSettingsCard } from './coach-settings.ts';
+import { customDashboards, customDashboardResult, setCustomDashboard } from './custom-dashboards.ts';
+import { selectEngagement } from './dashboard-engagements.ts';
+import type { OpenRequest, Screen } from '../../src/agent/host.ts';
 
 declare const __EH_APP_VERSION__:string;
 const versionLabel='Examined Human · v'+__EH_APP_VERSION__+' preview';
 const names={practice:'Practice',home:'Home',calendar:'Calendar',daily:'Daily Assessment',reports:'Reports',more:'More',
   commitments:'Commitments',engagements:'Engagements',nutrition:'Nutrition',exercise:'Exercise',medical:'Medical',
-  finance:'Finance',catalog:'Command Center',settings:'Settings',imports:'Import Markdown'};
+  finance:'Finance',catalog:'Command Center',settings:'Settings',imports:'Import Markdown',custom:'Custom dashboards'};
 type Route=keyof typeof names;
 const reports=['engagements','commitments','nutrition','exercise','finance','medical'] as const;
 const descriptions=['Sessions, milestones and money','History and checkoffs','Recorded meals and nutrients','Workouts, sets and muscles','Flow, balances and ledger','Reports and observations'];
@@ -99,9 +104,44 @@ function back() {
   if(session && (route!==HOME||date!==today())){void navigate(HOME,today(),true);return true;}
   return false;
 }
+// The coach logs, opens screens and builds dashboards for typed messages. Its setup is in Settings → Coach.
+const SCREEN_ROUTES:Record<Screen,Route>={daily:'daily',calendar:'calendar',engagements:'engagements',commitments:'commitments',
+  nutrition:'nutrition',exercise:'exercise',medical:'medical',finance:'finance',dashboards:'reports',custom:'custom',
+  catalog:'catalog',settings:'settings',imports:'imports',practice:'practice'};
+/** True while the coach saves or opens a screen: the redraw keeps its panel open. */
+let coachDraw=false;
+async function coachSave(edit:Edit){
+  // Saves one at a time, after any running save or open, like a manual edit.
+  while(working)await running;
+  if(!session)throw new Error('Open a database first.');
+  coachDraw=true;
+  try{await save(edit,'Saved by the coach');}finally{coachDraw=false;}
+}
+async function coachOpen(request:OpenRequest){
+  if(!session)throw new Error('Open a database first.');
+  const to=SCREEN_ROUTES[request.screen];
+  if(request.range&&reports.some(r=>r===to))localStorage.setItem('eh-dashboard-range:'+to,request.range);
+  if(request.engagementId!==undefined)selectEngagement(session.name,request.engagementId);
+  coachDraw=true;
+  try{await navigate(to,request.date);}finally{coachDraw=false;}
+}
+const coachApp:CoachApp={
+  session:()=>session,
+  focusDay:()=>route==='daily'?date:undefined,
+  screen:()=>route==='daily'?names.daily+' for '+date:names[route],
+  save:coachSave,
+  open:coachOpen,
+  showDashboard:async code=>{setCustomDashboard(code);await coachOpen({screen:'custom'});return customDashboardResult();},
+};
+const coach=new CoachAgent(coachApp);
+function openCoachSettings(){
+  void navigate('settings').then(()=>document.getElementById('eh-coach-settings')?.scrollIntoView({block:'start'}));
+}
 const dock=mountCoachDock(document.getElementById('coach-dock')!,{
   snapshot:()=>session?session.query('practice'):Promise.reject(new Error('No database open.')),
   practice:()=>void navigate('practice'),
+  coach,
+  settings:openCoachSettings,
 });
 Object.assign(window,{ehBack:back});
 /** One write or open at a time. Input is held at once; the Working pill shows only if it runs long.
@@ -110,8 +150,12 @@ async function exclusive(operation:()=>Promise<void>,settle=true) {
   if(working) return;
   working=true;busy.hidden=false;busy.classList.remove('is-slow');
   const slow=window.setTimeout(()=>busy.classList.add('is-slow'),400);
-  try {if(settle)await saving;await operation();} finally {clearTimeout(slow);working=false;busy.hidden=true;}
+  let finished=()=>{};
+  running=new Promise<void>(resolve=>{finished=resolve;});
+  try {if(settle)await saving;await operation();} finally {clearTimeout(slow);working=false;busy.hidden=true;finished();}
 }
+/** Settles when the operation that holds `working` ends. */
+let running:Promise<void>=Promise.resolve();
 // Widgets and nudges read streaks the page publishes. After a save that waits for a quiet moment,
 // so the next screen is drawn first; leaving the app publishes at once.
 let publishTimer=0;
@@ -222,9 +266,16 @@ async function open(name:string,preserve:boolean) {
   if(route!=='practice')void temp.query('practice').then(publishSnapshot).catch(()=>{/* refreshed on the next open */});
   if(!preserve)void takeLaunch().then(route=>{if(route)launch(route);}).catch(()=>{});
 }
-/** Widgets and notifications open a route: practice, daily, or daily:YYYY-MM-DD. */
+/** Widgets and notifications open a route: practice, daily, daily:YYYY-MM-DD, coach (the message box),
+ * or share:<text> (text shared from another app, left unsent in the message box). */
 function launch(target:string){
   if(!session)return;
+  if(target==='coach'||target.startsWith('share:')){
+    const text=target.startsWith('share:')?target.slice(6):'';
+    // The coach is hidden on Practice, so quick capture starts from today's Daily Assessment there.
+    void (route==='practice'?navigate(HOME,today(),true):Promise.resolve()).then(()=>dock.compose(text));
+    return;
+  }
   const [to,day]=target.split(':');
   if(to==='daily')void navigate('daily',/^\d{4}-\d{2}-\d{2}$/.test(day??'')?day:today(),true);
   else if(to==='practice')void navigate('practice',today(),true);
@@ -489,6 +540,7 @@ function settingsPage(){
       localStorage.setItem('eh.display.1',JSON.stringify(prefs));applyAppearance();
       toast('Preferences saved');
     },'primary'),
+    coachSettingsCard(coach),
     card(title('Database'),muted(device.folder+'/'+session!.name),pair('Opened',opened),pair('Session dates',profile.firstDate?profile.firstDate+' – '+profile.lastDate:'No sessions'),
       button('Check schema',async()=>{
         const review=await session!.query('upgrade');
@@ -508,7 +560,8 @@ async function draw(top=0,left?:number) {
   const held=shownContent?.route===route&&shownContent.node.isConnected?stillFrame(shownContent.node):undefined;
   shownContent=undefined;
   disposeView();
-  dock.close();dock.setVisible(route!=='practice');
+  if(!coachDraw)dock.close();
+  dock.setVisible(route!=='practice');
   const refresh=button(icon('refresh'),()=>load(session!.name,true),'square');refresh.ariaLabel='Refresh database';
   const menu=button(el('span','eh-drawer-icon','☰'),showSidebar,'square');menu.ariaLabel='Open EH sidebar';
   menu.setAttribute('aria-haspopup','dialog');menu.setAttribute('aria-controls',drawer.id);
@@ -534,7 +587,9 @@ async function draw(top=0,left?:number) {
         case 'home':return home(page);
         case 'daily':return daily(page);
         case 'calendar':return calendar(page);
-        case 'reports':return box(label('Explore your records'),card(...reports.map((key,i)=>link(names[key],descriptions[i],key,()=>navigate(key)))));
+        case 'reports':return box(label('Explore your records'),card(...reports.map((key,i)=>link(names[key],descriptions[i],key,()=>navigate(key))),
+          link(names.custom,'Paste eh-analysis code and see it as a dashboard','reports',()=>navigate('custom'))));
+        case 'custom':return customDashboards(page,device.folder??'');
         case 'more':return box(card(link('Command Center','Catalogs, commitments and batch commands','engagements',()=>navigate('catalog')),
           link('Import Markdown','Daily and Medical Forms','import',()=>navigate('imports')),link('Settings','Home, dates, backups and privacy','settings',()=>navigate('settings'))),
           card(label('Current database'),title(session!.name),muted(device.folder+' · Opened at '+opened),
@@ -551,7 +606,7 @@ async function draw(top=0,left?:number) {
     shownContent={route:shown,node:content};
     // Cards settle in when a screen opens, not again on every day switch or save.
     const fresh=top===0&&animated!==shown;animated=shown;
-    if(!['practice','calendar','reports','more','imports','catalog','settings'].includes(route))page.onDispose(polishDashboard(body,fresh));
+    if(!['practice','calendar','reports','more','imports','catalog','settings','custom'].includes(route))page.onDispose(polishDashboard(body,fresh));
     const pan=main.querySelector<HTMLElement>('.pan');
     if(pan)pan.scrollLeft=left??Math.max(0,(pan.scrollWidth-pan.clientWidth-44)/2);
     main.scrollTop=top;

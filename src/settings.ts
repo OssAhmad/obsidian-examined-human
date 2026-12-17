@@ -1,3 +1,4 @@
+import { CoachSettingsUi } from './coach/coach-settings-ui.ts';
 import { App, moment, Notice, Platform, PluginSettingTab, Setting } from 'obsidian';
 import { DEFAULT_SESSION_COLORS, ENGAGEMENT_TYPES, SESSION_TYPES } from './events.ts';
 import { DEFAULT_DAILY_NOTE_NAME_FORMAT, formatDailyNoteRelativePath, normalizeDailyNoteNameFormat } from './forms/daily-note-name.ts';
@@ -76,8 +77,11 @@ function scalarString(value: unknown, fallback = ''): string {
 const COLOR_TYPES = [...new Set([...SESSION_TYPES, ...ENGAGEMENT_TYPES])];
 
 export class ExaminedHumanSettingTab extends PluginSettingTab {
+  private readonly coach: CoachSettingsUi;
+
   constructor(app: App, private plugin: ExaminedHumanPlugin) {
     super(app, plugin);
+    this.coach = new CoachSettingsUi(app, () => this.updateDeclarativeOrLegacy());
   }
 
   /**
@@ -203,6 +207,17 @@ export class ExaminedHumanSettingTab extends PluginSettingTab {
             catch (error) { this.plugin.settings.dailySnippets = previous; throw error; }
           }).open(),
         }),
+      ]),
+      group('coach', 'Coach', 'Type what you did and the coach logs it to the day’s draft, opens dashboards or answers from your records (command: “Coach: log by typing”). Nothing is sent anywhere until you add an API key. These settings apply to this device.', [
+        definition('coach-provider', 'Provider', 'The service your messages are sent to.', { render: (setting: Setting) => this.coach.provider(setting) }),
+        definition('coach-model', 'Model', 'The provider’s model name.', { render: (setting: Setting) => this.coach.model(setting) }),
+        definition('coach-address', 'Provider address', 'Only https addresses. The key is sent to this address alone.', { render: (setting: Setting) => this.coach.address(setting) }),
+        definition('coach-key', 'API key', 'Stored on this device, outside the vault.', { render: (setting: Setting) => this.coach.key(setting) }),
+        definition('coach-fast', 'Fast replies', 'Turns the model’s reasoning off or low. Recommended.', { render: (setting: Setting) => this.coach.flag(setting, 'fast') }),
+        ...(this.coach.hasStrict() ? [definition('coach-strict', 'Strict tool schemas', 'DeepSeek checks every tool call against its schema (beta).', { render: (setting: Setting) => this.coach.flag(setting, 'strict') })] : []),
+        definition('coach-ask-data', 'Let the coach read my records', 'Answers questions with read-only queries over validated days. The results are sent to the provider.', { render: (setting: Setting) => this.coach.flag(setting, 'askData') }),
+        definition('coach-share-names', 'Send my catalog names', 'Engagement, exercise, account and food names help it match your words. They are sent to the provider.', { render: (setting: Setting) => this.coach.flag(setting, 'shareNames') }),
+        definition('coach-extra', 'Extra request fields', 'Advanced: a JSON object added to every request.', { render: (setting: Setting) => this.coach.extra(setting) }),
       ]),
       group('sidebar-configuration','Sidebar','Customize the sidebar only if you want advanced controls.',[
         definition('configure-sidebar','Configure sidebar (YAML)','Validate, preview, reset or copy the sidebar configuration.',{

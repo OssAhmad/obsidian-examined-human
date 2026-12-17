@@ -31,10 +31,12 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://appassets.androidplatform.net";
     private static final String PAGE = ORIGIN + "/index.html";
-    private static final int FOLDER = 11, NOTE = 12, AUTH = 13, ENABLE = 14, NOTIFY = 15;
+    private static final int FOLDER = 11, NOTE = 12, AUTH = 13, ENABLE = 14, NOTIFY = 15, NOTE_SAVE = 16;
     /** Route requested by a widget or nudge: practice, daily or daily:YYYY-MM-DD. */
     public static final String EXTRA_ROUTE = "eh.route", EXTRA_FROM_NUDGE = "eh.nudge";
-    private static final java.util.regex.Pattern ROUTE = java.util.regex.Pattern.compile("practice|daily(:\\d{4}-\\d{2}-\\d{2})?");
+    private static final java.util.regex.Pattern ROUTE = java.util.regex.Pattern.compile("practice|daily(:\\d{4}-\\d{2}-\\d{2})?|coach");
+    /** Text shared from another app goes into the coach's message box; the person sends it. */
+    private static final int SHARE_LIMIT = 2000;
     private static final int GRANTS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private WebView web;
@@ -44,6 +46,8 @@ public final class MainActivity extends Activity {
     private int pickerId, lockId, notifyId;
     private boolean authenticating, locked;
     private Uri note;
+    /** Markdown waiting for the location the person picks (Save as Markdown → Choose a location). */
+    private byte[] noteToSave;
     /** Bytes the page saves: filled in order by raw "chunk:" messages on the io thread. */
     private byte[] upload;
     private int written;
@@ -118,7 +122,7 @@ public final class MainActivity extends Activity {
                     switch (name) {
                         case "index.html": type="text/html"; break;
                         case "app.css": type="text/css"; break;
-                        case "app.js": case "worker.js": type="application/javascript"; break;
+                        case "app.js": case "worker.js": case "analysis.js": type="application/javascript"; break;
                         case "notices.txt": type="text/plain"; break;
                     }
                     if (type != null) try {
@@ -152,6 +156,19 @@ public final class MainActivity extends Activity {
         visibility();
         launch(getIntent(), false);
         if (!locked) web.loadUrl(PAGE);
+        io.execute(this::publishShortcut);
+    }
+    /** Long-press the app icon: "Log with coach" opens the coach's message box. */
+    private void publishShortcut() {
+        try {
+            android.content.pm.ShortcutManager manager = getSystemService(android.content.pm.ShortcutManager.class);
+            if (manager == null) return;
+            Intent open = new Intent(this, MainActivity.class).setAction(Intent.ACTION_VIEW).putExtra(EXTRA_ROUTE, "coach");
+            int face = CoachContent.INSTANCE.coachDrawable(this, CoachStore.INSTANCE.coach(this), "calm");
+            manager.setDynamicShortcuts(Collections.singletonList(new android.content.pm.ShortcutInfo.Builder(this, "coach")
+                .setShortLabel("Log with coach").setLongLabel("Tell the coach what to log")
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this, face)).setIntent(open).build()));
+        } catch (RuntimeException ignored) { /* Launchers may rate-limit shortcuts; the app works without one. */ }
     }
 
     /** Remember a widget/nudge route for the page; if the page is already running, tell it now. */
@@ -159,7 +176,12 @@ public final class MainActivity extends Activity {
         if (intent == null) return;
         if (intent.getBooleanExtra(EXTRA_FROM_NUDGE, false)) CoachHost.appOpened(this);
         String route = intent.getStringExtra(EXTRA_ROUTE);
-        if (route == null || !ROUTE.matcher(route).matches()) return;
+        if (Intent.ACTION_SEND.equals(intent.getAction()) && "text/plain".equals(intent.getType())) {
+            CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            String text = shared == null ? "" : shared.toString().trim();
+            if (text.isEmpty()) return;
+            route = "share:" + (text.length() > SHARE_LIMIT ? text.substring(0, SHARE_LIMIT) : text);
+        } else if (route == null || !ROUTE.matcher(route).matches()) return;
         if (running && port != null && !locked) web.evaluateJavascript("window.ehLaunch && window.ehLaunch(" + JSONObject.quote(route) + ")", null);
         else CoachStore.INSTANCE.setLaunchRoute(this, route);
     }
@@ -224,6 +246,14 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) { }
         });
     }
+    /** One streamed payload of a coach request, tagged with the page's stream number. */
+    private void event(int stream, String data) {
+        runOnUiThread(() -> {
+            if (port == null) return;
+            try { port.postMessage(new WebMessage(new JSONObject().put("stream",stream).put("data",data).toString())); }
+            catch (Exception ignored) { }
+        });
+    }
     interface Job { Object run() throws Exception; }
     private void submit(int id, Job job) {
         io.execute(() -> {
@@ -278,6 +308,23 @@ public final class MainActivity extends Activity {
             case "coach": case "coach-launch": case "coach-set": case "coach-snapshot": case "coach-test":
                 submit(id, () -> CoachHost.handle(this, action, msg));
                 return;
+            // The coach's provider access. Keys stay native; see CoachAgent.
+            case "agent-state": submit(id, () -> CoachAgent.state(this)); return;
+            case "agent-key": CoachAgent.askForKey(this, msg, (value, error) -> reply(id, value, error)); return;
+            case "agent-forget": submit(id, () -> CoachAgent.forget(this, msg)); return;
+            case "agent-send": CoachAgent.send(this, msg, this::event, (value, error) -> reply(id, value, error)); return;
+            case "agent-cancel": reply(id, CoachAgent.cancel(msg), null); return;
+            // Custom dashboards saved as Markdown: next to the database, or wherever the person picks.
+            case "note-save": submit(id, () -> saveNoteBesideDatabase(msg)); return;
+            case "note-save-as": {
+                byte[] text = noteText(msg);
+                pickerId = id;
+                noteToSave = text;
+                Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/markdown").putExtra(Intent.EXTRA_TITLE, noteName(msg.optString("fileName")));
+                startActivityForResult(create, NOTE_SAVE);
+                return;
+            }
             default: submit(id, () -> operate(action,msg));
         }
     }
@@ -303,8 +350,21 @@ public final class MainActivity extends Activity {
         if (pickerId == 0) return;
         final int id = pickerId;
         pickerId=0;
-        if (!ok || data == null || data.getData() == null) { reply(id,null,"Selection cancelled."); return; }
+        if (!ok || data == null || data.getData() == null) { noteToSave = null; reply(id,null,"Selection cancelled."); return; }
         Uri uri = data.getData();
+        if (request == NOTE_SAVE) {
+            final byte[] text = noteToSave;
+            noteToSave = null;
+            submit(id, () -> {
+                if (text == null) throw new IOException("Save the dashboard again.");
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new IOException("Android could not open the new note for writing.");
+                    out.write(text);
+                }
+                return new JSONObject().put("name", displayName(uri));
+            });
+            return;
+        }
         submit(id, () -> {
             LocalFolder.requireLocal(uri);
             if (request == FOLDER) {
@@ -336,6 +396,38 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** A plain file name ending in .md; Android's picker and the folder both reject paths. */
+    private static String noteName(String raw) {
+        String name = raw == null ? "" : raw.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".md")) name = name.substring(0, name.length() - 3).trim();
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) name = "EH Dashboard";
+        if (name.length() > 100) name = name.substring(0, 100).trim();
+        return name + ".md";
+    }
+    private static byte[] noteText(JSONObject msg) throws Exception {
+        byte[] text = msg.getString("text").getBytes("UTF-8");
+        if (text.length > 1024 * 1024) throw new IOException("The note is too large to save.");
+        return text;
+    }
+    private String displayName(Uri uri) {
+        try (android.database.Cursor cursor = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) return cursor.getString(0);
+        } catch (Exception ignored) { }
+        return "the chosen location";
+    }
+    /** Never replaces a file: a taken name gets " (2)", " (3)" and so on. */
+    private JSONObject saveNoteBesideDatabase(JSONObject msg) throws Exception {
+        byte[] text = noteText(msg);
+        LocalFolder folder = new LocalFolder(getContentResolver(), tree());
+        java.util.Set<String> taken = folder.list().keySet();
+        String name = noteName(msg.optString("fileName")), base = name.substring(0, name.length() - 3);
+        for (int i = 2; taken.contains(name); i++) {
+            if (i > 99) throw new IOException("Choose another file name.");
+            name = base + " (" + i + ").md";
+        }
+        folder.createText(name, text);
+        return new JSONObject().put("name", name).put("folder", DocumentsContract.getTreeDocumentId(tree()));
+    }
     private byte[] readNote() throws Exception {
         if (note == null) throw new IOException("Pick the Markdown note again.");
         return LocalFolder.readBounded(getContentResolver(),note,4*1024*1024);

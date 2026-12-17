@@ -5294,3 +5294,29 @@ textarea.eh-entry-raw-editor[hidden], .eh-shared-heatmap-toolbar select[hidden] 
 .is-mobile :is(.eh-daily-date-list, .eh-daily-date-rows, .eh-daily-date-batch) { display: flex; flex: 0 0 auto; gap: 4px; }
 .is-mobile .examined-human-daily-date-button { inline-size: 108px; flex: 0 0 108px; padding: 5px 7px; }
 .is-mobile .eh-daily-date-more { inline-size: 108px; flex: 0 0 108px; min-height: 30px; font-size: var(--font-ui-smaller); }
+
+/* Coach panel: typed logging in the right sidebar. */
+.eh-coach-view { display: flex; flex-direction: column; gap: var(--size-4-2); padding: var(--size-4-2) var(--size-4-3); }
+.eh-coach-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--size-4-2); padding-block: var(--size-4-1); }
+.eh-coach-intro p { margin: 0 0 var(--size-4-2); color: var(--text-normal); font-size: var(--font-ui-small); line-height: 1.45; }
+.eh-coach-muted, .eh-coach-intro .eh-coach-muted { color: var(--text-muted); }
+.eh-coach-msg { margin: 0; max-width: 92%; padding: var(--size-4-2) var(--size-4-3); border-radius: var(--radius-m); font-size: var(--font-ui-small); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.eh-coach-msg.from-you { align-self: flex-end; background: var(--interactive-accent); color: var(--text-on-accent); }
+.eh-coach-msg.from-coach { align-self: flex-start; background: var(--background-secondary); color: var(--text-normal); }
+.eh-coach-msg.is-pending { color: var(--text-muted); }
+.eh-coach-note { margin: 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.eh-coach-saved, .eh-coach-card, .eh-coach-error { padding: var(--size-4-2) var(--size-4-3); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); font-size: var(--font-ui-small); }
+.eh-coach-saved ul { margin: var(--size-4-1) 0 var(--size-4-2); padding-inline-start: var(--size-4-4); }
+.eh-coach-saved.is-undone { opacity: 0.55; }
+.eh-coach-saved.is-undone strong { text-decoration: line-through; }
+.eh-coach-card p { margin: var(--size-4-1) 0; color: var(--text-muted); }
+.eh-coach-card-options { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-top: var(--size-4-2); }
+.eh-coach-chosen { color: var(--text-muted); }
+.eh-coach-remember { display: flex; align-items: center; gap: var(--size-4-1); margin-top: var(--size-4-2); color: var(--text-muted); }
+.eh-coach-error { border-color: var(--background-modifier-error); }
+.eh-coach-error p { margin: 0 0 var(--size-4-2); color: var(--text-error); }
+.eh-coach-error p:last-child { margin-bottom: 0; }
+.eh-coach-form { display: flex; align-items: flex-end; gap: var(--size-4-2); }
+.eh-coach-input { flex: 1 1 auto; min-width: 0; min-height: 2.6em; max-height: 9em; resize: vertical; font-size: var(--font-ui-small); }
+.eh-coach-view.is-busy .eh-coach-input { opacity: 0.8; }
+.setting-item-control textarea.eh-coach-invalid { border-color: var(--background-modifier-error); }

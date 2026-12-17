@@ -2,6 +2,18 @@
 
 Goal: "Duolingo for everything". Engagements and commitments get streaks, home-screen widgets, a few intentional nudges, and Stoic coach characters who can later be backed by an LLM.
 
+## 0.2.5: the coach does things for you
+
+Branch `android-coach-agent` (on top of `android-overhaul`). Not yet committed or proposed; the owner tests it first.
+
+- **Typing coach.** The coach's panel has a message box. One agent (`src/agent/`, no dependencies) turns messages into draft rows, opened screens and answers through 16 typed tools. Sure entries are saved at once with Undo; guesses, removals and catalog changes wait on cards. Plain navigation and undo run without a model. Full catalog: `docs/COACH-AGENT.md`.
+- **Setup lives only in Settings → Coach** (`web/coach-settings.ts`): provider, model, address, key, Fast replies, Strict tool schemas (DeepSeek), Let the coach read my records, Send my catalog names, Let the coach build Custom dashboards, and extra JSON. No other screen has setup UI.
+- **Keys** (`kotlin/.../CoachAgent.kt`): entered in a native dialog, sealed with a non-exportable Keystore AES-GCM key bound to the provider's https origin, attached natively, never visible to the page. Requests: POST only, no redirects, 15 s connect and 90 s read timeouts, SSE relayed by stream id over the message port. The WebView stays offline.
+- **Quick capture:** the Quick log widget (`QuickLogWidget` in `Widgets.kt`), a dynamic **Log with coach** shortcut, and a **Tell the coach** share target. Shared text is placed in the message box, unsent. Routes `coach` and `share:<text>`.
+- **Custom dashboards** (`web/custom-dashboards.ts`): paste `eh-analysis` code and see it rendered by the plugin's own renderer (`src/analytics/render.ts`, made portable). The code lasts for the app session. **Save as note…** writes Markdown next to the database (never overwriting) or anywhere through the system picker. The chart code loads lazily as `analysis.js`.
+- **The same coach in Obsidian** (`src/coach/`), as a side panel with settings in the plugin tab.
+- New host actions: `agent-state`, `agent-key`, `agent-forget`, `agent-send`, `agent-cancel`, `note-save`, `note-save-as`. New permission: `INTERNET` (coach only).
+
 Status: preview 0.2.0 is built, signed and checked on the Pixel_8 emulator (Android 16, API 36), in both the debug (QA) and the signed release build. The work is on the branch `android-overhaul`, proposed to `OssAhmad/obsidian-examined-human` as a pull request.
 
 A second pass made the rest of the app match the Practice screen and made saving fast: Daily Assessment is the home again, the coach became a floating button, the Calendar was rebuilt, and buttons, pickers and redraws were reworked. See "Speed, Daily home, Calendar and controls" below.
@@ -90,7 +102,7 @@ WorkManager's `ACCESS_NETWORK_STATE` and `FOREGROUND_SERVICE` are removed in the
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 cd android
-.\build.ps1             # tests, then the signed APK at build\Examined-Human-0.2.0.apk
+.\build.ps1             # tests, then the signed APK at build\Examined-Human-0.2.5.apk
 .\build.ps1 -TestOnly   # tests and the web bundle only
 .\gradlew assembleDebug # QA build: org.examinedhuman.app.qa, debuggable, installs beside the release app
 ```
@@ -100,6 +112,13 @@ Smoke test (offline Chromium against the bundled page): run `node web-build.mjs`
 On the emulator, the demo database is at `/sdcard/Documents/EH/EH.db`; pick that folder in the app.
 
 ## Verification on 2026-12-17
+
+**0.2.5 (the coach)**
+- Root: `npm run lint` (0 errors; 18 warnings, of which the 2 timer warnings in `src/agent/loop.ts` are new and deliberate, because the agent also runs outside Obsidian's windows), `npm run typecheck`, `npm test` (477 pass) and `npm run build` pass.
+- Android: typecheck passes; `node --test model.test.mjs web/calendar-window.test.mjs web/practice.test.mjs` gives 19/19, including the coach's catalog and dated-write test. `smoke.mjs` passes with a scripted provider: local commands, the no-key error and **Open Settings**, **Add API key**, a saved session on the focused day with one model call, **Undo** with none, and Custom dashboards rendering and **Save next to the database**.
+- `build.ps1` passes: a v2-signed `Examined-Human-0.2.5.apk` with the same certificate, which installed over 0.2.0 on the emulator, opened the database and ran a coach command.
+- Emulator (QA build): Custom dashboards render in about 0.5 s; the button row fits; the native key dialog follows the dark theme and Cancel saves nothing; the **Log with coach** shortcut and the **Quick log** widget open the coach with the message box focused.
+- Not verified: a call to a real provider (waiting for a key; then run `npm run coach:eval`), the key dialog in the light theme, and a physical phone.
 
 **Second pass (speed, Daily home, Calendar, controls)**
 - Root: `npm run lint` (0 errors, the same 16 warnings), `npm run typecheck`, `npm test` (443 pass) and `npm run build` pass. `npm run preflight`, which CI runs on pull requests, was also run locally (see the pull request).
@@ -144,14 +163,16 @@ On the emulator, the demo database is at `/sdcard/Documents/EH/EH.db`; pick that
 2. Installing over a phone that has the original 0.1.2: this machine signs with its own preview key (see Gotchas), so Android will refuse the update. Uninstall first; the database in the chosen folder is untouched.
 3. JVM unit tests for `Nudges.fire` and `CoachContent` (today they are verified only on the emulator).
 4. LLM-backed coaches using `COACHES[id].persona`, behind the same snapshot boundary.
-5. Later (requested, not started): make the coach button an agent that logs what the person tells it through an MCP server or API they sign in to. It must still write only through `LoggerService` drafts.
+5. Done in 0.2.5: the coach logs what the person types, through `LoggerService` drafts (see the top of this file).
 
 Suggested Kanban cards for Ossa (the repo board is only a mirror):
 - "Android 0.2.0: practice, coaches, widgets, nudges";
 - "Nudges: JVM tests for firing rules";
 - "LLM coaches from personas";
 - "Android: fast saves, Calendar rebuild, coach button";
-- "Coach button as a logging agent (MCP/API)".
+- "Coach button as a logging agent (MCP/API)" (done in 0.2.5);
+- "Coach: expose its typed tools over the desktop MCP bridge";
+- "Coach: voice input".
 
 ## Gotchas
 

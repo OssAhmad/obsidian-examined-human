@@ -148,3 +148,12 @@
 @media (prefers-reduced-motion:reduce){
   #shell>main :is(.eh-enter,.eh-animate *,details[open]>*){animation:none!important}
 }
+
+/* Custom dashboards: pasted eh-analysis code and what it draws. */
+.eh-custom-actions{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}
+.eh-custom-actions button{white-space:nowrap;padding-inline:10px}
+textarea.eh-custom-code{font:.84rem/1.45 ui-monospace,'Cascadia Mono','Roboto Mono',monospace;white-space:pre;overflow:auto;tab-size:2;min-height:9em}
+.eh-custom-block .eh-analysis-content{min-width:0}
+.eh-custom-block .eh-analysis-chart{position:relative;width:100%}
+.eh-custom-block .eh-analysis-graph{width:100%;border-radius:10px;background:var(--background-secondary)}
+.eh-custom-block .eh-analysis-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}

@@ -8,7 +8,8 @@ const dir = resolve(root, 'android/build/assets');
 const manifest = await readFile(resolve(root,'android/AndroidManifest.xml'),'utf8');
 const version = /android:versionName="(\d+\.\d+\.\d+)"/.exec(manifest)?.[1];
 if (!version) throw Error('AndroidManifest.xml must declare a numeric version name.');
-const entries = process.argv.includes('--worker') ? ['worker'] : ['app','worker'];
+// analysis.js holds the chart libraries for Custom dashboards; the page loads it only when one is shown.
+const entries = process.argv.includes('--worker') ? ['worker'] : ['app','worker','analysis'];
 // Gradle packages these folders whole, so a full build starts empty: nothing stale can reach a release.
 if (entries.includes('app')) for (const out of [dir, resolve(root, 'android/build/generated-res')]) await rm(out, {recursive:true, force:true});
 await mkdir(dir, {recursive:true});
@@ -25,7 +26,7 @@ for (const name of entries) {
   for (const file of Object.keys(metafile.inputs)) {
     if (/obsidian|src\/mcp\/|logger\/persistence\/vault-database/.test(file)) throw Error('Host dependency in Android bundle: '+file);
   }
-  if (name==='app' && Object.keys(metafile.inputs).some(path=>path.includes('logger-service.ts') || path.includes('sql-wasm'))) {
+  if (name!=='worker' && Object.keys(metafile.inputs).some(path=>path.includes('logger-service.ts') || path.includes('sql-wasm'))) {
     throw Error('Only the worker may load SQLite or the writer.');
   }
 }

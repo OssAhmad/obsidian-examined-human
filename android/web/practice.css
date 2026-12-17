@@ -203,7 +203,7 @@ button.coach-fab:focus-visible{outline:3px solid var(--highlight);outline-offset
 .coach-fab .coach,.coach-pop-face .coach{display:block}
 /* Calm in the corner: blinking and reactions only, no breathing or swaying. */
 .coach-fab .coach .c-figure,.coach-fab .coach .c-head,.coach-fab .coach .c-prop{animation:none}
-.coach-pop{position:relative;width:min(330px,calc(100vw - 28px));background:#fffaf2;color:#2a2018;border-radius:22px 22px 8px 22px;padding:12px 12px 12px 14px;
+.coach-pop{position:relative;width:min(360px,calc(100vw - 28px));background:#fffaf2;color:#2a2018;border-radius:22px 22px 8px 22px;padding:12px 12px 12px 14px;
   box-shadow:0 18px 48px #000a,0 0 0 1px #0000000f;transform-origin:calc(100% - 30px) calc(100% + 20px);animation:pop-up var(--motion-200) var(--ease-out) both}
 .coach-pop::after{content:'';position:absolute;right:22px;bottom:-7px;width:16px;height:16px;background:#fffaf2;transform:rotate(45deg);border-radius:3px}
 .coach-pop.leaving{animation:pop-down var(--motion-150) var(--ease-in) both}
@@ -225,6 +225,55 @@ button.coach-pop-more:active{transform:translateY(2px);box-shadow:0 1px 0 #00000
 button.coach-pop-link{color:var(--coach-dark);background:var(--coach-a16)}
 button.coach-pop-link:active{transform:scale(.97)}
 body.has-coach #toast{bottom:calc(max(16px,env(safe-area-inset-bottom)) + 76px)}
+/* The open coach panel confirms its own saves; a toast there would cover its message box. */
+#coach-dock.is-open~#toast{display:none}
+/* Typing to the coach: a short transcript and a message box under the thought. Once a conversation
+   starts, the thought and its buttons step aside to leave room above the keyboard. */
+.coach-pop.has-chat .coach-pop-line,.coach-pop.has-chat .coach-pop-actions{display:none}
+.coach-chat-log{margin:10px -6px 0;padding:2px 6px;max-height:max(140px,calc(100vh - 290px));overflow-y:auto;overscroll-behavior:contain;
+  display:flex;flex-direction:column;gap:7px;font:500 .95rem/1.4 system-ui,sans-serif}
+.coach-chat-log[hidden]{display:none}
+.coach-msg{margin:0;padding:8px 12px;border-radius:16px;max-width:88%;overflow-wrap:anywhere;white-space:pre-wrap;animation:chat-in var(--motion-150) var(--ease-out) both}
+.coach-msg.from-you{align-self:flex-end;background:var(--coach-dark);color:#fff;border-bottom-right-radius:5px}
+.coach-msg.from-coach{align-self:flex-start;background:#2a201812;color:#2a2018;border-bottom-left-radius:5px}
+.coach-msg.is-pending{color:#5b4a3c;letter-spacing:.2em}
+.coach-note{margin:0 2px;font-size:.84rem;color:#5b4a3c}
+.coach-saved,.coach-card,.coach-error{display:flex;flex-direction:column;gap:6px;border-radius:14px;padding:10px 12px;animation:chat-in var(--motion-150) var(--ease-out) both}
+.coach-saved{background:var(--coach-a16);color:#2a2018}
+.coach-saved strong,.coach-card strong{font-size:.9rem}
+.coach-saved ul{margin:0;padding-left:18px;font-size:.9rem}
+.coach-saved.is-undone{opacity:.6}
+.coach-saved.is-undone ul{text-decoration:line-through}
+.coach-card{background:#fff;color:#2a2018;box-shadow:0 0 0 1px #2a201826}
+.coach-card p,.coach-error p{margin:0;font-size:.9rem}
+.coach-card-options{display:flex;flex-wrap:wrap;gap:6px}
+.coach-chosen{font-size:.86rem;font-weight:700;color:var(--coach-dark)}
+.coach-remember{display:flex;align-items:center;gap:8px;font-size:.86rem;color:#5b4a3c}
+.coach-remember input{accent-color:var(--coach-dark)}
+.coach-error{background:#fbe3dd;color:#7a1f12}
+.coach-chat-log button{all:unset;box-sizing:border-box;cursor:pointer;min-height:40px;padding:8px 13px;border-radius:12px;font-weight:700;font-size:.88rem;
+  color:var(--coach-dark);background:var(--coach-a16);transition:transform var(--motion-100) var(--ease-out)}
+.coach-chat-log button.is-primary{background:var(--coach-dark);color:#fff}
+.coach-chat-log button:active:not(:disabled){transform:scale(.97)}
+.coach-chat-log button:disabled{opacity:.5;cursor:default}
+.coach-chat-log button:focus-visible,.coach-chat-form button:focus-visible{outline:3px solid var(--coach-accent);outline-offset:2px}
+.coach-saved .coach-undo{align-self:flex-start;background:#fff}
+.coach-chat-form{display:flex;align-items:flex-end;gap:8px;margin-top:10px}
+textarea.coach-chat-input{flex:1;min-width:0;min-height:44px;max-height:120px;resize:none;border:0;border-radius:16px;padding:11px 13px;
+  background:#2a201812;color:#2a2018;font:500 1rem/1.35 system-ui,sans-serif}
+textarea.coach-chat-input::placeholder{color:#7b6a5c}
+textarea.coach-chat-input:focus-visible{outline:2px solid var(--coach-accent);outline-offset:0}
+.coach-chat-form button{all:unset;box-sizing:border-box;cursor:pointer;flex:none;height:44px;min-width:44px;border-radius:22px;display:grid;place-items:center;
+  background:var(--coach-dark);color:#fff;font-weight:700;font-size:.88rem;transition:transform var(--motion-100) var(--ease-out)}
+.coach-chat-form button[hidden]{display:none}
+.coach-chat-form button:active{transform:scale(.94)}
+.coach-chat-send svg{width:20px;height:20px}
+.coach-chat-stop{padding:0 14px}
+@keyframes chat-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+/* Settings → Coach */
+.coach-option{display:flex;flex-direction:column;gap:0}
+.coach-option small{padding:0 0 6px 33px;color:var(--sub)}
+.coach-key-line{margin:0;font-weight:700}
 @keyframes fab-in{from{opacity:0;transform:translateY(14px) scale(.7)}to{opacity:1;transform:none}}
 @keyframes pop-up{from{opacity:0;transform:translateY(10px) scale(.94)}to{opacity:1;transform:none}}
 @keyframes pop-down{from{opacity:1;transform:none}to{opacity:0;transform:translateY(8px) scale(.96)}}

@@ -2,7 +2,15 @@
 
 The standalone Android app gives you a quicker way to log sessions, transactions, and other daily entries when you are away from your laptop. Open the app directly, save entries as drafts in Daily, and validate when you are ready. You do not need to open Obsidian.
 
-This offline preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. The app does not request Android's Internet or broad storage permissions. Reports run in a local WebView worker. Only device preferences, the chosen folder and database name, and the streak summary that widgets display persist in app storage. Android asks for notification permission only if you switch on nudges. App info also lists **run at startup**, which restores your nudge times after a restart, and **prevent phone from sleeping**, which the widget library uses briefly while it refreshes.
+This preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. It does not request broad storage permissions. It requests Internet access only for the optional typing coach, and nothing goes online until you add an API key for it in **Settings → Coach**. Reports run in a local WebView worker. Only device preferences, the chosen folder and database name, and the streak summary that widgets display persist in app storage. Android asks for notification permission only if you switch on nudges. App info also lists **run at startup**, which restores your nudge times after a restart, and **prevent phone from sleeping**, which the widget library uses briefly while it refreshes.
+
+## What’s new in v0.2.5
+
+- **Type to your coach.** Open the coach's panel and type what you did: "worked on the acme job 11 to 3, wrote the onboarding docs", "squats 3x5 at 100kg", "paid 12.50 for lunch", "took 400mg ibuprofen at 9". Clear entries go straight into the day's draft, with **Undo**. When a name is a guess, the coach shows a card so you can pick the right one, and it can remember your word for next time. Nothing is final until you select **Validate Day**.
+- **Open screens and ask questions.** "Open engagements for this month" or "show finance for last month" opens the screen. "How many hours did I work this week?" is answered from your records if you allow it. Opening screens and "undo" work even without a key.
+- **Set it up in Settings → Coach.** Choose a provider (DeepSeek by default; OpenAI, Claude, Mistral, Groq, Cerebras, Gemini, OpenRouter or any compatible service), then add your API key in Android's own dialog. The key is encrypted with the Android Keystore and sent only to that provider's address. The coach is off until you add one.
+- **Quick capture.** Add the **Quick log** widget, long-press the app icon and choose **Log with coach**, or share text from another app to **Tell the coach**. Shared text waits in the message box until you send it. For voice, use your keyboard's dictation.
+- **Custom dashboards** (Dashboards → Custom dashboards). Paste any `eh-analysis` code from the Obsidian plugin and see it as charts and tables, or ask the coach to make one. It stays while the app is open; **Save as note…** keeps it as Markdown next to your database or anywhere you choose.
 
 ## What’s new in v0.2.0
 

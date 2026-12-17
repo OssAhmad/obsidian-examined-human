@@ -28,6 +28,8 @@ import { executeSqlRules } from '../../src/commitments/sql-runner.ts';
 import { findAllEhForms } from '../../src/forms/form-document.ts';
 import { requireIsoDate } from '../../src/domain/date.ts';
 import { phases, Snapshot, toUpload } from './snapshot.ts';
+import { readAgentCatalog, readAgentDay } from '../../src/agent/database.ts';
+import type { AnalysisOutcome } from './custom-dashboards.ts';
 
 declare const __EH_APP_VERSION__:string;
 const loggerVersion='android-'+(typeof __EH_APP_VERSION__==='undefined'?'test':__EH_APP_VERSION__);
@@ -47,8 +49,8 @@ export interface Source {path: string; bytes: Uint8Array}
 export type ImportMode = 'draft' | 'whole' | 'medical';
 export type Edit =
   | { kind: 'row'; section: DailyEditSection; key?: string; line: string | null; entryDate?:string }
-  | { kind: 'metrics'; values: DailyMetricValues }
-  | { kind: 'snippet'; entries: {section: DailyEditSection; lines: string[]}[] }
+  | { kind: 'metrics'; values: DailyMetricValues; entryDate?: string }
+  | { kind: 'snippet'; entries: {section: DailyEditSection; lines: string[]}[]; entryDate?: string }
   | { kind: 'bulk'; text: string }
   | { kind: 'validate' }
   | { kind: 'admin'; commands: string[] }
@@ -112,18 +114,21 @@ export class Model {
     const path = this.data.name;
     const logger = this.logger(s);
     const thresholds = this.daily(ctx).nutritionThresholds;
+    // Rows, metrics and snippets may name their own day (the coach logs to any day up to today).
+    const day = (entryDate: string | undefined) => {
+      if (entryDate === undefined) return date;
+      requireIsoDate(entryDate,'Entry date');
+      if (entryDate > today) throw new Error('Select an entry date no later than today.');
+      return entryDate;
+    };
     const commit = async () => {
       switch (edit.kind) {
         case 'row': {
           const {entryDate, ...row} = edit;
-          if (entryDate !== undefined) {
-            requireIsoDate(entryDate,'Entry date');
-            if (entryDate > today) throw new Error('Select an entry date no later than today.');
-          }
-          return logger.saveDailyEntry(path, checksum, { ...row, date:entryDate ?? date, today, thresholds });
+          return logger.saveDailyEntry(path, checksum, { ...row, date:day(entryDate), today, thresholds });
         }
-        case 'metrics': return logger.saveDailyMetrics(path, checksum, date, today, edit.values);
-        case 'snippet': return logger.saveDailySnippetEntries(path, checksum, date, today, edit.entries);
+        case 'metrics': return logger.saveDailyMetrics(path, checksum, day(edit.entryDate), today, edit.values);
+        case 'snippet': return logger.saveDailySnippetEntries(path, checksum, day(edit.entryDate), today, edit.entries);
         case 'bulk': return logger.saveBulkDailyDraft(path, checksum, date, today, edit.text, thresholds);
         case 'validate': return logger.validateDailyDay(path, checksum, date, today, thresholds, s.reference, s.boundary);
         case 'admin': return logger.applyConfirmedAdminCommands(await logger.previewAdminCommands(path, edit.commands, date));
@@ -234,6 +239,27 @@ export class Model {
         finally{client.invalidate();}
       },
       catalog: () => queryCommandCatalog(db),
+      // The coach: catalog names with usage, one day's draft, and read-only SQL on a copy of the file.
+      agentCatalog: () => readAgentCatalog(db, today),
+      agentDay: (day: string) => { requireIsoDate(day, 'Date'); return readAgentDay(db, day); },
+      /** Custom dashboards: every block of a dashboard runs on one read-only copy of the file. */
+      customAnalysis: async (requests: AnalysisQuery[]) => {
+        if (requests.length > 12) throw new Error('Show at most 12 blocks at a time.');
+        const client=new AnalyticsClient(async()=>this.data.readAnalysisBytes());
+        try{
+          const outcomes:AnalysisOutcome[]=[];
+          for(const query of requests){
+            try{outcomes.push({ok:true,result:await client.query(name,{sql:query.sql,params:query.params,rowLimit:query.rowLimit})});}
+            catch(error){outcomes.push({ok:false,error:error instanceof Error?error.message:String(error)});}
+          }
+          return outcomes;
+        }finally{client.invalidate();}
+      },
+      agentSql: async (sql: string) => {
+        const client=new AnalyticsClient(async()=>this.data.readAnalysisBytes());
+        try{return await client.query(name,{sql,params:{},rowLimit:200});}
+        finally{client.invalidate();}
+      },
       foods: () => queryFoodLibrary(db),
       muscleChoices: () => logger.listExercisesForMuscleEditor(name),
       muscles: (id: number) => logger.inspectExerciseMuscleMappings(name, id),

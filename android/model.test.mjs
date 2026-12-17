@@ -221,3 +221,27 @@ test('ordinary draft edits show at once, save in order, and roll back to the las
   assert.equal(await model.rollback(),undefined,'nothing is left to undo');
   model.data.reader.close();
 });
+test('the coach reads the catalog and any day, and writes to the day it names but never a future one',async()=>{
+  const created=await Model.create('EH.db',ctx.settings);
+  const fresh=await open(created);
+  const catalog=await fresh.edit(ctx,created.checksum,{kind:'admin',commands:['ENGAGEMENT_CREATE | Acme Consulting | career | active | ']});
+  fresh.data.reader.close();
+  const model=await open(catalog.stage);
+  assert.ok(model.queries(ctx).agentCatalog().engagements.some(item=>item.name==='Acme Consulting'));
+  const yesterday='2026-03-07';
+  const entries=[{section:'Sessions',lines:['11:00-15:00 | Acme Consulting | Wrote the onboarding docs']}];
+  // The screen shows today while the coach logs yesterday.
+  const {stage}=await model.edit(ctx,model.data.checksum,{kind:'snippet',entryDate:yesterday,entries});
+  const after=await open(stage);
+  const queries=after.queries(ctx);
+  assert.deepEqual(queries.agentDay(yesterday).sections.Sessions.map(row=>row.text),['11:00-15:00 | Acme Consulting | Wrote the onboarding docs']);
+  assert.equal(queries.agentDay(date).sections.Sessions.length,0);
+  assert.throws(()=>queries.agentDay('yesterday'),/Date/);
+  await assert.rejects(after.edit(ctx,after.data.checksum,{kind:'snippet',entryDate:'2026-03-09',entries}),/no later than today/);
+  await assert.rejects(after.edit(ctx,after.data.checksum,{kind:'metrics',entryDate:'2026-3-7',values:{mood:'1',energy:'',stress:'',weight_kg:'',notes:''}}),/Entry date/);
+  const row=queries.agentDay(yesterday).sections.Sessions[0];
+  const removed=await after.edit(ctx,after.data.checksum,{kind:'row',entryDate:yesterday,section:'Sessions',key:row.key,line:null});
+  const last=await open(removed.stage);
+  assert.equal(last.queries(ctx).agentDay(yesterday).sections.Sessions.length,0);
+  for(const instance of [model,after,last]) instance.data.reader.close();
+});
