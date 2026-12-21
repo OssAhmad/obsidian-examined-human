@@ -457,6 +457,32 @@ COMMITMENT_CREATE | Birthday | 2026-12-15..2026-12-15 | Friendships | once | man
 
 Finance rules track spending, income, or net flow in the selected currency, such as `transactions.outflow.USD <= 100`. Exercise rules can count linked workout sets or reps, sum logged set duration (minutes) or distance (km), or total weight × reps. Use `exercise.reps("Squat") >= 30` for one exercise or omit the name to include all exercises in linked engagements. Valid saved draft transactions and sets update these targets before Validate Day. A spending cap goes red when breached, while a minimum goes green when reached.
 
+#### Condition syntax reference
+
+Every `COMMITMENT_CREATE` and `COMMITMENT_SUPERSEDE` condition accepts the following predicates, combined with `AND`, `OR`, and parentheses `(...)` (except `sql(...)`, which must be the entire condition):
+
+| Domain | Syntax | Notes |
+| :--- | :--- | :--- |
+| **Manual** | `manual` or `manual @ HH:mm-HH:mm` | Optional same-day confirmation window. |
+| **Sessions** | `sessions.duration[(opts)] <op> <N>h\|m [@ HH:mm-HH:mm]`<br>`sessions.count[(opts)] <op> <N> [@ HH:mm-HH:mm]`<br>`sessions.distinct_days[(opts)] <op> <N> [@ HH:mm-HH:mm]` | `duration` requires `h` or `m`; counts require integers. `opts`: `session_type="code"`, `scope=all\|linked`. |
+| **Finance** | `transactions.<outflow\|inflow\|net>.<CURRENCY> <op> <N>` | Currency code is required and normalized to uppercase (e.g., `USD`, `TOMAN`). `outflow` is a positive spending magnitude (`-amount`). |
+| **Exercise** | `exercise.<reps\|sets\|duration\|distance\|volume>[("Name")] <op> <N>` | Units: `reps`, `sets`, `min`, `km`, `kg-reps`. Omit `("Name")` to sum all linked exercises. |
+| **Daily metrics** | `daily.<sleep_hours\|mood\|energy\|stress\|weight_kg> <op> <N>` | Compares against period totals (`sleep_hours` in hours). |
+| **Nutrition** | `nutrition.<calories\|protein\|carbs\|fat\|salt\|fiber\|cholesterol> <op> <N>` | Period totals (`kcal`, `g`; `cholesterol` in `mg`). |
+| **Medication** | `medication.count("<name>") <op> <N> [@ HH:mm-HH:mm]` | Counts confirmed doses in the catalog unit. |
+| **Milestones** | `milestones.exists("<name>")`<br>`milestones.count("<name>") <op> <N> [@ HH:mm-HH:mm]` | Matches milestone name case-insensitively. |
+| **Advanced SQL** | `sql("<read-only SELECT/WITH/VALUES>")` | Returns `1` (pass), `0` (fail), or `NULL` (no data). See [Advanced SQL commitment rules](docs/ADVANCED-COMMITMENT-SQL.md). |
+
+Supported comparison operators `<op>`: `>=`, `<=`, `>`, `<`, `=`, `!=`.
+
+`COMMITMENT_CREATE` format and optional `key=value` arguments:
+
+```text
+COMMITMENT_CREATE | name | YYYY-MM-DD..[YYYY-MM-DD] | scope | schedule | condition [| key=value ...]
+```
+
+Supported optional keys: `week_start=<Mon..Sun>`, `planned_start=<HH:mm>`, `planned_end=<HH:mm>`, `fixed_slots=<Day HH:mm-HH:mm, ...>`, `color=<#RRGGBB>`, `emoji=<emoji>`, `notes=<text>`, `streak_enabled=<true|false|auto>`.
+
 #### Session-type rules
 
 Use a canonical session type code to count only explicitly typed sessions. For example, this commitment is attached to Leisure, but measures the selected type across all engagements:
