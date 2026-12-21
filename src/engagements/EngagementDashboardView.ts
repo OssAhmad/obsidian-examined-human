@@ -48,6 +48,22 @@ export class EngagementDashboardView extends ReadingView {
     this.panel = null;
   }
 
+  /** Shows a period and/or one engagement, as if picked by hand (the coach's "acme this month"). */
+  async showSelection(selection: { period?: string; engagementId?: number }): Promise<void> {
+    if (selection.period) {
+      this.app.saveLocalStorage?.('eh-dashboard-range:engagement', selection.period);
+      this.range = selection.period;
+    }
+    if (selection.engagementId !== undefined) this.selectedId = selection.engagementId;
+    // Rebuild the toolbar so its period control shows the new choice.
+    this.generation++;
+    disposeHeatmaps(this.contentEl);
+    this.contentEl.empty();
+    this.panel = null;
+    this.search = null;
+    await this.refreshContent();
+  }
+
   protected async refreshContent(): Promise<void> {
     if (!this.panel) this.mount();
     const panel = this.panel!;

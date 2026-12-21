@@ -1,6 +1,7 @@
 import '../test-support/plugin-module-hooks.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createSchemaV1Database } from '../test-support/database.mjs';
 import { queryDashboardOverview } from '../src/read-models/dashboard-overview.ts';
 import { queryNutritionDashboard } from '../src/read-models/nutrition.ts';
@@ -9,8 +10,15 @@ const {Snapshot} = await import('./web/snapshot.ts');
 const date = '2026-03-08';
 const ctx = {date, today:date, start:'2026-03-01', end:date,
   settings:{reference:'USD', boundary:21, firstDay:1, mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0}};
-async function open(bytes) {
-  const loaded = await Snapshot.load('EH.db', bytes);
+/** Decodes an upload the way Android receives it (Base64 chunks) and checks its length and SHA-256. */
+function bytesOf(upload) {
+  const bytes = new Uint8Array(Buffer.from(upload.chunks.join(''), 'base64'));
+  assert.equal(bytes.length, upload.length);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), upload.checksum);
+  return bytes;
+}
+async function open(source) {
+  const loaded = await Snapshot.load('EH.db', source instanceof Uint8Array ? source : bytesOf(source));
   return new Model(loaded.snapshot);
 }
 test('Android reads the shared recorded totals, including missing observations, and rejects invalid inputs',async()=>{
@@ -26,18 +34,18 @@ test('Android reads the shared recorded totals, including missing observations, 
 });
 test('creating a file, staging a draft, validating it and opening a second snapshot are isolated',async()=>{
   const created=await Model.create('EH.db',ctx.settings);
-  const fresh=await open(created.bytes);
+  const fresh=await open(created);
   const admin={kind:'admin',commands:['ENGAGEMENT_CREATE | Sleep | type=maintenance']};
   const catalog=await fresh.edit(ctx,created.checksum,admin);
   fresh.data.reader.close();
-  const base=await open(catalog.stage.bytes);
+  const base=await open(catalog.stage);
   const add={kind:'row',section:'Sessions',line:'09:00-10:00 | Sleep | Morning'};
   await assert.rejects(base.edit(ctx,'stale',add),/review/);
   const {stage}=await base.edit(ctx,base.data.checksum,add);
   assert.equal(stage.dailyBackup,false);
   assert.equal(stage.expected,catalog.stage.checksum);
   assert.equal((await base.queries(ctx).daily()).editor.hasDrafts,false);
-  const draft=await open(stage.bytes);
+  const draft=await open(stage);
   const day=await draft.queries(ctx).daily();
   assert.equal(day.editor.hasDrafts,true);
   assert.equal(day.editor.sections.Sessions.length,1);
@@ -45,7 +53,7 @@ test('creating a file, staging a draft, validating it and opening a second snaps
   await assert.rejects(draft.edit({...ctx,date:'2026-03-09'},draft.data.checksum,{kind:'validate'}),/Future/);
   const saved=await draft.edit(ctx,draft.data.checksum,{kind:'validate'});
   assert.equal(saved.stage.dailyBackup,true);
-  const final=await open(saved.stage.bytes);
+  const final=await open(saved.stage);
   assert.equal(final.queries(ctx).home().overview.totalMinutes,60);
   assert.equal((await final.queries(ctx).daily()).editor.validated,true);
   for(const instance of [base,draft,final]) instance.data.reader.close();
@@ -76,7 +84,7 @@ test('workout filters reuse the snapshot index and never carry old mappings into
   assert.deepEqual(model.queries(old).exercise().recentWorkload,report.recentWorkload);
   const {stage}=await model.edit(ctx,model.data.checksum,{kind:'muscles',edit:{exerciseId,
     mappings:[{muscleName:'Calves',bodyRegion:'Legs',role:'primary'}]}});
-  const saved=await open(stage.bytes);
+  const saved=await open(stage);
   t.after(()=>saved.data.reader.close());
   assert.deepEqual(saved.queries(ctx).exerciseWorkload(workout).muscles.map(m=>m.muscleName),['Calves']);
   assert.deepEqual(queries.exerciseWorkload(workout).unmappedExercises,['Run']);
@@ -97,14 +105,14 @@ test('a dashboard edit uses the requested workout date and the precise same-day 
   const edit={kind:'row',section:'Exercise Details',entryDate,line:'Run | [3km] | evening | session: #2'};
   await assert.rejects(model.edit(ctx,model.data.checksum,{...edit,entryDate:'2026-03-09'}),/later than today/);
   const {stage}=await model.edit(ctx,model.data.checksum,edit);
-  const draft=await open(stage.bytes);
+  const draft=await open(stage);
   t.after(()=>draft.data.reader.close());
   assert.equal(draft.queries(ctx).entryRows(date,'Exercise Details').length,0);
   const rows=draft.queries(ctx).entryRows(entryDate,'Exercise Details');
   assert.match(rows[0].text,/session: #1/);
   assert.match(rows[1].text,/session: #2/);
   const saved=await draft.edit({...ctx,date:entryDate},stage.checksum,{kind:'validate'});
-  const result=await open(saved.stage.bytes);
+  const result=await open(saved.stage);
   t.after(()=>result.data.reader.close());
   const details=result.queries(ctx).exercise().details;
   const owners=result.queries(ctx).entryRows(entryDate,'Sessions');
@@ -124,7 +132,7 @@ test('Daily preview and replacement preserve the original source until the guard
   const {stage}=await model.edit(current,model.data.checksum,{kind:'import',choices:{}});
   assert.equal(stage.dailyBackup,true);
   assert.equal(stage.noteHash.length,64);
-  const next=await open(stage.bytes);
+  const next=await open(stage);
   const day=await next.queries(current).daily();
   assert.match(day.editor.sections.Sessions[0].text,/changed workout/);
   const update=note('#### EH Daily Form\ndate: '+original.noteDate+'\n##### Sessions\nENTRIES:\n10:00-11:00 | Practice | added\n#### END');
@@ -132,7 +140,7 @@ test('Daily preview and replacement preserve the original source until the guard
   assert.equal(diff.review.plan.rows.length,1);
   const draft=await next.edit(current,next.data.checksum,{kind:'import',choices:{}});
   assert.equal(draft.stage.dailyBackup,false);
-  const reopened=await open(draft.stage.bytes);
+  const reopened=await open(draft.stage);
   assert.equal((await reopened.queries(current).daily()).editor.sections.Sessions.length,3);
   assert.equal((await reopened.queries(current).daily()).recorded.sessionResult.events.length,2);
   for (const x of [model,next,reopened]) x.data.reader.close();
@@ -147,7 +155,7 @@ test('Medical preview distinguishes unrecorded and explicit absence and permits 
   assert.equal(review.procedureState,'unrecorded');
   const {stage}=await model.edit(ctx,model.data.checksum,{kind:'import',choices:{}});
   assert.equal(stage.dailyBackup,false);
-  const next=await open(stage.bytes);
+  const next=await open(stage);
   assert.equal(next.queries(ctx).medical(0).total,1,'undated imported reports remain visible by default');
   assert.equal(next.queries(ctx).medical(0,true).total,0,'explicit bounded dates omit undated reports');
   assert.ok((await next.preview(ctx,'medical',source)).review.reportId);
@@ -171,22 +179,69 @@ test('scheduled blocks stay virtual and valid manual checks show as provisional 
   const base=await open(db.export());
   const admin={kind:'admin',commands:['COMMITMENT_CREATE | Practice | 2026-03-01.. | Practice | daily | manual | planned_start=10:00 | planned_end=11:00']};
   const setup=await base.edit(ctx,base.data.checksum,admin);
-  const model=await open(setup.stage.bytes);
+  const model=await open(setup.stage);
   const calendar=await model.queries({...ctx,end:'2026-03-09'}).calendar();
   assert.ok(calendar.projection.events.some(e=>e.date==='2026-03-09'&&e.planningSource==='commitment'));
   assert.equal(model.queries(ctx).home().overview.sessionCount,0);
   const state=await model.edit(ctx,model.data.checksum,{kind:'row',section:'Commitments',line:'#1 | 10:30'});
-  const draft=await open(state.stage.bytes);
+  const draft=await open(state.stage);
   const [record]=await draft.queries(ctx).commitments();
   assert.equal(record.outcomes.at(-1).state,'under review');
   assert.equal(record.outcomes.at(-1).progress.passed,true);
   assert.equal(record.outcomes.at(-1).recorded,false);
   assert.equal(record.outcomes[0].state,'no result');
   const saved=await draft.edit(ctx,draft.data.checksum,{kind:'validate'});
-  const verified=await open(saved.stage.bytes);
+  const verified=await open(saved.stage);
   const [committed]=await verified.queries(ctx).commitments();
   assert.equal(committed.outcomes.at(-1).state,'passed');
   assert.equal(committed.outcomes.at(-1).recorded,true);
   for(const item of [base,model,draft,verified])item.data.reader.close();
   db.close();
+});
+
+test('ordinary draft edits show at once, save in order, and roll back to the last confirmed bytes',async()=>{
+  const model=await open(await Model.create('EH.db',ctx.settings));
+  const start=model.data.checksum;
+  const metrics=mood=>({kind:'metrics',values:{mood,energy:'',stress:'',weight_kg:'',notes:''}});
+  const first=await model.edit(ctx,start,metrics('1'),true);
+  assert.equal(first.stage,undefined,'a speculative edit uploads only when its save starts');
+  assert.equal(model.data.checksum,first.checksum);
+  assert.equal((await model.queries(ctx).daily()).editor.metrics.mood,'1');
+  const second=await model.edit(ctx,first.checksum,metrics('2'),true);
+  assert.equal((await model.queries(ctx).daily()).editor.metrics.mood,'2');
+  // A whole-day write waits for the queue: it cannot become the snapshot over unsaved edits.
+  const validate=await model.edit(ctx,second.checksum,{kind:'validate'});
+  assert.throws(()=>model.promote(validate.stage.checksum),/finish saving/);
+  model.discard();
+  assert.equal(bytesOf(model.upload(first.checksum)).length>0,true);
+  model.confirm(first.checksum);
+  const back=await model.rollback();
+  assert.equal(back.checksum,first.checksum,'the failed second save returns to the confirmed first');
+  assert.equal((await model.queries(ctx).daily()).editor.metrics.mood,'1');
+  assert.equal(await model.rollback(),undefined,'nothing is left to undo');
+  model.data.reader.close();
+});
+test('the coach reads the catalog and any day, and writes to the day it names but never a future one',async()=>{
+  const created=await Model.create('EH.db',ctx.settings);
+  const fresh=await open(created);
+  const catalog=await fresh.edit(ctx,created.checksum,{kind:'admin',commands:['ENGAGEMENT_CREATE | Acme Consulting | career | active | ']});
+  fresh.data.reader.close();
+  const model=await open(catalog.stage);
+  assert.ok(model.queries(ctx).agentCatalog().engagements.some(item=>item.name==='Acme Consulting'));
+  const yesterday='2026-03-07';
+  const entries=[{section:'Sessions',lines:['11:00-15:00 | Acme Consulting | Wrote the onboarding docs']}];
+  // The screen shows today while the coach logs yesterday.
+  const {stage}=await model.edit(ctx,model.data.checksum,{kind:'snippet',entryDate:yesterday,entries});
+  const after=await open(stage);
+  const queries=after.queries(ctx);
+  assert.deepEqual(queries.agentDay(yesterday).sections.Sessions.map(row=>row.text),['11:00-15:00 | Acme Consulting | Wrote the onboarding docs']);
+  assert.equal(queries.agentDay(date).sections.Sessions.length,0);
+  assert.throws(()=>queries.agentDay('yesterday'),/Date/);
+  await assert.rejects(after.edit(ctx,after.data.checksum,{kind:'snippet',entryDate:'2026-03-09',entries}),/no later than today/);
+  await assert.rejects(after.edit(ctx,after.data.checksum,{kind:'metrics',entryDate:'2026-3-7',values:{mood:'1',energy:'',stress:'',weight_kg:'',notes:''}}),/Entry date/);
+  const row=queries.agentDay(yesterday).sections.Sessions[0];
+  const removed=await after.edit(ctx,after.data.checksum,{kind:'row',entryDate:yesterday,section:'Sessions',key:row.key,line:null});
+  const last=await open(removed.stage);
+  assert.equal(last.queries(ctx).agentDay(yesterday).sections.Sessions.length,0);
+  for(const instance of [model,after,last]) instance.data.reader.close();
 });

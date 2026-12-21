@@ -28,6 +28,15 @@ const heatmapPreferences = {
   },
 };
 
+/** The coach opens one engagement: it is selected the next time the dashboard draws. */
+export function selectEngagement(database: string, id: number) {
+  if (activeDatabase !== database) {
+    activeDatabase = database;
+    viewState = { selected:null, recursive:true, expandedCommitments:new Set() };
+  }
+  viewState.selected = id;
+}
+
 export async function engagementDashboard(page: Page): Promise<HTMLElement> {
   const {start,end,today,settings} = page.ctx();
   if (activeDatabase !== page.db.name) {

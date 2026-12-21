@@ -1,0 +1,9 @@
+<resources>
+    <string name="widget_coach_name">Coach</string>
+    <string name="widget_coach_description">Your Stoic coach and today\'s streak</string>
+    <string name="widget_board_name">Streak board</string>
+    <string name="widget_board_description">Every streak at a glance, with what is due today</string>
+    <string name="widget_quick_name">Quick log</string>
+    <string name="widget_quick_description">One tap to tell your coach what to log</string>
+    <string name="share_coach_label">Tell the coach</string>
+</resources>

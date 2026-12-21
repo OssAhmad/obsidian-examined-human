@@ -46,6 +46,8 @@ import { inspectDailyNote, type DailyNoteInput } from './logger/daily-note.ts';
 import type { DailyDraftPreviewRequest } from './logger/service.ts';
 import type { SqlRuleResult } from './commitments/sql-rules.ts';
 import { queryDashboardOverview, type DashboardOverview } from './read-models/dashboard-overview.ts';
+import { requireIsoDate } from './domain/date.ts';
+import { readAgentCatalog, readAgentDay } from './agent/database.ts';
 import { ANALYSIS_LIMITS } from './analytics/types.ts';
 import type { ProjectionOptions } from './commitments/projection.ts';
 import { planCommitmentPortfolioDraftDates, queryCommitmentPortfolio } from './read-models/commitment-progress.ts';
@@ -185,6 +187,17 @@ export class ExaminedHumanDatabase {
       }
       return records;
     }));
+  }
+
+  /** The coach's catalog: names and aliases it matches the person's words against. */
+  agentCatalog(databasePath: string, today: string) {
+    return this.withDatabase(databasePath, db => readAgentCatalog(db, today));
+  }
+
+  /** One day's draft rows and metrics, as the coach sees them. */
+  agentDay(databasePath: string, date: string) {
+    requireIsoDate(date, 'Date');
+    return this.withDatabase(databasePath, db => readAgentDay(db, date));
   }
 
   readDailySidebarDates(databasePath: string, today: string) {

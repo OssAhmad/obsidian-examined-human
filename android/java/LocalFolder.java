@@ -78,8 +78,10 @@ final class LocalFolder implements DatabaseFiles.Folder {
             throw new IOException("Android could not create the exact file name. Check the folder.");
         return created;
     }
-    public void create(String name, byte[] data) throws Exception {
-        Uri created = newDocument(name, "application/octet-stream");
+    public void create(String name, byte[] data) throws Exception { write(newDocument(name, "application/octet-stream"), data); }
+    /** A new Markdown note; the caller picks a name the folder does not have yet. */
+    public void createText(String name, byte[] data) throws Exception { write(newDocument(name, "text/markdown"), data); }
+    private void write(Uri created, byte[] data) throws Exception {
         try (ParcelFileDescriptor descriptor = resolver.openFileDescriptor(created, "w")) {
             if (descriptor == null) throw new IOException("Could not write the staged file.");
             try (FileOutputStream stream = new ParcelFileDescriptor.AutoCloseOutputStream(descriptor)) {
@@ -88,8 +90,9 @@ final class LocalFolder implements DatabaseFiles.Folder {
             }
         }
     }
+    // The caller checks the target name in its own folder listing. The provider never replaces an existing
+    // file; it picks a different name, which the document id check below rejects.
     public void rename(String from, String to) throws Exception {
-        if (list().containsKey(to)) throw new IOException("Refusing to overwrite an existing file.");
         Uri renamed = DocumentsContract.renameDocument(resolver, doc(from), to);
         if (renamed == null || !child(to).equals(DocumentsContract.getDocumentId(renamed)))
             throw new IOException("The storage provider could not safely rename the file.");

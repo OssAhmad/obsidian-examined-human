@@ -18,6 +18,7 @@
     "validate:database": "node scripts/validate-database.mjs",
     "validate:historical-import": "node scripts/validate-historical-import.mjs",
     "validate:notes": "node scripts/validate-native-notes.mjs",
+    "coach:eval": "node scripts/coach-eval.mjs",
     "scorecard:types": "node scripts/check-scorecard-types.mjs",
     "preflight": "npm run check && npm run scorecard:types && npm run build && node scripts/check-release.mjs && node scripts/verify-analytics-worker.mjs && git diff --check"
   },

@@ -6,7 +6,8 @@ import { sha256Bytes } from '../../src/logger/checksum.ts';
 import type { DailyEditSection, DailyMetricValues } from '../../src/logger/daily-row-edit.ts';
 import type { ExerciseMuscleMappingEdit } from '../../src/logger/exercise-muscle-mappings.ts';
 import type { DraftImportChoices } from '../../src/logger/daily-draft-import.ts';
-import { readDirectDaily, readStoredDailyDrafts } from '../../src/logger/daily-direct.ts';
+import { readDirectDaily, readStoredDailyDrafts, readValidatedDailyDates } from '../../src/logger/daily-direct.ts';
+import { practiceSnapshot, type PracticeSnapshot } from './practice.ts';
 import { queryDashboardOverview } from '../../src/read-models/dashboard-overview.ts';
 import { querySessions } from '../../src/read-models/calendar.ts';
 import { queryDailyAssessment } from '../../src/read-models/daily.ts';
@@ -26,7 +27,9 @@ import type { CommitmentSqlDraftSnapshot } from '../../src/read-models/daily-com
 import { executeSqlRules } from '../../src/commitments/sql-runner.ts';
 import { findAllEhForms } from '../../src/forms/form-document.ts';
 import { requireIsoDate } from '../../src/domain/date.ts';
-import { Snapshot } from './snapshot.ts';
+import { phases, Snapshot, toUpload } from './snapshot.ts';
+import { readAgentCatalog, readAgentDay } from '../../src/agent/database.ts';
+import type { AnalysisOutcome } from './custom-dashboards.ts';
 
 declare const __EH_APP_VERSION__:string;
 const loggerVersion='android-'+(typeof __EH_APP_VERSION__==='undefined'?'test':__EH_APP_VERSION__);
@@ -46,8 +49,8 @@ export interface Source {path: string; bytes: Uint8Array}
 export type ImportMode = 'draft' | 'whole' | 'medical';
 export type Edit =
   | { kind: 'row'; section: DailyEditSection; key?: string; line: string | null; entryDate?:string }
-  | { kind: 'metrics'; values: DailyMetricValues }
-  | { kind: 'snippet'; entries: {section: DailyEditSection; lines: string[]}[] }
+  | { kind: 'metrics'; values: DailyMetricValues; entryDate?: string }
+  | { kind: 'snippet'; entries: {section: DailyEditSection; lines: string[]}[]; entryDate?: string }
   | { kind: 'bulk'; text: string }
   | { kind: 'validate' }
   | { kind: 'admin'; commands: string[] }
@@ -104,24 +107,28 @@ export class Model {
       activeMarkdownOnly: true, replaceExisting: true, expectedDatabaseChecksum: this.data.checksum };
   }
 
-  async edit(ctx: Context, checksum: string, edit: Edit) {
+  /** With `speculative`, the stage becomes the snapshot at once and Android confirms or rolls it back later. */
+  async edit(ctx: Context, checksum: string, edit: Edit, speculative = false) {
     if (this.data.checksum !== checksum) throw new Error('Refresh and review your changes again.');
     const { settings: s, date, today } = ctx;
     const path = this.data.name;
     const logger = this.logger(s);
     const thresholds = this.daily(ctx).nutritionThresholds;
+    // Rows, metrics and snippets may name their own day (the coach logs to any day up to today).
+    const day = (entryDate: string | undefined) => {
+      if (entryDate === undefined) return date;
+      requireIsoDate(entryDate,'Entry date');
+      if (entryDate > today) throw new Error('Select an entry date no later than today.');
+      return entryDate;
+    };
     const commit = async () => {
       switch (edit.kind) {
         case 'row': {
           const {entryDate, ...row} = edit;
-          if (entryDate !== undefined) {
-            requireIsoDate(entryDate,'Entry date');
-            if (entryDate > today) throw new Error('Select an entry date no later than today.');
-          }
-          return logger.saveDailyEntry(path, checksum, { ...row, date:entryDate ?? date, today, thresholds });
+          return logger.saveDailyEntry(path, checksum, { ...row, date:day(entryDate), today, thresholds });
         }
-        case 'metrics': return logger.saveDailyMetrics(path, checksum, date, today, edit.values);
-        case 'snippet': return logger.saveDailySnippetEntries(path, checksum, date, today, edit.entries);
+        case 'metrics': return logger.saveDailyMetrics(path, checksum, day(edit.entryDate), today, edit.values);
+        case 'snippet': return logger.saveDailySnippetEntries(path, checksum, day(edit.entryDate), today, edit.entries);
         case 'bulk': return logger.saveBulkDailyDraft(path, checksum, date, today, edit.text, thresholds);
         case 'validate': return logger.validateDailyDay(path, checksum, date, today, thresholds, s.reference, s.boundary);
         case 'admin': return logger.applyConfirmedAdminCommands(await logger.previewAdminCommands(path, edit.commands, date));
@@ -137,11 +144,38 @@ export class Model {
         }
       }
     };
-    this.data.stage = undefined;
+    this.data.discard();
+    for (const key of Object.keys(phases)) delete phases[key];
+    const started = performance.now();
     const result = await commit();
+    const total = performance.now() - started;
     const stage = this.getStage();
     if (edit.kind === 'import') stage.noteHash = this.source!.hash;
-    return { stage, result };
+    const staged = Object.values(phases).reduce((sum, ms) => sum + ms, 0);
+    const timings = { ...phases, logger: total - staged };
+    // A speculative change is shown first; its upload is encoded when its save starts.
+    if (speculative) return { result, timings, ...this.promote(stage.checksum, true) };
+    const encoding = performance.now();
+    const upload = toUpload(stage);
+    return { stage: upload, result, timings: { ...timings, encode: performance.now() - encoding } };
+  }
+
+  upload(checksum: string) { return this.data.upload(checksum); }
+
+  /** The stage becomes the snapshot, and per-file caches reset. */
+  promote(checksum: string, speculative = false) {
+    const profile = this.data.promote(checksum, speculative);
+    this.source = undefined;
+    this.workload = undefined;
+    return { profile, checksum: this.data.checksum };
+  }
+
+  discard() { this.data.discard(); }
+  confirm(checksum: string) { this.data.confirm(checksum); }
+  async rollback() {
+    const profile = await this.data.rollback();
+    this.workload = undefined;
+    return profile ? { profile, checksum: this.data.checksum } : undefined;
   }
 
   private getStage() {
@@ -154,8 +188,8 @@ export class Model {
     try {
       const model = new Model(snapshot);
       await model.logger(settings).createDatabase(name);
-      return model.getStage();
-    } finally { snapshot.reader.close(); }
+      return toUpload(model.getStage());
+    } finally { snapshot.discard(); snapshot.reader.close(); }
   }
 
   queries(ctx: Context) {
@@ -169,7 +203,12 @@ export class Model {
       this.workload = { reportStart, end, today, compute };
       return report;
     };
-    return {
+    const queries = {
+      /** Streaks for the Practice screen, widgets and nudges; always computed for the real today. */
+      practice: async (): Promise<PracticeSnapshot> => {
+        const records = await queries.commitments(today, today, true);
+        return practiceSnapshot(readValidatedDailyDates(db), records, today);
+      },
       home: () => ({
         overview: queryDashboardOverview(db, today),
         week: querySessions(db, addIsoDays(today, -6), today, today, false),
@@ -200,6 +239,27 @@ export class Model {
         finally{client.invalidate();}
       },
       catalog: () => queryCommandCatalog(db),
+      // The coach: catalog names with usage, one day's draft, and read-only SQL on a copy of the file.
+      agentCatalog: () => readAgentCatalog(db, today),
+      agentDay: (day: string) => { requireIsoDate(day, 'Date'); return readAgentDay(db, day); },
+      /** Custom dashboards: every block of a dashboard runs on one read-only copy of the file. */
+      customAnalysis: async (requests: AnalysisQuery[]) => {
+        if (requests.length > 12) throw new Error('Show at most 12 blocks at a time.');
+        const client=new AnalyticsClient(async()=>this.data.readAnalysisBytes());
+        try{
+          const outcomes:AnalysisOutcome[]=[];
+          for(const query of requests){
+            try{outcomes.push({ok:true,result:await client.query(name,{sql:query.sql,params:query.params,rowLimit:query.rowLimit})});}
+            catch(error){outcomes.push({ok:false,error:error instanceof Error?error.message:String(error)});}
+          }
+          return outcomes;
+        }finally{client.invalidate();}
+      },
+      agentSql: async (sql: string) => {
+        const client=new AnalyticsClient(async()=>this.data.readAnalysisBytes());
+        try{return await client.query(name,{sql,params:{},rowLimit:200});}
+        finally{client.invalidate();}
+      },
       foods: () => queryFoodLibrary(db),
       muscleChoices: () => logger.listExercisesForMuscleEditor(name),
       muscles: (id: number) => logger.inspectExerciseMuscleMappings(name, id),
@@ -251,6 +311,7 @@ export class Model {
         }));
       },
     };
+    return queries;
   }
 }
 export type Queries = ReturnType<Model['queries']>;

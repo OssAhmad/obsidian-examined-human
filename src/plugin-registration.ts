@@ -13,6 +13,7 @@ import { importMedicalActiveFile } from './medical/MedicalForms.ts';
 import { ReadingView } from './refresh/reading-view.ts';
 import { COMMITMENTS_VIEW_TYPE, DASHBOARD_SIDEBAR_VIEW_TYPE, STOA_ICON, STOA_ICON_SVG, type DashboardViewType } from './sidebar/dashboard-navigation.ts';
 import { DashboardSidebarView } from './sidebar/DashboardSidebarView.ts';
+import { COACH_VIEW_TYPE, CoachView } from './coach/CoachView.ts';
 
 type RegisteredView = DashboardViewType | typeof DAILY_LOG_VIEW_TYPE | typeof DASHBOARD_SIDEBAR_VIEW_TYPE;
 type ViewFactory = (leaf: WorkspaceLeaf, plugin: ExaminedHumanPlugin) => ReadingView;
@@ -47,6 +48,7 @@ const commands: ReadonlyArray<readonly [id: string, name: string, run: (plugin: 
   ['open-exercise-dashboard', 'Exercise Dashboard', plugin => plugin.activateExerciseDashboardView()],
   ['open-calendar', 'Open calendar dashboard', plugin => plugin.activateView()],
   ['refresh-calendar', 'Reload EH.db and refresh all dashboards', plugin => plugin.refreshViews()],
+  ['open-coach', 'Coach: log by typing', plugin => plugin.activateCoach()],
 ];
 
 export function registerPluginViewsAndCommands(plugin: ExaminedHumanPlugin): void {
@@ -54,6 +56,8 @@ export function registerPluginViewsAndCommands(plugin: ExaminedHumanPlugin): voi
   for (const [type, factory] of Object.entries(viewFactories)) {
     plugin.registerView(type, leaf => factory(leaf, plugin));
   }
+  // The coach is a side panel, not a reading view: Refresh has nothing to redraw in it.
+  plugin.registerView(COACH_VIEW_TYPE, leaf => new CoachView(leaf, plugin));
   for (const [id, name, run] of commands) {
     plugin.addCommand({ id, name, callback: () => { void run(plugin); } });
   }
