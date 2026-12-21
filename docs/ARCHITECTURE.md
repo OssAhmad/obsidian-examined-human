@@ -396,6 +396,48 @@ These are boundaries, not accidental promises. Add future behavior behind a clea
 - Add schema/version adaptation before changing the required column contract.
 - Keep format and color policy in `events.ts` so cards, modals, exports, and future views agree.
 
+## Android practice, coaches, widgets and nudges
+
+The Android app (`android/`) is a Gradle project. Its WebView runs the shared TypeScript engine and dashboard renderers; Kotlin (`android/kotlin/`) owns everything that must work while the app is closed: two Glance home-screen widgets and opt-in nudges. The Obsidian plugin is unaffected; `android/web/dashboards.css` and `dashboard-polish.ts` restyle the shared renderers for phones only.
+
+Data flow:
+
+1. `queries.practice` (`android/web/model.ts`, `practice.ts`) derives a `PracticeSnapshot` in the worker: validated dates, the examined-day streak, and for each commitment its name, engagement, emoji, color, cadence, streaks, period progress and today's status. It contains no notes, amounts or journal text.
+2. The page sends it with the `coach-snapshot` host action. `CoachStore` keeps it in app-private preferences, then widgets refresh and alarms are rescheduled.
+3. Kotlin recomputes "today" from the stored dates (`CoachContent.examined`), so widgets stay right on later days without opening the app. Commitment statuses are trusted only on the snapshot's own date.
+4. Before a nudge decides, `DbProbe` refreshes validated dates from the database through the folder grant. It copies the main file to private storage, opens the copy read-only and deletes it. It skips whenever the `-wal` or `-journal` sidecar is nonempty, and never writes to the user's folder.
+
+Invariants:
+
+- Nudges are off by default (Practice → Nudges, also linked from Settings) and need `POST_NOTIFICATIONS`, which is requested only when the person switches them on. `Nudges.fire` posts only if nudges and that kind are on, they are not paused, the daily cap (1, at most 2) is unused, it is outside quiet hours, and a guarded streak is actually at risk; the weekly letter instead needs an examined day in the last seven. Three unanswered nudges in a row pause them; opening the app or tapping **Not now** counts as an answer. Alarms are inexact windows, so no exact-alarm permission is needed.
+- Privacy protections are opt-in device preferences, all off by default and changed in **Settings → Privacy and notifications**: `lock` (screen lock; on Android 13+ it also disables the recent-apps snapshot), `secure` (`FLAG_SECURE`, applied at startup and on every toggle; while on it is also offered on the welcome screen, so it can be undone without a database) and `hideNames`. Screenshots are allowed unless `secure` is on. With `hideNames` on, widgets, picker previews and nudges never name a commitment: rows say "Daily promise" and lines say "today's promise". Notifications are always `VISIBILITY_PRIVATE` with a public version that names only the coach, so Android's own lock-screen setting decides what shows there.
+- Coach art lives only in `android/web/coach-art.ts`. `web-build.mjs` compiles it to `coach_<id>_<mood>` and `lamp_*` VectorDrawables and exports `coach-lines.json`. `res/raw/keep.xml` keeps them through resource shrinking, because Kotlin resolves them by name.
+- The same FNV-1a pick (`hash` in `coach-lines.ts` and `CoachContent.kt`) selects a line, so the app, widget and notification say the same thing on the same day. Placeholders are `{streak}`, `{next}`, `{days}` and `{name}`; `practice.test.mjs` checks that every coach covers every situation.
+- Glance widgets store a version stamp in their state; `Widgets.updateAll` bumps it, which is the only way a live Glance session reloads its model.
+- Release builds are minified with R8 full mode, which the debug build does not exercise. Glance pulls in WorkManager 2.7 and Room 2.2, whose bundled keep rules omit the constructors they create by reflection; `proguard-rules.pro` restores them. Without it the release app crashes at startup. Test the signed APK, not only `assembleDebug`, after dependency changes.
+
+Extension seam: each coach in `COACHES` carries a `persona` string for a future LLM-backed coach. Keep any generated text behind the same snapshot boundary (derived numbers and names only) unless the person explicitly opts into sharing more.
+
+## Android saves and screen switching
+
+The page keeps the open database in its worker. Android storage is the verified tail of each edit, not something the screen waits for.
+
+- **Opening.** The `open` host action returns the file's length, its fingerprint (`stamp`: document id, size and modification time from one folder listing) and a one-time `token`. The page fetches the bytes from `transfer/<token>` on its own origin as one binary response. Base64 parts over the message port are the fallback. A token works once.
+- **Ordinary draft edits** (`row`, `metrics` and `snippet`) are speculative. The worker applies them through `LoggerService`, promotes the staged bytes at once, and the screen redraws from them; the save is queued behind earlier ones. Each save sends its stage as raw `chunk:` messages, then `save`. Android checks the length and SHA-256, skips the early content check when `stamp` still matches the file, hashes the copy it moves aside against `expected`, renames the new file in, and returns the new fingerprint, so the page never re-reads its own write. `confirm` retires each saved state. A failed save rolls back to the last confirmed bytes (`Snapshot.rollback`), drops the later unsaved states with it, and lists what was not saved.
+- **Every other write** (Validate Day, imports, batch commands, schema upgrades and muscle mappings) waits for the queue. Android verifies the written file, and only then does the page adopt it. `Snapshot.promote` refuses such a stage while speculative saves are pending, and whole-form validation keeps its verified pre-write backup.
+- The storage guards are unchanged. A nonempty `-journal`, a `-wal` holding frames, a foreign `.eh-…old` file or a case mismatch stops a save before any byte is written.
+- **Reports** for the reusable screens (Daily, Calendar, Home and the domain dashboards) are cached per database checksum and arguments, so Back and day switches reuse work. A new checksum invalidates them.
+- **Redraws.** A redraw of the same screen (a save, another day, Refresh) holds an inert copy of the current content until the new content is ready: `stillFrame` in `app.ts` copies scroll positions and chart pixels too. "Loading…" appears only when a different screen takes more than 250 ms. Cards animate when a screen opens, not on redraws.
+- Timing is opt-in. Set `localStorage['eh.timing']='1'`, then read `window.__ehTimings` in DevTools. On the Pixel 8 emulator an ordinary draft edit shows in 140–240 ms and is saved in about 0.9–1.1 s; before this design, nothing changed on screen for 1.3–2.1 s.
+
+### Android screens and controls
+
+- Daily Assessment is the home screen and the fallback for Back. Its date control (`day-strip.ts`) is the week around the selected day: swipe or use the arrows for other weeks, and tap the month to choose any date.
+- The coach is a floating button (`coach-dock.ts`) on every screen except Practice. It hides while a sheet is open or a field has focus. It offers the day's line, then short original thoughts (`MAXIMS` in `coach-lines.ts`), and links to Practice for streaks and the coach choice.
+- Calendar (`calendar-view.ts`, `calendar.css`) is a single scroller. Day headers stick to the top, a 32 px hour gutter sticks to the left, and the month title in the app bar opens a sheet with the number of days on screen and a month grid. It shows 1, 3 or 7 days (remembered on the device), keeps its position across saves, Refresh and Back, and still moves its 21-day window in seven-day steps. Tapping an empty slot starts a session at that quarter hour.
+- Catalog fields (engagements, foods and exercises) use an inline picker (`suggest` in `ui.ts`). It ranks matches on names and aliases, lists recent choices first, supports the keyboard, and notes a value that is not in the catalog. The list renders in the sheet's flow instead of covering other fields.
+- `controls.css` is the one button system: raised primary and secondary buttons that press down, flat quiet and icon buttons, pill chips, and a spinner only after 250 ms of work. It loads last, after the plugin's and the Android layers' CSS.
+
 ## Fork history
 
 The repository originated from `seonggoos/obsidian-schedule-calendar`. The fork retained useful Obsidian plugin/view scaffolding and adapted the overlap-layout idea. Daily Notes parsing, note creation, write-back, drag/edit behavior, localization, daily/weekly/monthly modes, and their tests were removed. The compatibility identity remains `examined-human`; the visible product became EH Calendar in `0.2.0` and Examined Human in `0.3.0` as the product expanded beyond a single view.

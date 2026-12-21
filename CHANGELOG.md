@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show days with nothing recorded as a faint baseline in dashboard trend charts, so they no longer look like small values.
+
 ## [0.10.3] - 2026-12-10
 
 - Add Bulk Edit for the selected day's prefilled Markdown. Apply merges edits into the draft and reports overwritten entries inline; Validate Day remains separate. The form includes guidance for use with an LLM.

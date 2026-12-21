@@ -1,0 +1,150 @@
+/* Android dashboard layer.
+   The dashboards are the Obsidian plugin's own renderers; this file only re-tunes them for a phone:
+   one card language, labelled controls, primary actions that stand out, and motion that explains
+   change (cards settle in, numbers count, bars grow). Scoped to #shell>main so the plugin is unchanged. */
+
+#shell>main{--eh-radius:18px;--eh-radius-inner:13px}
+
+/* ---- Range picker: quick chips plus the full list ---------------------------------------------- */
+.eh-range{display:flex;align-items:center;gap:8px;min-width:0}
+.eh-range>.eh-app-icon{flex:none;color:var(--sub)}
+/* The chip row fades out at the right edge so it reads as scrollable; the end padding lets the last chip clear the fade. */
+.eh-range-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:1;padding:2px 30px 2px 2px;margin:-2px;scroll-snap-type:x proximity;
+  -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 30px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 30px),transparent)}
+.eh-range-chips::-webkit-scrollbar{display:none}
+.eh-range-chips>button,.eh-range-chips>select{flex:none;min-height:40px;padding:6px 14px;border-radius:999px;font-size:.86rem;font-weight:600;white-space:nowrap;scroll-snap-align:start;
+  background:var(--card);border:1px solid var(--line);color:var(--ink);transition:background var(--motion-150) var(--ease-out),border-color var(--motion-150) var(--ease-out),color var(--motion-150) var(--ease-out)}
+.eh-range-chips>select{width:auto;padding-inline:14px 30px}
+.eh-range-chips>[aria-pressed=true],.eh-range-chips>select.is-active{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff}
+
+/* ---- Page identity: the app bar already names the page ---------------------------------------- */
+#shell>main .examined-human-toolbar-identity>h2{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+#shell>main .examined-human-toolbar{display:flex;flex-direction:column;align-items:stretch;gap:12px;margin:0;padding:0 0 4px;border:0;background:none;position:static}
+#shell>main .examined-human-toolbar-status{font-size:.86rem;line-height:1.45;color:var(--sub)}
+#shell>main .examined-human-domain-toolbar-controls{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:0;width:100%}
+/* The plugin's phone rules size these by flex-basis in a row; in this column layout that basis would become height. */
+#shell>main .examined-human-toolbar>*,#shell>main .examined-human-domain-toolbar-controls>*,#shell>main .eh-labeled>*{flex:none}
+
+/* ---- Labelled controls (added by dashboard-polish.ts) ------------------------------------------ */
+.eh-labeled{display:flex;flex-direction:column;gap:5px;min-width:0}
+.eh-labeled>span{font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}
+.eh-labeled>select,.eh-labeled>input{width:100%}
+#shell>main .eh-portfolio-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+
+/* ---- Actions: one obvious primary, calm secondaries -------------------------------------------- */
+#shell>main .examined-human-daily-toolbar .examined-human-toolbar-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+#shell>main .examined-human-toolbar-actions>button{min-height:46px;margin:0;border-radius:var(--eh-radius-inner);font-size:.92rem}
+#shell>main .examined-human-daily-toolbar .examined-human-toolbar-actions>button:first-child,
+#shell>main .eh-android-capture>button:first-of-type{background:var(--accent-solid);color:#fff}
+#shell>main .examined-human-commitments-view>.examined-human-toolbar-actions{display:flex;margin:0}
+#shell>main .examined-human-commitments-view>.examined-human-toolbar-actions>button{flex:1}
+#shell>main .eh-android-capture{gap:8px;margin:0}
+#shell>main .eh-android-capture>button{min-height:46px;border-radius:var(--eh-radius-inner)}
+
+/* ---- One card language ------------------------------------------------------------------------- */
+#shell>main :is(.examined-human-domain-panel,.examined-human-engagement-panel,.examined-human-daily-panel,.examined-human-daily-validation,.eh-portfolio-card){
+  background:var(--card);border:1px solid var(--line);border-radius:var(--eh-radius);box-shadow:var(--shadow);padding:16px;margin:0}
+#shell>main :is(.examined-human-domain-metrics,.examined-human-domain-panel-grid,.examined-human-domain-currency-grid){margin:12px 0;gap:12px}
+#shell>main .examined-human-domain-panel-grid{grid-template-columns:minmax(0,1fr);padding:0}
+#shell>main .examined-human-engagement-report,#shell>main .examined-human-daily-report-full-width,#shell>main .examined-human-daily-report-columns,#shell>main .examined-human-daily-report-details{display:flex;flex-direction:column;gap:12px}
+#shell>main .examined-human-daily-report-layout{display:flex;flex-direction:column;gap:12px}
+/* Panel titles use the app's serif, like the app bar, Practice and Overview. */
+#shell>main :is(.examined-human-domain-panel,.examined-human-engagement-panel,.examined-human-daily-panel) h3{font:600 1.14rem/1.25 Georgia,'Noto Serif',serif;letter-spacing:-.015em;color:var(--ink);margin:0}
+#shell>main :is(.examined-human-domain-panel,.examined-human-engagement-panel) h4{font-size:.92rem;font-weight:650;color:var(--ink)}
+#shell>main .examined-human-domain-panel-header{display:flex;flex-direction:column;gap:3px;margin-bottom:12px}
+#shell>main :is(.examined-human-domain-panel-subtitle,.eh-commitment-muted,.examined-human-engagement-period){font-size:.84rem;color:var(--sub)}
+#shell>main :is(.examined-human-engagement-section-heading,.examined-human-daily-section-heading){display:flex;align-items:center;gap:8px 12px;margin-bottom:12px}
+#shell>main :is(.examined-human-engagement-section-heading,.examined-human-daily-section-heading)>h3{flex:1 1 auto}
+/* The section's add button sits at the end of its heading, after the count. */
+#shell>main .examined-human-daily-section-heading>button{order:3;flex:none;width:40px;min-height:40px;padding:0;border-radius:50%;font-size:1.25rem;line-height:1}
+#shell>main :is(.examined-human-daily-empty-inline,.examined-human-engagement-empty-inline,.examined-human-domain-empty){color:var(--sub);font-size:.9rem;padding:10px 0;text-align:start}
+
+/* Metrics: tiles inside cards, never cards inside cards. */
+#shell>main .examined-human-domain-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+#shell>main .examined-human-domain-metrics>:last-child:nth-child(odd){grid-column:1/-1}
+#shell>main .examined-human-domain-metric{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:var(--eh-radius-inner);background:var(--card);box-shadow:none;padding:14px 14px 13px}
+#shell>main :is(.examined-human-domain-panel,.examined-human-engagement-panel) .examined-human-domain-metric{background:var(--paper);border-color:transparent}
+#shell>main .examined-human-domain-metric::before{content:'';position:absolute;inset:0 0 auto 0;height:3px;background:var(--interactive-accent)}
+#shell>main .examined-human-domain-metric.is-positive::before{background:var(--color-green)}
+#shell>main .examined-human-domain-metric.is-negative::before{background:var(--color-red)}
+#shell>main .examined-human-domain-metric.is-warning::before{background:var(--color-orange)}
+#shell>main .examined-human-domain-metric{border-top-width:1px}
+#shell>main .examined-human-domain-metric-label{font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}
+#shell>main .examined-human-domain-metric-value{font-size:1.55rem;font-weight:650;letter-spacing:-.02em;line-height:1.2;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+#shell>main .examined-human-domain-metric-detail{font-size:.8rem;color:var(--sub)}
+#shell>main .examined-human-daily-metrics-grid{gap:8px}
+#shell>main .examined-human-daily-metric-card{border-radius:12px;background:var(--paper);border-color:var(--line)}
+#shell>main .examined-human-daily-metric-value{font-variant-numeric:tabular-nums}
+
+/* Commitments: a tidy list with a status dot and a turning chevron. */
+#shell>main .examined-human-commitments-view{display:flex;flex-direction:column;gap:12px}
+#shell>main .eh-portfolio-list{display:flex;flex-direction:column;gap:10px}
+#shell>main .eh-portfolio-card{padding:0;overflow:hidden}
+#shell>main .eh-portfolio-card>summary{list-style:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:12px;row-gap:2px;padding:14px 16px;min-height:60px;cursor:pointer}
+#shell>main .eh-portfolio-card>summary::-webkit-details-marker{display:none}
+#shell>main .eh-portfolio-card>summary::before{content:'';grid-row:1/span 2;width:10px;height:10px;border-radius:50%;background:var(--line)}
+#shell>main .eh-portfolio-card:not([data-state])>summary::before{width:0;margin-inline-end:-12px}
+#shell>main .eh-portfolio-card>summary::after{content:'';grid-column:3;grid-row:1/span 2;width:8px;height:8px;margin-inline-end:4px;border-right:2px solid var(--sub);border-bottom:2px solid var(--sub);transform:rotate(-45deg);transition:transform var(--motion-200) var(--ease-out)}
+#shell>main .eh-portfolio-card[open]>summary::after{transform:rotate(45deg)}
+#shell>main .eh-portfolio-card>summary>span{grid-column:2}
+#shell>main .eh-portfolio-card>summary>span:first-child{font-weight:650;color:var(--ink)}
+#shell>main .eh-portfolio-card>summary>span.eh-commitment-muted{font-size:.82rem}
+#shell>main .eh-portfolio-card>:not(summary){margin-inline:16px}
+#shell>main .eh-portfolio-card>:last-child:not(summary){margin-bottom:16px}
+#shell>main .eh-portfolio-card[data-state=passed]>summary::before{background:var(--color-green)}
+#shell>main .eh-portfolio-card[data-state=progress]>summary::before{background:var(--color-blue)}
+#shell>main .eh-portfolio-card[data-state=open]>summary::before{background:var(--color-orange)}
+#shell>main .eh-portfolio-card[data-state=failed]>summary::before{background:var(--color-red)}
+#shell>main .eh-portfolio-card[data-state=rest]>summary::before{background:var(--sub)}
+
+/* Exercise: workouts become a swipeable row of date chips above the detail. */
+#shell>main .eh-exercise-layout{display:flex;flex-direction:column;gap:14px}
+#shell>main .eh-exercise-nav{display:flex;flex-direction:column;gap:8px}
+#shell>main .eh-exercise-navigation-workouts{display:flex;gap:8px;overflow-x:auto;max-height:none;padding:2px;scrollbar-width:none;scroll-snap-type:x proximity}
+#shell>main .eh-exercise-navigation-workouts::-webkit-scrollbar{display:none}
+#shell>main .eh-exercise-nav .eh-exercise-navigation-button{flex:none;min-height:56px;padding:8px 14px;border-radius:var(--eh-radius-inner);scroll-snap-align:start;display:grid;gap:1px;line-height:1.25}
+#shell>main .eh-exercise-detail{background:var(--card);border:1px solid var(--line);border-radius:var(--eh-radius);padding:16px}
+
+/* Engagements: left-aligned reading order, compact heatmap controls, full-width search. */
+#shell>main :is(.examined-human-engagement-panel,.examined-human-engagement-intro,.examined-human-engagement-section-heading){text-align:start}
+#shell>main .examined-human-engagement-section-heading{flex-direction:row;align-items:center;flex-wrap:wrap;justify-content:flex-start}
+#shell>main .examined-human-engagement-badges{justify-content:flex-start}
+#shell>main :is(.eh-engagement-content,.examined-human-engagement-report){padding:0;margin:0}
+#shell>main .eh-engagement-toolbar{display:flex;flex-direction:column;gap:10px;margin:0 0 12px}
+#shell>main .eh-engagement-chooser,#shell>main .eh-engagement-chooser>input{width:100%;max-width:none}
+#shell>main .eh-shared-heatmap-toolbar{display:grid;grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr) 44px;gap:6px;align-items:center;margin:10px 0}
+#shell>main .eh-shared-heatmap-toolbar>select{width:100%}
+#shell>main .eh-shared-heatmap-toolbar>button{width:44px;min-height:44px;padding:0;border-radius:12px;background:var(--soft);color:var(--accent);font-size:1.2rem}
+#shell>main .eh-shared-heatmap-toolbar>span{grid-column:1/-1}
+#shell>main .eh-engagement-session-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;flex:1 1 100%}
+#shell>main .eh-engagement-session-controls select{width:100%}
+
+/* Exercise detail: the muscle map is part of the card, not a card within it. */
+#shell>main .eh-exercise-detail .eh-exercise-muscle-card{border:0;background:none;box-shadow:none;padding:0}
+#shell>main .eh-exercise-nav>.eh-exercise-navigation-button{min-height:48px;align-content:center;justify-items:center;text-align:center}
+
+/* Nutrition charts are shorter on a phone; per-row edit controls sit side by side and stay secondary. */
+#shell>main .examined-human-domain-trend{height:150px}
+#shell>main td .eh-android-capture{display:flex;flex-wrap:nowrap;gap:6px;margin:0}
+#shell>main td .eh-android-capture>select{min-width:118px;flex:1 1 auto}
+#shell>main td .eh-android-capture>button,#shell>main td .eh-android-capture>button:first-of-type{flex:none;background:var(--soft);color:var(--accent)}
+
+/* Medical and tables. */
+#shell>main .examined-human-medical-view{display:flex;flex-direction:column;gap:12px}
+#shell>main .examined-human-medical-layout{display:flex;flex-direction:column;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:var(--eh-radius);padding:16px}
+#shell>main :is(.examined-human-records-scroll,.examined-human-engagement-table-wrap,.examined-human-domain-table-wrap){border-radius:var(--eh-radius-inner)}
+
+/* ---- Motion ------------------------------------------------------------------------------------ */
+@keyframes eh-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes eh-grow-y{from{transform:scaleY(0)}to{transform:none}}
+@keyframes eh-grow-x{from{transform:scaleX(0)}to{transform:none}}
+@keyframes eh-cell{from{opacity:0;transform:scale(.4)}to{opacity:1;transform:none}}
+#shell>main .eh-enter{animation:eh-rise var(--motion-300) var(--ease-out) both;animation-delay:calc(var(--i,0) * 45ms)}
+#shell>main .eh-animate .examined-human-domain-trend-value{transform-origin:bottom;animation:eh-grow-y var(--motion-300) var(--ease-out) both;animation-delay:calc(120ms + var(--j,0) * 22ms)}
+#shell>main .eh-animate :is(.eh-commitment-progress-fill,.examined-human-daily-engagement-bar,.examined-human-domain-bar-fill,.examined-human-finance-flow-fill){transform-origin:left;animation:eh-grow-x var(--motion-300) var(--ease-out) both;animation-delay:calc(160ms + var(--j,0) * 30ms)}
+#shell>main .eh-animate .eh-shared-heatmap-cell{animation:eh-cell var(--motion-200) var(--ease-out) both;animation-delay:calc(var(--c,0) * 9ms)}
+#shell>main details[open]>:not(summary){animation:eh-rise var(--motion-200) var(--ease-out) both}
+
+@media (prefers-reduced-motion:reduce){
+  #shell>main :is(.eh-enter,.eh-animate *,details[open]>*){animation:none!important}
+}

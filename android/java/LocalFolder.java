@@ -88,8 +88,9 @@ final class LocalFolder implements DatabaseFiles.Folder {
             }
         }
     }
+    // The caller checks the target name in its own folder listing. The provider never replaces an existing
+    // file; it picks a different name, which the document id check below rejects.
     public void rename(String from, String to) throws Exception {
-        if (list().containsKey(to)) throw new IOException("Refusing to overwrite an existing file.");
         Uri renamed = DocumentsContract.renameDocument(resolver, doc(from), to);
         if (renamed == null || !child(to).equals(DocumentsContract.getDocumentId(renamed)))
             throw new IOException("The storage provider could not safely rename the file.");

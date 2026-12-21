@@ -3081,8 +3081,8 @@ function renderDashboardTrend(container2, records) {
       attr: { "aria-label": `${record.ariaLabel}: ${record.displayValue}`, title: `${record.ariaLabel}: ${record.displayValue}` }
     });
     dashboardElement(item, "div", {
-      cls: "examined-human-domain-trend-value",
-      text: record.displayValue,
+      cls: record.value === 0 ? "examined-human-domain-trend-value is-zero" : "examined-human-domain-trend-value",
+      text: record.value === 0 ? "" : record.displayValue,
       attr: { style: `--examined-human-domain-height:${Math.max(4, record.value / max5 * 100)}%` }
     });
     dashboardElement(item, "div", { cls: "examined-human-domain-trend-label", text: record.label });

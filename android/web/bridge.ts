@@ -1,9 +1,11 @@
 import type { Context, Edit, ImportMode, Preview, Queries, QueryResult } from './model.ts';
 import type { DatabaseInspection } from '../../src/read-models/database-inspection.ts';
-import type { Stage } from './snapshot.ts';
+import type { Upload } from './snapshot.ts';
 import type { Task } from './worker.ts';
+import { record, timed } from './timing.ts';
 
-export interface Device { name: string; folder?: string; files?: string[]; lock: boolean }
+/** `secure` blocks screenshots; `hideNames` keeps commitment names off widgets and nudges. Both opt-in. */
+export interface Device { name: string; folder?: string; files?: string[]; lock: boolean; secure?: boolean; hideNames?: boolean }
 export interface Profile {profile:DatabaseInspection; checksum:string}
 type Reply = {id:number; value?:unknown; error?:string; result?:unknown};
 type Waiter = {resolve:(value:unknown)=>void; reject:(error:Error)=>void};
@@ -31,7 +33,17 @@ export function host<T>(action:string, fields:object = {}):Promise<T> {
     port.postMessage(JSON.stringify({ id: request, action, ...fields }));
   });
 }
-async function download(length:number) {
+/** Android offers bytes once at transfer/<token> on the page's own origin; Base64 parts are the fallback. */
+async function download({length,token}:{length:number;token?:string}) {
+  if (token) {
+    try {
+      const response = await fetch('transfer/'+token,{cache:'no-store'});
+      if (response.ok) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.length===length) return bytes;
+      }
+    } catch { /* Read the same bytes in parts below. */ }
+  }
   const bytes = new Uint8Array(length);
   for (let offset=0;offset<length;) {
     const part = atob(await host<string>('part',{offset}));
@@ -40,18 +52,30 @@ async function download(length:number) {
   }
   return bytes;
 }
-export async function persist({bytes,...metadata}:Stage,keep:number) {
-  await host('begin',{length:bytes.length});
-  for (let i=0;i<bytes.length;i+=196608) {
-    const part=bytes.subarray(i,i+196608);
-    let value='';
-    for (let j=0;j<part.length;j+=8192) value+=String.fromCharCode(...part.subarray(j,j+8192));
-    await host('chunk',{data:btoa(value)});
-  }
-  return host<{backup:string;warning:string}>('save',{...metadata,keep});
+export interface Saved { backup:string; warning:string; stamp?:string; timings?:Record<string,number> }
+export interface EditResult { value?:{commitmentSqlNotes?:unknown[]}; commitmentSqlNotes?:unknown[];
+  ambiguous?:number; overridden?:number; unchangedSections?:string[] }
+/** A synchronous edit carries its upload; a speculative one carries the adopted checksum and profile. */
+export interface EditReply { stage?:Upload; result?:EditResult; timings?:Record<string,number>; profile?:DatabaseInspection; checksum?:string }
+/** Chunks go out back to back without waiting; Android appends them in order and `save` checks the length and hash. */
+export async function persist({chunks,length,...metadata}:Upload,stamp:string,keep:number) {
+  const began=performance.now();
+  await host('begin',{length});
+  for (const chunk of chunks) port.postMessage('chunk:'+chunk);
+  const saved=await host<Saved>('save',{...metadata,stamp,keep});
+  record('persist.total',performance.now()-began);
+  for (const [step,ms] of Object.entries(saved.timings??{})) record('host.'+step,ms);
+  return saved;
 }
+// Reports that depend only on the database bytes, the context and their arguments. Revisiting a screen
+// reuses them until the checksum changes. Calendar and Practice read the clock, so they always run.
+const REUSABLE = new Set<keyof Queries>(['home','calendar','daily','commitments','nutrition','finance','exercise','exerciseWorkload',
+  'engagements','medical','report','catalog','foods','muscleChoices','entryRows','sidebarLifetime','sidebarActivity',
+  'engagementHeatmap','commitmentHeatmap']);
 export class Session {
   private worker = new Worker('worker.js');
+  private reports = new Map<string, Promise<unknown>>();
+  private reportsFor = '';
   private waiting = new Map<number, Waiter>();
   private dead = false;
   stamp='';
@@ -84,27 +108,62 @@ export class Session {
     });
   }
   async open() {
-    const file=await host<{length:number;stamp:string}>('open',{name:this.name});
-    const bytes=await download(file.length);
-    const loaded=await this.request<Profile>({kind:'open',bytes,name:this.name},[bytes.buffer]);
+    const file=await timed('open.hostRead',()=>host<{length:number;stamp:string;token?:string}>('open',{name:this.name}));
+    const bytes=await timed('open.download',()=>download(file));
+    const loaded=await timed('open.worker',()=>this.request<Profile>({kind:'open',bytes,name:this.name},[bytes.buffer]));
     this.checksum=loaded.checksum;
     this.stamp=file.stamp;
-    if(!await host<boolean>('remember',{name:this.name}))throw new Error('Could not remember this database. Please check device storage.');
+    if(!await timed('open.remember',()=>host<boolean>('remember',{name:this.name})))throw new Error('Could not remember this database. Please check device storage.');
     return loaded.profile;
   }
-  create(){return this.request<{stage:Stage}>({kind:'create',name:this.name});}
-  query<K extends keyof Queries>(key:K,...args:Parameters<Queries[K]>) {
-    return this.request<QueryResult<K>>({kind:'query',key,args});
+  create(){return this.request<{stage:Upload}>({kind:'create',name:this.name});}
+  /** Adopts the saved stage after Android verified it, with the file's new fingerprint. */
+  async promote(checksum:string,stamp:string|undefined) {
+    const next=await this.request<Profile>({kind:'promote',checksum});
+    this.checksum=next.checksum;
+    if(stamp)this.stamp=stamp;
+    return next.profile;
+  }
+  discard(){return this.request<void>({kind:'discard'}).catch(()=>{/* A closed worker has nothing staged. */});}
+  upload(checksum:string){return timed('edit.upload',()=>this.request<Upload>({kind:'upload',checksum}));}
+  /** Android saved a speculative state: it is now on disk. */
+  async confirm(checksum:string,stamp:string|undefined) {
+    await this.request<void>({kind:'confirm',checksum});
+    if(stamp)this.stamp=stamp;
+  }
+  /** Returns to the last state Android confirmed; undefined when nothing was speculative. */
+  async rollback() {
+    const back=await this.request<Profile|undefined>({kind:'rollback'});
+    if(back)this.checksum=back.checksum;
+    return back?.profile;
+  }
+  query<K extends keyof Queries>(key:K,...args:Parameters<Queries[K]>):Promise<QueryResult<K>> {
+    if(!REUSABLE.has(key))return timed('query.'+String(key),()=>this.request<QueryResult<K>>({kind:'query',key,args}));
+    if(this.reportsFor!==this.checksum){this.reports.clear();this.reportsFor=this.checksum;}
+    const id=JSON.stringify([key,args,this.context()]);
+    let report=this.reports.get(id);
+    if(report)record('cached.'+String(key),0);
+    else {
+      report=timed('query.'+String(key),()=>this.request<QueryResult<K>>({kind:'query',key,args}));
+      this.reports.set(id,report);
+      report.catch(()=>{if(this.reports.get(id)===report)this.reports.delete(id);});
+      // Keep the most recent screens only.
+      if(this.reports.size>24)this.reports.delete(this.reports.keys().next().value!);
+    }
+    // Views may sort or trim what they receive, so each one gets its own copy.
+    return report.then(value=>structuredClone(value) as QueryResult<K>);
   }
   async preview(mode:ImportMode) {
-    const {path,length}=await host<{path:string;length:number}>('note');
-    const bytes=await download(length);
+    const note=await host<{path:string;length:number;token?:string}>('note');
+    const bytes=await download(note);
+    const path=note.path;
     return this.request<Preview>({kind:'preview',mode,source:{path,bytes}},[bytes.buffer]);
   }
-  edit(edit:Edit) {
-    return this.request<{stage:Stage;result?:{value?:{commitmentSqlNotes?:unknown[]};commitmentSqlNotes?:unknown[];
-      ambiguous?:number;overridden?:number;unchangedSections?:string[]}}>({
-      kind:'edit',edit,checksum:this.checksum,
-    });
+  /** With `speculative`, the worker adopts the change at once; confirm() or rollback() settles it. */
+  async edit(edit:Edit,speculative=false) {
+    const reply=await timed('edit.worker',()=>this.request<EditReply>({kind:'edit',edit,checksum:this.checksum,speculative}));
+    for(const [phase,ms] of Object.entries(reply.timings??{}))record('edit.'+phase,ms);
+    if(reply.checksum)this.checksum=reply.checksum;
+    return reply;
   }
 }

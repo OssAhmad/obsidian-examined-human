@@ -1,0 +1,140 @@
+/* Calendar: one scroller under the app bar. Day names stick to the top and hours to the left;
+   everything else scrolls as one piece. Colours avoid color-mix so older WebViews draw them too. */
+:root{--cal-line:#e6e1e2;--cal-half:#efebec;--cal-today:#a91f330d;--cal-weekend:#00000006;--cal-shadow:#0000002e}
+:root[data-theme='dark']{--cal-line:#2b2729;--cal-half:#1d1a1c;--cal-today:#ff8c9c0d;--cal-weekend:#ffffff05;--cal-shadow:#000000a6}
+
+#shell>main[data-route=calendar]{overflow:hidden}
+#shell>main[data-route=calendar]>.stack{height:100%;max-width:none;padding:0;gap:0}
+.eh-cal{position:relative;height:100%;overflow:auto;overscroll-behavior:contain;background:var(--background-primary);outline:none;
+  scroll-snap-type:x proximity;scroll-padding-left:32px;scrollbar-width:none;animation:fade var(--motion-150) var(--ease-out) both}
+.eh-cal::-webkit-scrollbar{display:none}
+.eh-cal.days-1{scroll-snap-type:x mandatory}
+.eh-cal:focus-visible{box-shadow:inset 0 0 0 2px var(--interactive-accent)}
+.eh-cal .examined-human-grid{min-width:100%}
+
+/* Columns: hour lines, a fainter half hour, quiet weekends and a soft wash on today. */
+.eh-cal .examined-human-day-column{scroll-snap-align:start;border-right:1px solid var(--cal-line)}
+.eh-timeline .examined-human-day-column{background-color:transparent;
+  background-image:linear-gradient(to bottom,var(--cal-line) 1px,transparent 1px),linear-gradient(to bottom,var(--cal-half) 1px,transparent 1px)}
+.eh-cal .examined-human-day-column.eh-weekend{background-color:var(--cal-weekend)}
+.eh-cal .examined-human-day-column--future{background-color:transparent}
+.eh-cal .examined-human-day-column--today{background-color:var(--cal-today);box-shadow:none}
+.eh-cal .examined-human-day-column--awaiting{background-color:#d33f4912;box-shadow:inset 2px 0 0 #d33f4966}
+
+/* Day names stay on top while the hours scroll under them. */
+.eh-cal .examined-human-grid-corner,.eh-cal .examined-human-day-header{position:sticky;top:0;background:var(--background-primary);border-right:0;border-bottom:1px solid var(--cal-line)}
+.eh-cal .examined-human-grid-corner{left:0;z-index:9;padding:0}
+/* Top-aligned, so weekday and date line up across days whether or not a day has a reminder line. */
+.eh-cal .examined-human-day-header{z-index:7;padding:6px 2px 3px;gap:3px;align-items:center;justify-content:flex-start;color:var(--text-normal);
+  transition:background-color var(--motion-100) var(--ease-out),box-shadow var(--motion-150) var(--ease-out)}
+.eh-cal .examined-human-day-header:active{background-color:var(--background-modifier-hover)}
+.eh-cal.is-scrolled .examined-human-day-header,.eh-cal.is-scrolled .examined-human-grid-corner{box-shadow:0 7px 9px -8px var(--cal-shadow)}
+.eh-cal .examined-human-day-weekday{font:700 10.5px/1 var(--font-interface);letter-spacing:.09em;text-transform:uppercase;color:var(--text-faint)}
+.eh-cal .examined-human-day-header.eh-weekend .examined-human-day-weekday{color:var(--text-muted)}
+.eh-cal .examined-human-day-date{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font:700 16px/1 var(--font-interface);color:var(--text-normal)}
+.eh-cal .examined-human-day-header--past .examined-human-day-date{color:var(--text-muted)}
+.eh-cal .examined-human-day-header--today .examined-human-day-weekday{color:var(--text-accent)}
+.eh-cal .examined-human-day-header--today .examined-human-day-date{background:var(--interactive-accent);color:#fff;box-shadow:0 3px 10px #a91f3359}
+.eh-cal .examined-human-day-header--awaiting .examined-human-day-date{box-shadow:inset 0 0 0 2px var(--color-red)}
+/* An unimported Daily Form is a small amber dot; the header's label says it in words. */
+.eh-cal .examined-human-day-pending{position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--color-orange);font-size:0;overflow:hidden}
+.eh-cal .eh-calendar-reminders{font-size:10px;line-height:12px;padding:0 4px;color:var(--text-accent)}
+
+/* Hours: slim and quiet, aligned to their lines. */
+.eh-cal .examined-human-hour-gutter{z-index:6;background:var(--background-primary);border-right:0}
+.eh-timeline .examined-human-hour-label{right:7px;font:600 10px/1 var(--font-interface);letter-spacing:.02em;color:var(--text-faint)}
+
+.eh-timeline .examined-human-now-line{height:2px;background:var(--color-red);box-shadow:0 0 6px #ff687666}
+.eh-timeline .examined-human-now-line::before{top:-4px;left:-5px;width:10px;height:10px}
+
+/* Sessions: a tinted card with a colour edge, rounded and pressable. */
+.eh-timeline .examined-human-event:not(.examined-human-event--segmented){left:2px;width:calc(100% - 4px);border:0;border-radius:7px;padding:3px 4px 3px 8px;
+  background:transparent;box-shadow:none;isolation:isolate;transition:transform var(--motion-100) var(--ease-out)}
+.eh-timeline .examined-human-event:not(.examined-human-event--segmented)::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--examined-human-event-color);opacity:.26}
+.eh-timeline .examined-human-event:not(.examined-human-event--segmented)::after{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--examined-human-event-color)}
+.eh-timeline .examined-human-event:not(.examined-human-event--segmented):hover{background:transparent;box-shadow:none}
+.eh-timeline .examined-human-event:not(.examined-human-event--segmented):active{transform:scale(.97)}
+.eh-timeline .examined-human-event--projection:not(.examined-human-event--segmented){outline:1px dashed var(--examined-human-event-color);outline-offset:-1px}
+.eh-timeline .examined-human-event--projection:not(.examined-human-event--segmented)::before{opacity:.1}
+.eh-timeline .examined-human-event--stacked:not(.examined-human-event--segmented){padding:1px 3px 1px 6px;border-radius:4px}
+.eh-timeline .examined-human-event-title{font:650 11px/1.2 var(--font-interface);color:var(--text-normal)}
+.eh-timeline .examined-human-event-duration{font-size:9.5px;color:var(--text-muted)}
+.eh-cal.days-7 .examined-human-event-duration{display:none}
+.eh-cal.days-7 .examined-human-event:not(.examined-human-event--segmented){padding:2px 2px 2px 5px}
+.eh-cal.days-7 .examined-human-event-title{font-size:10px}
+.eh-cal.days-1 .examined-human-event-title{font-size:13px}
+.eh-cal.days-1 .examined-human-event-duration{font-size:11px}
+
+/* The Daily timeline keeps its own box but shares the slim hour column and the cards. */
+#shell>main .eh-timeline .examined-human-daily-time-gutter{width:32px;border-right:0}
+#shell>main .eh-timeline .examined-human-daily-session-column{left:32px;border-left:1px solid var(--cal-line);border-right:0}
+#shell>main .eh-timeline.examined-human-daily-timeline-scroll{border-color:var(--cal-line);border-radius:14px}
+
+/* Daily's week strip: the calendar's day language for picking the day to examine. */
+.day-strip{display:flex;flex-direction:column;gap:4px}
+.ds-head{position:relative;display:flex;align-items:center;justify-content:space-between;min-height:40px}
+button.ds-month{all:unset;box-sizing:border-box;display:inline-flex;min-height:40px;padding:0 8px;margin-left:-8px;border-radius:12px;cursor:pointer;
+  font:600 1.08rem/1.2 Georgia,'Noto Serif',serif;color:var(--ink);transition:background-color var(--motion-100) var(--ease-out)}
+button.ds-month:active{background:var(--soft)}
+button.ds-month:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ds-month-inner{display:inline-flex;align-items:center;gap:6px}
+.ds-month .eh-app-icon{width:15px;height:15px;transform:rotate(90deg);color:var(--sub)}
+button.ds-today{min-height:36px;padding:6px 12px;font-size:.88rem}
+.ds-picker{position:absolute;left:0;bottom:0;width:1px;height:1px;min-height:0;padding:0;border:0;opacity:0;pointer-events:none}
+.ds-week{display:grid;grid-template-columns:32px minmax(0,1fr) 32px;align-items:center;gap:2px}
+.ds-week>button.square{width:32px;min-height:44px;padding:0}
+.ds-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));touch-action:pan-y}
+button.ds-day{all:unset;box-sizing:border-box;display:grid;place-items:center;min-height:58px;border-radius:14px;cursor:pointer;-webkit-tap-highlight-color:transparent;
+  transition:transform var(--motion-100) var(--ease-out),background-color var(--motion-100) var(--ease-out)}
+button.ds-day:active{background:var(--soft)}
+button.ds-day:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ds-cell{display:flex;flex-direction:column;align-items:center;gap:4px}
+.ds-dow{font:700 10.5px/1 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}
+.ds-num{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font:700 15px/1 system-ui,sans-serif;color:var(--ink)}
+.ds-day.is-future .ds-num{color:var(--sub);font-weight:600}
+.ds-day.is-today .ds-dow{color:var(--accent)}
+.ds-day.is-today .ds-num{box-shadow:inset 0 0 0 2px var(--accent-solid)}
+.ds-day[aria-current=date] .ds-num{background:var(--accent-solid);color:#fff;box-shadow:0 4px 0 var(--accent-deep);animation:ds-pick var(--motion-200) var(--ease-out) both}
+.ds-day[aria-current=date] .ds-dow{color:var(--ink)}
+@keyframes ds-pick{from{transform:scale(.8);opacity:.6}to{transform:none;opacity:1}}
+
+/* Where a tapped session will go while its form opens. */
+.eh-cal-ghost{position:absolute;left:2px;right:2px;z-index:4;box-sizing:border-box;border-radius:7px;border:2px dashed var(--interactive-accent);background:#a91f3314;
+  color:var(--text-accent);font:700 11px/1 var(--font-interface);padding:5px 6px;pointer-events:none;animation:pop-up var(--motion-150) var(--ease-out) both}
+
+/* App bar: the month opens the calendar sheet; Today glides back. */
+#shell>header .header-tools{display:flex;align-items:center;gap:2px;flex:none}
+button.eh-cal-title{all:unset;box-sizing:border-box;display:inline-flex;max-width:100%;min-height:44px;padding:0 8px;margin-left:-8px;border-radius:12px;cursor:pointer;
+  transition:background-color var(--motion-100) var(--ease-out)}
+button.eh-cal-title:active{background:#ffffff1a}
+button.eh-cal-title:focus-visible{outline:2px solid var(--highlight);outline-offset:2px}
+.eh-cal-title-inner{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.eh-cal-title-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.eh-cal-title .eh-app-icon{width:16px;height:16px;transform:rotate(90deg);opacity:.75}
+.eh-today-glyph{display:grid;place-items:center;width:22px;height:22px;box-sizing:border-box;border:2px solid currentColor;border-top-width:5px;border-radius:5px;font:800 10px/1 var(--font-interface)}
+.eh-cal-notice-count{display:grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:#f28a45;color:#1a0e05;font:800 11px/1 var(--font-interface)}
+
+/* Calendar sheet: days on screen and a month to jump through. */
+.eh-segmented{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;border-radius:14px;background:var(--background-secondary)}
+.eh-segmented button{all:unset;box-sizing:border-box;text-align:center;min-height:42px;border-radius:10px;font-weight:700;cursor:pointer;color:var(--text-muted);
+  transition:background-color var(--motion-150) var(--ease-out),color var(--motion-150) var(--ease-out),transform var(--motion-100) var(--ease-out)}
+.eh-segmented button[aria-pressed=true]{background:var(--card);color:var(--text-normal);box-shadow:0 1px 3px #0003}
+.eh-segmented button:active{transform:scale(.96)}
+.eh-segmented button:focus-visible,.eh-month button:focus-visible{outline:2px solid var(--interactive-accent);outline-offset:2px}
+.eh-month-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.eh-month-label{font:600 1.1rem/1.2 Georgia,'Noto Serif',serif}
+.eh-month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.eh-month-dow{padding:4px 0 6px;font:700 11px/1 var(--font-interface);letter-spacing:.06em;text-transform:uppercase;color:var(--text-faint)}
+.eh-month button{all:unset;box-sizing:border-box;display:grid;place-items:center;height:42px;border-radius:21px;font-weight:600;cursor:pointer;color:var(--text-normal);
+  transition:transform var(--motion-100) var(--ease-out),background-color var(--motion-100) var(--ease-out)}
+.eh-month button.is-other{color:var(--text-faint)}
+.eh-month button.is-shown{background:var(--background-modifier-active-hover)}
+.eh-month button.is-today{background:var(--interactive-accent);color:#fff}
+.eh-month button:active{transform:scale(.9)}
+.eh-month-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+@media (prefers-reduced-motion:reduce){
+  .eh-cal,.eh-cal-ghost{animation:none}
+  .eh-cal *,.eh-segmented button,.eh-month button,button.eh-cal-title,button.ds-day,button.ds-month{transition:none!important}
+  .ds-day[aria-current=date] .ds-num{animation:none}
+}

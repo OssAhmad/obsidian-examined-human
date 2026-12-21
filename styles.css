@@ -1548,6 +1548,14 @@ button.examined-human-event.examined-human-event--segmented {
   font-variant-numeric: tabular-nums;
 }
 
+.examined-human-domain-trend-value.is-zero {
+  height: 3px;
+  min-height: 3px;
+  padding: 0;
+  border-radius: 2px;
+  background: var(--background-modifier-border-hover);
+}
+
 .examined-human-domain-trend-label {
   margin-top: 5px;
   overflow: hidden;

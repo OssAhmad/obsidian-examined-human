@@ -13,8 +13,9 @@ import { draftManualStatus, matchingConfirmationRows } from '../../src/commitmen
 import { renderDraftIssueList, renderFinance, renderFoods, renderMetrics, renderTimeBreakdown, renderTimeline } from '../../src/daily/portable-panels.ts';
 import type { DailyTimeGrouping } from '../../src/daily/daily-time.ts';
 import { area, badge, box, button, card, confirm, el, field, fold, grid, input, label, link, muted, pages,
-  pair, pretty, row, select, sheet, suggest, title, warn, type Child } from './ui.ts';
+  pair, pretty, row, select, sheet, suggest, title, warn, type Child, type Choice } from './ui.ts';
 import type { ImportMode } from './model.ts';
+import { slimHours } from './timeline.ts';
 export { catalogs } from './catalogs.ts';
 
 const now=()=>new Date().toTimeString().slice(0,5);
@@ -53,15 +54,15 @@ export async function addRow(page:Page,section:DailyEditSection,existing?:Direct
   raw.placeholder=hints[section];
   const fields=box();
   const catalog=await page.db.query('catalog');
-  const names=(entries:{name:string}[])=>entries.map(e=>e.name);
+  const names=(entries:{name:string;aliases?:readonly string[]}[]):Choice[]=>entries.map(e=>({name:e.name,aliases:e.aliases}));
   const values:Record<string,HTMLInputElement>={};
   let valid=true;
-  function entry(name:string,index:number,choices?:string[],type='text',fallback='',placeholder='',host=fields) {
+  function entry(name:string,index:number,choices?:readonly (string|Choice)[],type='text',fallback='',placeholder='',host=fields) {
     const value=initial?.[index]??fallback;
     const node=values[name]=input(value,type,placeholder);
     if(type==='number')node.step='any';
     if(value && node.value!==value)valid=false;
-    host.append(field(name,choices?suggest(node,choices):node));
+    host.append(field(name,choices?suggest(node,choices,{recent:name,strict:name!=='Session type'}):node));
   }
   const time=()=>entry('Time',0,undefined,'time',now());
   let line:()=>string;
@@ -246,6 +247,8 @@ export async function daily(page:Page) {
       else if(event.sourceKind!=='planned') entryActions.open('Sessions',{choose:true});
     }),
   });
+  const timeline=columns.querySelector('.examined-human-daily-timeline-scroll');
+  if(timeline){timeline.classList.add('eh-timeline');slimHours(timeline);}
   renderTimeBreakdown(details, events, {
     timeGrouping: dailyTimeGrouping,
     onTimeGroupingChange: grouping=>{dailyTimeGrouping=grouping;},

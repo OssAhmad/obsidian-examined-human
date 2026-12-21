@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Picker preview only (Android 12+); the live widget is drawn by Glance in Widgets.kt. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_bg" android:orientation="vertical" android:padding="12dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
+        android:textColor="#FFFFF8F0" android:textSize="15sp" android:textStyle="bold" android:text="Streaks" />
+    <TextView style="@style/WidgetPreviewRow" android:text="Read 20 minutes · 24" />
+    <TextView style="@style/WidgetPreviewRow" android:text="Spanish every day · 30" />
+    <TextView style="@style/WidgetPreviewRow" android:text="Lift three times · 4" />
+</LinearLayout>

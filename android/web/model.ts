@@ -6,7 +6,8 @@ import { sha256Bytes } from '../../src/logger/checksum.ts';
 import type { DailyEditSection, DailyMetricValues } from '../../src/logger/daily-row-edit.ts';
 import type { ExerciseMuscleMappingEdit } from '../../src/logger/exercise-muscle-mappings.ts';
 import type { DraftImportChoices } from '../../src/logger/daily-draft-import.ts';
-import { readDirectDaily, readStoredDailyDrafts } from '../../src/logger/daily-direct.ts';
+import { readDirectDaily, readStoredDailyDrafts, readValidatedDailyDates } from '../../src/logger/daily-direct.ts';
+import { practiceSnapshot, type PracticeSnapshot } from './practice.ts';
 import { queryDashboardOverview } from '../../src/read-models/dashboard-overview.ts';
 import { querySessions } from '../../src/read-models/calendar.ts';
 import { queryDailyAssessment } from '../../src/read-models/daily.ts';
@@ -26,7 +27,7 @@ import type { CommitmentSqlDraftSnapshot } from '../../src/read-models/daily-com
 import { executeSqlRules } from '../../src/commitments/sql-runner.ts';
 import { findAllEhForms } from '../../src/forms/form-document.ts';
 import { requireIsoDate } from '../../src/domain/date.ts';
-import { Snapshot } from './snapshot.ts';
+import { phases, Snapshot, toUpload } from './snapshot.ts';
 
 declare const __EH_APP_VERSION__:string;
 const loggerVersion='android-'+(typeof __EH_APP_VERSION__==='undefined'?'test':__EH_APP_VERSION__);
@@ -104,7 +105,8 @@ export class Model {
       activeMarkdownOnly: true, replaceExisting: true, expectedDatabaseChecksum: this.data.checksum };
   }
 
-  async edit(ctx: Context, checksum: string, edit: Edit) {
+  /** With `speculative`, the stage becomes the snapshot at once and Android confirms or rolls it back later. */
+  async edit(ctx: Context, checksum: string, edit: Edit, speculative = false) {
     if (this.data.checksum !== checksum) throw new Error('Refresh and review your changes again.');
     const { settings: s, date, today } = ctx;
     const path = this.data.name;
@@ -137,11 +139,38 @@ export class Model {
         }
       }
     };
-    this.data.stage = undefined;
+    this.data.discard();
+    for (const key of Object.keys(phases)) delete phases[key];
+    const started = performance.now();
     const result = await commit();
+    const total = performance.now() - started;
     const stage = this.getStage();
     if (edit.kind === 'import') stage.noteHash = this.source!.hash;
-    return { stage, result };
+    const staged = Object.values(phases).reduce((sum, ms) => sum + ms, 0);
+    const timings = { ...phases, logger: total - staged };
+    // A speculative change is shown first; its upload is encoded when its save starts.
+    if (speculative) return { result, timings, ...this.promote(stage.checksum, true) };
+    const encoding = performance.now();
+    const upload = toUpload(stage);
+    return { stage: upload, result, timings: { ...timings, encode: performance.now() - encoding } };
+  }
+
+  upload(checksum: string) { return this.data.upload(checksum); }
+
+  /** The stage becomes the snapshot, and per-file caches reset. */
+  promote(checksum: string, speculative = false) {
+    const profile = this.data.promote(checksum, speculative);
+    this.source = undefined;
+    this.workload = undefined;
+    return { profile, checksum: this.data.checksum };
+  }
+
+  discard() { this.data.discard(); }
+  confirm(checksum: string) { this.data.confirm(checksum); }
+  async rollback() {
+    const profile = await this.data.rollback();
+    this.workload = undefined;
+    return profile ? { profile, checksum: this.data.checksum } : undefined;
   }
 
   private getStage() {
@@ -154,8 +183,8 @@ export class Model {
     try {
       const model = new Model(snapshot);
       await model.logger(settings).createDatabase(name);
-      return model.getStage();
-    } finally { snapshot.reader.close(); }
+      return toUpload(model.getStage());
+    } finally { snapshot.discard(); snapshot.reader.close(); }
   }
 
   queries(ctx: Context) {
@@ -169,7 +198,12 @@ export class Model {
       this.workload = { reportStart, end, today, compute };
       return report;
     };
-    return {
+    const queries = {
+      /** Streaks for the Practice screen, widgets and nudges; always computed for the real today. */
+      practice: async (): Promise<PracticeSnapshot> => {
+        const records = await queries.commitments(today, today, true);
+        return practiceSnapshot(readValidatedDailyDates(db), records, today);
+      },
       home: () => ({
         overview: queryDashboardOverview(db, today),
         week: querySessions(db, addIsoDays(today, -6), today, today, false),
@@ -251,6 +285,7 @@ export class Model {
         }));
       },
     };
+    return queries;
   }
 }
 export type Queries = ReturnType<Model['queries']>;

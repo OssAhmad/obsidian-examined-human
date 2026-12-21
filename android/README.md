@@ -2,7 +2,21 @@
 
 The standalone Android app gives you a quicker way to log sessions, transactions, and other daily entries when you are away from your laptop. Open the app directly, save entries as drafts in Daily, and validate when you are ready. You do not need to open Obsidian.
 
-This offline preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. The app does not request Android's Internet or broad storage permissions. Reports run in a local WebView worker. Only device preferences and the chosen folder and database name persist in app storage.
+This offline preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. The app does not request Android's Internet or broad storage permissions. Reports run in a local WebView worker. Only device preferences, the chosen folder and database name, and the streak summary that widgets display persist in app storage. Android asks for notification permission only if you switch on nudges. App info also lists **run at startup**, which restores your nudge times after a restart, and **prevent phone from sleeping**, which the widget library uses briefly while it refreshes.
+
+## What’s new in v0.2.0
+
+- **Daily Assessment** stays the home screen, with a week strip for choosing the day. Your coach waits in a round button in the bottom-right corner: tap it for the day's line or another short Stoic thought, or open **Streaks and guides**.
+- **Practice** (Streaks and guides) shows the examined-days streak as an oil lamp beside the last seven days, and each commitment's streak and how far its current period has come. Tap **Examine today** to open Daily Assessment, or **Examine yesterday** while a missed day can still be saved. Milestones get a laurel.
+- Saving is much faster. An ordinary draft edit shows at once and saves in the background. If a save fails, the screen returns to what is saved and lists what was not saved. Switching days and screens reuses work and no longer blanks the page.
+- **Calendar** is rebuilt for phones. Day headers and a slim hour column stay in place while the grid scrolls; swipe between days. Tap the month title to choose **Day**, **3 days** or **Week**, or to jump to any date. Tap an empty slot to start a session there.
+- Engagement, food and exercise fields suggest matches as you type, with recent choices first, right below the field.
+- Buttons, chips and controls look and respond the same way on every screen.
+- Choose your coach: **Marcus Aurelius**, **Seneca**, **Epictetus** or **Porcia Catonis**. Their lines are short and original, and the app, widgets and notifications use the same line on the same day.
+- Add two home-screen widgets. **Coach** shows your coach, the lamp and today’s line; make it taller to add the week and your top streaks. **Streak board** lists every streak and what is due today. Both refresh at midnight and whenever the app saves.
+- **Nudges** stay off until you switch them on in **Practice → Nudges** (also in **Settings**). The evening guard speaks only when a streak you chose is actually at risk. The morning rescue and weekly letter are optional. You get at most one nudge a day (two if you allow it), none in quiet hours (22:00–08:00 by default), and three ignored nudges pause them until you resume.
+- **Settings → Privacy and notifications** gathers everything optional, all off until you turn it on: **Screen lock** (also hides the app’s recent-apps preview), **Block screenshots** (blocks screenshots and that preview), **Hide names outside the app** (widgets and nudges show streaks without commitment names) and **Nudges**. Screenshots are now allowed by default; earlier previews always blocked them.
+- Dashboards keep their Obsidian layout with phone-friendly touches: date-range chips, labelled filters, one main action per screen and gentle motion. Android’s remove-animations setting turns the motion off.
 
 ## What’s new in v0.1.2
 
@@ -14,7 +28,7 @@ This offline preview opens and edits a local Examined Human SQLite database. It 
 
 ## Updating from a previous preview
 
-Back up the database separately. Open **Examined-Human-0.1.2.apk** and choose **Update**. The update uses the existing preview signing identity. If Android rejects the update, keep the installed version and verify that both builds came from the same signer.
+Back up the database separately. Open **Examined-Human-0.2.0.apk** and choose **Update**. The update uses the existing preview signing identity. If Android rejects the update, keep the installed version and verify that both builds came from the same signer.
 
 ## Changes in v0.1.1
 
@@ -25,17 +39,17 @@ Back up the database separately. Open **Examined-Human-0.1.2.apk** and choose **
 
 ## Navigation and sidebar
 
-Once a database opens, the app starts in **Daily Assessment** on today. Open the **EH sidebar** from the top left to switch to Calendar, Command Center, or another dashboard. **Settings → Programmable sidebar** uses the same YAML format as the Obsidian plugin; validate or reset the text there and choose **Save preferences** to apply it. Obsidian vault links are not available in the standalone app.
+Once a database opens, the app starts in **Daily Assessment**. Open the **EH sidebar** from the top left to switch to Daily Assessment, Calendar, Command Center, or another dashboard. **Settings → Programmable sidebar** uses the same YAML format as the Obsidian plugin; validate or reset the text there and choose **Save preferences** to apply it. Obsidian vault links are not available in the standalone app.
 
 Choose **Dark** or **Light** in **Settings → Appearance**. Both use a black-and-red palette, and your choice is saved on the device.
 
 ## First use
 
-1. Transfer only **Examined-Human-0.1.2.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
+1. Transfer only **Examined-Human-0.2.0.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
 2. Start with **Documents/EH** or a similar dedicated local subfolder. Choose the folder in the Android picker and allow access. Android gives the app access to that folder, so keep unrelated private files elsewhere. The picker accepts the system's internal storage and removable volumes. Cloud providers and virtual files are excluded.
 3. Pick an existing **.db** file or choose **Create database**. A new database comes with EH's food and exercise catalogs and no personal history. Add your first engagement in **EH sidebar → Dashboards → Command Center**. The first launch on another person's phone has no connection to your records.
 4. Save observations in **Daily Assessment**, then use **Validate Day** to finalize them. **EH sidebar → Import Markdown** previews one local Daily or Medical Form. The normal Daily import merges into a draft. Whole-day import is a separate historical operation that can remove omitted facts. Source notes stay unchanged. A Medical Form outside the selected folder receives a device-local source identifier. Use its report ID to associate a moved source with an existing report.
-5. Under **EH sidebar → Settings**, configure the sidebar and overview cards, sleep cutoff, currency reference, projection hours and backup retention. Turn on the optional screen lock there or on the initial screen. Android verifies your existing screen credential. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
+5. Under **EH sidebar → Settings**, configure the sidebar and overview cards, sleep cutoff, currency reference, projection hours and backup retention. **Settings → Privacy and notifications** has three optional protections, each off until you turn it on. **Screen lock** asks for your existing Android screen credential and hides the app’s recent-apps preview (Android 13+); you can also turn it on from the initial screen. **Block screenshots** blocks screenshots and the recent-apps preview. **Hide names outside the app** keeps commitment names off widgets and notifications. **Nudges** opens the same switches as Practice → Nudges, off by default. The lock protects this app's UI. Anyone with separate access to the database or backups can still read them.
 6. The app remembers the folder and database and reopens them on launch. Change either from **Settings → Database**. If Android revokes access or a file is moved, the app offers setup again. Changing folders does not delete any files.
 
 ## Safe trial with existing records
@@ -50,7 +64,7 @@ Validation of a whole Markdown draft and historical Daily imports create a verif
 
 ## Development
 
-From the repository root with Node 22+, PowerShell 7, a JDK with keytool, Android SDK Platform 36 and Build Tools 36.0.0, set JAVA_HOME and ANDROID_HOME and run the following commands.
+From the repository root with Node 22+, PowerShell 7, JDK 17 or newer (Android Studio’s bundled `jbr` works), Android SDK Platform 36 and Build Tools 36.0.0, set JAVA_HOME and ANDROID_HOME and run the following commands. The first build downloads Gradle, the Android Gradle Plugin, Kotlin and Glance; later builds use the Gradle cache.
 
 ```powershell
 npm ci
@@ -59,7 +73,9 @@ npm run build
 pwsh -File android/build.ps1
 ```
 
-The Windows build runs storage tests and type checking, bundles only local resources and builds a non-debuggable APK at `android/build/Examined-Human-0.1.2.apk`. It verifies signing and prints the permissions and SHA-256. The Android package name is `org.examinedhuman.app`. Increase both `versionCode` and `versionName` in `AndroidManifest.xml` for future updates. The build takes the APK filename and in-app version label from the manifest.
+The Windows build runs storage tests, type checking and the Android web tests, bundles only local resources, then runs `gradlew assembleRelease` (minified, with unused resources removed) and copies the signed APK to `android/build/Examined-Human-0.2.0.apk`. It verifies signing and prints the permissions and SHA-256. `-TestOnly` stops after the tests and web bundle.
+
+For day-to-day work, `cd android; .\gradlew assembleDebug` builds a debuggable `org.examinedhuman.app.qa` app at `android/build/outputs/apk/debug/`. It installs beside the release app with separate data, allows WebView inspection, and must never be distributed. `node android/tools/demo-database.mjs <out.db>` writes a synthetic 75-day database for trying Practice, widgets and nudges. The Android package name is `org.examinedhuman.app`. Increase both `versionCode` and `versionName` in `AndroidManifest.xml` for future updates. The build takes the APK filename and in-app version label from the manifest.
 
 The first build creates a sideload signing identity in `%LOCALAPPDATA%\ExaminedHuman\signing`. Preserve the original private key and its password securely. The password file is protected by Windows DPAPI for this Windows user. Copying that file to a different machine alone will not unlock it. Keep signing materials out of Git and out of shared downloads. Subsequent installs over this preview require the same signing identity. No Play signing or public release has been configured.
 
