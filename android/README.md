@@ -4,6 +4,11 @@ The standalone Android app gives you a quicker way to log sessions, transactions
 
 This offline preview opens and edits a local Examined Human SQLite database. It has no accounts, server, sync client, ads or telemetry. The app does not request Android's Internet or broad storage permissions. Reports run in a local WebView worker. Only device preferences and the chosen folder and database name persist in app storage.
 
+## What’s new in v0.1.3
+
+- Set Birthday (optional) under Settings → Day and valuation to anchor weekly engagement and commitment heatmaps to your birth week. Clear it to return to a rolling view.
+- Add and edit milestones and use Bulk Edit to replace the entire working daily draft; Validate Day remains separate.
+
 ## What’s new in v0.1.2
 
 - On the Exercise dashboard, choose **Both**, **Front** or **Back** and tap a muscle to see its workload. Select a workout and filter by exercise to see what each movement contributed. The map uses the same workload calculations as Obsidian. Switching exercises reuses the loaded history.
@@ -14,7 +19,7 @@ This offline preview opens and edits a local Examined Human SQLite database. It 
 
 ## Updating from a previous preview
 
-Back up the database separately. Open **Examined-Human-0.1.2.apk** and choose **Update**. The update uses the existing preview signing identity. If Android rejects the update, keep the installed version and verify that both builds came from the same signer.
+Back up the database separately. Open **Examined-Human-0.1.3.apk** and choose **Update**. The update uses the existing preview signing identity. If Android rejects the update, keep the installed version and verify that both builds came from the same signer.
 
 ## Changes in v0.1.1
 
@@ -31,7 +36,7 @@ Choose **Dark** or **Light** in **Settings → Appearance**. Both use a black-an
 
 ## First use
 
-1. Transfer only **Examined-Human-0.1.2.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
+1. Transfer only **Examined-Human-0.1.3.apk** to the phone. Open the APK in the phone's Files app and allow installation from that source if prompted. Android 8 or later and an up-to-date Android System WebView are required. The JavaScript build targets Chromium 100 or later.
 2. Start with **Documents/EH** or a similar dedicated local subfolder. Choose the folder in the Android picker and allow access. Android gives the app access to that folder, so keep unrelated private files elsewhere. The picker accepts the system's internal storage and removable volumes. Cloud providers and virtual files are excluded.
 3. Pick an existing **.db** file or choose **Create database**. A new database comes with EH's food and exercise catalogs and no personal history. Add your first engagement in **EH sidebar → Dashboards → Command Center**. The first launch on another person's phone has no connection to your records.
 4. Save observations in **Daily Assessment**, then use **Validate Day** to finalize them. **EH sidebar → Import Markdown** previews one local Daily or Medical Form. The normal Daily import merges into a draft. Whole-day import is a separate historical operation that can remove omitted facts. Source notes stay unchanged. A Medical Form outside the selected folder receives a device-local source identifier. Use its report ID to associate a moved source with an existing report.
@@ -59,7 +64,7 @@ npm run build
 pwsh -File android/build.ps1
 ```
 
-The Windows build runs storage tests and type checking, bundles only local resources and builds a non-debuggable APK at `android/build/Examined-Human-0.1.2.apk`. It verifies signing and prints the permissions and SHA-256. The Android package name is `org.examinedhuman.app`. Increase both `versionCode` and `versionName` in `AndroidManifest.xml` for future updates. The build takes the APK filename and in-app version label from the manifest.
+The Windows build runs storage tests and type checking, bundles only local resources and builds a non-debuggable APK at `android/build/Examined-Human-0.1.3.apk`. It verifies signing and prints the permissions and SHA-256. The Android package name is `org.examinedhuman.app`. Increase both `versionCode` and `versionName` in `AndroidManifest.xml` for future updates. The build takes the APK filename and in-app version label from the manifest.
 
 The first build creates a sideload signing identity in `%LOCALAPPDATA%\ExaminedHuman\signing`. Preserve the original private key and its password securely. The password file is protected by Windows DPAPI for this Windows user. Copying that file to a different machine alone will not unlock it. Keep signing materials out of Git and out of shared downloads. Subsequent installs over this preview require the same signing identity. No Play signing or public release has been configured.
 

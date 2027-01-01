@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.10.5] - 2027-01-01
+
+- Save or stage a Daily Assessment row with Enter; keyboard selection in suggestions and multiline exercise notes retain their normal behavior.
+- Add, edit and delete milestones from the daily assessment and calendar day report.
+- Bulk Edit Apply replaces the complete working draft, including omitted rows; Validate Day remains separate. Import Daily Form continues to merge.
+- Android 0.1.3 adds a birthday preference for lifetime weekly heatmaps and includes the daily-draft fixes.
+
 ## [0.10.3] - 2026-12-10
 
 - Add Bulk Edit for the selected day's prefilled Markdown. Apply merges edits into the draft and reports overwritten entries inline; Validate Day remains separate. The form includes guidance for use with an LLM.
