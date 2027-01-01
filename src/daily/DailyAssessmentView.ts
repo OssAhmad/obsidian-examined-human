@@ -1,3 +1,4 @@
+import { previewMilestoneRows } from '../logger/daily-row-edit.ts';
 import { renderDraftIssueList } from './portable-panels.ts';
 import { ReadingView } from '../refresh/reading-view.ts';
 import { bindRefreshButton } from '../refresh/refresh-button.ts';
@@ -434,6 +435,7 @@ export class DailyAssessmentView extends ReadingView {
       entryActions:edit,
       manualStatus:!preview&&edit?(record=>draftManualStatus(this.editor,record)):undefined,
       draftKeys:draft?.keys,
+      milestoneRows:preview&&this.displayedSource?previewMilestoneRows(this.displayedSource,this.selectedItem.date):this.editor?.sections?.Milestones,
       inspectionOrdinals: Boolean(draft?.inspection),
     });
     if(edit&&this.selectedItem.filePath&&!preview) {

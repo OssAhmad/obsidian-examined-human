@@ -23,6 +23,7 @@ export const SNIPPET_FORMATS: Record<DailyEditSection, string> = {
   Dinner: 'food | amount (g)',
   Snacks: 'food | amount (g)',
   'Exercise Details': 'exercise | sets | notes | session: #N | set-notes: [optional JSON]',
+  Milestones: 'engagement | milestone | metric | value | owner session interval',
   Medication: 'actual time | medication | recorded amount | notes',
   Symptoms: 'actual time | symptom | notes',
   Commitments: 'commitment | confirmation time',
@@ -30,7 +31,7 @@ export const SNIPPET_FORMATS: Record<DailyEditSection, string> = {
 
 const fieldCount: Record<Exclude<DailyEditSection, 'Sessions'>, number> = {
   Transactions: 4, Breakfast: 2, Lunch: 2, Dinner: 2, Snacks: 2,
-  'Exercise Details': 4, Medication: 4, Symptoms: 3, Commitments: 2,
+  'Exercise Details': 4, Milestones: 5, Medication: 4, Symptoms: 3, Commitments: 2,
 };
 
 export function snippetPrefill(section: DailyEditSection, template: string): string[] {

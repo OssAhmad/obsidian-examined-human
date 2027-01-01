@@ -1,7 +1,7 @@
 import type { Database } from 'sql.js';
 import { normalizeInputTime } from '../domain/time.ts';
 import { splitQuotedFields } from '../forms/command-fields.ts';
-import { dailyFormSections, findEntriesMarker } from '../forms/form-document.ts';
+import { dailyFormSections, findEntriesMarker, findEhForm } from '../forms/form-document.ts';
 import { parseSessionRowFields } from '../forms/session-row.ts';
 import { resolveCommitment } from '../commitments/definitions.ts';
 import { dailyFormBody, parseExerciseRow, parseSessionInterval } from './daily/parse.ts';
@@ -108,6 +108,7 @@ function rowIdentity(db:Database,section:DailyEditSection,line:string,owners:rea
         key:exercise&&owner?signature(exercise,owner):''};
     }catch{return raw;}
   }
+  if(section==='Milestones')return raw;
   if(fields.length!==2)return raw;
   const food=entity(db,a,'food');
   return {exact:signature(food,number(b)),key:food};
@@ -195,9 +196,16 @@ function automaticDraftChoice(row:DraftImportRow,rows:readonly DraftImportRow[])
     ? match.key : ADD;
 }
 
-export function saveBulkDailyDraft(db:Database,source:string,date:string,today:string,_thresholds:NutritionThresholds) {
-  const { saved, overridden, ambiguous, unchangedSections } = mergeBulkDailyDraft(db,source,date,today);
-  return {saved,overridden,ambiguous,unchangedSections};
+export function saveBulkDailyDraft(db:Database,source:string,date:string,_today:string,_thresholds:NutritionThresholds) {
+  // Bulk Edit starts from a complete, date-bound form. Treat the edited form
+  // as the source of truth, never infer matching identities or append omitted rows.
+  // Export first so an unrepresentable legacy day cannot be silently replaced.
+  const before = findEhForm(exportDirectDaily(db,date),'daily')?.text;
+  stagedDailyRows(source,date,'Sessions'); // checks the form boundary and date
+  const after = findEhForm(source,'daily')?.text;
+  if(before===after)return {saved:0};
+  saveDailyMarkdownDraft(db,date,source);
+  return {saved:1};
 }
 
 function mergeBulkDailyDraft(

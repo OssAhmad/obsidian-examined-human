@@ -1,6 +1,6 @@
 import { exerciseSetField, rawValues, serialize } from '../../src/daily/entry-fields.ts';
 import { parseSessionRowFields } from '../../src/forms/session-row.ts';
-import { renderCommitments, renderExercises, renderHealth, renderNotes, renderStagedSourceControls } from '../../src/daily/portable-extra-panels.ts';
+import { renderCommitments, renderExercises, renderHealth, renderMilestones, renderNotes, renderStagedSourceControls } from '../../src/daily/portable-extra-panels.ts';
 import { dashboardElement } from '../../src/dashboards/dashboard-render.ts';
 import type { DailyEntryActions } from '../../src/daily/daily-entry-ui.ts';
 import { decodeSelector, splitQuotedFields } from '../../src/forms/command-fields.ts';
@@ -23,6 +23,7 @@ const hints:Record<DailyEditSection,string>={
   Breakfast:'Food | grams',Lunch:'Food | grams',Dinner:'Food | grams',Snacks:'Food | grams',
   Transactions:'Amount | Account | Engagement | Description',
   'Exercise Details':'Exercise | [BWx10, BWx8] | Notes | session: #1',
+  Milestones:'Engagement | Milestone | Metric | Value | HH:mm-HH:mm',
   Symptoms:'HH:mm | Symptom | Notes',Medication:'HH:mm | Medication | Amount | Notes',
   Commitments:'Commitment | HH:mm',
 };
@@ -108,6 +109,14 @@ export async function addRow(page:Page,section:DailyEditSection,existing?:Direct
       };
       break;
     }
+    case 'Milestones': {
+      entry('Engagement',0,names(catalog.engagements));
+      entry('Milestone',1); entry('Metric',2); entry('Value',3);
+      const sessions=await page.db.query('entryRows',date,'Sessions');
+      entry('Owner session interval',4,sessions.flatMap(row=>{const parsed=parseSessionRowFields(row.text);return parsed?[parsed.interval]:[];}));
+      line=()=>serialize(section,['Engagement','Milestone','Metric','Value','Owner session interval'].map(k=>values[k].value.trim()),[],true);
+      break;
+    }
     case 'Medication':case 'Symptoms':{
       const meds=section==='Medication';
       time();
@@ -181,8 +190,8 @@ function metrics(page:Page,m:DailyMetricValues){
 async function bulk(page:Page) {
   const {text}=await page.db.query('bulk');
   const source=area(text,17);
-  sheet('Bulk edit',muted('Merge EH Markdown into this working draft. Omitting an existing row keeps it. Remove individual rows from Daily.'),source,
-    button('Merge into draft',()=>page.save({kind:'bulk',text:source.value},'Draft merged'),'primary'));
+  sheet('Bulk edit',muted('Apply replaces the entire working draft. Omitted entries are removed. Validate Day remains separate.'),source,
+    button('Apply',()=>page.save({kind:'bulk',text:source.value},'Draft replaced'),'primary'));
 }
 function snippet(page:Page) {
   const section=select([...DAILY_EDIT_SECTIONS]);
@@ -257,6 +266,7 @@ export async function daily(page:Page) {
   renderFinance(fullWidth, assessment.transactions, page.ctx().settings.reference,entryActions,
     Boolean(inspection),editor.display?.keys.Transactions);
   renderExercises(fullWidth,exercises,entryActions);
+  renderMilestones(fullWidth,editor.sections.Milestones,entryActions);
   renderHealth(fullWidth,assessment.health,entryActions);
   renderCommitments(fullWidth,{date,imported:editor.validated,commitmentRecords:commitments,
     draftConfirmations:editor.display?.confirmations},record=>draftManualStatus(editor,record),entryActions);

@@ -3,7 +3,7 @@ import { requireIsoDate } from '../domain/date.ts';
 import { parseSessionRowFields } from '../forms/session-row.ts';
 import { stageDailyFormSection } from './note-staging.ts';
 
-export const DAILY_EDIT_SECTIONS=['Sessions','Breakfast','Lunch','Dinner','Snacks','Transactions','Exercise Details','Medication','Symptoms','Commitments'] as const;
+export const DAILY_EDIT_SECTIONS=['Sessions','Breakfast','Lunch','Dinner','Snacks','Transactions','Exercise Details','Milestones','Medication','Symptoms','Commitments'] as const;
 export type DailyEditSection=typeof DAILY_EDIT_SECTIONS[number];
 export const DAILY_METRIC_KEYS = ['mood', 'energy', 'stress', 'weight_kg', 'notes'] as const;
 export type DailyMetricKey = (typeof DAILY_METRIC_KEYS)[number];
@@ -32,6 +32,12 @@ function selectedSection(sections:ReadonlyMap<string,FormSection>,name:DailyEdit
 export function stagedDailyRows(source:string,date:string,section:DailyEditSection):StagedDailyRow[]{
   const form=formFor(source,date);
   return rowsForSection(form.bodyStart,selectedSection(dailyFormSections(form.body),section),section);
+}
+
+/** A malformed legacy note must not suppress the rest of its partial report. */
+export function previewMilestoneRows(source:string,date:string):StagedDailyRow[]|undefined {
+  try {return stagedDailyRows(source,date,'Milestones');}
+  catch {return undefined;}
 }
 
 export function allStagedDailyRows(source:string,date:string):Map<DailyEditSection,StagedDailyRow[]>{
@@ -100,6 +106,11 @@ export function appendDailyRows(source:string,date:string,section:DailyEditSecti
 }
 
 function deleteSessionRow(source:string,date:string,session:StagedDailyRow,rows:StagedDailyRow[],nl:string):string{
+  const owner=parseSessionRowFields(session.text.trim());
+  if(owner&&stagedDailyRows(source,date,'Milestones').some(m=>{
+    const [engagement,,,,interval]=m.text.split('|').map(v=>v.trim().toLowerCase());
+    return engagement===owner.engagement.trim().toLowerCase()&&interval===owner.interval.trim().toLowerCase();
+  }))throw new Error('Move or remove the linked Milestones before deleting this session.');
   const typed=rows.filter(row=>parseSessionRowFields(row.text)?.type.trim().toLowerCase()==='exercise');
   const implicitOwner=typed.length===1&&typed[0].ordinal===session.ordinal;
   const changed: Array<{row:StagedDailyRow;line:string|null}>=[{row:session,line:null}];

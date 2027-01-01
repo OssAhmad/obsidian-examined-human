@@ -84,6 +84,10 @@ export function validateFacts(db: Database, parsed: ParsedDailyNote, errors: str
   }
   for (const milestone of parsed.milestones) {
     checkRow(errors, milestone.location, () => {
+      if(!milestone.milestone.trim()||!milestone.metric.trim()||!milestone.value.trim()) {
+        errors.push('Enter a milestone name, metric, and value.');
+        return;
+      }
       milestone.resolvedEngagement = resolveDailyEntity(db, milestone.engagement, 'engagements', review);
       if (!milestone.resolvedEngagement) {
         errors.push(`Unknown engagement in milestone '${milestone.milestone}': '${milestone.engagement}'.`);

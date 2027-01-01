@@ -1,3 +1,4 @@
+import { previewMilestoneRows } from '../logger/daily-row-edit.ts';
 import { App, Modal, Notice, moment } from 'obsidian';
 import type { FormWorkflowServices } from '../plugin-services.ts';
 import { effectiveDayColumnWidth, renderDailyAssessmentReport, renderDraftConfirmations } from './DailyAssessmentReport.ts';
@@ -164,6 +165,7 @@ export class DailyLogModal extends Modal {
         entryActions: canEditDirect || (sourcePath && parsedPreview) ? editing : undefined,
         manualStatus: canEditDirect && !parsedPreview ? (record => draftManualStatus(this.editor, record)) : undefined,
         draftKeys: editor?.display?.keys,
+        milestoneRows:parsedPreview&&displayedSource?previewMilestoneRows(displayedSource,requestedDate):editor?.sections?.Milestones,
         inspectionOrdinals: Boolean(editor?.display?.inspection),
       });
     } catch (error) {

@@ -90,6 +90,7 @@ function optionsFor(catalog:CommandCatalog,foods:Choice[],section:DailyEditSecti
     case 'Transactions':return [{label:'Signed amount'},{label:'Account',choices:catalog.accounts},{label:'Engagement',choices:catalog.engagements},{label:'Description'}];
     case 'Breakfast':case 'Lunch':case 'Dinner':case 'Snacks':return [{label:'Food',choices:foods},{label:'Amount (g)'}];
     case 'Exercise Details':return [{label:'Exercise',choices:catalog.exercises},{label:'Sets'},{label:'Notes'},{label:'Workout session'}];
+    case 'Milestones':return [{label:'Engagement',choices:catalog.engagements},{label:'Milestone'},{label:'Metric'},{label:'Value'},{label:'Owner session interval'}];
     case 'Medication':return [{label:'Actual time (HH:mm)'},{label:'Medication',choices:catalog.health.entries.medication},{label:'Recorded amount'},{label:'Notes'}];
     case 'Symptoms':return [{label:'Actual time (HH:mm)'},{label:'Symptom',choices:catalog.health.entries.symptom},{label:'Notes'}];
     case 'Commitments':return [{label:'Commitment'},{label:'Confirmation time (HH:mm)'}];
@@ -199,6 +200,20 @@ function suggestionField(host:HTMLElement,field:Field,initial:string):HTMLInputE
   if(initial&&!selected(initial))warning.setText('This value is not in the database. Resolve through Command Center before validating this day.');
   return input;
 }
+// Respect the suggestion dropdown, native select controls, and multiline notes.
+function saveRowOnEnter(root:HTMLElement,save:HTMLButtonElement,rawRow?:HTMLTextAreaElement):void {
+  root.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||event.keyCode===229||event.repeat||event.altKey||event.metaKey||event.shiftKey)return;
+    const target=event.target as HTMLElement|null;
+    if(!target||save.disabled)return;
+    const textInput=target.tagName==='INPUT'&&!['checkbox','radio','button','submit','reset','file'].includes((target as HTMLInputElement).type);
+    const textArea=target.tagName==='TEXTAREA';
+    if(!(textInput&&!event.ctrlKey||textArea&&(target===rawRow||event.ctrlKey)))return;
+    event.preventDefault();
+    event.stopPropagation();
+    save.click();
+  });
+}
 class DailyRowModal extends Modal {
   constructor(app:App,private plugin:ManualServices,private date:string,private target:Target,private section:DailyEditSection,
     private fields:Field[],private options:EditorOptions,private row?:EditorRow,private chooseRows?:EditorRow[]){super(app);}
@@ -217,6 +232,13 @@ class DailyRowModal extends Modal {
       if(this.options.start!==undefined)initial[0]=clock(this.options.start);
       if(this.options.end!==undefined)initial[1]=clock(this.options.end);
     }
+    if(!this.row&&this.section==='Milestones'){
+      const candidates=editorRows(this.target,this.date,'Sessions').flatMap(row=>{
+        const session=parseSessionRowFields(row.text.trim());
+        return session&&(!initial[0]||session.engagement.toLowerCase()===initial[0].toLowerCase())?[session]:[];
+      });
+      if(candidates.length===1){initial[0] ||= candidates[0].engagement;initial[4] ||= candidates[0].interval;}
+    }
     const box=this.contentEl.createDiv({cls:'eh-entry-fields'});
     const exercise=this.section==='Exercise Details';
     let sets:ReturnType<typeof exerciseSetField>|undefined;
@@ -229,6 +251,13 @@ class DailyRowModal extends Modal {
         const fieldBox=box.createDiv({cls:'eh-entry-field'});
         fieldBox.createEl('label',{text:'Exercise note'});
         return fieldBox.createEl('textarea',{value:initial[i]??'',placeholder:'Optional',attr:{'aria-label':'Exercise note',rows:'3'}});
+      }
+      if(this.section==='Milestones'&&i===4){
+        const choices=editorRows(this.target,this.date,'Sessions').flatMap(session=>{
+          const parsed=parseSessionRowFields(session.text.trim());
+          return parsed?[{name:parsed.interval,aliases:[parsed.engagement]}]:[];
+        });
+        return suggestionField(box,{...field,choices,placeholder:'HH:mm-HH:mm (same engagement)'},initial[i]??'');
       }
       if(exercise&&i===3){
         const sessions=editorRows(this.target,this.date,'Sessions');
@@ -284,6 +313,7 @@ class DailyRowModal extends Modal {
       }catch(e){error.setText(String(e));save.disabled=false;}
     };
     save.addEventListener('click',()=>{try{void run(rawToggle.checked?rawInput.value:serializeFields());}catch(e){error.setText(String(e));}});
+    saveRowOnEnter(this.contentEl,save,rawInput);
     if(this.row)actions.createEl('button',{text:'Delete entry',cls:'mod-warning'}).addEventListener('click',()=>{void run(null);});
     actions.createEl('button',{text:'Cancel'}).addEventListener('click',()=>this.close());
   }
@@ -321,6 +351,7 @@ class DailyMetricsModal extends Modal {
     const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
     const save = actions.createEl('button', { text: this.target.direct?'Save':'Stage', cls: 'mod-cta', attr: { type: 'button' } });
     save.addEventListener('click', () => {
+      if(save.disabled)return;
       const values = {} as DailyMetricValues;
       for (const key of DAILY_METRIC_KEYS) values[key] = inputs[key].value;
       const {file,direct}=this.target;
@@ -355,6 +386,7 @@ class DailyMetricsModal extends Modal {
         save.disabled = false;
       });
     });
+    saveRowOnEnter(this.contentEl,save);
     actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).addEventListener('click', () => this.close());
   }
 }

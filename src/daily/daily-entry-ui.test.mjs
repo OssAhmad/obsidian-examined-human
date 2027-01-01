@@ -133,7 +133,19 @@ test('ordinary row editor writes a single database entry cleanly with seamless d
   assert.equal(edit, undefined);
   assert.match(modal.contentEl.text(), /database changed/);
   plugin.settings.databasePath = 'EH.db';
-  save.trigger('click');
+  const target=modal.contentEl.all().find(el=>el.tag==='input'&&el.getAttribute('aria-label')==='Description');
+  assert.ok(target);
+  let prevented=0;
+  const enter={key:'Enter',target,preventDefault(){prevented++;}};
+  modal.contentEl.trigger('keydown',{...enter,isComposing:true});
+  modal.contentEl.trigger('keydown',{...enter,defaultPrevented:true});
+  modal.contentEl.trigger('keydown',{...enter,repeat:true});
+  modal.contentEl.trigger('keydown',{...enter,target:new TestElement('select')});
+  modal.contentEl.trigger('keydown',{...enter,target:new TestElement('textarea')});
+  assert.equal(prevented,0);assert.equal(edit,undefined);
+  modal.contentEl.trigger('keydown',enter);
+  modal.contentEl.trigger('keydown',enter);
+  assert.equal(prevented,1);
   for (let attempt = 0; !done && attempt < 20; attempt++) await new Promise(setImmediate);
   assert.equal(done, 1); assert.equal(draftRefreshes, 1);
   assert.equal(edit.date, date); assert.equal(edit.section, 'Transactions');
@@ -411,4 +423,23 @@ test('refreshDraftViews acknowledges own DB write checksum so SourceMonitor emit
   } finally {
     if (prevWindow) globalThis.window = prevWindow; else delete globalThis.window;
   }
+});
+
+
+test('Milestones panel adds and edits a date-bound milestone through the familiar editor',async()=>{
+  const {renderMilestones}=await import('./portable-extra-panels.ts');
+  const date='2026-08-22'; let saved,opened;
+  const plugin={app:{},settings:{databasePath:'EH.db'},database:{async commandCatalog(){return {engagements:[{name:'Math'}],accounts:[],exercises:[],health:{entries:{medication:[],symptom:[]}}};}},
+    logger:{async readDailyEditor(){return {checksum:'checked',sections:{Sessions:[{key:'1',text:'09:00-10:00 | Math | study'}],Milestones:[]},sessions:[{id:1,isExercise:false}]};},async saveDailyEntry(_path,_checksum,entry){saved=entry;}},async refreshViews(){}};
+  const root=new TestElement();
+  renderMilestones(root,[{key:'123',text:'Math | First chapter | pages | 20 | 09:00-10:00'}],{open:(section,opts)=>{opened={section,opts};}});
+  root.all().find(e=>e.getAttribute('aria-label')==='Edit milestone').click();
+  assert.deepEqual(opened,{section:'Milestones',opts:{rowKey:'123'}});
+  root.all().find(e=>e.getAttribute('aria-label')==='Add milestone').click();
+  assert.equal(opened.section,'Milestones');
+  await openDailyEntryEditor(plugin,date,'Milestones',{prefill:['Math','First chapter','pages','20','09:00-10:00']});
+  Modal.opened.contentEl.all().find(e=>e.tag==='button'&&e.textContent==='Save').click();
+  await new Promise(setImmediate);
+  assert.equal(saved.section,'Milestones');
+  assert.equal(saved.line,'Math | First chapter | pages | 20 | 09:00-10:00');
 });

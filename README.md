@@ -99,7 +99,7 @@ Open **Daily Assessment** from the Examined Human sidebar or the command palette
 
 ### 3. Optional Markdown forms
 
-Use **Bulk Edit** in Daily Assessment to edit or copy the working Markdown. Apply merges it straight into the selected day's draft, leaves omitted rows alone, and reports any replaced lines above the button. The plugin does not search for forms or access the clipboard. Open the chosen note and run **Examined Human: Import Daily Form** or **Examined Human: Import Medical Form from Current Note**.
+Use **Bulk Edit** in Daily Assessment to edit or copy the working Markdown. Apply replaces the selected day's entire working draft, including removal of omitted entries. Validate Day remains separate. The plugin does not search for forms or access the clipboard. Open the chosen note and run **Examined Human: Import Daily Form** or **Examined Human: Import Medical Form from Current Note**.
 
 ### 4. Use Markdown templates if needed
 
@@ -196,11 +196,13 @@ Most days do not need a form. Add or edit entries in **Daily Assessment** and ch
 
 ### Bulk Edit and AI-assisted logging
 
+Use the **Milestones** panel in Daily Assessment or the Calendar day report to add a milestone with its engagement, measurement, and same-day owning session interval. Like other entries, milestones are saved to the draft until you validate the day.
+
 Use the ordinary entry editors for routine logging. The optional Daily Form is mainly a portable Markdown format for editing several entries at once, especially with an LLM.
 
 1. Select the date in **Daily Assessment → Bulk Edit**. The editor opens with that day's working form.
 2. Edit it directly, or copy it with your device's normal controls and share only the data the LLM needs. Ask for the complete raw form back, with the same date, headings, row order, and references. Incomplete rows are fine; don't let the LLM invent missing facts.
-3. Paste back and select **Apply**. Unambiguous matches replace existing rows (with a red line above Apply); new or ambiguous rows are added separately. Omission does not delete a row. Changing a session's start time can create a separate row instead of editing the original, so use the row editor for that correction.
+3. Paste back and select **Apply**. The edited form completely replaces the working draft. Omitting a row removes it, and changing a session time edits the session rather than adding a duplicate. Keep or update exercise owner references and milestone owner intervals.
 4. Check the result in Daily Assessment. **Validate Day** separately when ready. Future dates stay as drafts.
 
 ### Import a Daily Form from a note
@@ -211,9 +213,9 @@ Only the draft changes. Open that date in **Daily Assessment** and select **Vali
 
 ### Correcting a validated day
 
-Edit individual entries in Daily Assessment and validate again. For several changes, use **Bulk Edit** and click **Apply** to update the draft without creating a note. To delete a row, delete it in Daily Assessment rather than omitting it from the form.
+Edit individual entries in Daily Assessment and validate again. For several changes, use **Bulk Edit** and click **Apply** to update the draft without creating a note. To delete a row, delete it in Daily Assessment or omit it from the complete Bulk Edit form.
 
-Some legacy sections, including Valuation Rates and Milestones, do not merge into an existing day. The review names the sections it will leave untouched. An empty day can accept a complete legacy form into its draft; review any full-form replacement warning in Daily Assessment before validating.
+Some legacy sections, including Valuation Rates, do not merge into an existing day. The review names the sections it will leave untouched. An empty day can accept a complete legacy form into its draft; review any full-form replacement warning in Daily Assessment before validating.
 
 If a day contains details Bulk Edit cannot represent, such as a saved milestone note, use the individual entry editors. Those edits preserve related records.
 

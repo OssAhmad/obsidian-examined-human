@@ -29,6 +29,23 @@ export function renderExercises(container: HTMLElement, exercises: DailyReportEx
   }
 }
 
+export interface DailyMilestoneRow { text: string; key?: string; ordinal?: number }
+
+export function renderMilestones(container:HTMLElement,rows:readonly DailyMilestoneRow[],edit?:Pick<DailyEntryActions,'open'>):void {
+  const section=dashboardElement(container,'section',{cls:'examined-human-daily-panel'});
+  const heading=dashboardElement(section,'div',{cls:'examined-human-daily-section-heading'});
+  dashboardElement(heading,'h3',{text:'Milestones'});
+  if(edit)dashboardElement(heading,'button',{text:'+',attr:{type:'button','aria-label':'Add milestone'}})
+    .addEventListener('click',()=>edit.open('Milestones'));
+  if(!rows.length)dashboardElement(section,'div',{cls:'examined-human-daily-empty-inline',text:'No milestones recorded.'});
+  for(const entry of rows){
+    const row=dashboardElement(section,'div',{cls:'eh-health-entry-row'});
+    dashboardElement(row,'span',{text:entry.text});
+    if(edit&&(entry.key!==undefined||entry.ordinal!==undefined))dashboardElement(row,'button',{text:'Edit',cls:'eh-row-edit-button',attr:{type:'button','aria-label':'Edit milestone'}})
+      .addEventListener('click',()=>edit.open('Milestones',entry.key!==undefined?{rowKey:entry.key}:{ordinal:entry.ordinal}));
+  }
+}
+
 export function renderNotes(container: HTMLElement, report: DailyAssessmentReport): void {
   const notes = [
     ...(report.metrics?.notes ? [{ label: 'Daily note', text: report.metrics.notes }] : []),

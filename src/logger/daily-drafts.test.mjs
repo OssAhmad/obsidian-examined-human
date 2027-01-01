@@ -214,7 +214,7 @@ test('row-by-row import revises matched entries, keeps omitted entries, and can 
   }finally{db.close();}
 });
 
-test('bulk merge overwrites unambiguous rows, preserves omissions, and saves incomplete observations',()=>{
+test('Bulk Edit replaces the entire draft, removes omissions, and saves incomplete observations',()=>{
   const db=makeDatabase();
   try{
     stage(db,'Sessions','07:00-08:00 | Example | original');
@@ -223,10 +223,10 @@ test('bulk merge overwrites unambiguous rows, preserves omissions, and saves inc
     let incoming=applyDailyRowEdit(minimalDailyForm(today),today,{section:'Sessions',line:'07:00-08:30 | Example | revised'});
     incoming=applyDailyRowEdit(incoming,today,{section:'Sessions',line:' | Missing engagement | incomplete'});
     assert.deepEqual(saveBulkDailyDraft(db,incoming,today,today,thresholds),
-      {saved:2,overridden:1,ambiguous:0,unchangedSections:[]});
+      {saved:1});
     const result=readDirectDaily(db,today);
     assert.deepEqual(result.sections.Sessions.map(row=>row.text),['07:00-08:30 | Example | revised',' | Missing engagement | incomplete']);
-    assert.equal(result.sections.Transactions.length,1);
+    assert.equal(result.sections.Transactions.length,0);
     assert.equal(result.validated,false);
     assert.equal(count(db,'sessions'),0);
     saveDailyMarkdownDraft(db,today,before);
@@ -586,4 +586,71 @@ test('MCP targets survive first draft creation and linked exercise removals run 
     assert.equal(count(persisted, 'sessions'), 3, 'canonical rows are left for Validate Day');
     assert.equal(count(persisted, 'session_exercises'), 2);
   } finally { persisted.close(); }
+});
+
+
+test('bulk replacement preserves the precise incoming order and removes prior metrics and canonical rows only on validation',()=>{
+  const db=makeDatabase();
+  try{
+    stage(db,'Sessions','07:00-08:00 | Example | original');
+    stage(db,'Sessions','09:00-10:00 | Example | remove');
+    stage(db,'Transactions','-5 | Wallet | Example | remove');
+    validateDailyDraft(db,today,today,thresholds);
+    const source=exportDirectDaily(db,today);
+    let incoming=minimalDailyForm(today);
+    incoming=applyDailyRowEdit(incoming,today,{section:'Sessions',line:'08:15-09:00 | Example | moved'});
+    incoming=applyDailyRowEdit(incoming,today,{section:'Milestones',line:'Example | First chapter | pages | 20 | 08:15-09:00'});
+    assert.throws(()=>saveBulkDailyDraft(db,incoming.replace(today,tomorrow),today,today,thresholds),/date changed/);
+    assert.equal(exportDirectDaily(db,today),source);
+    assert.equal(saveBulkDailyDraft(db,incoming,today,today,thresholds).saved,1);
+    assert.equal(readDirectDaily(db,today).validated,false);
+    assert.equal(count(db,'sessions'),2);
+    assert.equal(count(db,'transactions'),1);
+    assert.equal(readDirectDaily(db,today).sections.Transactions.length,0);
+    assert.deepEqual(readDirectDaily(db,today).sections.Sessions.map(row=>row.text),['08:15-09:00 | Example | moved']);
+    assert.equal(saveBulkDailyDraft(db,exportDirectDaily(db,today),today,today,thresholds).saved,0);
+    validateDailyDraft(db,today,today,thresholds);
+    assert.equal(count(db,'sessions'),1);
+    assert.equal(count(db,'transactions'),0);
+    assert.equal(count(db,'engagement_milestones'),1);
+    assert.equal(count(db,'engagement_measurements'),1);
+    assert.equal(readDirectDaily(db,today).sections.Milestones[0].text,'Example | First chapter | pages | 20 | 08:15-09:00');
+  }finally{db.close();}
+});
+
+test('milestones can be added, edited, and deleted through normal draft entry API',()=>{
+  const db=makeDatabase();
+  try {
+    stage(db,'Sessions','09:00-10:00 | Example | reading');
+    stage(db,'Milestones','Example | First chapter | pages | 20 | 09:00-10:00');
+    stage(db,'Milestones','Example | First chapter | questions | 5 | 09:00-10:00');
+    assert.equal(count(db,'engagement_milestones'),0);
+    const rows=readDirectDaily(db,today).sections.Milestones;
+    stage(db,'Milestones','Example | First chapter | pages | 25 | 09:00-10:00',rows[0].key);
+    stage(db,'Milestones',null,rows[1].key);
+    assert.equal(readDirectDaily(db,today).sections.Milestones.length,1);
+    validateDailyDraft(db,today,today,thresholds);
+    assert.deepEqual(queryRows(db,'SELECT metric_name,metric_value FROM engagement_measurements'),[{metric_name:'pages',metric_value:'25'}]);
+    assert.equal(readDirectDaily(db,today).sections.Milestones[0].text,'Example | First chapter | pages | 25 | 09:00-10:00');
+    assert.equal(count(db,'engagement_milestones'),1);
+  }finally{db.close();}
+});
+
+
+test('bulk replacement permits intentionally clearing the whole date and never changes other days',()=>{
+  const db=makeDatabase();
+  try {
+    stage(db,'Sessions','07:00-08:00 | Example | remove');
+    stage(db,'Sessions','08:00-09:00 | Example | keep elsewhere',undefined,yesterday);
+    validateDailyDraft(db,today,today,thresholds);
+    validateDailyDraft(db,yesterday,today,thresholds);
+    const before=exportDirectDaily(db,yesterday);
+    saveBulkDailyDraft(db,minimalDailyForm(today),today,today,thresholds);
+    assert.equal(readDirectDaily(db,today).sections.Sessions.length,0);
+    assert.equal(readDirectDaily(db,today).validated,false);
+    assert.equal(count(db,'sessions'),2);
+    validateDailyDraft(db,today,today,thresholds);
+    assert.equal(count(db,'sessions'),1);
+    assert.equal(exportDirectDaily(db,yesterday),before);
+  }finally{db.close();}
 });

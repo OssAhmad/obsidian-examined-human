@@ -43,7 +43,7 @@ function addRow(rows: DirectDailyRow[], key: SqlValue, text: string) { rows.push
 
 export function readDirectDaily(db:Database,date:string,includeDrafts=true):DirectDailyContext {
   requireIsoDate(date,'Date'); assertSchemaV1(db);
-  const sections: DirectDailyContext['sections']={Sessions:[],Transactions:[],Breakfast:[],Lunch:[],Dinner:[],Snacks:[],'Exercise Details':[],Medication:[],Symptoms:[],Commitments:[]};
+  const sections: DirectDailyContext['sections']={Sessions:[],Transactions:[],Breakfast:[],Lunch:[],Dinner:[],Snacks:[],'Exercise Details':[],Milestones:[],Medication:[],Symptoms:[],Commitments:[]};
   const review=readReview(db,date);
   const validated=review?review.validated===1:
     queryRows(db,'SELECT 1 FROM imported_notes WHERE note_date=? LIMIT 1',[date]).length>0;
@@ -83,6 +83,11 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
     const text=rowText(e.name,'['+sets.map(setText).filter(Boolean).join(', ')+']',
       e.notes==null?'':'note-json: '+note(e.notes),'session: #'+(sessions.findIndex(s=>s.id===Number(e.session_id))+1));
     addRow(sections['Exercise Details'],e.id,text+(setNotes.some(n=>n!==null)?' | set-notes: '+note(setNotes):''));
+  }
+  if(hasTableColumns(db,'engagement_milestones',['session_id']))for(const row of queryRows(db,`SELECT n.id,e.name,m.name milestone,n.metric_name,n.metric_value,s.start_time,s.end_time
+    FROM engagement_measurements n JOIN engagement_milestones m ON m.id=n.milestone_id JOIN sessions s ON s.id=m.session_id
+    JOIN engagements e ON e.id=m.engagement_id WHERE n.measurement_date=? AND s.date=? ORDER BY n.id`,[date,date])){
+    addRow(sections.Milestones,row.id,rowText(row.name,row.milestone,row.metric_name,row.metric_value,str(row.start_time)+'-'+str(row.end_time)));
   }
   if(hasTableColumns(db,'medication_intakes',['time','notes']))for(const h of queryRows(db,`SELECT i.id,i.time,m.name,i.amount,i.notes
     FROM medication_intakes i JOIN medications m ON m.id=i.medication_id WHERE i.date=? ORDER BY i.time,i.id`,[date]))
@@ -126,7 +131,7 @@ export function readDirectDaily(db:Database,date:string,includeDrafts=true):Dire
 }
 
 // Keep instructions outside the bounded form so they are never parsed as data.
-const DAILY_EDIT_GUIDE = "> [!info] Daily Form: bulk editing and AI assistance\n> Routine logging uses Daily Assessment. This optional Markdown form is primarily for editing several rows at once, by hand or with an LLM. Copy it from **Bulk Edit**, paste back the revised form for the same date, and select **Apply**. Apply saves a draft immediately. Check the result in Daily Assessment, then use **Validate Day** separately (today or earlier only). For a form in an existing note, use **Import Daily Form** and confirm **Import into draft** instead.\n> **For the LLM:** Return the complete raw form, without code fences or added commentary. Keep the date, form boundaries, section headings, `ENTRIES:` markers, row order, and any `session: #N` references intact. Edit only what was requested. Do not invent times, names, doses, amounts, or other missing facts; leave uncertain entries incomplete. Do not add Admin Events. Omitting a saved row does not delete it.\n> **Row formats:** Sessions: `HH:mm-HH:mm | engagement | notes` or `HH:mm-HH:mm | type | engagement | notes`. Meals: `food | grams`. Transactions: `signed amount | account | engagement | description` (negative for spending). Exercise Details: `exercise | [sets] | notes | session: #N`; set examples: `40x8@45s`, `BWx8`, `30min, 5km`. Medication: `HH:mm | medication | amount in its catalog dose unit | notes`. Symptoms: `HH:mm | symptom | notes`. Manual Commitments: `name or #ID | HH:mm`.\n\n";
+const DAILY_EDIT_GUIDE = "> [!info] Daily Form: bulk editing and AI assistance\n> Routine logging uses Daily Assessment. This optional Markdown form is primarily for editing several rows at once, by hand or with an LLM. Copy it from **Bulk Edit**, paste back the revised form for the same date, and select **Apply**. Apply saves a draft immediately. Check the result in Daily Assessment, then use **Validate Day** separately (today or earlier only). For a form in an existing note, use **Import Daily Form** and confirm **Import into draft** instead.\n> **For the LLM:** Return the complete raw form, without code fences or added commentary. Keep the date, form boundaries, section headings, `ENTRIES:` markers, row order, and any `session: #N` references intact. Edit only what was requested. Do not invent times, names, doses, amounts, or other missing facts; leave uncertain entries incomplete. Do not add Admin Events. Apply replaces the entire working form. Omitted entries are deleted from the draft.\n> **Row formats:** Sessions: `HH:mm-HH:mm | engagement | notes` or `HH:mm-HH:mm | type | engagement | notes`. Meals: `food | grams`. Transactions: `signed amount | account | engagement | description` (negative for spending). Exercise Details: `exercise | [sets] | notes | session: #N`; set examples: `40x8@45s`, `BWx8`, `30min, 5km`. Medication: `HH:mm | medication | amount in its catalog dose unit | notes`. Symptoms: `HH:mm | symptom | notes`. Milestones: `engagement | milestone | metric | value | owner session interval`. Manual Commitments: `name or #ID | HH:mm`.\n\n";
 
 export function assertDailyDraftPreservesDetails(db:Database,date:string):void {
   for(const [table,column] of [['sessions','notes'],['transactions','description'],['medication_intakes','notes'],['symptom_entries','notes']] as const){
@@ -182,11 +187,6 @@ export function exportDirectDailyBody(db:Database,date:string,context?:DirectDai
   const stoicism=queryRows(db,'SELECT score,notes FROM stoicism_entries WHERE date=? ORDER BY id',[date]);
   if(stoicism.length>1)throw new Error('This day has multiple legacy Stoicism records and cannot be safely represented as one Daily Form.');
   if(stoicism[0])result=result.replace('##### Stoicism\nscore:\nnotes:', '##### Stoicism\nscore: '+field(stoicism[0].score)+'\nnotes: '+field(stoicism[0].notes));
-  for(const row of queryRows(db,`SELECT e.name,m.name milestone,n.metric_name,n.metric_value,s.start_time,s.end_time
-    FROM engagement_measurements n JOIN engagement_milestones m ON m.id=n.milestone_id JOIN sessions s ON s.id=m.session_id
-    JOIN engagements e ON e.id=m.engagement_id WHERE n.measurement_date=? AND s.date=? ORDER BY n.id`,[date,date])){
-    result=result.replace('##### Milestones\nENTRIES:\n','##### Milestones\nENTRIES:\n'+rowText(row.name,row.milestone,row.metric_name,row.metric_value,str(row.start_time)+'-'+str(row.end_time))+'\n');
-  }
   return result.replace(/^---\nEH form: unimported\n---\n\n/,'');
 }
 
@@ -358,6 +358,7 @@ export function saveDailyDraft(db:Database,edit:DirectDailyEdit):void {
     saveDailyMarkdownDraft(db,date,applyDailyRowEdit(markdown,date,{section,row,line}));
     return;
   }
+  if(section==='Milestones'&&key!==undefined&&!key.startsWith('draft:'))throw new Error('This existing milestone has legacy details that cannot be safely edited as a Daily Form.');
   markDraft(db,date);
   writeLegacyDraftRow(db,date,edit);
 }
@@ -398,6 +399,7 @@ export function saveDailyDraftRows(
   });
   const initial=tryMaterializeDailyMarkdown(db,date,visible);
   if(initial===null){
+    if(targets.some(edit=>edit.section==='Milestones'&&edit.key!==undefined&&!edit.key.startsWith('draft:')))throw new Error('This day has legacy details that cannot be safely edited as a Daily Form.');
     markDraft(db,date);
     for(const edit of targets)writeLegacyDraftRow(db,date,edit);
     return;
@@ -793,7 +795,7 @@ export function writeDirectDaily(db:Database,edit:DirectDailyEdit,sessionOrder?:
     db.run('DELETE FROM exercise_sets WHERE session_exercise_id=?',[id]);db.run('DELETE FROM session_exercises WHERE id=?',[id]);return;
   }
   let source=one;
-  if(source&&section==='Exercise Details')for(const [index,s] of sessionRows.entries())source=applyDailyRowEdit(source,date,{section:'Sessions',line:s?.text??('00:00-00:01 | | Pending invalid session '+(index+1))});
+  if(source&&(section==='Exercise Details'||section==='Milestones'))for(const [index,s] of sessionRows.entries())source=applyDailyRowEdit(source,date,{section:'Sessions',line:s?.text??('00:00-00:01 | | Pending invalid session '+(index+1))});
   const parsed=source?parseDaily(db,source,date,thresholds,errors):null;
   if(parsed)validateFacts(db,parsed,errors,[]);
   if(errors.length)throw new Error(errors.join('\n'));
@@ -833,6 +835,17 @@ export function writeDirectDaily(db:Database,edit:DirectDailyEdit,sessionOrder?:
     const vars=[t.resolvedAccount.id,t.amount,t.resolvedEngagement.id,t.description||null];
     if(id===null)db.run('INSERT INTO transactions(account_id,amount,category,description,date) VALUES(?,?,?,?,?)',[...vars,date]);
     else db.run('UPDATE transactions SET account_id=?,amount=?,category=?,description=? WHERE id=? AND date=?',[...vars,id,date]);
+  }else if(section==='Milestones'){
+    // Used by the disposable draft projection. Normal edits use full Markdown.
+    if(id!==null||line===null)throw new Error('Edit milestones through the Daily Form.');
+    const m=parsed?.milestones[0];
+    const owner=typeof m?.sessionIndex==='number'?owners[m.sessionIndex]:undefined;
+    if(!m?.resolvedEngagement||!owner||!m.milestone.trim()||!m.metric.trim()||!m.value.trim())throw new Error('Enter a milestone, metric, value and valid owner session.');
+    const existing=queryRows(db,'SELECT id,session_id FROM engagement_milestones WHERE engagement_id=? AND name=? COLLATE NOCASE',[m.resolvedEngagement.id,m.milestone]);
+    if(existing.length>1||(existing[0]&&Number(existing[0].session_id)!==owner.id))throw new Error('The milestone is already linked to another session.');
+    if(!existing.length)db.run('INSERT INTO engagement_milestones(engagement_id,name,date,session_id) VALUES(?,?,?,?)',[m.resolvedEngagement.id,m.milestone,date,owner.id]);
+    const milestoneId=existing.length?Number(existing[0].id):lastInsertId(db);
+    db.run('INSERT INTO engagement_measurements(milestone_id,metric_name,metric_value,measurement_date) VALUES(?,?,?,?)',[milestoneId,m.metric,m.value,date]);
   }else if(section==='Exercise Details'){
     const e=parsed?.exercises[0];
     const owner=typeof e?.sessionIndex==='number'?owners[e.sessionIndex]:undefined;

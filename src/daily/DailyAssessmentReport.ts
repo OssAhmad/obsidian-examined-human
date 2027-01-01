@@ -1,4 +1,4 @@
-import { renderCommitments, renderExercises, renderHealth, renderNotes, renderStagedSourceControls } from './portable-extra-panels.ts';
+import { renderCommitments, renderExercises, renderHealth, renderMilestones, type DailyMilestoneRow, renderNotes, renderStagedSourceControls } from './portable-extra-panels.ts';
 export { renderDraftConfirmations } from './portable-extra-panels.ts';
 import { renderFinance, renderFoods, renderMetrics, renderTimeBreakdown, renderTimeline } from './portable-panels.ts';
 import type { DailyHealth } from '../logger/daily-health.ts';
@@ -71,6 +71,7 @@ export interface DailyAssessmentReportRenderOptions {
   onResolveReference?: (reference: UnresolvedReference) => void;
   entryActions?: DailyEntryActions;
   draftKeys?: DraftPreviewKeys;
+  milestoneRows?: readonly DailyMilestoneRow[];
   inspectionOrdinals?: boolean;
   manualStatus?: (record:CommitmentRecord)=>{checked:boolean;draft:boolean}|undefined;
 }
@@ -280,6 +281,10 @@ export function renderDailyAssessmentReport(
   renderFoods(fullWidth, report.foods,edit);
   renderFinance(fullWidth, report.transactions, options.valuationLabel,edit,report.validationChecked===true||options.inspectionOrdinals===true,options.draftKeys?.Transactions);
   renderExercises(fullWidth, report.exercises,edit);
+  const milestones=options.milestoneRows??report.events.flatMap(event=>(event.milestoneDetails??[]).flatMap(m=>
+    m.measurements.length?m.measurements.map(n=>({text:[event.engagementName,m.name,n.metricName,n.metricValue].join(' | ')})):
+      [{text:[event.engagementName,m.name,m.notes].filter(Boolean).join(' | ')}]));
+  if(edit||milestones.length)renderMilestones(fullWidth,milestones,edit);
   renderHealth(fullWidth, report.health, edit);
   renderCommitments(fullWidth, report, options.manualStatus, edit);
   renderStagedSourceControls(fullWidth, edit);

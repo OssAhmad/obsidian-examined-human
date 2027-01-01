@@ -359,7 +359,7 @@ export class LoggerService {
       const {value,databaseChecksum}=await this.storage.mutate(databasePath,db=>{
         const result=saveBulkDailyDraft(db,source,date,today,thresholds);
         return {...result,text:exportDirectDaily(db,date)};
-      },{expectedDatabaseChecksum:checksum,staleMessage:'The database changed since Bulk Edit opened. Keep your text and reopen Bulk Edit. Nothing was saved.'});
+      },{expectedDatabaseChecksum:checksum,staleMessage:'The database changed since Bulk Edit opened. Keep your text and reopen Bulk Edit. Nothing was saved.',shouldPersist:result=>result.saved>0});
       return {...value,checksum:databaseChecksum};
     });
   }

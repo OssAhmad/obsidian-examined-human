@@ -150,7 +150,7 @@ test('stored Daily Assessment keeps future draft cards pinned while switching to
   );
 });
 
-test('Bulk Edit applies pasted Markdown in place and shows an inline overwrite warning without a pop-up', async () => {
+test('Bulk Edit replaces pasted Markdown in place, warns about omissions, and rejects stale edits', async () => {
   const db=replacementDatabase();
   const input=replacementInput();
   writeHistoricalDailyNote(db,input);
@@ -191,6 +191,7 @@ test('Bulk Edit applies pasted Markdown in place and shows an inline overwrite w
   assert.match(editor.value,/For the LLM/);
   assert.ok(editor.value.indexOf('For the LLM')<editor.value.indexOf('\n#### EH Daily Form\n'));
   const apply=button(modal.contentEl,'Apply');
+  assert.match(modal.contentEl.text(),/Entries you omit are removed/);
   editor.value=editor.value.replace('original study','corrected study');
   apply.trigger('click');
   for(let i=0;apply.disabled&&i<80;i++)await new Promise(resolve=>setTimeout(resolve,5));
@@ -198,7 +199,7 @@ test('Bulk Edit applies pasted Markdown in place and shows an inline overwrite w
   assert.equal(refreshes,1);
   assert.equal(modal.closed,true,'Bulk Edit must close automatically after Apply succeeds');
   assert.equal(Notice.messages.length,notices+1);
-  assert.match(Notice.messages.at(-1),/Replaced 1 existing line/);
+  assert.match(Notice.messages.at(-1),/Draft replaced/);
   const reopened=await plugin.logger.readBulkDailyDraft('EH.db',input.noteDate);
   assert.match(reopened.text,/corrected study/);
   assert.match(reopened.text,/original workout/);
