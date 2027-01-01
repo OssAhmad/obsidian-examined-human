@@ -53,7 +53,7 @@ export function renderAndroidCommitmentDetails(parent: HTMLElement,record: Commi
         saveLocalStorage:(key,value)=>{try {localStorage.setItem(key,JSON.stringify(value));}catch{/* preferences are optional */}},
       },
       key:'commitment:'+current.id,from:start,through:end,today,
-      firstDay:settings.firstDay,color:current.color??'var(--color-green)',
+      firstDay:settings.firstDay,birthday:settings.birthday,color:current.color??'var(--color-green)',
       load:range=>page.db.query('commitmentHeatmap',current,range,settings.firstDay),
     }),
   });

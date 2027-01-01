@@ -76,7 +76,7 @@ export async function engagementDashboard(page: Page): Promise<HTMLElement> {
           if (!target.isConnected || revision !== drawn) return;
           renderSharedHeatmap(target, {
             app:heatmapPreferences,key:'engagement:'+selected.id,today,
-            from:data.startDate ?? selected.startDate ?? selected.firstSessionDate,through:data.endDate,firstDay:settings.firstDay,
+            from:data.startDate ?? selected.startDate ?? selected.firstSessionDate,through:data.endDate,firstDay:settings.firstDay,birthday:settings.birthday,
             color:selected.color ?? undefined,markers:{start:selected.startDate,target:selected.targetDate,complete:selected.completionDate},
             load:range=>page.db.query('engagementHeatmap',selected.id,recursive,range,settings.firstDay),
           });

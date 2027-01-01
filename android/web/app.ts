@@ -1,5 +1,5 @@
 import { connected, host, persist, Session, type Device } from './bridge.ts';
-import { addIsoDays } from '../../src/domain/date.ts';
+import { addIsoDays, isIsoDate } from '../../src/domain/date.ts';
 import { resolveDateRange } from '../../src/analytics/spec.ts';
 import { DASHBOARD_PRESETS } from '../../src/dashboards/dashboard-range.ts';
 import type { Context, Edit, Settings } from './model.ts';
@@ -21,9 +21,9 @@ type Route=keyof typeof names;
 const reports=['engagements','commitments','nutrition','exercise','finance','medical'] as const;
 const descriptions=['Sessions, milestones and money','History and checkoffs','Recorded meals and nutrients','Workouts, sets and muscles','Flow, balances and ledger','Reports and observations'];
 type Theme = 'dark' | 'light';
-interface Prefs extends Settings { keep:number; large:boolean; cards:string[]; sidebarConfiguration:string; theme:Theme }
+interface Prefs extends Settings { birthday:string; keep:number; large:boolean; cards:string[]; sidebarConfiguration:string; theme:Theme }
 const defaults:Prefs={reference:'USD',boundary:21,firstDay:1,mealCalorieLimitKcal:0,dailyCalorieLimitKcal:0,minimumProteinG:0,
-  keep:0,large:false,theme:'dark',sidebarConfiguration:'',cards:['week','drafts','totals'],forecasts:true,earliest:7,latest:22};
+  birthday:'',keep:0,large:false,theme:'dark',sidebarConfiguration:'',cards:['week','drafts','totals'],forecasts:true,earliest:7,latest:22};
 const prefs:Prefs={...defaults,...JSON.parse(localStorage.getItem('eh.display.1')??'{}')};
 applyAppearance();
 function applyAppearance(){
@@ -262,6 +262,10 @@ function range() {
 }
 function settingsPage(){
   const reference=input(prefs.reference), boundary=input(String(prefs.boundary),'number'), keep=input(String(prefs.keep),'number');
+  const birthday=input(isIsoDate(prefs.birthday)&&prefs.birthday<=today()?prefs.birthday:'','date');
+  birthday.max=today();
+  const birthdayError=el('div');birthdayError.setAttribute('aria-live','polite');
+  birthday.oninput=()=>birthdayError.replaceChildren();
   const first=select(['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[String(i),day]),String(prefs.firstDay));
   const theme=select([['dark','Dark'],['light','Light']],prefs.theme);
   const large=input('','checkbox');large.checked=prefs.large;
@@ -296,6 +300,9 @@ function settingsPage(){
     card(title('Programmable sidebar'),muted('Use the same YAML as Obsidian. Preview it, then save preferences to apply.'),field('Sidebar YAML',yaml),
       row(button('Validate / Preview',preview),button('Reset to default',()=>{yaml.value=DEFAULT_SIDEBAR_CONFIGURATION;preview();})),details),
     card(title('Day and valuation'),grid(field('Week begins',first),field('Sleep cutoff hour',boundary)),
+    field('Birthday (optional)',birthday),
+    muted('Anchors Week heatmaps to your birth week. Leave blank for a rolling view. Saved on this device only.'),
+    button('Clear birthday',()=>{birthday.value='';birthdayError.replaceChildren();birthday.focus();},'quiet'),birthdayError,
     field('Reference currency',reference),el('label','check',forecasts,'Show Calendar projections'),
     grid(field('Earliest hour',earliest),field('Latest hour',latest)),
     fold('Nutrition thresholds',...thresholds.map((node,i)=>field(['Meal kcal','Daily kcal','Minimum protein (g)'][i],node)))),
@@ -304,11 +311,16 @@ function settingsPage(){
     button('Save preferences',()=>{
       const nums=[boundary,keep,...thresholds].map(n=>Number(n.value));
       if(!reference.value.trim()||nums.some(n=>!Number.isFinite(n)||n<0)||nums[0]>23||!Number.isInteger(nums[0])||!Number.isSafeInteger(nums[1])||nums[1]>2147483647)throw new Error('Check the reference unit, hour (0–23) and backup count.');
+      const birthDate=birthday.value;
+      if(birthday.validity.badInput||(birthDate&&(!isIsoDate(birthDate)||birthDate>today()))){
+        birthdayError.replaceChildren(warn('Enter a valid past or current birthday, or leave it blank.'));birthday.focus();return;
+      }
+      birthdayError.replaceChildren();
       const a=earliest.valueAsNumber,b=latest.valueAsNumber;
       if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b>24||a>=b)throw new Error('Choose a projection window between 0 and 24 hours.');
       try {parseYaml();}catch {preview();details.scrollIntoView({block:'nearest'});return;}
       Object.assign(prefs,{sidebarConfiguration:yaml.value===DEFAULT_SIDEBAR_CONFIGURATION?'':yaml.value,forecasts:forecasts.checked,earliest:a,latest:b,reference:reference.value.trim().toUpperCase(),firstDay:Number(first.value),boundary:nums[0],
-        keep:nums[1],theme:theme.value==='light'?'light':'dark',large:large.checked,cards:order});
+        birthday:birthDate,keep:nums[1],theme:theme.value==='light'?'light':'dark',large:large.checked,cards:order});
       numeric.forEach((key,i)=>prefs[key]=nums[i+2]);
       localStorage.setItem('eh.display.1',JSON.stringify(prefs));applyAppearance();
       toast('Preferences saved');

@@ -35,6 +35,7 @@ export interface Settings {
   reference: string;
   boundary: number;
   firstDay: number;
+  birthday?: string;
   forecasts?: boolean;
   earliest?: number;
   latest?: number;
